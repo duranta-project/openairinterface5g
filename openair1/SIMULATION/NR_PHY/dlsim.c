@@ -791,6 +791,7 @@ int main(int argc, char **argv)
                                 .pusch_AntennaPorts = n_tx,
                                 .min_k1 = 6,
                                 .min_k2 = 6,
+                                .first_active_bwp = 1,
                                 .do_CSIRS = 0,
                                 .do_SRS = 0,
                                 .num_dlharq = 16,
