@@ -100,12 +100,13 @@ the [MAC configuration](../MAC/mac-usage.md) as well for SIB configuration.
   - SIB2: serving-cell reselection parameters (configured in `sib2_config`)
   - SIB3: intra-frequency neighbour cell list (neighbours on the same SSB ARFCN as the serving cell)
   - SIB4: inter-frequency carriers + neighbour lists, grouped per `(absoluteFrequencySSB, subcarrierSpacing)`. Per-frequency fields (e.g. `cellReselectionPriority`, `threshX_HighP`, `threshX_LowP`, `q_OffsetFreq`) come from `frequency_list`
+  - SIB9: UTC time information (configured in `sib9_config`)
 
 Example activation:
 ```
 cu_sibs = ( 2, 3, 4 );
 ```
-SIB2 is configured per-gNB in `sib2_config` (see below). SIB3/SIB4 are derived from the neighbour configuration:
+SIB2 and SIB9 are configured per-gNB in `sib2_config` and `sib9_config` (see below). SIB3/SIB4 are derived from the neighbour configuration:
 - `neighbour_list` / `neighbour_cell_configuration`: neighbour identity + per-neighbour offsets (`q_OffsetCell`, etc.)
 - `frequency_list`: per-frequency SIB4 reselection parameters (priority/thresholds/`q_OffsetFreq`)
 
@@ -135,6 +136,22 @@ sib2_config : {
   speed_sf_High            = 0;
 };
 ```
+
+Example `gNBs.[0].sib9_config` (TS 38.331 clause 6.3.1), for UTC+2 with DST:
+```
+cu_sibs = ( 9 );
+
+sib9_config : {
+  sib9_dayLightSavingTime = 1;   # 0..2: DST adjustment in hours (TS 24.008 Table 10.5.97a)
+  sib9_leapSeconds        = 18;  # -127..128: GPS time - UTC, in seconds
+  sib9_localTimeOffset    = 8;   # -63..64: local time - UTC, in 15 min units, DST included
+};
+```
+
+Each key is optional: an unset key omits that IE. `timeInfoUTC` is always sent,
+and the DU sets it from its system clock in every SI-window. See
+[SIB9 in rrc-dev.md](./rrc-dev.md#sib9-time-information) for the flow and for how
+to verify the broadcast.
 
 #### SIB3/SIB4 and measurement gaps
 

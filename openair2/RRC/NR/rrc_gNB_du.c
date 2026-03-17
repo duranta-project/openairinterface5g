@@ -63,6 +63,42 @@ NR_SSB_MTC_t *get_ssb_mtc(const NR_MeasurementTimingConfiguration_t *mtc)
   return ssb_mtc;
 }
 
+static NR_SIB9_t *get_sib9_from_cfg(const sib9_config_t *cfg)
+{
+  DevAssert(cfg);
+  NR_SIB9_t *sib9 = calloc_or_fail(1, sizeof(*sib9));
+
+  /* timeInfo is OPTIONAL in ASN.1, always encoded here to carry timeInfoUTC */
+  sib9->timeInfo = calloc_or_fail(1, sizeof(*sib9->timeInfo));
+  asn_long2INTEGER(&sib9->timeInfo->timeInfoUTC, 0); /* DU MAC sets timeInfoUTC for every SI-window (TS 38.331 clause 6.3.1) */
+
+  /* dayLightSavingTime (optional): the first/leftmost bit carries b2 and
+   * the second bit carries b1 of octet 3 of the TS 24.008 "Daylight Saving Time"
+   * IE value part */
+  if (cfg->dayLightSavingTime != SIB9_DAYLIGHT_SAVING_TIME_OMIT) {
+    BIT_STRING_t *dst = calloc_or_fail(1, sizeof(*dst));
+    dst->buf = calloc_or_fail(1, sizeof(*dst->buf));
+    dst->size = 1;
+    dst->bits_unused = 6;
+    dst->buf[0] = (cfg->dayLightSavingTime & 0x3) << 6;
+    sib9->timeInfo->dayLightSavingTime = dst;
+  }
+
+  /* leapSeconds (optional): GPS time - leapSeconds = UTC time */
+  if (cfg->leapSeconds != SIB9_LEAP_SECONDS_OMIT) {
+    sib9->timeInfo->leapSeconds = calloc_or_fail(1, sizeof(*sib9->timeInfo->leapSeconds));
+    *sib9->timeInfo->leapSeconds = cfg->leapSeconds;
+  }
+
+  /* localTimeOffset (optional): local time - UTC, in 15 min units */
+  if (cfg->localTimeOffset != SIB9_LOCAL_TIME_OFFSET_OMIT) {
+    sib9->timeInfo->localTimeOffset = calloc_or_fail(1, sizeof(*sib9->timeInfo->localTimeOffset));
+    *sib9->timeInfo->localTimeOffset = cfg->localTimeOffset;
+  }
+
+  return sib9;
+}
+
 /** @brief Map config q_Hyst (dB: 0,1,2,3,4,5,6,8,10..24) to ASN.1 q-Hyst enum index (0..15).
  *  ASN.1 NR_SIB2 cellReselectionInfoCommon.q-Hyst is encoded with 16 values. */
 static long get_q_hyst_asn1(int q_hyst_db)
@@ -842,6 +878,19 @@ void rrc_gNB_process_f1_setup_req(f1ap_setup_req_t *req, sctp_assoc_t assoc_id)
             add_si_msg(&cell, sib->SIB_type, &enc);
             free_byte_array(enc);
             LOG_I(NR_RRC, "DU %ld: added SIB4 to F1 Setup Response (cell %ld)\n", du->gNB_DU_id, new->info.cell_id);
+          } break;
+          case NR_SIB_9: {
+            NR_SIB9_t *sib9 = get_sib9_from_cfg(&rrc->sib9_config);
+            byte_array_t enc = do_SIB9_NR(sib9);
+            ASN_STRUCT_FREE(asn_DEF_NR_SIB9, sib9);
+            if (!enc.buf || enc.len == 0) {
+              free_byte_array(enc);
+              LOG_E(NR_RRC, "SIB9 encoding failed\n");
+              break;
+            }
+            add_si_msg(&cell, sib->SIB_type, &enc);
+            free_byte_array(enc);
+            LOG_I(NR_RRC, "DU %ld: added SIB9 to F1 Setup Response (cell %ld)\n", du->gNB_DU_id, new->info.cell_id);
           } break;
           default:
             AssertFatal(false, "SIB%d not handled yet\n", sib->SIB_type);

@@ -40,6 +40,13 @@
   </testCase>
 
   <testCase>
+    <class>Custom_Command</class>
+    <desc>Verify SIB9 timeInfoUTC matches the UE decode time (max 2 s)</desc>
+    <node>localhost</node>
+    <command><![CDATA[l=$(docker logs -t rfsim5g-oai-nr-ue 2>&1 | grep -m1 'SIB9 timeInfoUTC: unixTime='); [[ "$l" =~ unixTime=([0-9]+) ]] || exit 1; d=$(( $(date -u -d "${l%% *}" +%s) - BASH_REMATCH[1] )); echo "$l (diff $d s)"; (( d >= -2 && d <= 2 ))]]></command>
+  </testCase>
+
+  <testCase>
     <class>IdleSleep</class>
     <desc>Delay 2 second due to stabilize connection</desc>
     <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>

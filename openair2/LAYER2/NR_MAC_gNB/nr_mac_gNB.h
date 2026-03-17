@@ -48,6 +48,7 @@
 #include "NR_BCCH-BCH-Message.h"
 #include "NR_CellGroupConfig.h"
 #include "NR_BCCH-DL-SCH-Message.h"
+#include "NR_SIB9.h"
 #include "nr_radio_config.h"
 
 /* PHY */
@@ -373,6 +374,10 @@ typedef struct {
   /// used for otherSIB data
   uint8_t other_sib_bcch_pdu[2][NR_MAX_SIB_LENGTH / 8];
   int other_sib_bcch_length[2];
+  /// Payload-0 SystemInformation IEs (SIB2-14), kept to refresh SIB9 timeInfoUTC
+  NR_SystemInformation_IEs_t *other_sib_sysinfo;
+  /// SIB9 inside other_sib_sysinfo, NULL if SIB9 is not broadcast
+  NR_SIB9_t *sib9;
   /// VRB map for common channels
   uint16_t vrb_map[MAX_NUM_BEAM_PERIODS][275];
   /// VRB map for common channels and PUSCH, dynamically allocated because

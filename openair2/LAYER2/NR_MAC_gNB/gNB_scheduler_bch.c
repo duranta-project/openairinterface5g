@@ -6,6 +6,7 @@
  * \brief procedures related to gNB for the BCH transport channel
  */
 
+#include <time.h>
 #include "assertions.h"
 #include "nr_mac_gNB.h"
 #include "mac_proto.h"
@@ -668,6 +669,34 @@ static bool test_other_sib_sched_occasion(int window_pos,
   return res;
 }
 
+// Slots from (rel_frame, slot) to the SFN boundary at or after the SI-window end
+// (TS 38.331 clauses 5.2.2.3.2 and 6.3.1)
+static int si_window_end_slots(int window_pos, int window_len_sl, int n_slots_frame, int rel_frame, int slot)
+{
+  const int x = (window_pos - 1) * window_len_sl;
+  const int end_frame = CEILIDIV(x % n_slots_frame + window_len_sl, n_slots_frame);
+  return (end_frame - rel_frame) * n_slots_frame - slot;
+}
+
+/** @brief Set SIB9 timeInfoUTC for this SI-window and re-encode payload 0 */
+static void refresh_sib9_timeinfoutc(nr_cell_sched_t *cell, int slots_to_ref)
+{
+  NR_COMMON_channels_t *cc = &cell->common_channels;
+  if (!cc->sib9 || !cc->sib9->timeInfo)
+    return;
+
+  const int n_slots_frame = cell->frame_structure.numb_slots_frame;
+  struct timespec now;
+  AssertFatal(clock_gettime(CLOCK_REALTIME, &now) == 0, "clock_gettime CLOCK_REALTIME failed\n");
+  // 10 ms is one frame. PHY lead unknown to the MAC: stamp is early by a few ms
+  const uint64_t utc_10ms = oai_utc_10ms(&now) + ROUNDIDIV(slots_to_ref, n_slots_frame);
+  asn_uint642INTEGER(&cc->sib9->timeInfo->timeInfoUTC, utc_10ms);
+
+  cc->other_sib_bcch_length[0] =
+      encode_sysinfo_ie(cc->other_sib_sysinfo, cc->other_sib_bcch_pdu[0], sizeof(cc->other_sib_bcch_pdu[0]));
+  AssertFatal(cc->other_sib_bcch_length[0] > 0, "could not re-encode other SI after SIB9 timeInfoUTC refresh\n");
+}
+
 void schedule_nr_other_sib(nr_cell_sched_t *cell,
                            frame_t frame,
                            slot_t slot,
@@ -741,6 +770,10 @@ void schedule_nr_other_sib(nr_cell_sched_t *cell,
                                         rel_frame[ssb],
                                         rel_slot[ssb]))
         continue;
+
+      // First SSB occasion in the SI-window: refresh SIB9 timeInfoUTC once (not per repetition)
+      if (ssb == 0 && cc->sib9)
+        refresh_sib9_timeinfoutc(cell, si_window_end_slots(i + 1, window_length_sl, n_slots_frame, rel_frame[ssb], slot));
 
       other_sib_sched_control(cell, frame, slot, cc->ssb_index[ssb], ss, DL_req, TX_req, 0);
     }

@@ -553,6 +553,33 @@ typedef enum {
 }
 /* clang-format on */
 
+/* clang-format off */
+
+/*-------------------------------------------------------------------------------------------------------------------------------------*/
+/*                                            SIB9 time information configuration parameters                                           */
+/*-------------------------------------------------------------------------------------------------------------------------------------*/
+
+#define GNB_CONFIG_STRING_SIB9_CONFIG "sib9_config"
+
+#define GNB_CONFIG_STRING_SIB9_DAYLIGHTSAVINGTIME "sib9_dayLightSavingTime"
+#define GNB_CONFIG_STRING_SIB9_LEAPSECONDS        "sib9_leapSeconds"
+#define GNB_CONFIG_STRING_SIB9_LOCALTIMEOFFSET    "sib9_localTimeOffset"
+
+#define GNBSIB9PARAMS_DESC {                                                                   \
+  /* optname     helpstr     paramflags     XXXptr    def val     type      numelt */          \
+  {GNB_CONFIG_STRING_SIB9_DAYLIGHTSAVINGTIME,                                                  \
+    "SIB9 dayLightSavingTime (0..2, omit if unset)", 0, .iptr=NULL, .defintval=0, TYPE_INT, 0, \
+    .chkPptr = &(checkedparam_t){.s2 = {config_check_intrange, {0, 2}}}},                      \
+  {GNB_CONFIG_STRING_SIB9_LEAPSECONDS,                                                         \
+    "SIB9 leapSeconds (-127..128, omit if unset)", 0, .iptr=NULL, .defintval=0, TYPE_INT, 0,   \
+    .chkPptr = &(checkedparam_t){.s2 = {config_check_intrange, {-127, 128}}}},                 \
+  {GNB_CONFIG_STRING_SIB9_LOCALTIMEOFFSET,                                                     \
+    "SIB9 localTimeOffset (-63..64, omit if unset)", 0, .iptr=NULL, .defintval=0, TYPE_INT, 0, \
+    .chkPptr = &(checkedparam_t){.s2 = {config_check_intrange, {-63, 64}}}},                   \
+}
+
+/* clang-format on */
+
 /* PLMN ID configuration */
 
 #define GNB_CONFIG_STRING_PLMN_LIST                     "plmn_list"
