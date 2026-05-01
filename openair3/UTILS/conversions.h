@@ -247,14 +247,14 @@ do {                                    \
 #define MCC_MNC_DIGIT(vALUE) \
     ((vALUE) % 10)
 
-#define MCC_MNC_TO_PLMNID(mCC, mNC, mNCdIGITlENGTH, oCTETsTRING)               \
-do {                                                                           \
-    (oCTETsTRING)->buf = calloc(3, sizeof(uint8_t));                           \
-    (oCTETsTRING)->buf[0] = (MCC_MNC_DECIMAL(mCC) << 4) | MCC_HUNDREDS(mCC);   \
-    (oCTETsTRING)->buf[1] = (MNC_HUNDREDS(mNC,mNCdIGITlENGTH) << 4) | MCC_MNC_DIGIT(mCC);     \
-    (oCTETsTRING)->buf[2] = (MCC_MNC_DIGIT(mNC) << 4) | MCC_MNC_DECIMAL(mNC);  \
-    (oCTETsTRING)->size = 3;                                                   \
-} while(0)
+#define MCC_MNC_TO_PLMNID(mCC, mNC, mNCdIGITlENGTH, oCTETsTRING)                           \
+  do {                                                                                     \
+    (oCTETsTRING)->buf = calloc_or_fail(3, sizeof(uint8_t));                               \
+    (oCTETsTRING)->buf[0] = (MCC_MNC_DECIMAL(mCC) << 4) | MCC_HUNDREDS(mCC);               \
+    (oCTETsTRING)->buf[1] = (MNC_HUNDREDS(mNC, mNCdIGITlENGTH) << 4) | MCC_MNC_DIGIT(mCC); \
+    (oCTETsTRING)->buf[2] = (MCC_MNC_DIGIT(mNC) << 4) | MCC_MNC_DECIMAL(mNC);              \
+    (oCTETsTRING)->size = 3;                                                               \
+  } while (0)
 
 #define PLMNID_TO_MCC_MNC(oCTETsTRING, mCC, mNC, mNCdIGITlENGTH)                  \
 do {                                                                              \
@@ -391,28 +391,28 @@ do {                                                        \
  * Identity correspond to the eNB
  * ID (defined in subclause 9.2.1.37).
  */
-#define MACRO_ENB_ID_TO_CELL_IDENTITY(mACRO, cELL_iD, bITsTRING) \
-do {                                                    \
-    (bITsTRING)->buf = calloc(4, sizeof(uint8_t));      \
-    (bITsTRING)->buf[0] = ((mACRO) >> 12);              \
-    (bITsTRING)->buf[1] = (mACRO) >> 4;                 \
-    (bITsTRING)->buf[2] = (((mACRO) & 0x0f) << 4) | ((cELL_iD) >> 4);        \
-    (bITsTRING)->buf[3] = ((cELL_iD) & 0x0f) << 4;        \
-    (bITsTRING)->size = 4;                              \
-    (bITsTRING)->bits_unused = 4;                       \
-} while(0)
+#define MACRO_ENB_ID_TO_CELL_IDENTITY(mACRO, cELL_iD, bITsTRING)    \
+  do {                                                              \
+    (bITsTRING)->buf = calloc_or_fail(4, sizeof(uint8_t));          \
+    (bITsTRING)->buf[0] = ((mACRO) >> 12);                          \
+    (bITsTRING)->buf[1] = (mACRO) >> 4;                             \
+    (bITsTRING)->buf[2] = (((mACRO)&0x0f) << 4) | ((cELL_iD) >> 4); \
+    (bITsTRING)->buf[3] = ((cELL_iD)&0x0f) << 4;                    \
+    (bITsTRING)->size = 4;                                          \
+    (bITsTRING)->bits_unused = 4;                                   \
+  } while (0)
 
-#define MACRO_GNB_ID_TO_CELL_IDENTITY(mACRO, cELL_iD, bITsTRING) \
-do {                                                    \
-    (bITsTRING)->buf = calloc(5, sizeof(uint8_t));      \
-    (bITsTRING)->buf[0] = ((mACRO) >> 20);              \
-    (bITsTRING)->buf[1] = (mACRO) >> 12;                 \
-    (bITsTRING)->buf[2] = (mACRO) >> 4;        \
-    (bITsTRING)->buf[3] = (((mACRO) & 0x0f) << 4) | ((cELL_iD) >> 4);        \
-    (bITsTRING)->buf[4] = ((cELL_iD) & 0x0f) << 4;        \
-    (bITsTRING)->size = 5;                              \
-    (bITsTRING)->bits_unused = 4;                       \
-} while(0)
+#define MACRO_GNB_ID_TO_CELL_IDENTITY(mACRO, cELL_iD, bITsTRING)    \
+  do {                                                              \
+    (bITsTRING)->buf = calloc_or_fail(5, sizeof(uint8_t));          \
+    (bITsTRING)->buf[0] = ((mACRO) >> 20);                          \
+    (bITsTRING)->buf[1] = (mACRO) >> 12;                            \
+    (bITsTRING)->buf[2] = (mACRO) >> 4;                             \
+    (bITsTRING)->buf[3] = (((mACRO)&0x0f) << 4) | ((cELL_iD) >> 4); \
+    (bITsTRING)->buf[4] = ((cELL_iD)&0x0f) << 4;                    \
+    (bITsTRING)->size = 5;                                          \
+    (bITsTRING)->bits_unused = 4;                                   \
+  } while (0)
 
 #define UEIDENTITYINDEX_TO_BIT_STRING(mACRO, bITsTRING)          \
 do {                                                    \
