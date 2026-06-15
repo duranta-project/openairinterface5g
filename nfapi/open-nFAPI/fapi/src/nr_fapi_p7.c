@@ -1722,22 +1722,22 @@ uint8_t unpack_ul_dci_request(uint8_t **ppReadPackedMsg, uint8_t *end, void *msg
 static uint8_t pack_tx_data_pdu_list_value(void *tlv, uint8_t **ppWritePackedMsg, uint8_t *end, uint32_t *payload_offset)
 {
   nfapi_nr_pdu_t *value = (nfapi_nr_pdu_t *)tlv;
-  if (!(push32(value->PDU_length, ppWritePackedMsg, end) && push16(value->PDU_index, ppWritePackedMsg, end)
-        && push32(value->num_TLV, ppWritePackedMsg, end)))
+  if (!(push32(value->PDU_length, ppWritePackedMsg, end) && push16(value->PDU_index, ppWritePackedMsg, end)))
+    return 0;
+#ifdef ENABLE_10_04
+  // SCF222.10.04 Table 3-113: CW index between PDU index and numTLV
+  if (!push8(value->cw_index, ppWritePackedMsg, end))
+    return 0;
+#endif
+  if (!push32(value->num_TLV, ppWritePackedMsg, end))
     return 0;
 
   for (int i = 0; i < value->num_TLV; ++i) {
     uint16_t tag = value->TLVs[i].tag == 2 ? 2 : 0;
     // preserve tag == 2 for nvidia, for direct/ptr, convert to pointer
-    if (!push16(tag, ppWritePackedMsg, end))
+    // uint16 tag + uint32 length (SCF222.10.04 Table 3-114)
+    if (!(push16(tag, ppWritePackedMsg, end) && push32(value->TLVs[i].length, ppWritePackedMsg, end)))
       return 0;
-#ifdef ENABLE_AERIAL
-    if (!push16(value->TLVs[i].length, ppWritePackedMsg, end))
-      return 0;
-#else
-    if (!push32(value->TLVs[i].length, ppWritePackedMsg, end))
-      return 0;
-#endif
     const uint32_t byte_len = (value->TLVs[i].length + 3) / 4;
     switch (value->TLVs[i].tag) {
       case 0: {
@@ -1778,6 +1778,7 @@ uint8_t pack_tx_data_request(void *msg, uint8_t **ppWritePackedMsg, uint8_t *end
 {
   nfapi_nr_tx_data_request_t *pNfapiMsg = (nfapi_nr_tx_data_request_t *)msg;
 
+  // SCF222.10.04 Table 3-113 has Control Length after Slot; cuBB doesn't take it, so it is left out.
   if (!(push16(pNfapiMsg->SFN, ppWritePackedMsg, end) && push16(pNfapiMsg->Slot, ppWritePackedMsg, end)
         && push16(pNfapiMsg->Number_of_PDUs, ppWritePackedMsg, end)))
     return 0;
@@ -1802,8 +1803,13 @@ static uint8_t unpack_tx_data_pdu_list_value(uint8_t **ppReadPackedMsg, uint8_t 
 {
   nfapi_nr_pdu_t *pNfapiMsg = (nfapi_nr_pdu_t *)msg;
 
-  if (!(pull32(ppReadPackedMsg, &pNfapiMsg->PDU_length, end) && pull16(ppReadPackedMsg, &pNfapiMsg->PDU_index, end)
-        && pull32(ppReadPackedMsg, &pNfapiMsg->num_TLV, end)))
+  if (!(pull32(ppReadPackedMsg, &pNfapiMsg->PDU_length, end) && pull16(ppReadPackedMsg, &pNfapiMsg->PDU_index, end)))
+    return 0;
+#ifdef ENABLE_10_04
+  if (!pull8(ppReadPackedMsg, &pNfapiMsg->cw_index, end))
+    return 0;
+#endif
+  if (!pull32(ppReadPackedMsg, &pNfapiMsg->num_TLV, end))
     return 0;
   NR_FAPI_CHECK_COUNT(pNfapiMsg->num_TLV, pNfapiMsg->TLVs);
 
@@ -1843,6 +1849,7 @@ uint8_t unpack_tx_data_request(uint8_t **ppReadPackedMsg, uint8_t *end, void *ms
 {
   nfapi_nr_tx_data_request_t *pNfapiMsg = (nfapi_nr_tx_data_request_t *)msg;
 
+  // No SCF222.10.04 Control Length after Slot: see pack_tx_data_request
   if (!(pull16(ppReadPackedMsg, &pNfapiMsg->SFN, end) && pull16(ppReadPackedMsg, &pNfapiMsg->Slot, end)
         && pull16(ppReadPackedMsg, &pNfapiMsg->Number_of_PDUs, end)))
     return 0;

@@ -1652,6 +1652,9 @@ typedef struct
 {
   uint32_t PDU_length;
   uint16_t PDU_index;
+#ifdef ENABLE_10_04
+  uint8_t cw_index; // SCF222.10.04 Table 3-113: codeword this PDU belongs to (OAI: single DL codeword)
+#endif
   uint32_t num_TLV;
   nfapi_nr_tx_data_request_tlv_t TLVs[NFAPI_NR_MAX_TX_REQUEST_TLV];
 
