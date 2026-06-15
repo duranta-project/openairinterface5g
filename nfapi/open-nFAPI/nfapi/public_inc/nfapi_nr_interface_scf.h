@@ -1723,14 +1723,23 @@ typedef struct
 {
   uint32_t handle;
   uint16_t rnti;
+#ifdef ENABLE_10_04
+  uint8_t  rapid; // SCF222.10.04 Table 3-117: RAP ID of a MsgA-PUSCH, 0xff otherwise (not consumed by OAI yet)
+#endif
   uint8_t  harq_id;
   uint8_t  tb_crc_status;
   uint16_t num_cb;//If CBG is not used this parameter can be set to zero. Otherwise the number of CBs in the TB. Value: 0->65535
   //! fixme
   uint8_t* cb_crc_status;//cb_crc_status[ceil(NumCb/8)];
-  uint8_t  ul_cqi;
+  uint8_t  ul_cqi; // with ENABLE_10_04, translated from/to UlSinrMetric
   uint16_t timing_advance;
+#ifdef ENABLE_10_04
+  int16_t  timing_advance_ns; // TA in ns, -16800..16800 (not consumed by OAI yet)
+#endif
   uint16_t rssi;
+#ifdef ENABLE_10_04
+  uint16_t rsrp; // 0..1280 in 0.1 dB steps, 0xffff if invalid (not consumed by OAI yet)
+#endif
 
 } nfapi_nr_crc_t;
 
