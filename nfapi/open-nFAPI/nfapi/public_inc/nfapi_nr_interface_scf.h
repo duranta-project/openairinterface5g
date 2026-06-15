@@ -1686,8 +1686,15 @@ typedef struct
 {
   uint32_t handle;
   uint16_t rnti;
+#ifdef ENABLE_10_04
+  uint8_t  rapid;// SCF222.10.04 Table 3-116: RAP ID of a MsgA-PUSCH, 0xff otherwise (not consumed by OAI yet)
+#endif
   uint8_t  harq_id;
   uint32_t pdu_length;// For Aerial, RX_DATA.indication PDULength is changed to 32 bit field
+#ifdef ENABLE_10_04
+  uint8_t  pdu_tag;// SCF222.10.04 Table 3-116: where the PDU data is located (not consumed by OAI yet)
+#endif
+  // SCF222.10.02 only; not sent with ENABLE_10_04, which carries them in CRC.indication
   uint8_t  ul_cqi;
   uint16_t timing_advance;//Timing advance 𝑇𝐴 measured for the UE [TS 38.213, Section 4.2] NTA_new = NTA_old + (TA − 31) ⋅ 16 ⋅ 64⁄2μ Value: 0 → 63 0xffff should be set if this field is invalid
   uint16_t rssi;
@@ -1701,6 +1708,9 @@ typedef struct
   nfapi_nr_p7_message_header_t header;
   uint16_t sfn;
   uint16_t slot;
+#ifdef ENABLE_10_04
+  uint16_t control_length;// SCF222.10.04 Table 3-116: length of the control portion; 0 when PDU data is inline (not consumed by OAI yet)
+#endif
   uint16_t number_of_pdus;
   nfapi_nr_rx_data_pdu_t *pdu_list;
 
