@@ -1822,9 +1822,15 @@ typedef struct
   uint8_t  pduBitmap;
   uint32_t handle;
   uint16_t rnti;
-  uint8_t  ul_cqi;
+  uint8_t  ul_cqi; // with ENABLE_10_04, translated from/to UlSinrMetric (SCF222.10.04 Table 3-119)
   uint16_t timing_advance;
+#ifdef ENABLE_10_04
+  int16_t  timing_advance_ns; // not consumed by OAI yet
+#endif
   uint16_t rssi;
+#ifdef ENABLE_10_04
+  uint16_t rsrp; // not consumed by OAI yet
+#endif
   nfapi_nr_harq_pdu_2_3_4_t harq;//table 3-70
   nfapi_nr_csi_part1_pdu_t csi_part1;//71
   nfapi_nr_csi_part2_pdu_t csi_part2;//72
@@ -1838,9 +1844,15 @@ typedef struct
   uint32_t handle;
   uint16_t rnti;
   uint8_t  pucch_format;//PUCCH format Value: 0 -> 1 0: PUCCH Format0 1: PUCCH Format1
-  uint8_t  ul_cqi;
+  uint8_t  ul_cqi; // with ENABLE_10_04, translated from/to UlSinrMetric (SCF222.10.04 Table 3-120)
   uint16_t timing_advance;
+#ifdef ENABLE_10_04
+  int16_t  timing_advance_ns; // not consumed by OAI yet
+#endif
   uint16_t rssi;
+#ifdef ENABLE_10_04
+  uint16_t rsrp; // not consumed by OAI yet
+#endif
   nfapi_nr_sr_pdu_0_1_t  sr;//67
   nfapi_nr_harq_pdu_0_1_t harq;//68
   
@@ -1854,9 +1866,15 @@ typedef struct
   uint32_t handle;
   uint16_t rnti;
   uint8_t  pucch_format;//PUCCH format Value: 0 -> 2 0: PUCCH Format2 1: PUCCH Format3 2: PUCCH Format4
-  uint8_t  ul_cqi;
+  uint8_t  ul_cqi; // with ENABLE_10_04, translated from/to UlSinrMetric (SCF222.10.04 Table 3-121)
   uint16_t timing_advance;
+#ifdef ENABLE_10_04
+  int16_t  timing_advance_ns; // not consumed by OAI yet
+#endif
   uint16_t rssi;
+#ifdef ENABLE_10_04
+  uint16_t rsrp; // not consumed by OAI yet
+#endif
   nfapi_nr_sr_pdu_2_3_4_t sr;//69
   nfapi_nr_harq_pdu_2_3_4_t harq;//70
   nfapi_nr_csi_part1_pdu_t csi_part1;//71
