@@ -537,7 +537,9 @@ static int collect_dl_candidates(nr_cell_sched_t *cell,
         continue;
 
       /* Update BLER stats; MCS adaptation is done by dl_mcs_select for all candidates. */
-      olla_update(&cell->dl_bler, NULL, &sched_ctrl->dl_bler_stats, frame, current_BWP->mcsTableIdx, csi_ri + 1);
+      int *est_snrx10 = sched_ctrl->new_est_snrx10 ? &sched_ctrl->est_snrx10 : NULL;
+      olla_update(&cell->dl_bler, est_snrx10, &sched_ctrl->dl_bler_stats, frame, current_BWP->mcsTableIdx, csi_ri + 1);
+      sched_ctrl->new_est_snrx10 = false;
 
       candidates[n++] = (nr_dl_candidate_t){
           /* identity / scheduling state */
