@@ -39,19 +39,22 @@
 
 // table 7.2-1 TS 38.321
 const uint16_t table_7_2_1[16] = {
-    5,    // row index 0
-    10,   // row index 1
-    20,   // row index 2
-    30,   // row index 3
-    40,   // row index 4
-    60,   // row index 5
-    80,   // row index 6
-    120,  // row index 7
-    160,  // row index 8
-    240,  // row index 9
-    320,  // row index 10
-    480,  // row index 11
-    960,  // row index 12
+    5, // row index 0
+    10, // row index 1
+    20, // row index 2
+    30, // row index 3
+    40, // row index 4
+    60, // row index 5
+    80, // row index 6
+    120, // row index 7
+    160, // row index 8
+    240, // row index 9
+    320, // row index 10
+    480, // row index 11
+    960, // row index 12
+    1920, // row index 13
+    // the last values should not be sent but 0 won't be relevant
+    1920, // row index 13
     1920, // row index 13
 };
 
@@ -4128,16 +4131,11 @@ nr_dci_format_t nr_ue_process_dci_indication_pdu(NR_UE_MAC_INST_t *mac, frame_t 
   return format;
 }
 
-static bool check_ra_contention_resolution(const uint8_t *pdu, const uint8_t *cont_res)
+static bool check_ra_contention_resolution(const uint8_t *received, const uint8_t *expected)
 {
   if (IS_SOFTMODEM_IQPLAYER) // Control is bypassed when replaying IQs (BMC)
     return true;
-  for (int i = 0; i < 6; i++) {
-    if (pdu[i] != cont_res[i]) {
-      return false;
-    }
-  }
-  return true;
+  return !memcmp(received, expected, 6);
 }
 
 static int nr_ue_validate_successrar(uint8_t *pduP, int32_t pdu_len, NR_UE_MAC_INST_t *mac, frame_t frameP, int slot)
