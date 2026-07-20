@@ -835,7 +835,7 @@ set(PHY_NRLDPC_CODINGIF
   ${OPENAIR1_DIR}/PHY/CODING/nrLDPC_coding/nrLDPC_coding_interface_load.c
 )
 
-add_library(dfts MODULE ${OPENAIR1_DIR}/PHY/TOOLS/oai_dfts.c ${OPENAIR1_DIR}/PHY/TOOLS/oai_dfts_neon.c)
+add_library(dfts MODULE ${OPENAIR1_DIR}/PHY/TOOLS/oai_dfts.c ${OPENAIR1_DIR}/PHY/TOOLS/oai_dfts_neon.c ${OPENAIR1_DIR}/PHY/TOOLS/oai_dfts_rvv.c)
 target_compile_options(dfts PRIVATE -fno-semantic-interposition)
 # straight-line SIMD kernels: -O3 inlining and cloning is measurably faster than the -O2 of RelWithDebInfo
 target_compile_options(dfts PRIVATE $<$<NOT:$<CONFIG:Debug>>:-O3>)
