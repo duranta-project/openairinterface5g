@@ -1781,6 +1781,9 @@ void handle_nr_srs_measurements(gNB_MAC_INST *nrmac,
 
       sprintf(stats->srs_stats, "UL-RI %d, TPMI %d", sched_ctrl->srs_feedback.ul_ri + 1, sched_ctrl->srs_feedback.tpmi);
 
+      if (!cell->radio_config.ul_mu_mimo)
+        break;
+
       const uint8_t ul_ri = sched_ctrl->srs_feedback.ul_ri;
       const int nrOfLayers = ul_ri + 1;
       const uint16_t num_rx = nr_srs_channel_iq_matrix.num_gnb_antenna_elements;
@@ -1808,6 +1811,8 @@ void handle_nr_srs_measurements(gNB_MAC_INST *nrmac,
       srs_eff->num_rx = num_rx;
       srs_eff->num_prg = num_prgs;
       srs_eff->valid = true;
+
+      nr_mu_update_pair_cache(nrmac, cell, UE);
       break;
     }
 
@@ -2215,6 +2220,22 @@ static int apply_ul_retransmission(gNB_MAC_INST *nrmac,
   return new_sched.rbSize;
 }
 
+/* Puts the PUSCH just added to the UL_TTI.request of frame.slot in the FAPI group of a co-scheduled pair: the
+ * first PUSCH of the pair creates it. The other PUSCHs get a group of their own in nr_fill_pusch_fapi_groups(). */
+static void nr_fill_mu_mimo_pusch_fapi_group(nr_cell_sched_t *cell, const nr_ul_candidate_t *cand, int frame, int slot)
+{
+  const int index = ul_buffer_index(frame, slot, cell->frame_structure.numb_slots_frame, cell->UL_tti_req_ahead_size);
+  nfapi_nr_ul_tti_request_t *req = &cell->UL_tti_req_ahead[index];
+  nfapi_nr_ul_tti_request_number_of_groups_t *group = cand->fapi_group;
+  if (!group) {
+    AssertFatal(req->n_group < sizeofArray(req->groups_list), "too many PUSCH groups in UL_TTI.request\n");
+    group = &req->groups_list[req->n_group++];
+    group->n_ue = 0;
+    cand->mu_cosched_partner->fapi_group = group;
+  }
+  group->ue_list[group->n_ue++].pdu_idx = req->n_pdus - 1;
+}
+
 /* Apply a new-transmission allocation. Starts from cand->sched_pusch (mcs, rbStart,
  * rbSize, nrOfLayers already set by pipeline stages), fills remaining fields (R, Qm,
  * tb_size, dmrs_info, bwp_info), calls post_process_ulsch, marks VRB map.
@@ -2455,6 +2476,8 @@ static int nr_ul_schedule(gNB_MAC_INST *nrmac,
                                               bi,
                                               sched_frame,
                                               sched_slot);
+      if (cand->mu_cosched_partner)
+        nr_fill_mu_mimo_pusch_fapi_group(cell, cand, sched_frame, sched_slot);
     }
 
 
