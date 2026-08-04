@@ -909,13 +909,13 @@ NR_pusch_dmrs_t get_ul_dmrs_params(const NR_ServingCellConfigCommon_t *scc,
   return dmrs;
 }
 
-NR_bler_stats_t olla_init(int est_snrx10)
+olla_stats_t olla_init(int est_snrx10)
 {
-  return (NR_bler_stats_t) { .snrx10_equiv = est_snrx10, };
+  return (olla_stats_t) { .snrx10_equiv = est_snrx10, };
 }
 
 #define OLLA_MAX_DIV_SNR 3.f
-void olla_update(NR_bler_stats_t *s, int mcs_table, int Nl)
+void olla_update(olla_stats_t *s, int mcs_table, int Nl)
 {
   // reset snrx10_equiv when beyond max, so that base SNR would reflect current
   // channel.
@@ -934,28 +934,28 @@ void olla_update(NR_bler_stats_t *s, int mcs_table, int Nl)
   }
 }
 
-float olla_get_current_bler(const NR_bler_stats_t *s)
+float olla_get_current_bler(const olla_stats_t *s)
 {
   if (s->acks + s->nacks == 0)
     return 0.0f;
   return (float) s->nacks / (s->nacks + s->acks);
 }
 
-void olla_ack(const NR_bler_options_t *o, NR_bler_stats_t *s)
+void olla_ack(const NR_bler_options_t *o, olla_stats_t *s)
 {
   s->acks++;
   s->delta_olla += o->step_size * (o->target_bler / (1.0f - o->target_bler));
   s->delta_olla = min(OLLA_MAX_DIV_SNR + 0.001, s->delta_olla);
 }
 
-void olla_nack(const NR_bler_options_t *o, NR_bler_stats_t *s)
+void olla_nack(const NR_bler_options_t *o, olla_stats_t *s)
 {
   s->nacks++;
   s->delta_olla -= o->step_size;
   s->delta_olla = max(-(OLLA_MAX_DIV_SNR) - 0.001, s->delta_olla);
 }
 
-void olla_set_snr(const NR_bler_options_t *o, int snrx10, NR_bler_stats_t *s, bool force)
+void olla_set_snr(const NR_bler_options_t *o, int snrx10, olla_stats_t *s, bool force)
 {
   int current_snrx10 = s->snrx10_equiv + s->delta_olla * 10.f;
   bool good_channel = olla_get_current_bler(s) * 2 < o->target_bler;
