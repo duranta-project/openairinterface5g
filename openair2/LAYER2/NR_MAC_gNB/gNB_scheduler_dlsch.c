@@ -503,8 +503,8 @@ static int collect_dl_candidates(nr_cell_sched_t *cell,
           .retx_harq_pid = harq_pid,
           .retx_rbSize = harq->sched_pdsch.rbSize,
           .avg_throughput = UE->dl_thr_ue,
-          .delta_olla = sched_ctrl->dl_bler_stats.delta_olla,
-          .snrx10 = sched_ctrl->dl_bler_stats.snrx10_equiv,
+          .delta_olla = sched_ctrl->dl_olla_stats.delta_olla,
+          .snrx10 = sched_ctrl->dl_olla_stats.snrx10_equiv,
           .current_mcs = harq->sched_pdsch.mcs,
           .max_mcs = max_mcs,
           .mcs_table = current_BWP->mcsTableIdx,
@@ -537,7 +537,7 @@ static int collect_dl_candidates(nr_cell_sched_t *cell,
 
       /* Update BLER stats; MCS adaptation is done by dl_mcs_select for all candidates. */
       int *est_snrx10 = sched_ctrl->new_est_snrx10 ? &sched_ctrl->est_snrx10 : NULL;
-      olla_update(&cell->dl_bler, est_snrx10, &sched_ctrl->dl_bler_stats, frame, current_BWP->mcsTableIdx, csi_ri + 1);
+      olla_update(&cell->dl_bler, est_snrx10, &sched_ctrl->dl_olla_stats, frame, current_BWP->mcsTableIdx, csi_ri + 1);
       sched_ctrl->new_est_snrx10 = false;
 
       candidates[n++] = (nr_dl_candidate_t){
@@ -548,8 +548,8 @@ static int collect_dl_candidates(nr_cell_sched_t *cell,
           .retx_harq_pid = -1,
           .pending_bytes = sched_ctrl->num_total_bytes,
           .avg_throughput = UE->dl_thr_ue,
-          .delta_olla = sched_ctrl->dl_bler_stats.delta_olla,
-          .snrx10 = sched_ctrl->dl_bler_stats.snrx10_equiv,
+          .delta_olla = sched_ctrl->dl_olla_stats.delta_olla,
+          .snrx10 = sched_ctrl->dl_olla_stats.snrx10_equiv,
           .current_mcs = UE->mac_stats.dl.mcs,
           .max_mcs = max_mcs,
           .mcs_table = current_BWP->mcsTableIdx,
