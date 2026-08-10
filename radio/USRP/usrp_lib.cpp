@@ -8,6 +8,7 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <stdio.h>
+#include <inttypes.h>
 #include <uhd/version.hpp>
 #if UHD_VERSION < 3110000
   #include <uhd/utils/thread_priority.hpp>
@@ -686,32 +687,27 @@ static void trx_usrp_write_reset(openair0_thread_t *wt) {
 static int trx_usrp_read(openair0_device_t *device, openair0_timestamp_t *ptimestamp, void **buff, int nsamps, int cc)
 {
   usrp_state_t *s = (usrp_state_t *)device->priv;
-  int samples_received=0;
-  static int read_count = 0;
+  AssertFatal(cc > 0 && cc <= OPENAIR0_MAX_ANTENNAS, "Invalid USRP RX channel count %d\n", cc);
+  void *buffers[OPENAIR0_MAX_ANTENNAS];
+  int samples_received = 0;
+  while (samples_received < nsamps) {
+    for (int i = 0; i < cc; i++)
+      buffers[i] = (uint8_t *)buff[i] + samples_received * sizeof(int32_t);
+    const int received = s->rx_stream->recv(uhd::rx_streamer::buffs_type(buffers, cc), nsamps - samples_received, s->rx_md);
 
-  samples_received=0;
-  while (samples_received != nsamps) {
+    // Retry an empty timeout only while waiting for the scheduled stream start.
+    if (s->wait_for_first_pps && received == 0 && s->rx_md.error_code == uhd::rx_metadata_t::ERROR_CODE_TIMEOUT)
+      continue;
 
-    if (cc>1) {
-      // receive multiple channels (e.g. RF A and RF B)
-      std::vector<void *> buff_ptrs;
-
-      for (int i=0; i<cc; i++) buff_ptrs.push_back((void*)((int32_t*)buff[i]+samples_received));
-      samples_received += s->rx_stream->recv(buff_ptrs, nsamps-samples_received, s->rx_md);
-    } else {
-      // receive a single channel (e.g. from connector RF A)
-
-      samples_received += s->rx_stream->recv((void*)((int32_t*)buff[0]+samples_received),
-                                             nsamps-samples_received, s->rx_md);
-    }
-    if  ((s->wait_for_first_pps == 0) && (s->rx_md.error_code!=uhd::rx_metadata_t::ERROR_CODE_NONE))
+    // Later fragments must not replace the timestamp of the first sample.
+    if (samples_received == 0)
+      s->rx_timestamp = s->rx_md.time_spec.to_ticks(s->sample_rate);
+    if (received > 0)
+      s->wait_for_first_pps = 0;
+    samples_received += received;
+    if (received == 0 || s->rx_md.error_code != uhd::rx_metadata_t::ERROR_CODE_NONE)
       break;
-
-    if ((s->wait_for_first_pps == 1) && (samples_received != nsamps)) {
-      printf("sleep...\n"); //usleep(100);
-    }
   }
-  if (samples_received == nsamps) s->wait_for_first_pps=0;
 
   if (samples_received < nsamps) {
     LOG_E(HW,"[recv] received %d samples out of %d\n",samples_received,nsamps);
@@ -720,8 +716,7 @@ static int trx_usrp_read(openair0_device_t *device, openair0_timestamp_t *ptimes
   if ( s->rx_md.error_code != uhd::rx_metadata_t::ERROR_CODE_NONE)
     LOG_E(HW, "%s\n", s->rx_md.to_pp_string(true).c_str());
 
-  s->rx_count += nsamps;
-  s->rx_timestamp = s->rx_md.time_spec.to_ticks(s->sample_rate);
+  s->rx_count += samples_received;
   *ptimestamp = s->rx_timestamp;
 
   T(T_USRP_RX_ANT0, T_INT(s->rx_timestamp), T_BUFFER(buff[0], samples_received*4));
@@ -732,29 +727,39 @@ static int trx_usrp_read(openair0_device_t *device, openair0_timestamp_t *ptimes
     // Copy subframes to memory (later dump on a file)
     // The number of read samples might differ from BELL_LABS_IQ_BYTES_PER_SF
     // The number of read samples is always stored in nbBytes but the record is always of BELL_LABS_IQ_BYTES_PER_SF size
-    if (recPlay->nbSamplesBlocks <= device->openair0_cfg->recplay_conf->u_sf_max &&
-        recPlay->maxSizeBytes >= (recPlay->currentPtr-(uint8_t *)recPlay->ms_sample) +
-        sizeof(iqrec_t) + BELL_LABS_IQ_BYTES_PER_SF) {
+    if (recPlay->nbSamplesBlocks < device->openair0_cfg->recplay_conf->u_sf_max
+        && recPlay->maxSizeBytes
+               >= (recPlay->currentPtr - (uint8_t *)recPlay->ms_sample) + sizeof(iqrec_t) + BELL_LABS_IQ_BYTES_PER_SF) {
+      if (samples_received > BELL_LABS_IQ_PER_SF) {
+        LOG_E(HW, "Cannot record %d IQ samples in a block of %d samples\n", samples_received, BELL_LABS_IQ_PER_SF);
+        iqrecorder_end(device);
+        exit(EXIT_FAILURE);
+      }
       iqrec_t *hdr=(iqrec_t *)recPlay->currentPtr;
       struct timespec trec;
       (void) clock_gettime(CLOCK_REALTIME, &trec);
       hdr->header = BELL_LABS_IQ_HEADER;
       hdr->ts = *ptimestamp;
-      hdr->nbBytes=nsamps*4;            // real number of samples bytes
+      hdr->nbBytes = samples_received * 4; // real number of samples bytes
       hdr->tv_sec = trec.tv_sec;        // record secs
       hdr->tv_usec = trec.tv_nsec/1000; // record µsecs
-      memcpy(hdr+1, buff[0], nsamps*4);
+      memcpy(hdr + 1, buff[0], samples_received * 4);
       recPlay->currentPtr+=sizeof(iqrec_t)+BELL_LABS_IQ_BYTES_PER_SF; // record size is constant (BELL_LABS_IQ_BYTES_PER_SF)
       recPlay->nbSamplesBlocks++;
-      LOG_D(HW,"recorded %d samples, for TS %lu, shift in buffer %ld nbBytes %d nbSamplesBlocks %d\n", nsamps, hdr->ts, recPlay->currentPtr-(uint8_t *)recPlay->ms_sample, (int)hdr->nbBytes, (int)recPlay->nbSamplesBlocks);
+      LOG_D(HW,
+            "recorded %d samples, for TS %lu, shift in buffer %ld nbBytes %d nbSamplesBlocks %d\n",
+            samples_received,
+            hdr->ts,
+            recPlay->currentPtr - (uint8_t *)recPlay->ms_sample,
+            (int)hdr->nbBytes,
+            (int)recPlay->nbSamplesBlocks);
     } else {
       LOG_I(HW, "Recording reaches max iq limit\n");
       iqrecorder_end(device);
       exit(0); // considered "normal exit"
     }
   }
-  read_count++;
-  LOG_D(HW,"usrp_lib: returning %d samples at ts %lu read_count %d\n", samples_received, *ptimestamp, read_count); 
+  LOG_D(HW, "usrp_lib: returning %d samples at ts %" PRId64 "\n", samples_received, *ptimestamp);
   return samples_received;
 }
 
@@ -1526,7 +1531,7 @@ extern "C" {
   if (recPlay != NULL) { // record mode
     recPlay->maxSizeBytes=openair0_cfg[0].recplay_conf->u_sf_max *
                             (sizeof(iqrec_t)+BELL_LABS_IQ_BYTES_PER_SF);
-    recPlay->ms_sample = (iqrec_t *) malloc(recPlay->maxSizeBytes);
+    recPlay->ms_sample = (iqrec_t *)calloc(1, recPlay->maxSizeBytes);
     recPlay->currentPtr= (uint8_t *)recPlay->ms_sample;
 
     if (recPlay->ms_sample == NULL) {
