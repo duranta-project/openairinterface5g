@@ -59,4 +59,6 @@ static const uint16_t prach_root_sequence_map_abc[138] = {
     57, 82,  58, 81,  59, 80,  60, 79,  61, 78,  62, 77,  63, 76,  64, 75,  65, 74,  66, 73,  67, 72,  68, 71,  69, 70};
 
 void compute_nr_prach_seq(uint8_t short_sequence, uint8_t num_sequences, uint16_t rootSequenceIndex, c16_t X_u[64][839]);
-void nr_fill_du(uint16_t N_ZC, const uint16_t *prach_root_sequence_map, uint16_t nr_du[NR_PRACH_SEQ_LEN_L - 1]);
+
+// The table is indexed by root number and requires N_ZC entries.
+void nr_fill_du(uint16_t N_ZC, const uint16_t *prach_root_sequence_map, uint16_t *nr_du);
