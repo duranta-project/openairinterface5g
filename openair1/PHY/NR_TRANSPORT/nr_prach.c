@@ -450,29 +450,36 @@ void rx_nr_prach_ru_rep(prach_item_t *p,
   rx_nr_prach_ru_internal_rep(p, 0, rxdata, fp, N_TA_offset, rep, &params, rxsigF);
 }
 
-rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
+typedef struct {
+  uint64_t energy;
+  unsigned int distance;
+  unsigned int preamble;
+} prach_peak_t;
+
+typedef struct {
+  const prach_item_t *in;
+  int occasion;
+  int first;
+  int end;
+  int preambles_per_root;
+  prach_peak_t peak;
+  task_ans_t *ans;
+} prach_search_t;
+
+static inline bool stronger_peak(prach_peak_t a, prach_peak_t b)
 {
+  return a.energy > b.energy || (a.energy == b.energy && a.distance < b.distance);
+}
+
+static void search_prach_preambles(void *arg)
+{
+  prach_search_t *task = arg;
+  const prach_item_t *in = task->in;
+  const int occasion = task->occasion;
   const int nb_rx = in->nb_rx;
   const int NCS = in->pdu.num_cs;
-  const int prach_fmt = in->pdu.prach_format;
   const int N_ZC = in->prach_sequence_length == 0 ? 839 : 139;
   const int dft_sz = N_ZC == 839 ? 1024 : 256;
-
-  LOG_D(NR_PHY_RACH,
-        "L1 PRACH RX: rooSequenceIndex %d, numRootSeqeuences %d, NCS %d, N_ZC %d, format %d \n",
-        in->rootSequenceIndex,
-        in->numrootSequenceIndex,
-        NCS,
-        N_ZC,
-        prach_fmt);
-
-  if (LOG_DEBUGFLAG(DEBUG_PRACH)) {
-    if ((in->frame & 1023) < 20)
-      LOG_D(PHY, "PRACH (gNB) : running rx_prach for slot %d, rootSequenceIndex %d\n", in->slot, in->rootSequenceIndex);
-  }
-
-  start_meas(in->rx_prach);
-
   const uint16_t *prach_root_sequence_map =
       in->prach_sequence_length == 0 ? prach_root_sequence_map_0_3 : prach_root_sequence_map_abc;
 
@@ -484,19 +491,18 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
   if (NCS2 == 0)
     NCS2 = NCS == 0 && in->restricted_set == 0 ? dft_sz : N_ZC;
 
+  uint16_t nr_du[NR_PRACH_SEQ_LEN_L];
+  if (in->restricted_set)
+    nr_fill_du(N_ZC, prach_root_sequence_map, nr_du);
+
   int old_offset = INT_MIN;
   int preamble_offset = 0, preamble_offset_old = 99, preamble_shift = 0, preamble_index0 = 0, numshift = 0,
       first_nonzero_root_idx = 0;
   uint64_t prach_ifft[dft_sz] __attribute__((aligned(32)));
 
-  // we look only for the max RACH, discard any other one in same slot
-  struct res {
-    uint64_t energy;
-    uint distance;
-    uint preamble;
-  } max = {0, UINT_MAX, 0};
+  prach_peak_t max = {.distance = UINT_MAX};
 
-  for (int preamble_index = 0; preamble_index < 64; preamble_index++) {
+  for (int preamble_index = task->first; preamble_index < task->end; preamble_index++) {
     if (LOG_DEBUGFLAG(DEBUG_PRACH)) {
       int en = dB_fixed(signal_energy((int32_t *)in->prach_buf[0][occasion], N_ZC == 839 ? 840 : 140));
       if (en > 60)
@@ -504,7 +510,7 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
     }
     if (in->restricted_set == 0) {
       // This is the relative offset in the root sequence table (5.7.2-4 from 36.211) for the given preamble index
-      preamble_offset = NCS == 0 ? preamble_index : preamble_index / (N_ZC / NCS);
+      preamble_offset = preamble_index / task->preambles_per_root;
       if (preamble_offset != preamble_offset_old) {
         preamble_offset_old = preamble_offset;
         // This is the \nu corresponding to the preamble index
@@ -515,8 +521,6 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
           preamble_shift += N_ZC;
       }
     } else { // This is the high-speed case
-      uint16_t nr_du[NR_PRACH_SEQ_LEN_L];
-      nr_fill_du(N_ZC, prach_root_sequence_map, nr_du);
       // set preamble_offset to initial rootSequenceIndex and look if we need more root sequences for this
       // preamble index and find the corresponding cyclic shift
       // Check if all shifts for that root have been processed
@@ -579,8 +583,9 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
       memset(prachF + N_ZC, 0, sizeof(*prachF) * (dft_sz - N_ZC));
       for (int aa = 0; aa < nb_rx; aa++) {
         // Do componentwise product with Xu* on each antenna
+        const c16_t *rx = in->prach_buf[aa][occasion];
         for (int offset = 0; offset < N_ZC; offset++) {
-          prachF[offset] = c16MulConjShift(Xu[offset], in->prach_buf[aa][occasion][offset], 15);
+          prachF[offset] = c16MulConjShift(Xu[offset], rx[offset], 15);
         }
         // Now do IFFT of size 1024 (N_ZC=839) or 256 (N_ZC=139)
         c16_t prach_ifft_tmp[dft_sz] __attribute__((aligned(32)));
@@ -594,21 +599,89 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
     }
 
     // Search window of this preamble: its cyclic shift converted to IFFT bins
-    uint64_t *search = prach_ifft + (preamble_shift * dft_sz) / N_ZC;
-
-    for (int i = 0; i < NCS2; i++) {
-      if (search[i] > max.energy || (search[i] == max.energy && max.distance > i)) {
-        max.energy = search[i];
-        max.distance = i;
-        max.preamble = preamble_index;
-        LOG_D(NR_PHY_RACH,
-              "preamble_index %d, delay %d en %d dB/10\n",
-              preamble_index,
-              i,
-              dB_fixed_times10(max.energy / (dft_sz * nb_rx)));
+    const uint64_t *search = prach_ifft + (preamble_shift * dft_sz) / N_ZC;
+    prach_peak_t peak = {.energy = search[0], .preamble = preamble_index};
+    for (int i = 1; i < NCS2; i++) {
+      if (search[i] > peak.energy) {
+        peak.energy = search[i];
+        peak.distance = i;
       }
     }
+    if (stronger_peak(peak, max)) {
+      max = peak;
+      LOG_D(NR_PHY_RACH,
+            "preamble_index %d, delay %u en %d dB/10\n",
+            preamble_index,
+            peak.distance,
+            dB_fixed_times10(max.energy / (dft_sz * nb_rx)));
+    }
   } // preamble_index
+
+  task->peak = max;
+  if (task->ans)
+    completed_task_ans(task->ans);
+}
+
+rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion, tpool_t *tpool)
+{
+  const int nb_rx = in->nb_rx;
+  const int NCS = in->pdu.num_cs;
+  const int prach_fmt = in->pdu.prach_format;
+  const int N_ZC = in->prach_sequence_length == 0 ? 839 : 139;
+  const int dft_sz = N_ZC == 839 ? 1024 : 256;
+
+  LOG_D(NR_PHY_RACH,
+        "L1 PRACH RX: rooSequenceIndex %d, numRootSeqeuences %d, NCS %d, N_ZC %d, format %d \n",
+        in->rootSequenceIndex,
+        in->numrootSequenceIndex,
+        NCS,
+        N_ZC,
+        prach_fmt);
+
+  if (LOG_DEBUGFLAG(DEBUG_PRACH)) {
+    if ((in->frame & 1023) < 20)
+      LOG_D(PHY, "PRACH (gNB) : running rx_prach for slot %d, rootSequenceIndex %d\n", in->slot, in->rootSequenceIndex);
+  }
+
+  start_meas(in->rx_prach);
+
+  // Restricted sets derive each preamble from the preceding search state.
+  const int per_root = in->restricted_set ? 64 : (NCS == 0 ? 1 : N_ZC / NCS);
+  const int nroots = CEILIDIV(64, per_root);
+  int ntasks = 1;
+  // The SVE2 IDFT allocates scratch on first use by each thread.
+#ifndef __aarch64__
+  // Aim for 2048 correlation bins per task and run small searches inline.
+  const int groups = CEILIDIV(nroots * dft_sz * nb_rx, 2048);
+  if (tpool && groups > 2)
+    ntasks = min(groups, min(nroots, (int)tpool->len_thr + 1));
+#endif
+
+  prach_search_t tasks[ntasks];
+  task_ans_t ans;
+  if (ntasks > 1)
+    init_task_ans(&ans, ntasks);
+  // Start on root boundaries so no two tasks compute the same correlation.
+  for (int i = 0; i < ntasks; i++) {
+    tasks[i] = (prach_search_t){.in = in,
+                                .occasion = occasion,
+                                .preambles_per_root = per_root,
+                                .first = i * nroots / ntasks * per_root,
+                                .end = min(64, (i + 1) * nroots / ntasks * per_root),
+                                .ans = ntasks > 1 ? &ans : NULL};
+    task_t job = {.func = search_prach_preambles, .args = &tasks[i]};
+    pushTpool_batch(tpool, job, i == ntasks - 1);
+  }
+  if (ntasks > 1)
+    join_task_ans(&ans);
+
+  // Compare in preamble order so equal energy and delay keep the lowest preamble index.
+  prach_peak_t max = tasks[0].peak;
+  for (int i = 1; i < ntasks; i++) {
+    const prach_peak_t peak = tasks[i].peak;
+    if (stronger_peak(peak, max))
+      max = peak;
+  }
 
   // The conversion from raw PRACH delay to TA value is done here.
   // It is normalized to the 30.72 Ms/s, considering the numerology, N_RB and the sampling rate
