@@ -368,6 +368,8 @@ int main(int argc, char **argv)
   //configure UE
   PHY_VARS_NR_UE *UE = malloc16_clear(sizeof(*UE));
   memcpy(&UE->frame_parms,frame_parms,sizeof(UE->frame_parms));
+  // blind search, as init_nr_ue_vars() does in the real UE
+  UE->target_Nid_cell = -1;
   if (run_initial_sync==1)  UE->is_synchronized = 0;
   else                      UE->is_synchronized = 1;
                       
