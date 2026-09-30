@@ -712,10 +712,7 @@ void UE_dl_processing(void *arg) {
 
 void dummyWrite(PHY_VARS_NR_UE *UE, openair0_timestamp_t timestamp, int writeBlockSize)
 {
-  const NR_DL_FRAME_PARMS *fp = &UE->frame_parms;
-  if (UE->sl_mode == SL_MODE2_SUPPORTED)
-    fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
-
+  const NR_DL_FRAME_PARMS *fp = nrue_frame_parms(UE);
   // no samples: silence
   int tmp = nrue_ru_write_reorder(UE, timestamp, NULL, writeBlockSize, fp->nb_antennas_tx, 4);
   AssertFatal(writeBlockSize == tmp, "write to reorder function failed %d", tmp);
@@ -740,7 +737,7 @@ static int compute_sync_size(PHY_VARS_NR_UE *UE)
 
 static void readFrame(PHY_VARS_NR_UE *UE, openair0_timestamp_t *timestamp, int duration_rx_to_tx, int sz, c16_t **result)
 {
-  const NR_DL_FRAME_PARMS *fp = &UE->frame_parms;
+  const NR_DL_FRAME_PARMS *fp = nrue_frame_parms(UE);
   c16_t *rxp[fp->nb_antennas_rx];
   if (!result) {
     int sz = 0;
@@ -791,10 +788,7 @@ static int sync_frame_start(int next_frame, int samples_per_frame, int *rx_offse
 
 static void syncInFrame(PHY_VARS_NR_UE *UE, openair0_timestamp_t *timestamp, int duration_rx_to_tx, openair0_timestamp_t rx_offset)
 {
-  const NR_DL_FRAME_PARMS *fp = &UE->frame_parms;
-  if (UE->sl_mode == SL_MODE2_SUPPORTED)
-    fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
-
+  const NR_DL_FRAME_PARMS *fp = nrue_frame_parms(UE);
   LOG_I(PHY, "Resynchronizing RX by %ld samples\n", rx_offset);
 
   int size = rx_offset;
