@@ -819,11 +819,16 @@ void rrc_gNB_process_NGAP_PDUSESSION_SETUP_REQ(MessageDef *msg_p, instance_t ins
           msg->gNB_ue_ngap_id);
     ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_UNKNOWN_LOCAL_UE_NGAP_ID};
     send_ngap_pdu_session_setup_resp_fail(instance, msg, cause);
+    free_byte_array(msg->nas_pdu);
     return;
   }
 
   gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
   LOG_I(NR_RRC, "UE %d: received PDU Session Resource Setup Request\n", UE->rrc_ue_id);
+
+  /* Passed to the UE even if the setup is rejected (TS 38.413 §8.2.1.2). In the NGAP message, it precedes
+   * the ones of the PDU sessions */
+  rrc_gNB_enqueue_nas(UE, msg->nas_pdu);
 
   // Reject PDU Session Resource setup if gNB_ue_ngap_id is not matching
   if (UE->rrc_ue_id != msg->gNB_ue_ngap_id) {
