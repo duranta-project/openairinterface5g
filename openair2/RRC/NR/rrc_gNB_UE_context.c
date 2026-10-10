@@ -219,6 +219,8 @@ rrc_gNB_ue_context_t *rrc_gNB_create_ue_context(sctp_assoc_t assoc_id,
   seq_arr_init(&ue->drbs, sizeof(drb_t));
   // Initialise serving cells list
   seq_arr_init(&ue->serving_cells, sizeof(ue_serving_cell_t));
+  // Initialise queue of downlink NAS PDUs
+  STAILQ_INIT(&ue->nas_queue);
 
   RB_INSERT(rrc_nr_ue_tree_s, &rrc_instance_pP->rrc_ue_head, ue_context_p);
   return ue_context_p;

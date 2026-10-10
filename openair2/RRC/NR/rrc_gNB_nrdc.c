@@ -1187,7 +1187,7 @@ void nrdc_rrc_CU_process_ue_context_modification_response(gNB_RRC_UE_t *ue, gNB_
     return nrdc_scg_failure_context_modification_response(ue, rrc, resp);
 
   DevAssert(nrdc->state == DEACTIVATE_NRDC_WAIT_FOR_F1_CONTEXT_MODIFICATION_RESPONSE);
-  DevAssert(ue->nas_pdu.buf && ue->nas_pdu.len);
+  DevAssert(!STAILQ_EMPTY(&ue->nas_queue));
 
   /* only works for deactivation, where we need du_to_cu_rrc_info, but no drbs and no srbs to setup */
   if (resp->drbs_len || resp->srbs_len || resp->du_to_cu_rrc_info == NULL
@@ -1201,6 +1201,7 @@ void nrdc_rrc_CU_process_ue_context_modification_response(gNB_RRC_UE_t *ue, gNB_
   nrdc->xid = xid;
   ue->xids[xid] = RRC_F1_NRDC_IN_PROGRESS;
 
+  byte_array_t nas = rrc_gNB_dequeue_nas(ue);
   NR_DL_DCCH_Message_t dl_dcch_msg = {
     .message = {
       .present = NR_DL_DCCH_MessageType_PR_c1,
@@ -1218,8 +1219,8 @@ void nrdc_rrc_CU_process_ue_context_modification_response(gNB_RRC_UE_t *ue, gNB_
                         .list = {
                           .array = (NR_DedicatedNAS_Message_t *[]) {
                             &(NR_DedicatedNAS_Message_t) {
-                              .buf = ue->nas_pdu.buf,
-                              .size = ue->nas_pdu.len
+                              .buf = nas.buf,
+                              .size = nas.len
                             }
                           },
                           .count = 1
@@ -1246,10 +1247,7 @@ void nrdc_rrc_CU_process_ue_context_modification_response(gNB_RRC_UE_t *ue, gNB_
     return;
   }
 
-  /* free the nas_pdu */
-  free(ue->nas_pdu.buf);
-  ue->nas_pdu.buf = NULL;
-  ue->nas_pdu.len = 0;
+  free_byte_array(nas);
 
   const uint32_t msg_id = NR_DL_DCCH_MessageType__c1_PR_rrcReconfiguration;
   nr_rrc_transfer_protected_rrc_message(rrc, ue, DL_SCH_LCID_DCCH, msg_id, buf, len);

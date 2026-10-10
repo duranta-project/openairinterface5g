@@ -507,9 +507,8 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
   UE->ue_identity_index = req->has_ue_identity_index ? (req->ue_identity_index & 0x3FF) : UINT16_MAX;
   UE->ue_specific_drx_rf = req->has_ue_specific_drx ? req->ue_specific_drx_rf : 0;
 
-  /* NAS PDU */
-  // this is malloced pointers, we pass it for later free()
-  UE->nas_pdu = req->nas_pdu;
+  /* the NAS PDU waits in the queue until this procedure sends it, or a Downlink NAS Transport before that */
+  rrc_gNB_enqueue_nas(UE, req->nas_pdu);
 
   /* TS 38.413 8.3.1.2: store the UE Aggregate Maximum Bit Rate when received, even without PDU session to set up:
    * the AMF does not repeat it in a later PDU Session Resource Setup Request */
@@ -714,7 +713,7 @@ int rrc_gNB_process_NGAP_DOWNLINK_NAS(MessageDef *msg_p, instance_t instance)
     UE->ambr.dl_br = req->ue_ambr.br_dl;
     UE->ambr.ul_br = req->ue_ambr.br_ul;
   }
-  UE->nas_pdu = req->nas_pdu;
+  rrc_gNB_enqueue_nas(UE, req->nas_pdu);
   rrc_forward_ue_nas_message(rrc, UE);
   return 0;
 }
@@ -1949,10 +1948,8 @@ int rrc_gNB_process_NGAP_PDUSESSION_RELEASE_COMMAND(ngap_pdusession_release_comm
     LOG_E(NR_RRC, "UE %d is not associated to CU-UP\n", UE->rrc_ue_id);
     // TODO handle, e.g., only trigger F1 release
   } else {
-    /* If present, store NAS-PDU in the UE context for later inclusion in RRCReconfiguration */
-    if (cmd->nas_pdu.len > 0) {
-      UE->nas_pdu = copy_byte_array(cmd->nas_pdu);
-    }
+    /* If present, queue the NAS-PDU for later inclusion in RRCReconfiguration */
+    rrc_gNB_enqueue_nas(UE, cmd->nas_pdu);
     LOG_I(NR_RRC, "Send F1 Bearer Context Modification Request with PDU Session release \n");
     req.gNB_cu_cp_ue_id = UE->rrc_ue_id;
     req.gNB_cu_up_ue_id = UE->rrc_ue_id;

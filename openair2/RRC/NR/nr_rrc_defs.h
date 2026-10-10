@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "collection/queue.h"
 #include "collection/tree.h"
 #include "collection/linear_alloc.h"
 #include "common/utils/ds/seq_arr.h"
@@ -192,6 +193,11 @@ typedef struct {
 /* forward declaration */
 typedef struct nr_handover_context_s nr_handover_context_t;
 
+typedef struct rrc_nas_entry_s {
+  STAILQ_ENTRY(rrc_nas_entry_s) next;
+  byte_array_t nas;
+} rrc_nas_entry_t;
+
 typedef struct gNB_RRC_UE_s {
   time_t last_seen; // last time this UE has been accessed
 
@@ -276,8 +282,8 @@ typedef struct gNB_RRC_UE_s {
   // Aggregate Maximum Bit Rate
   nr_rrc_ambr_t ambr;
 
-  /* Nas Pdu */
-  byte_array_t nas_pdu;
+  /* Downlink NAS PDUs waiting for an RRC message, in sending order (TS 38.300 §7.6) */
+  STAILQ_HEAD(rrc_nas_queue_s, rrc_nas_entry_s) nas_queue;
 
   /* TS 38.413 9.3.3.23 / 38.304 §7.1: 0..1023, or UINT16_MAX if absent */
   uint16_t ue_identity_index;

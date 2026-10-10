@@ -931,6 +931,34 @@ NR_MeasConfig_t *nr_rrc_get_measconfig(const gNB_RRC_INST *rrc, uint64_t nr_cell
   return NULL;
 }
 
+/** @brief Queue a downlink NAS PDU, if there is one. Takes ownership of nas.buf */
+void rrc_gNB_enqueue_nas(gNB_RRC_UE_t *UE, byte_array_t nas)
+{
+  if (nas.len == 0) // the NAS-PDU IE is optional in some NGAP messages
+    return;
+  rrc_nas_entry_t *e = calloc_or_fail(1, sizeof(*e));
+  e->nas = nas;
+  STAILQ_INSERT_TAIL(&UE->nas_queue, e, next);
+}
+
+/** @brief Remove the oldest NAS PDU of a non-empty queue. The caller owns the returned buffer */
+byte_array_t rrc_gNB_dequeue_nas(gNB_RRC_UE_t *UE)
+{
+  rrc_nas_entry_t *e = STAILQ_FIRST(&UE->nas_queue);
+  DevAssert(e != NULL);
+  STAILQ_REMOVE_HEAD(&UE->nas_queue, next);
+  byte_array_t nas = e->nas;
+  free(e);
+  return nas;
+}
+
+/** @brief Move the queued NAS PDUs to an RRCReconfiguration, after the PDUs it already has */
+static void rrc_gNB_add_nas_to_reconfig(gNB_RRC_UE_t *UE, nr_rrc_reconfig_param_t *params)
+{
+  while (!STAILQ_EMPTY(&UE->nas_queue) && params->num_nas_msg < MAX_DRBS_PER_UE)
+    params->dedicated_NAS_msg_list[params->num_nas_msg++] = rrc_gNB_dequeue_nas(UE);
+}
+
 /** @brief Prepare the instance of RRCReconfigurationParams to be pass to RRC encoding */
 nr_rrc_reconfig_param_t get_RRCReconfiguration_params(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, uint8_t srb_reest_bitmap, bool drb_reestablish)
 {
@@ -978,12 +1006,7 @@ nr_rrc_reconfig_param_t get_RRCReconfiguration_params(gNB_RRC_INST *rrc, gNB_RRC
     }
   }
 
-  if (UE->nas_pdu.len > 0) {
-    params.dedicated_NAS_msg_list[params.num_nas_msg++] = UE->nas_pdu;
-    UE->nas_pdu.buf = NULL;
-    UE->nas_pdu.len = 0;
-    LOG_D(NR_RRC, "Transfer NAS info with size %ld to RRCReconfiguration params\n", UE->nas_pdu.len);
-  }
+  rrc_gNB_add_nas_to_reconfig(UE, &params);
 
   return params;
 }
@@ -2060,26 +2083,14 @@ static void handle_rrcReestablishmentComplete(gNB_RRC_INST *rrc,
   UE->ue_reestablishment_counter++;
 }
 
-/**
- * @brief Forward stored NAS PDU to UE (3GPP TS 38.413)
- *        - 8.2.1.2: If the NAS-PDU IE is included in the PDU SESSION RESOURCE SETUP REQUEST message,
- *        the NG-RAN node shall pass it to the UE.
- *        - 8.3.1.2: If the NAS-PDU IE is included in the INITIAL CONTEXT SETUP REQUEST message,
- *        the NG-RAN node shall pass it transparently towards the UE.
- *        - 8.6.2: The NAS-PDU IE contains an AMF–UE message that is transferred without interpretation in the NG-RAN node.
- */
-void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
+/** @brief Send a NAS PDU in DLInformationTransfer (TS 38.331 §5.7.1). Takes ownership of nas.buf */
+static void rrc_gNB_send_dl_information_transfer(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, byte_array_t nas)
 {
-  if (UE->nas_pdu.buf == NULL || UE->nas_pdu.len == 0)
-    return; // no problem: the UE will re-request a NAS PDU
-
-  LOG_UE_DL_EVENT(UE, "Send DL Information Transfer [%ld bytes]\n", UE->nas_pdu.len);
+  LOG_UE_DL_EVENT(UE, "Send DL Information Transfer [%ld bytes]\n", nas.len);
 
   unsigned int xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
-  byte_array_t msg = do_NR_DLInformationTransfer(xid, UE->nas_pdu.len, UE->nas_pdu.buf);
   /* do_NR_DLInformationTransfer() takes ownership of the NAS buffer */
-  UE->nas_pdu.buf = NULL;
-  UE->nas_pdu.len = 0;
+  byte_array_t msg = do_NR_DLInformationTransfer(xid, nas.len, nas.buf);
   if (msg.buf == NULL || msg.len <= 0) {
     LOG_E(NR_RRC, "UE %d: failed to encode DLInformationTransfer\n", UE->rrc_ue_id);
     return;
@@ -2089,6 +2100,20 @@ void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
   const uint32_t msg_id = NR_DL_DCCH_MessageType__c1_PR_dlInformationTransfer;
   nr_rrc_transfer_protected_rrc_message(rrc, UE, srb_id, msg_id, msg.buf, msg.len);
   free_byte_array(msg);
+}
+
+/**
+ * @brief Forward the queued NAS PDUs to the UE in order (3GPP TS 38.413)
+ *        - 8.2.1.2: If the NAS-PDU IE is included in the PDU SESSION RESOURCE SETUP REQUEST message,
+ *        the NG-RAN node shall pass it to the UE.
+ *        - 8.3.1.2: If the NAS-PDU IE is included in the INITIAL CONTEXT SETUP REQUEST message,
+ *        the NG-RAN node shall pass it transparently towards the UE.
+ *        - 8.6.2: The NAS-PDU IE contains an AMF–UE message that is transferred without interpretation in the NG-RAN node.
+ */
+void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
+{
+  while (!STAILQ_EMPTY(&UE->nas_queue))
+    rrc_gNB_send_dl_information_transfer(rrc, UE, rrc_gNB_dequeue_nas(UE));
 }
 
 static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const NR_UECapabilityInformation_t *ue_cap_info)
@@ -2983,6 +3008,8 @@ static void rrc_delete_ue_data(gNB_RRC_UE_t *UE)
   seq_arr_free(&UE->serving_cells, NULL);
   if (UE->nrdc)
     rrc_gnb_free_nrdc(UE);
+  while (!STAILQ_EMPTY(&UE->nas_queue))
+    free_byte_array(rrc_gNB_dequeue_nas(UE));
 }
 
 void rrc_remove_ue(gNB_RRC_INST *rrc, rrc_gNB_ue_context_t *ue_context_p)
