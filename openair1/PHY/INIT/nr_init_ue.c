@@ -385,7 +385,7 @@ void free_nr_ue_dl_harq(NR_DL_UE_HARQ_t harq_list[2][NR_MAX_HARQ_PROCESSES], int
 void free_nr_ue_ul_harq(NR_UL_UE_HARQ_t harq_list[NR_MAX_HARQ_PROCESSES], int number_of_processes, int num_rb, int num_ant_tx)
 {
   int max_layers = min(num_ant_tx, NR_MAX_NB_LAYERS);
-  uint16_t a_segments = MAX_NUM_NR_ULSCH_SEGMENTS_PER_LAYER*max_layers;  //number of segments to be allocated
+  uint16_t a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers;  //number of segments to be allocated
 
   if (num_rb != 273) {
     a_segments = a_segments*num_rb;
@@ -470,7 +470,7 @@ void nr_init_dl_harq_processes(NR_DL_UE_HARQ_t harq_list[2][NR_MAX_HARQ_PROCESSE
   int a_segments = 1;
   if (max_layers > 0) {
     // Keep the existing decoder limit; larger TBs are rejected by nr_dlsch_decoding().
-    a_segments = min(nr_max_ldpc_segments(num_rb, max_layers), MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * max_layers);
+    a_segments = min(nr_max_ldpc_segments(num_rb, max_layers), MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers);
   }
   // the second codeword only exists above 4 layers (TS 38.211 Table 7.3.1.3-1)
   const int num_cw = NR_MAX_NB_LAYERS > 4 ? 2 : 1;
@@ -498,7 +498,7 @@ void nr_init_ul_harq_processes(NR_UL_UE_HARQ_t harq_list[NR_MAX_HARQ_PROCESSES],
   const int max_layers = max(1, min(num_ant_tx, NR_MAX_NB_LAYERS));
   // the largest TB with its 24-bit CRC fits in these code blocks of 1056 bytes; keep the existing encoder limit,
   // nr_ulsch_pre_encoding() rejects larger TBs
-  uint16_t a_segments = MAX_NUM_NR_ULSCH_SEGMENTS_PER_LAYER * max_layers;
+  uint16_t a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers;
   const int ulsch_bytes = min(nr_max_ldpc_segments(num_rb, max_layers), a_segments) * 1056;
 
   if (num_rb != 273) {
