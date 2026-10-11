@@ -94,7 +94,7 @@ int nr_slsch_decoding(struct PHY_VARS_NR_UE_s *UE,
   harq_process->Z = TB.Z;
   harq_process->F = TB.F;
 
-  uint16_t a_segments = MAX_NUM_NR_ULSCH_SEGMENTS_PER_LAYER * TB.nb_layers; // number of segments to be allocated
+  uint16_t a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * TB.nb_layers; // number of segments to be allocated
   if (TB.C > a_segments) {
     LOG_E(PHY, "nr_segmentation.c: too many segments %d, A %d\n", harq_process->C, TB.A);
     return (-1);
