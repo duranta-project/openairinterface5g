@@ -71,6 +71,8 @@
 
 #define NR_MAX_BIT_RATE UINT64_C(4000000000000) /* number of bits delivered by NG-RAN in UL/DL */
 
+#define NR_INACTIVE_SHORT_I_RNTI_MASK 0xFFFFFFu // ShortI-RNTI-Value BIT STRING (SIZE (24)), TS 38.331
+
 // RLC Entity
 #define RLC_TX_MAXSIZE       10000000
 #define RLC_RX_MAXSIZE       10000000

@@ -1070,6 +1070,40 @@ int do_RRCReestablishmentRequest(uint8_t *buffer,
   return((enc_rval.encoded+7)/8);
 }
 
+/** @brief Encode RRCResumeRequest (TS 38.331 clause 6.2.2). Only the low 24 bits of short_i_rnti are used.
+ * @return the encoded message, to be freed by the caller; empty if the encoding failed */
+byte_array_t do_RRCResumeRequest(uint32_t short_i_rnti, uint16_t resume_mac_i, NR_ResumeCause_t cause)
+{
+  NR_UL_CCCH_Message_t ul_ccch_msg = {0};
+  ul_ccch_msg.message.present = NR_UL_CCCH_MessageType_PR_c1;
+  asn1cCalloc(ul_ccch_msg.message.choice.c1, c1);
+  c1->present = NR_UL_CCCH_MessageType__c1_PR_rrcResumeRequest;
+  asn1cCalloc(c1->choice.rrcResumeRequest, rrcResumeRequest);
+
+  NR_RRCResumeRequest_IEs_t *ies = &rrcResumeRequest->rrcResumeRequest;
+  const uint32_t short_id = short_i_rnti & NR_INACTIVE_SHORT_I_RNTI_MASK;
+  INT24_TO_BIT_STRING(short_id, &ies->resumeIdentity);
+  INT16_TO_BIT_STRING(resume_mac_i, &ies->resumeMAC_I);
+  ies->resumeCause = cause;
+  ies->spare.buf = calloc_or_fail(1, sizeof(*ies->spare.buf));
+  ies->spare.size = 1;
+  ies->spare.bits_unused = 7;
+
+  if (LOG_DEBUGFLAG(DEBUG_ASN1))
+    xer_fprint(stdout, &asn_DEF_NR_UL_CCCH_Message, &ul_ccch_msg);
+
+  byte_array_t msg = {0};
+  int val = uper_encode_to_new_buffer(&asn_DEF_NR_UL_CCCH_Message, NULL, &ul_ccch_msg, (void **)&msg.buf);
+  ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_NR_UL_CCCH_Message, &ul_ccch_msg);
+  if (val <= 0) {
+    LOG_E(NR_RRC, "ASN1 message encoding failed (RRCResumeRequest, %d)!\n", val);
+    return msg;
+  }
+  msg.len = val;
+  LOG_D(NR_RRC, "[UE] RRCResumeRequest Encoded %zu bytes\n", msg.len);
+  return msg;
+}
+
 //------------------------------------------------------------------------------
 int do_RRCReestablishment(int8_t nh_ncc, uint8_t *const buffer, size_t buffer_size, const uint8_t Transaction_id)
 {

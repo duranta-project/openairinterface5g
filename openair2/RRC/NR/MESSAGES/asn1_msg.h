@@ -28,6 +28,7 @@
 #include "NR_RRC-TransactionIdentifier.h"
 #include "NR_RadioBearerConfig.h"
 #include "NR_ReestablishmentCause.h"
+#include "NR_ResumeCause.h"
 #include "NR_SRB-ToAddModList.h"
 #include "NR_SecurityConfig.h"
 #include "NR_MeasurementReport.h"
@@ -137,6 +138,8 @@ int do_RRCReestablishmentRequest(uint8_t *buffer,
                                  uint32_t cell_id,
                                  uint16_t c_rnti,
                                  uint16_t short_mac_i);
+
+byte_array_t do_RRCResumeRequest(uint32_t short_i_rnti, uint16_t resume_mac_i, NR_ResumeCause_t cause);
 
 int do_RRCReestablishment(int8_t nh_ncc, uint8_t *const buffer, size_t buffer_size, const uint8_t Transaction_id);
 

@@ -15,10 +15,12 @@ extern "C" {
 #include "NR_DRB-ToAddMod.h"
 #include "NR_DRB-ToAddModList.h"
 #include "NR_DL-DCCH-Message.h"
+#include "NR_UL-CCCH-Message.h"
 #include "NR_SRB-ToAddModList.h"
 #include "NR_InterFreqCarrierFreqInfo.h"
 #include "ds/byte_array.h"
 #include "common/utils/nr/nr_common.h"
+#include "common/utils/oai_asn1.h"
 #include "NR_SIB2.h"
 #include "NR_SIB3.h"
 #include "NR_SIB4.h"
@@ -115,6 +117,28 @@ TEST(nr_asn1, rrc_reestablishment)
   unsigned char buf[1000];
   const uint8_t nh_ncc = 0;
   EXPECT_GT(do_RRCReestablishment(nh_ncc, buf, 1000, 0), 0);
+}
+
+TEST(nr_asn1, rrc_resume_request)
+{
+  const uint32_t short_i_rnti = 0x123456;
+  const uint32_t i_rnti = 0xAB000000 | short_i_rnti; // bits above the 24-bit shortI-RNTI must not be encoded
+  const uint16_t resume_mac_i = 0xBEEF;
+  byte_array_t ba = do_RRCResumeRequest(i_rnti, resume_mac_i, NR_ResumeCause_mt_Access);
+  ASSERT_NE(ba.buf, nullptr);
+  ASSERT_EQ(ba.len, 6u); // must fit the 48-bit CCCH
+
+  NR_UL_CCCH_Message_t *msg = nullptr;
+  asn_dec_rval_t dec = uper_decode_complete(nullptr, &asn_DEF_NR_UL_CCCH_Message, (void **)&msg, ba.buf, ba.len);
+  ASSERT_EQ(dec.code, RC_OK);
+  ASSERT_EQ(msg->message.present, NR_UL_CCCH_MessageType_PR_c1);
+  ASSERT_EQ(msg->message.choice.c1->present, NR_UL_CCCH_MessageType__c1_PR_rrcResumeRequest);
+  const NR_RRCResumeRequest_IEs_t *ies = &msg->message.choice.c1->choice.rrcResumeRequest->rrcResumeRequest;
+  EXPECT_EQ(BIT_STRING_to_uint64(&ies->resumeIdentity), short_i_rnti);
+  EXPECT_EQ(BIT_STRING_to_uint64(&ies->resumeMAC_I), resume_mac_i);
+  EXPECT_EQ(ies->resumeCause, NR_ResumeCause_mt_Access);
+  ASN_STRUCT_FREE(asn_DEF_NR_UL_CCCH_Message, msg);
+  free_byte_array(ba);
 }
 
 static void encode_decode_paging(nr_paging_params_t params, nr_paging_params_t *decoded_params)
