@@ -394,7 +394,7 @@ int main(int argc, char **argv)
   const int nb_pusch = alt_mcs >= 0 ? 2 : 1;
   ulschsim_pusch_t pusch[2] = {{.mcs = Imcs, .nb_rb = nb_rb}, {.mcs = alt_mcs, .nb_rb = alt_nb_rb > 0 ? alt_nb_rb : nb_rb}};
   AssertFatal(nb_pusch == 1 || input_fd == NULL, "-A and -F cannot be combined\n");
-  const uint32_t tbslbrm = lbrm ? nr_compute_tbslbrm(mcs_table, N_RB_UL, Nl) : 0;
+  const uint32_t tbslbrm = lbrm ? nr_compute_tbslbrm(nr_get_max_Qm_ul(mcs_table), N_RB_UL, Nl) : 0;
   unsigned int errors_bit_uncoded = 0;
   unsigned int max_TBS = 0;
 
