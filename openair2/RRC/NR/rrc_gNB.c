@@ -2083,6 +2083,15 @@ static void handle_rrcReestablishmentComplete(gNB_RRC_INST *rrc,
   UE->ue_reestablishment_counter++;
 }
 
+static bool rrc_gNB_is_security_mode_pending(const gNB_RRC_UE_t *UE)
+{
+  for (int i = 0; i < NR_RRC_TRANSACTION_IDENTIFIER_NUMBER; ++i) {
+    if (UE->xids[i] == RRC_SECURITY_MODE_COMMAND)
+      return true;
+  }
+  return false;
+}
+
 /** @brief Send a NAS PDU in DLInformationTransfer (TS 38.331 §5.7.1). Takes ownership of nas.buf */
 static void rrc_gNB_send_dl_information_transfer(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, byte_array_t nas)
 {
@@ -2112,6 +2121,11 @@ static void rrc_gNB_send_dl_information_transfer(gNB_RRC_INST *rrc, gNB_RRC_UE_t
  */
 void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
 {
+  /* The UE deciphers all messages after SecurityModeCommand (TS 38.331 §5.3.4.3, TS 33.501 §6.7.4),
+   * but the gNB PDCP starts ciphering only at SecurityModeComplete */
+  if (rrc_gNB_is_security_mode_pending(UE))
+    return;
+
   while (!STAILQ_EMPTY(&UE->nas_queue))
     rrc_gNB_send_dl_information_transfer(rrc, UE, rrc_gNB_dequeue_nas(UE));
 }
