@@ -1407,15 +1407,20 @@ int ngap_gNB_handle_message(sctp_assoc_t assoc_id, int32_t stream, const uint8_t
   }
 
   long procedureCode = -1;
+  /* TS 38.413 clause 10.3.4.1: act on received Procedure Code criticality */
+  NGAP_Criticality_t criticality = NGAP_Criticality_reject;
   switch (pdu.present) {
     case NGAP_NGAP_PDU_PR_initiatingMessage:
       procedureCode = pdu.choice.initiatingMessage->procedureCode;
+      criticality = pdu.choice.initiatingMessage->criticality;
       break;
     case NGAP_NGAP_PDU_PR_successfulOutcome:
       procedureCode = pdu.choice.successfulOutcome->procedureCode;
+      criticality = pdu.choice.successfulOutcome->criticality;
       break;
     case NGAP_NGAP_PDU_PR_unsuccessfulOutcome:
       procedureCode = pdu.choice.unsuccessfulOutcome->procedureCode;
+      criticality = pdu.choice.unsuccessfulOutcome->criticality;
       break;
     default:
       break;
@@ -1435,14 +1440,21 @@ int ngap_gNB_handle_message(sctp_assoc_t assoc_id, int32_t stream, const uint8_t
     return -1;
   }
 
-  /* No handler present.
-   * This can mean not implemented or no procedure for gNB (wrong direction).
-   */
+  /* No handler: treat as unsupported Elementary Procedure (10.3.2) and act on criticality (10.3.4.1) */
   if (ngap_messages_callback[procedureCode][pdu.present - 1] == NULL) {
     NGAP_ERROR("[SCTP %u] No handler for procedureCode %ld in %s\n",
                assoc_id,
                procedureCode,
                ngap_direction2String(pdu.present - 1));
+    if (criticality != NGAP_Criticality_ignore) {
+      ngap_error_indication_t ei = {
+          .has_cause = true,
+          .cause.type = NGAP_CAUSE_PROTOCOL,
+          .cause.value = (criticality == NGAP_Criticality_notify) ? NGAP_CAUSE_PROTOCOL_ABSTRACT_SYNTAX_ERROR_IGNORE
+                                                                  : NGAP_CAUSE_PROTOCOL_ABSTRACT_SYNTAX_ERROR_REJECT,
+      };
+      ngap_gNB_send_error_indication(assoc_id, 0, &ei);
+    }
     ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_NGAP_NGAP_PDU, &pdu);
     return -1;
   }
