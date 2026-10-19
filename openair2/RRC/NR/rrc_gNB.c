@@ -953,7 +953,7 @@ byte_array_t rrc_gNB_dequeue_nas(gNB_RRC_UE_t *UE)
 }
 
 /** @brief Move the queued NAS PDUs to an RRCReconfiguration, after the PDUs it already has */
-static void rrc_gNB_add_nas_to_reconfig(gNB_RRC_UE_t *UE, nr_rrc_reconfig_param_t *params)
+void rrc_gNB_add_nas_to_reconfig(gNB_RRC_UE_t *UE, nr_rrc_reconfig_param_t *params)
 {
   while (!STAILQ_EMPTY(&UE->nas_queue) && params->num_nas_msg < MAX_DRBS_PER_UE)
     params->dedicated_NAS_msg_list[params->num_nas_msg++] = rrc_gNB_dequeue_nas(UE);

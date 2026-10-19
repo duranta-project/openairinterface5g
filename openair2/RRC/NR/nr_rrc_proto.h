@@ -35,6 +35,7 @@ void rrc_gNB_generate_SecurityModeCommand(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue_p)
 
 void rrc_gNB_enqueue_nas(gNB_RRC_UE_t *UE, byte_array_t nas);
 byte_array_t rrc_gNB_dequeue_nas(gNB_RRC_UE_t *UE);
+void rrc_gNB_add_nas_to_reconfig(gNB_RRC_UE_t *UE, nr_rrc_reconfig_param_t *params);
 void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE);
 
 unsigned int rrc_gNB_get_next_transaction_identifier(module_id_t gnb_mod_idP);
