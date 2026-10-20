@@ -141,6 +141,68 @@ TEST(nr_asn1, rrc_resume_request)
   free_byte_array(ba);
 }
 
+/* Decode a DL-DCCH message of the given type; nullptr on failure, else to be freed by the caller */
+static NR_DL_DCCH_Message_t *decode_dl_dcch(const uint8_t *buf, size_t size, NR_DL_DCCH_MessageType__c1_PR type)
+{
+  NR_DL_DCCH_Message_t *msg = nullptr;
+  asn_dec_rval_t dec = uper_decode_complete(nullptr, &asn_DEF_NR_DL_DCCH_Message, (void **)&msg, buf, size);
+  if (dec.code == RC_OK && msg->message.present == NR_DL_DCCH_MessageType_PR_c1 && msg->message.choice.c1->present == type)
+    return msg;
+  ASN_STRUCT_FREE(asn_DEF_NR_DL_DCCH_Message, msg);
+  return nullptr;
+}
+
+/* RRCRelease without and with suspendConfig */
+TEST(nr_asn1, rrc_suspend)
+{
+  const uint64_t cell_ids[] = {0x123456789, 0xFEDCBA987}; // 36 bits
+  nr_rrc_release_suspend_params_t suspend = {};
+  suspend.full_i_rnti = 0xA1B2C3D4E5;
+  suspend.cell_ids = cell_ids;
+  suspend.n_cells = sizeofArray(cell_ids);
+  suspend.next_hop_chaining_count = 5;
+  suspend.ran_paging_cycle_rf = 64;
+
+  for (bool with_suspend : {false, true}) {
+    SCOPED_TRACE(with_suspend ? "with suspendConfig" : "without suspendConfig");
+    uint8_t buf[1000];
+    const int size = do_NR_RRCRelease(buf, sizeof(buf), 2, with_suspend ? &suspend : nullptr);
+    ASSERT_GT(size, 0);
+
+    NR_DL_DCCH_Message_t *msg = decode_dl_dcch(buf, size, NR_DL_DCCH_MessageType__c1_PR_rrcRelease);
+    ASSERT_NE(msg, nullptr);
+    const NR_RRCRelease_t *release = msg->message.choice.c1->choice.rrcRelease;
+    EXPECT_EQ(release->rrc_TransactionIdentifier, 2);
+    ASSERT_EQ(release->criticalExtensions.present, NR_RRCRelease__criticalExtensions_PR_rrcRelease);
+    const NR_RRCRelease_IEs_t *ies = release->criticalExtensions.choice.rrcRelease;
+    const NR_SuspendConfig_t *sc = ies->suspendConfig;
+    if (with_suspend) {
+      EXPECT_EQ(ies->deprioritisationReq, nullptr);
+      ASSERT_NE(sc, nullptr);
+      EXPECT_EQ(BIT_STRING_to_uint64(&sc->fullI_RNTI), suspend.full_i_rnti);
+      EXPECT_EQ(BIT_STRING_to_uint64(&sc->shortI_RNTI), 0xC3D4E5U);
+      EXPECT_EQ(sc->ran_PagingCycle, NR_PagingCycle_rf64);
+      EXPECT_EQ(sc->nextHopChainingCount, suspend.next_hop_chaining_count);
+      ASSERT_NE(sc->ran_NotificationAreaInfo, nullptr);
+      ASSERT_EQ(sc->ran_NotificationAreaInfo->present, NR_RAN_NotificationAreaInfo_PR_cellList);
+      const NR_PLMN_RAN_AreaCellList_t *cell_list = sc->ran_NotificationAreaInfo->choice.cellList;
+      ASSERT_EQ(cell_list->list.count, 1);
+      const NR_PLMN_RAN_AreaCell_t *plmn_cells = cell_list->list.array[0];
+      EXPECT_EQ(plmn_cells->plmn_Identity, nullptr);
+      ASSERT_EQ(plmn_cells->ran_AreaCells.list.count, 2);
+      for (int i = 0; i < 2; i++)
+        EXPECT_EQ(BIT_STRING_to_uint64(plmn_cells->ran_AreaCells.list.array[i]), cell_ids[i]);
+    } else {
+      EXPECT_EQ(sc, nullptr);
+      const auto *req = ies->deprioritisationReq;
+      ASSERT_NE(req, nullptr);
+      EXPECT_EQ(req->deprioritisationType, NR_RRCRelease_IEs__deprioritisationReq__deprioritisationType_nr);
+      EXPECT_EQ(req->deprioritisationTimer, NR_RRCRelease_IEs__deprioritisationReq__deprioritisationTimer_min10);
+    }
+    ASN_STRUCT_FREE(asn_DEF_NR_DL_DCCH_Message, msg);
+  }
+}
+
 static void encode_decode_paging(nr_paging_params_t params, nr_paging_params_t *decoded_params)
 {
   byte_array_t msg = do_NR_Paging(1, &params);

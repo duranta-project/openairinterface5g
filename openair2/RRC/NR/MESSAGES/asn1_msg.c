@@ -63,6 +63,12 @@
 #include "NR_PCCH-Message.h"
 #include "NR_PagingRecord.h"
 #include "NR_Paging-v1700-IEs.h"
+#include "NR_SuspendConfig.h"
+#include "NR_PagingCycle.h"
+#include "NR_RAN-NotificationAreaInfo.h"
+#include "NR_PLMN-RAN-AreaCellList.h"
+#include "NR_PLMN-RAN-AreaCell.h"
+#include "NR_CellIdentity.h"
 #include "NR_UE-CapabilityRequestFilterNR.h"
 #include "NR_HandoverPreparationInformation.h"
 #include "NR_HandoverPreparationInformation-IEs.h"
@@ -480,7 +486,52 @@ int do_NR_SA_UECapabilityEnquiry(uint8_t *const buffer, const uint8_t Transactio
   return((enc_rval.encoded+7)/8);
 }
 
-int do_NR_RRCRelease(uint8_t *buffer, size_t buffer_size, uint8_t Transaction_id)
+static long nr_rrc_paging_cycle_rf_to_asn(uint16_t ran_paging_cycle_rf)
+{
+  switch (ran_paging_cycle_rf) {
+    case 32:
+      return NR_PagingCycle_rf32;
+    case 64:
+      return NR_PagingCycle_rf64;
+    case 128:
+      return NR_PagingCycle_rf128;
+    case 256:
+      return NR_PagingCycle_rf256;
+    default:
+      AssertFatal(false, "Invalid ran-PagingCycle %u RF\n", ran_paging_cycle_rf);
+  }
+  return NR_PagingCycle_rf128;
+}
+
+static NR_SuspendConfig_t *get_suspend_config(const nr_rrc_release_suspend_params_t *params)
+{
+  DevAssert((params->full_i_rnti & ~NR_INACTIVE_FULL_I_RNTI_MASK) == 0);
+  DevAssert(params->cell_ids != NULL);
+  AssertFatal(params->n_cells > 0 && params->n_cells <= NR_MAX_RAN_AREA_CELLS,
+              "Invalid number of RNA cells %zu\n",
+              params->n_cells);
+
+  NR_SuspendConfig_t *sc = calloc_or_fail(1, sizeof(*sc));
+  const uint32_t short_i_rnti = params->full_i_rnti & NR_INACTIVE_SHORT_I_RNTI_MASK;
+  IRNTI_TO_BIT_STRING(params->full_i_rnti, &sc->fullI_RNTI);
+  INT24_TO_BIT_STRING(short_i_rnti, &sc->shortI_RNTI);
+  sc->ran_PagingCycle = nr_rrc_paging_cycle_rf_to_asn(params->ran_paging_cycle_rf);
+  sc->nextHopChainingCount = params->next_hop_chaining_count;
+  asn1cCalloc(sc->ran_NotificationAreaInfo, rna);
+  rna->present = NR_RAN_NotificationAreaInfo_PR_cellList;
+  asn1cCalloc(rna->choice.cellList, cell_list);
+  /* plmn-Identity absent: the UE uses the registered PLMN (TS 38.331 clause 6.2.2) */
+  asn1cSequenceAdd(cell_list->list, NR_PLMN_RAN_AreaCell_t, plmn_cells);
+  for (size_t i = 0; i < params->n_cells; i++) {
+    asn1cSequenceAdd(plmn_cells->ran_AreaCells.list, NR_CellIdentity_t, cell_id);
+    NR_CELL_ID_TO_BIT_STRING(params->cell_ids[i], cell_id);
+  }
+  return sc;
+}
+
+/** @brief Encode RRCRelease (TS 38.331 clause 6.2.2).
+ * @param suspend if not NULL, include suspendConfig: the UE enters RRC_INACTIVE (TS 38.331 clause 5.3.8.3) */
+int do_NR_RRCRelease(uint8_t *buffer, size_t buffer_size, uint8_t Transaction_id, const nr_rrc_release_suspend_params_t *suspend)
 {
   asn_enc_rval_t enc_rval;
   NR_DL_DCCH_Message_t dl_dcch_msg;
@@ -495,12 +546,14 @@ int do_NR_RRCRelease(uint8_t *buffer, size_t buffer_size, uint8_t Transaction_id
   rrcConnectionRelease->rrc_TransactionIdentifier = Transaction_id;
   rrcConnectionRelease->criticalExtensions.present = NR_RRCRelease__criticalExtensions_PR_rrcRelease;
   rrcConnectionRelease->criticalExtensions.choice.rrcRelease = CALLOC(1, sizeof(NR_RRCRelease_IEs_t));
-  rrcConnectionRelease->criticalExtensions.choice.rrcRelease->deprioritisationReq =
-      CALLOC(1, sizeof(struct NR_RRCRelease_IEs__deprioritisationReq));
-  rrcConnectionRelease->criticalExtensions.choice.rrcRelease->deprioritisationReq->deprioritisationType =
-      NR_RRCRelease_IEs__deprioritisationReq__deprioritisationType_nr;
-  rrcConnectionRelease->criticalExtensions.choice.rrcRelease->deprioritisationReq->deprioritisationTimer =
-      NR_RRCRelease_IEs__deprioritisationReq__deprioritisationTimer_min10;
+  NR_RRCRelease_IEs_t *ies = rrcConnectionRelease->criticalExtensions.choice.rrcRelease;
+  if (suspend != NULL) {
+    ies->suspendConfig = get_suspend_config(suspend);
+  } else {
+    asn1cCalloc(ies->deprioritisationReq, dep);
+    dep->deprioritisationType = NR_RRCRelease_IEs__deprioritisationReq__deprioritisationType_nr;
+    dep->deprioritisationTimer = NR_RRCRelease_IEs__deprioritisationReq__deprioritisationTimer_min10;
+  }
 
   enc_rval = uper_encode_to_buffer(&asn_DEF_NR_DL_DCCH_Message,
                                    NULL,
