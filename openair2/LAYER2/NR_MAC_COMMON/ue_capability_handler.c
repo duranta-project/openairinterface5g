@@ -63,6 +63,8 @@ static int select_dl_percc_id(const NR_FeatureSets_t *fs, const NR_FeatureSetDow
       if (cc->supportedSubcarrierSpacingDL != scs)
         continue;
       bool fits_bw = supported_bw_comparison(bw_mhz, &cc->supportedBandwidthDL, cc->channelBW_90mhz);
+      if (fsd && !fits_bw)
+        continue;
       long layers = cc->maxNumberMIMO_LayersPDSCH ? 2 << *cc->maxNumberMIMO_LayersPDSCH : 0;
       if (best == 0 || (fits_bw && (!best_fits_bw || layers > best_layers))) {
         best = id;
@@ -99,6 +101,8 @@ static int select_ul_percc_id(const NR_FeatureSets_t *fs, const NR_FeatureSetUpl
       if (cc->supportedSubcarrierSpacingUL != scs)
         continue;
       bool fits_bw = supported_bw_comparison(bw_mhz, &cc->supportedBandwidthUL, cc->channelBW_90mhz);
+      if (fsu && !fits_bw)
+        continue;
       long layers = 0;
       if (cc->mimo_CB_PUSCH && cc->mimo_CB_PUSCH->maxNumberMIMO_LayersCB_PUSCH)
         layers = 1 << *cc->mimo_CB_PUSCH->maxNumberMIMO_LayersCB_PUSCH;
@@ -163,7 +167,7 @@ static bool get_ids_from_fs_combination(const NR_UE_NR_Capability_t *cap,
     const NR_FeatureSetDownlink_t *fsd = cap->featureSets->featureSetsDownlink->list.array[idx];
     res.dl_feature_set_percc_id = select_dl_percc_id(cap->featureSets, fsd, scs, bw_mhz, NULL);
     if (res.dl_feature_set_percc_id == 0) {
-      LOG_W(NR_MAC, "No FeatureSetDownlinkPerCC-Id fits DL SCS %d\n", scs);
+      LOG_W(NR_MAC, "No FeatureSetDownlinkPerCC-Id fits DL SCS %d and %d MHz\n", scs, bw_mhz);
       return false;
     }
   }
@@ -176,7 +180,7 @@ static bool get_ids_from_fs_combination(const NR_UE_NR_Capability_t *cap,
     const NR_FeatureSetUplink_t *fsu = cap->featureSets->featureSetsUplink->list.array[idx];
     res.ul_feature_set_percc_id = select_ul_percc_id(cap->featureSets, fsu, scs, bw_mhz, NULL);
     if (res.ul_feature_set_percc_id == 0) {
-      LOG_W(NR_MAC, "No FeatureSetUplinkPerCC-Id fits UL SCS %d\n", scs);
+      LOG_W(NR_MAC, "No FeatureSetUplinkPerCC-Id fits UL SCS %d and %d MHz\n", scs, bw_mhz);
       return false;
     }
   }
