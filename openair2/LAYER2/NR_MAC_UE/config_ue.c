@@ -1246,7 +1246,7 @@ void nr_rrc_mac_sched_sib(module_id_t module_id, int sched_sib)
     mac->state = UE_RECEIVING_SIB;
 }
 
-void nr_rrc_mac_config_req_mib(module_id_t module_id, int cc_idP, NR_MIB_t *mib, bool barred)
+void nr_rrc_mac_config_req_mib(module_id_t module_id, int cc_idP, NR_MIB_t *mib, bool barred, bool reacquire_sib1_for_setup)
 {
   NR_UE_MAC_INST_t *mac = get_mac_inst(module_id);
   int ret = pthread_mutex_lock(&mac->if_mutex);
@@ -1268,6 +1268,9 @@ void nr_rrc_mac_config_req_mib(module_id_t module_id, int cc_idP, NR_MIB_t *mib,
   nr_ue_decode_mib(mac, cc_idP);
   if (get_softmodem_params()->phy_test)
     mac->state = UE_CONNECTED;
+  else if (mac->state == UE_NOT_SYNC && reacquire_sib1_for_setup
+           && is_cset0_present(mac->frequency_range, mac->ssb_subcarrier_offset))
+    nr_rrc_mac_sched_sib(module_id, 1);
   else if (mac->state == UE_NOT_SYNC_RECONF)
     // cell other than the serving cell: wait for its SIB1 before RA
     mac->state = mac->physCellId == mac->phy_config.config_req.cell_config.phy_cell_id ? UE_PERFORMING_RA : UE_NOT_SYNC;
@@ -2200,11 +2203,19 @@ static void nr_mac_start_ra(NR_UE_MAC_INST_t *mac, module_id_t module_id, nr_mac
 {
   switch (cause) {
     case NR_MAC_RA_START_SETUP:
+      if (mac->state != UE_IDLE)
+        break;
+      // fall through
     case NR_MAC_RA_START_T300:
-      reset_ra(mac, false);
+      if (mac->state == UE_DETACHING || mac->state == UE_NOT_SYNC_RECONF)
+        break;
+      // Free the old Msg3 buffer before reset_ra clears its pointer.
       reset_mac_inst(mac);
+      reset_ra(mac, false);
       mac->msg3_C_RNTI = false;
-      mac->state = UE_PERFORMING_RA;
+      // T300 can expire after contention resolution or while access is barred.
+      if (mac->state == UE_IDLE || mac->state == UE_PERFORMING_RA || mac->state == UE_CONNECTED)
+        mac->state = UE_PERFORMING_RA;
       break;
     case NR_MAC_RA_START_REESTABLISHMENT: {
       // cell selection on any PCI, intra-frequency only for now
