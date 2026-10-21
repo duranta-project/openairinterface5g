@@ -1143,6 +1143,46 @@ void ue_context_release_command(const f1ap_ue_context_rel_cmd_t *cmd)
   NR_SCHED_UNLOCK(&mac->sched_lock);
 }
 
+/** @brief Swap the RLC bearer add/mod and release lists of two CellGroupConfigs */
+static void swap_rlc_bearers(NR_CellGroupConfig_t *a, NR_CellGroupConfig_t *b)
+{
+  struct NR_CellGroupConfig__rlc_BearerToAddModList *addmod = a->rlc_BearerToAddModList;
+  a->rlc_BearerToAddModList = b->rlc_BearerToAddModList;
+  b->rlc_BearerToAddModList = addmod;
+  struct NR_CellGroupConfig__rlc_BearerToReleaseList *release = a->rlc_BearerToReleaseList;
+  a->rlc_BearerToReleaseList = b->rlc_BearerToReleaseList;
+  b->rlc_BearerToReleaseList = release;
+}
+
+/** @brief Move a re-establishing UE to the cell of its RA, with the CellGroupConfig admitted there, keeping its RLC bearers */
+static void move_pcell_for_reestablishment(NR_UE_info_t *UE, NR_UE_info_t *ra_UE)
+{
+  nr_cell_sched_t *pcell = ra_UE->pcell;
+  NR_ServingCellConfigCommon_t *scc = pcell->common_channels.ServingCellConfigCommon;
+  // the RA context was admitted on this cell (TS 38.401 §8.7 step 4): take over its CellGroupConfig and uid
+  NR_CellGroupConfig_t *cg = ra_UE->CellGroup;
+  ra_UE->CellGroup = NULL;
+  int uid = ra_UE->uid;
+  ra_UE->uid = UE->uid;
+  UE->uid = uid;
+  LOG_I(NR_MAC, "UE %04x: re-establishment on a different cell of this DU, moving PCell\n", UE->rnti);
+  // the old PCell's periodic SRS table must not keep pointing to this UE
+  reset_periodic_info(UE, &UE->pcell->periodic_srs_config, UE->sched_srs.periodic_sched.periodic_offset);
+  UE->sched_srs.periodic_sched.periodic_offset = -1;
+  UE->pcell = pcell;
+  nr_mac_reset_cell_state(UE);
+  UE->local_bwp_id = UE->is_redcap ? 0 : pcell->radio_config.first_active_bwp;
+  // retain the old UE's RLC bearers instead of the newly created ones
+  NR_CellGroupConfig_t *old_cg = UE->reconfigCellGroup;
+  swap_rlc_bearers(cg, old_cg);
+  ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, old_cg);
+  UE->reconfigCellGroup = cg;
+  if (UE->capability) {
+    UE->uecap_fs_ids = feature_set_ids_handler(UE->capability, scc->downlinkConfigCommon->frequencyInfoDL, NR_SA);
+    update_cellGroupConfig(cg, UE->uid, UE->capability, &UE->uecap_fs_ids, pcell, scc);
+  }
+}
+
 static void process_reestablishment(gNB_MAC_INST *mac, uint32_t new_dl_rrc_id, uint32_t old_dl_rrc_id)
 {
   /* check first that the scheduler knows such UE */
@@ -1166,6 +1206,10 @@ static void process_reestablishment(gNB_MAC_INST *mac, uint32_t new_dl_rrc_id, u
       du_remove_f1_ue_data(old_dl_rrc_id);
     return;
   }
+  if (UE->pcell != oldUE->pcell && !UE->CellGroup) {
+    LOG_E(NR_MAC, "UE %04x: not admitted on the cell of its RA, cannot re-establish there\n", new_dl_rrc_id);
+    return;
+  }
 
   // Per TS 38.401: "Find UE context based on old gNB-DU UE F1AP ID, replace old C-RNTI/PCI with new C-RNTI/PCI"
   // to do that, we have to remove the old UE from connected list first, as the
@@ -1176,6 +1220,9 @@ static void process_reestablishment(gNB_MAC_INST *mac, uint32_t new_dl_rrc_id, u
   // assigning the old RNTI to the new UE so that mac_remove_nr_ue prints correct RNTI when removing
   UE->rnti = oldUE->rnti;
   oldUE->rnti = new_rnti;
+  // Msg4 is sent on the beam of this RA
+  oldUE->UE_beam_index = UE->UE_beam_index;
+  const bool cell_changed = UE->pcell != oldUE->pcell;
   for (int i = 1; i < seq_arr_size(&oldUE->UE_sched_ctrl.lc_config); ++i) {
     const nr_lc_config_t *c = seq_arr_at(&oldUE->UE_sched_ctrl.lc_config, i);
     nr_lc_config_t new = *c;
@@ -1190,9 +1237,6 @@ static void process_reestablishment(gNB_MAC_INST *mac, uint32_t new_dl_rrc_id, u
   memcpy(&temp_sc, &UE->UE_sched_ctrl, sizeof(NR_UE_sched_ctrl_t));
   memcpy(&UE->UE_sched_ctrl, &oldUE->UE_sched_ctrl, sizeof(NR_UE_sched_ctrl_t));
   memcpy(&oldUE->UE_sched_ctrl, &temp_sc, sizeof(NR_UE_sched_ctrl_t));
-  mac_remove_nr_ue(mac, UE->rnti);
-  bool success = add_new_ra_ue(&mac->UE_info, oldUE);
-  AssertFatal(success, "can not add UE: F1 UE ctxt fail to be sent\n");
   nr_rlc_remove_ue(new_dl_rrc_id);
   nr_rlc_update_id(old_dl_rrc_id, new_dl_rrc_id);
   instance_t f1inst = get_f1_gtp_instance();
@@ -1206,12 +1250,16 @@ static void process_reestablishment(gNB_MAC_INST *mac, uint32_t new_dl_rrc_id, u
    * reconfiguration has succeeded (indicated by the CU).
    * Guard against double reestablishment: if reestablish_rlc is already set,
    * reconfigCellGroup was saved by the first reestablishment and
-   * CellGroup.spCellConfig is already NULL — don't overwrite. */
-  if (!oldUE->reestablish_rlc) {
+   * CellGroup.spCellConfig is already NULL — don't overwrite, unless the cell changed. */
+  if (!oldUE->reestablish_rlc || cell_changed) {
+    ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, oldUE->reconfigCellGroup);
+    oldUE->reconfigCellGroup = NULL;
     asn_copy(&asn_DEF_NR_CellGroupConfig, (void **)&oldUE->reconfigCellGroup, oldUE->CellGroup);
     ASN_STRUCT_FREE(asn_DEF_NR_SpCellConfig, oldUE->CellGroup->spCellConfig);
     oldUE->CellGroup->spCellConfig = NULL;
     reset_sc_info(&oldUE->sc_info);
+    if (cell_changed)
+      move_pcell_for_reestablishment(oldUE, UE);
     configure_UE_BWP(oldUE->pcell,
                      oldUE->pcell->common_channels.ServingCellConfigCommon,
                      oldUE,
@@ -1224,6 +1272,10 @@ static void process_reestablishment(gNB_MAC_INST *mac, uint32_t new_dl_rrc_id, u
           "UE %04x: reestablishment while other reestablishment still pending keeping saved reconfigCellGroup with spCellConfig\n",
           oldUE->rnti);
   }
+  // removed only now: on a cell change, the PCell move takes over its CellGroupConfig and uid
+  mac_remove_nr_ue(mac, UE->rnti);
+  bool success = add_new_ra_ue(&mac->UE_info, oldUE);
+  AssertFatal(success, "can not add UE: F1 UE ctxt fail to be sent\n");
   oldUE->reestablish_rlc = true;
   /* Per TS 38.331 clause 5.3.7.4: apply gNB RLC configuration for SRB1 to match the UE RLC configuration defined in 9.2.1.
    * Use configuration file values for timers t_poll_retransmit, t_reassembly and t_status_prohibit */
