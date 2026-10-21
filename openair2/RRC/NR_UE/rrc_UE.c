@@ -2197,6 +2197,9 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
     nr_mac_rrc_config_mib_t *config_mib = &rrc_msg.payload.config_mib;
     config_mib->bcch = bcch_message;
     config_mib->access_barred = barred;
+    // After access barring, RRC may still have a valid SIB1 while MAC is waiting to acquire it.
+    config_mib->reacquire_sib1_for_setup = SI_info->sib1_validity && IS_SA_MODE(get_softmodem_params())
+                                           && rrc->nrRrcState == RRC_STATE_IDLE_NR && rrc->pending_initial_nas.nas_data != NULL;
     nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
     if (get_sib) {
       SI_info->sib_pending = true;
@@ -3583,7 +3586,7 @@ void *rrc_nrue(void *notUsed)
       if (rrc->nrRrcState == RRC_STATE_IDLE_NR && rrc->perNB[0].SInfo.sib1_validity) {
         RA_trigger_t prev_trigger = rrc->ra_trigger;
         rrc->ra_trigger = RRC_CONNECTION_SETUP;
-        nr_rrc_ue_prepare_RRCSetupRequest(rrc);
+        // MAC admits setup when ready and requests the Msg3 payload once per admitted attempt.
         nr_rrc_trigger_mac_ra(rrc, NR_MAC_RA_START_SETUP);
         RRCLOG_I("Triggering MAC RA for RRCSetupComplete pending NAS (prev_trigger=%d)\n", prev_trigger);
       }
@@ -4000,8 +4003,6 @@ void handle_302_expired_stopped(NR_UE_RRC_INST_t *rrc)
 void handle_t300_expiry(NR_UE_RRC_INST_t *rrc)
 {
   rrc->ra_trigger = RRC_CONNECTION_SETUP;
-  nr_rrc_ue_prepare_RRCSetupRequest(rrc);
-
   nr_rrc_trigger_mac_ra(rrc, NR_MAC_RA_START_T300);
 
   // TODO handle connEstFailureControl
