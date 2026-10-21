@@ -716,6 +716,15 @@ static void update_cellgroup_for_reestablishment(NR_UE_info_t *UE, NR_CellGroupC
   }
 }
 
+/** @brief Recompute the UE's feature set IDs for the cell and apply its capability to the CellGroupConfig. */
+static void update_cellgroup_for_capability(NR_UE_info_t *UE, const nr_cell_sched_t *cell, NR_CellGroupConfig_t *cg)
+{
+  const NR_ServingCellConfigCommon_t *scc = cell->common_channels.ServingCellConfigCommon;
+  const NR_FrequencyInfoDL_t *frequencyInfoDL = scc->downlinkConfigCommon->frequencyInfoDL;
+  UE->uecap_fs_ids = feature_set_ids_handler(UE->capability, frequencyInfoDL, IS_SA_MODE(get_softmodem_params()) ? NR_SA : EN_DC);
+  update_cellGroupConfig(cg, UE->uid, UE->capability, &UE->uecap_fs_ids, cell, scc);
+}
+
 void ue_context_setup_request(const f1ap_ue_context_setup_req_t *req)
 {
   const bool is_SA = IS_SA_MODE(get_softmodem_params());
@@ -976,10 +985,8 @@ void ue_context_modification_request(const f1ap_ue_context_mod_req_t *req)
     // store the new UE capabilities, and update the cellGroupConfig
     ASN_STRUCT_FREE(asn_DEF_NR_UE_NR_Capability, UE->capability);
     UE->capability = ue_cap;
-    NR_FrequencyInfoDL_t *frequencyInfoDL = scc->downlinkConfigCommon->frequencyInfoDL;
-    UE->uecap_fs_ids = feature_set_ids_handler(ue_cap, frequencyInfoDL, IS_SA_MODE(get_softmodem_params()) ? NR_SA : EN_DC);
     LOG_I(NR_MAC, "UE %04x: received capabilities, updating CellGroupConfig\n", UE->rnti);
-    update_cellGroupConfig(new_CellGroup, UE->uid, UE->capability, &UE->uecap_fs_ids, cell, scc);
+    update_cellgroup_for_capability(UE, cell, new_CellGroup);
   }
 
   /* 3GPP TS 38.473 Clause 8.3.4: If gNB-DU Configuration Query is present, include CellGroupConfig
@@ -1144,6 +1151,22 @@ void ue_context_release_command(const f1ap_ue_context_rel_cmd_t *cmd)
   NR_SCHED_UNLOCK(&mac->sched_lock);
 }
 
+/** @brief Move a re-establishing UE to the cell of its RA, with SpCellConfig and MAC-CellGroupConfig for that cell */
+static void move_pcell_for_reestablishment(NR_UE_info_t *UE, nr_cell_sched_t *pcell)
+{
+  LOG_I(NR_MAC, "UE %04x: re-establishment on a different cell of this DU, moving PCell\n", UE->rnti);
+  UE->pcell = pcell;
+  NR_ServingCellConfigCommon_t *scc = pcell->common_channels.ServingCellConfigCommon;
+  UE->local_bwp_id = UE->is_redcap ? 0 : pcell->radio_config.first_active_bwp;
+  NR_CellGroupConfig_t *cg = UE->reconfigCellGroup;
+  int ssb_index = get_ssbidx_from_beam(pcell, UE->UE_beam_index);
+  bool success = update_cellGroupConfig_for_pcell_change(cg, UE->uid, UE->is_redcap, scc, pcell, ssb_index);
+  DevAssert(success);
+  if (UE->capability)
+    update_cellgroup_for_capability(UE, pcell, cg);
+  configure_UE_BWP(pcell, scc, UE, true, NR_SearchSpace__searchSpaceType_PR_common, -1, -1);
+}
+
 static void process_reestablishment(gNB_MAC_INST *mac, uint32_t new_dl_rrc_id, uint32_t old_dl_rrc_id)
 {
   /* check first that the scheduler knows such UE */
@@ -1177,6 +1200,10 @@ static void process_reestablishment(gNB_MAC_INST *mac, uint32_t new_dl_rrc_id, u
   // assigning the old RNTI to the new UE so that mac_remove_nr_ue prints correct RNTI when removing
   UE->rnti = oldUE->rnti;
   oldUE->rnti = new_rnti;
+  // Msg4 is sent on the beam and cell of this RA; UE is freed below, so read them now
+  oldUE->UE_beam_index = UE->UE_beam_index;
+  nr_cell_sched_t *new_pcell = UE->pcell;
+  const bool cell_changed = new_pcell != oldUE->pcell;
   for (int i = 1; i < seq_arr_size(&oldUE->UE_sched_ctrl.lc_config); ++i) {
     const nr_lc_config_t *c = seq_arr_at(&oldUE->UE_sched_ctrl.lc_config, i);
     nr_lc_config_t new = *c;
@@ -1211,6 +1238,7 @@ static void process_reestablishment(gNB_MAC_INST *mac, uint32_t new_dl_rrc_id, u
     ASN_STRUCT_FREE(asn_DEF_NR_SpCellConfig, oldUE->CellGroup->spCellConfig);
     oldUE->CellGroup->spCellConfig = NULL;
     reset_sc_info(&oldUE->sc_info);
+    // still the old PCell: also releases its periodic SRS slot
     configure_UE_BWP(oldUE->pcell,
                      oldUE->pcell->common_channels.ServingCellConfigCommon,
                      oldUE,
@@ -1218,6 +1246,8 @@ static void process_reestablishment(gNB_MAC_INST *mac, uint32_t new_dl_rrc_id, u
                      NR_SearchSpace__searchSpaceType_PR_common,
                      -1,
                      -1);
+    if (cell_changed)
+      move_pcell_for_reestablishment(oldUE, new_pcell);
   } else {
     LOG_W(NR_MAC,
           "UE %04x: reestablishment while other reestablishment still pending keeping saved reconfigCellGroup with spCellConfig\n",
