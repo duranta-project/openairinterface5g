@@ -783,6 +783,10 @@ typedef struct {
   /// "TransmissionActionIndicator" handling
   NR_timer_t transm_timeout;
 
+  /// RRCSetup procedure delay (TS 38.331 Table 12.1-1): when it expires, the UE has applied the
+  /// masterCellGroup of RRCSetup and monitors its UE specific search space
+  NR_timer_t rrcsetup_applied;
+
   /// sri, ul_ri and tpmi based on SRS
   nr_srs_feedback_t srs_feedback;
 
