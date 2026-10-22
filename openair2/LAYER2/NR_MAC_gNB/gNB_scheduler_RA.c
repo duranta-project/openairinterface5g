@@ -1974,6 +1974,11 @@ static void nr_generate_Msg4_MsgB(gNB_MAC_INST *nr_mac,
         // some data in SRB0 (likely RRCSetup)
         mac_sdu_length = stat[0].bytes_in_buffer;
         lcid = lcid_l[0];
+        /* After RRCSetup there is no previous configuration the UE could still use: once the RRCSetup procedure
+           delay has passed, use its UE specific search space instead of the common one, which offers very few CCE
+           candidates shared with RA and SIB. The timer only runs for connected UEs, so from the Msg4 ACK: 10 ms */
+        nr_timer_setup(&sched_ctrl->rrc_processing_timer, cell->frame_structure.numb_slots_frame, 1);
+        nr_timer_start(&sched_ctrl->rrc_processing_timer);
       } else if (stat[1].bytes_in_buffer > 0) {
         // some data in SRB1 (likely RRCReestablishmnt/RRCReconfiguration)
         mac_sdu_length = stat[1].bytes_in_buffer;
