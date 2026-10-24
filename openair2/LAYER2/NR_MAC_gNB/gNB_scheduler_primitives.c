@@ -4151,6 +4151,7 @@ void nr_mac_trigger_reconfiguration(const gNB_MAC_INST *nrmac, nr_cell_sched_t *
     remove_csi_release_lists(cellGroup_for_UE);
   ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, UE->reconfigCellGroup);
   UE->reconfigCellGroup = cellGroup_for_UE;
+  UE->reconfig_partly_sent = false;
   f1ap_du_to_cu_rrc_info_t du2cu = {
     .cell_group_config = {.buf = buf, .len = (enc_rval.encoded + 7) >> 3},
   };
