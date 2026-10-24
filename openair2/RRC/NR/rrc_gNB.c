@@ -952,7 +952,8 @@ byte_array_t rrc_gNB_dequeue_nas(gNB_RRC_UE_t *UE)
   return nas;
 }
 
-/** @brief Move the queued NAS PDUs to an RRCReconfiguration, after the PDUs it already has */
+/** @brief Move the queued NAS PDUs to an RRCReconfiguration, after the PDUs it already has.
+ * Not for reconfiguration with sync: dedicatedNAS-MessageList is absent there (TS 38.331 §6.2.2, condition nonHO) */
 void rrc_gNB_add_nas_to_reconfig(gNB_RRC_UE_t *UE, nr_rrc_reconfig_param_t *params)
 {
   while (!STAILQ_EMPTY(&UE->nas_queue) && params->num_nas_msg < MAX_DRBS_PER_UE)
@@ -1005,8 +1006,6 @@ nr_rrc_reconfig_param_t get_RRCReconfiguration_params(gNB_RRC_INST *rrc, gNB_RRC
       }
     }
   }
-
-  rrc_gNB_add_nas_to_reconfig(UE, &params);
 
   return params;
 }
@@ -1096,6 +1095,7 @@ static void rrc_gNB_generate_dedicatedRRCReconfiguration(gNB_RRC_INST *rrc, gNB_
   uint8_t srb_reest_bitmap = is_reestablishment ? (1 << SRB2) : 0;
   bool drb_reestablish = is_reestablishment;
   nr_rrc_reconfig_param_t params = get_RRCReconfiguration_params(rrc, ue_p, srb_reest_bitmap, drb_reestablish);
+  rrc_gNB_add_nas_to_reconfig(ue_p, &params);
 
   ue_p->xids[params.transaction_id] = rrc_gNB_action_from_pdusession_status(ue_p, &params, is_reestablishment);
 
