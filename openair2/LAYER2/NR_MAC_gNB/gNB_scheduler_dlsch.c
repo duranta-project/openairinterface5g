@@ -843,10 +843,9 @@ static void nr_dl_schedule(gNB_MAC_INST *mac,
       sched_pdsch.dl_harq_pid = sched_ctrl->available_dl_harq.head;
       sched_pdsch.dmrs_parms = dmrs;
 
-      sched_pdsch.action = NULL;
-      int srb1 = 1;
-      if (UE->reconfigCellGroup && sched_ctrl->rlc_status[srb1].bytes_in_buffer > 10)
-        sched_pdsch.action = ack_reconfig;
+      const int srb1_bytes = sched_ctrl->rlc_status[DL_SCH_LCID_DCCH].bytes_in_buffer;
+      // Let check_increase_mcs() try to fit SRB1. The action stays only on the TB with the end of the SRB1 SDU
+      sched_pdsch.action = UE->reconfigCellGroup && srb1_bytes > 0 ? ack_reconfig : NULL;
 
       /* Compute actual TBS (policy allocated max rbSize, nr_find_nb_rb gives actual) */
       const int oh = 3 * 4 + (sched_ctrl->ta_apply ? 2 : 0);
@@ -865,7 +864,7 @@ static void nr_dl_schedule(gNB_MAC_INST *mac,
 
         // if ack_reconfig is set for SRB1 message we want to send it all in one piece in PDSCH if possible
         // if it doesn't fit in a single TB we increase MCS at most by limit_increase_mcs
-        int bytes_buffer = sched_ctrl->rlc_status[srb1].bytes_in_buffer + oh;
+        const int bytes_buffer = srb1_bytes + oh;
         int limit_increase_mcs = 3;
         const int limit_mcs = min(mcs + limit_increase_mcs, cand->max_mcs);
         if (!check_increase_mcs(&sched_pdsch, bytes_buffer, limit_mcs))
@@ -1118,6 +1117,7 @@ static void generate_dl_mac_pdu(gNB_MAC_INST *mac,
     /* next, get RLC data */
     start_meas(&candidate->UE->pcell->rlc_data_req);
     int sdus = 0;
+    bool srb1_sdu_end = false;
 
     if (sched_ctrl->num_total_bytes > 0) {
       /* ask the LCID allocation policy how many bytes each LC gets */
@@ -1133,8 +1133,16 @@ static void generate_dl_mac_pdu(gNB_MAC_INST *mac,
           continue;
 
         tb_size_t pdu_siz[MAX_NUM_DATA_REQ];
-        int num =
-            nr_mac_rlc_multi_data_req(module_id, rnti, true, lcid, bufEnd - buf, (char *)buf, pdu_siz, NULL, sizeofArray(pdu_siz));
+        bool ends_sdu[MAX_NUM_DATA_REQ];
+        int num = nr_mac_rlc_multi_data_req(module_id,
+                                            rnti,
+                                            true,
+                                            lcid,
+                                            bufEnd - buf,
+                                            (char *)buf,
+                                            pdu_siz,
+                                            ends_sdu,
+                                            sizeofArray(pdu_siz));
         DevAssert(num <= sizeofArray(pdu_siz));
 
         sdus += num;
@@ -1152,6 +1160,8 @@ static void generate_dl_mac_pdu(gNB_MAC_INST *mac,
 
         T(T_GNB_MAC_LCID_DL, T_INT(rnti), T_INT(frame), T_INT(slot), T_INT(lcid), T_INT(lcid_bytes), T_INT(nr_rlc_tx_list_occupancy(rnti, lcid)));
         UE->mac_stats.dl.lc_bytes[lcid] += lcid_bytes;
+        if (lcid == DL_SCH_LCID_DCCH && num > 0)
+          srb1_sdu_end = ends_sdu[num - 1];
       }
     } else if (get_softmodem_params()->phy_test || get_softmodem_params()->do_ra) {
       /* we will need the large header, phy-test typically allocates all
@@ -1198,6 +1208,10 @@ static void generate_dl_mac_pdu(gNB_MAC_INST *mac,
     UE->mac_stats.dl.current_rbs = sched_pdsch->rbSize;
     UE->mac_stats.dl.total_sdu_bytes += dlsch_total_bytes;
     mac->mac_stats.dl.used_prb_aggregate += sched_pdsch->rbSize;
+
+    // the UE applies the new CellGroup once it has received the whole RRCReconfiguration: last RLC segment
+    if (sched_pdsch->action == ack_reconfig && !srb1_sdu_end)
+      sched_pdsch->action = NULL;
 
     /* save retransmission information */
     harq->sched_pdsch = *sched_pdsch;
