@@ -612,6 +612,22 @@ static int nr_dlsch_llr(const NR_UE_DLSCH_t *dlsch,
 }
 //==============================================================================================
 
+// Use the first data symbol to choose one compensation shift for a single-RX QPSK allocation.
+static int nr_pdsch_qpsk_output_shift(const c16_t *rx, const c16_t *channel, uint32_t n_re, int channel_shift)
+{
+  // QPSK drops four more bits when forming LLRs. Aim for eight bits before that shift.
+  const int target_bits = 8;
+  uint32_t peak = 0;
+  for (uint32_t i = 0; i < n_re; i++) {
+    const c64_t product = c64x16maddConjShift(channel[i], rx[i], (c64_t){0}, 0);
+    const uint32_t magnitude = max(llabs(product.r), llabs(product.i));
+    peak = max(peak, magnitude);
+    if ((peak >> channel_shift) >= (1U << target_bits))
+      return channel_shift;
+  }
+  return peak ? min(channel_shift, max(0, (int)log2_approx(peak) - target_bits)) : channel_shift;
+}
+
 /* Main Function */
 
 uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
@@ -816,6 +832,8 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
       *log2_maxh = (log2_approx(avgs) >> 1) + log2_approx(nbRx >> 1);
     else
       *log2_maxh = nr_2layer_log2_maxh(avgs) + nr_ml_llr_maxh_off(dlsch->cw_info.qamModOrder, lbest_gate) + log2_approx(nbRx >> 1);
+    if (nbRx == 1 && nl == 1 && dlsch->cw_info.qamModOrder == 2)
+      *log2_maxh = nr_pdsch_qpsk_output_shift(rxdataF_ext[0], dl_ch_estimates_ext[0], nb_re_pdsch, *log2_maxh);
     LOG_D(PHY, "[DLSCH] AbsSubframe %d.%d log2_maxh = %d (%d)\n", frame % 1024, nr_slot_rx, *log2_maxh, avgs);
 #if T_TRACER
     T(T_UE_PHY_PDSCH_ENERGY,
