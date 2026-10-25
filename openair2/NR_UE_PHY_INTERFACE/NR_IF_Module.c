@@ -144,18 +144,6 @@ static int handle_bcch_dlsch(NR_UE_MAC_INST_t *mac,
   return 0;
 }
 
-//  L2 Abstraction Layer
-static nr_dci_format_t handle_dci(NR_UE_MAC_INST_t *mac, frame_t frame, int slot, fapi_nr_dci_indication_pdu_t *dci)
-{
-  // if notification of a reception of a PDCCH transmission of the SpCell is received from lower layers
-  // if the C-RNTI MAC CE was included in Msg3
-  // consider this Contention Resolution successful
-  if (mac->msg3_C_RNTI && mac->ra.ra_state == nrRA_WAIT_CONTENTION_RESOLUTION && dci->rnti == mac->crnti)
-    nr_ra_succeeded(mac, frame, slot);
-
-  return nr_ue_process_dci_indication_pdu(mac, frame, slot, dci);
-}
-
 /** @brief Handle PCCH reception on P-RNTI. */
 static int8_t handle_pcch(NR_UE_MAC_INST_t *mac, nr_downlink_indication_t *dl_info, int pdu_id)
 {
@@ -277,7 +265,8 @@ static uint32_t nr_ue_dl_processing(NR_UE_MAC_INST_t *mac, nr_downlink_indicatio
     LOG_T(MAC, "[L2][IF MODULE][DL INDICATION][DCI_IND]\n");
     for (int i = 0; i < dl_info->dci_ind->number_of_dcis; i++) {
       LOG_T(MAC, ">>>NR_IF_Module i=%d, dl_info->dci_ind->number_of_dcis=%d\n", i, dl_info->dci_ind->number_of_dcis);
-      nr_dci_format_t dci_format = handle_dci(mac, dl_info->frame, dl_info->slot, dl_info->dci_ind->dci_list + i);
+      const nr_dci_format_t dci_format =
+          nr_ue_process_dci_indication_pdu(mac, dl_info->frame, dl_info->slot, dl_info->dci_ind->dci_list + i);
 
       /* The check below filters out UL_DCIs which are being processed as DL_DCIs. */
       if (dci_format != NR_DL_DCI_FORMAT_1_0 && dci_format != NR_DL_DCI_FORMAT_1_1) {

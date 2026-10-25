@@ -2733,7 +2733,7 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
           }
         }
 
-        if (ra->ra_state == nrRA_WAIT_CONTENTION_RESOLUTION && !ra->cfra) {
+        if (ra->ra_state == nrRA_WAIT_CONTENTION_RESOLUTION && !ra->cfra && pdu->rnti == ra->t_crnti) {
           LOG_I(NR_MAC, "[RAPROC][%d.%d] RA-Msg3 retransmitted\n", frame_tx, slot_tx);
           // 38.321 restart the ra-ContentionResolutionTimer at each HARQ retransmission in the first symbol after the end of the
           // Msg3 transmission
