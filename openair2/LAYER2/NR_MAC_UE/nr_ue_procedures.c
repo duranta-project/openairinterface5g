@@ -4034,6 +4034,12 @@ nr_dci_format_t nr_ue_process_dci_indication_pdu(NR_UE_MAC_INST_t *mac, frame_t 
       nr_extract_dci_info(mac, dci->dci_format, dci->payloadSize, dci->rnti, dci->ss_type, dci->payloadBits, slot);
   if (format == NR_DCI_NONE)
     return NR_DCI_NONE;
+
+  // After Msg3 carries the C-RNTI, the TC-RNTI is only used to schedule Msg3 retransmissions (TS 38.213 clauses 8.3 and 8.4).
+  if (format == NR_DL_DCI_FORMAT_1_0 && rnti_type == TYPE_TC_RNTI_ && mac->msg3_C_RNTI
+      && mac->ra.ra_state == nrRA_WAIT_CONTENTION_RESOLUTION)
+    return NR_DCI_NONE;
+
   int ret = nr_ue_process_dci(mac, frame, slot, mac->def_dci_pdu_rel15[slot] + format, dci, format);
   if (ret < 0) {
     mac->stats.bad_dci++;
