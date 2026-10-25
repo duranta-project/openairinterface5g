@@ -127,11 +127,17 @@ void nr_fill_ulsch(PHY_VARS_gNB *gNB,
 void nr_schedule_rx_prach(PHY_VARS_gNB *gNB, int SFN, int Slot, nfapi_nr_prach_pdu_t *prach_pdu);
 void nr_prach_rb_mask_update(PHY_VARS_gNB *gNB, const prach_item_t *prach);
 
+// minimum PRACH correlation peak above the floor, the median correlation energy (dB x10). The margin of a real preamble
+// depends on the sequence length, the number of repetitions of the format and the SNR; the cross-correlations of tens of
+// simultaneous preambles (rfsim, format A2, 512 UEs) brought wrong peaks within about 10 dB of the floor
+#define NR_PRACH_MIN_PEAK_TO_FLOOR 120
+
 typedef struct rx_prach_out {
   uint16_t max_preamble;
   int max_preamble_energy; // dB x10, -900 when energy is 0: must stay signed
   uint16_t max_preamble_delay;
   uint16_t max_preamble_delay_raw; // raw PRACH correlation-bin delay before TA normalization
+  int peak_to_floor; // dB x10, max correlation energy above the average over all the correlation bins
 } rx_prach_out_t;
 rx_prach_out_t rx_nr_prach(const prach_item_t *, int occasion);
 
