@@ -182,6 +182,11 @@ static int8_t handle_pcch(NR_UE_MAC_INST_t *mac, nr_downlink_indication_t *dl_in
   return 0;
 }
 
+static bool waiting_for_msg4_or_msgb(const NR_UE_MAC_INST_t *mac)
+{
+  return (mac->ra.ra_state == nrRA_WAIT_CONTENTION_RESOLUTION && !mac->msg3_C_RNTI) || mac->ra.ra_state == nrRA_WAIT_MSGB;
+}
+
 // L2 Abstraction Layer
 // Note: sdu should always be processed because data and timing advance updates are transmitted by the UE
 static int8_t handle_dlsch(NR_UE_MAC_INST_t *mac, nr_downlink_indication_t *dl_info, int pdu_id)
@@ -193,14 +198,13 @@ static int8_t handle_dlsch(NR_UE_MAC_INST_t *mac, nr_downlink_indication_t *dl_i
     return 0;
   // TS 38.321 5.3.2.2: a retransmission of a TB already successfully decoded is acknowledged
   // but not delivered again (e.g. Msg4 retransmitted because the gNB missed its HARQ-ACK)
-  // During contention resolution always deliver: the NDI of the first TC-RNTI assignment is toggled
+  // An ordinary C-RNTI retransmission can also arrive while contention is pending.
   if (rx->pdu_type == FAPI_NR_RX_PDU_TYPE_DLSCH) {
     NR_UE_DL_HARQ_STATUS_t *harq = &mac->dl_harq_info[rx->pdsch_pdu.harq_pid][rx->pdsch_pdu.cw_idx];
-    bool contention_resolution = mac->ra.ra_state == nrRA_WAIT_CONTENTION_RESOLUTION || mac->ra.ra_state == nrRA_WAIT_MSGB;
     // with HARQ feedback disabled for this process (TS 38.321 5.3.2.1, NTN), there is no retransmission: the gNB sends
     // a new TB without toggling the NDI
     const bool feedback = !get_FeedbackDisabled(mac->sc_info.downlinkHARQ_FeedbackDisabled_r17, rx->pdsch_pdu.harq_pid);
-    if (feedback && harq->round > 0 && harq->tb_delivered && !contention_resolution) {
+    if (feedback && harq->round > 0 && harq->tb_delivered && !waiting_for_msg4_or_msgb(mac)) {
       LOG_D(NR_MAC, "HARQ pid %d: retransmission of an already delivered TB, not delivered again\n", rx->pdsch_pdu.harq_pid);
       return 0;
     }
@@ -233,7 +237,7 @@ void update_harq_status(NR_UE_MAC_INST_t *mac, uint8_t harq_pid, int cw_idx, uin
   if (current_harq->active) {
     LOG_D(PHY,"Updating harq_status for harq_id %d, ack/nak %d\n", harq_pid, current_harq->ack);
     // we can prepare feedback for MSG4 in advance
-    if (mac->ra.ra_state == nrRA_WAIT_CONTENTION_RESOLUTION || mac->ra.ra_state == nrRA_WAIT_MSGB)
+    if (waiting_for_msg4_or_msgb(mac))
       prepare_msg4_msgb_feedback(mac, harq_pid, ack_nack);
     else {
       current_harq->ack = ack_nack;
