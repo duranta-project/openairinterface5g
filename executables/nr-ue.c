@@ -5,6 +5,8 @@
 #include "PHY/defs_nr_common.h"
 #include "PHY/impl_defs_nr.h"
 #define _GNU_SOURCE // For pthread_setname_np
+#include <limits.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -990,7 +992,7 @@ void *UE_thread(void *arg)
   for(int i = 0; i < NUM_PROCESS_SLOT_TX_BARRIERS; i++) {
     dynamic_barrier_init(&UE->process_slot_tx_barriers[i]);
   }
-  int shiftForNextFrame = 0;
+  double shiftForNextFrame = 0.0;
   int intialSyncOffset = 0;
   openair0_timestamp_t sync_timestamp;
   bool stats_printed = false;
@@ -1143,7 +1145,7 @@ void *UE_thread(void *arg)
       }
       syncInFrame(UE, &sync_timestamp, duration_rx_to_tx, sync_offset);
       nrue_ru_write_reorder_clear_context(UE);
-      shiftForNextFrame = -round(UE->max_pos_acc * time_sync_I);
+      shiftForNextFrame = -(UE->max_pos_acc * time_sync_I);
       LOG_I(PHY,
             "max_pos_acc = %d, drift during the initial sync %d samples (%d frames)\n",
             UE->max_pos_acc,
@@ -1257,12 +1259,15 @@ void *UE_thread(void *arg)
 
     int iq_shift_to_apply = 0;
     if (slot_nr == nb_slot_frame - 1) {
-      // we shift of half of measured drift, at each beginning of frame for both rx and tx
-      iq_shift_to_apply = shiftForNextFrame;
+      const double applied = round(shiftForNextFrame);
+      AssertFatal(isfinite(applied) && applied >= INT_MIN && applied <= INT_MAX, "Invalid timing shift %f\n", applied);
+      iq_shift_to_apply = (int)applied;
       // autonomous timing advance calculation, which does not use SIB19 information
       if (ntn_koffset && get_nrUE_params()->autonomous_ta)
-        UE->timing_advance_ntn -= 2 * shiftForNextFrame;
-      shiftForNextFrame = -round(UE->max_pos_acc * get_nrUE_params()->time_sync_I);
+        UE->timing_advance_ntn -= 2 * iq_shift_to_apply;
+      // Fresh PBCH feedback replaces this prediction, including the unused fraction.
+      const double remainder = UE->sl_mode == SL_NOT_SUPPORTED ? shiftForNextFrame - applied : 0.0;
+      shiftForNextFrame = remainder - UE->max_pos_acc * get_nrUE_params()->time_sync_I;
     }
 
     // Calculate new TA based on SIB19 information for each subframe in NTN mode, if "autonomous_ta" is not enabled
