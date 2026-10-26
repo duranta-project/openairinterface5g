@@ -79,6 +79,7 @@ typedef struct pdusession_s {
   /* Unique pdusession_id for the UE. */
   int pdusession_id;
   byte_array_t nas_pdu;
+  uint32_t nas_seq; // reception order of nas_pdu, as in rrc_nas_entry_t
   /* Quality of service for this pdusession */
   seq_arr_t qos;
   /* The transport layer address for the IP packets */
@@ -196,6 +197,7 @@ typedef struct nr_handover_context_s nr_handover_context_t;
 typedef struct rrc_nas_entry_s {
   STAILQ_ENTRY(rrc_nas_entry_s) next;
   byte_array_t nas;
+  uint32_t seq; // reception order from NGAP
 } rrc_nas_entry_t;
 
 typedef struct gNB_RRC_UE_s {
@@ -284,6 +286,7 @@ typedef struct gNB_RRC_UE_s {
 
   /* Downlink NAS PDUs waiting for an RRC message, in sending order (TS 38.300 §7.6) */
   STAILQ_HEAD(rrc_nas_queue_s, rrc_nas_entry_s) nas_queue;
+  uint32_t nas_seq; // reception order of the next NAS PDU
 
   /* TS 38.413 9.3.3.23 / 38.304 §7.1: 0..1023, or UINT16_MAX if absent */
   uint16_t ue_identity_index;

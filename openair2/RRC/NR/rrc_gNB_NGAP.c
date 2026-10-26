@@ -507,9 +507,6 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
   UE->ue_identity_index = req->has_ue_identity_index ? (req->ue_identity_index & 0x3FF) : UINT16_MAX;
   UE->ue_specific_drx_rf = req->has_ue_specific_drx ? req->ue_specific_drx_rf : 0;
 
-  /* the NAS PDU waits in the queue until this procedure sends it, or a Downlink NAS Transport before that */
-  rrc_gNB_enqueue_nas(UE, req->nas_pdu);
-
   /* TS 38.413 8.3.1.2: store the UE Aggregate Maximum Bit Rate when received, even without PDU session to set up:
    * the AMF does not repeat it in a later PDU Session Resource Setup Request */
   if (req->has_ue_ambr) {
@@ -538,7 +535,8 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
 
       /* This is a PDU session that is not yet active for this UE: add it to the list */
       DevAssert(ps_count < req->nb_of_pdusessions);
-      cp_pdusession_resource_item_to_pdusession(&psessions[ps_count++], src, UE->rrc_ue_id);
+      cp_pdusession_resource_item_to_pdusession(&psessions[ps_count], src, UE->rrc_ue_id);
+      psessions[ps_count++].nas_seq = UE->nas_seq++;
     }
 
     UE->n_initial_pdu = 0;
@@ -548,6 +546,10 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
       UE->n_initial_pdu = ps_count;
     }
   }
+
+  /* The NAS PDU waits in the queue until this procedure sends it, or a Downlink NAS Transport before that.
+   * In the NGAP message, it follows the ones of the PDU sessions */
+  rrc_gNB_enqueue_nas(UE, req->nas_pdu);
 
   /* security */
   set_UE_security_algos(rrc, UE, &req->security_capabilities);
@@ -865,8 +867,10 @@ void rrc_gNB_process_NGAP_PDUSESSION_SETUP_REQ(MessageDef *msg_p, instance_t ins
   UE->amf_ue_ngap_id = msg->amf_ue_ngap_id;
 
   pdusession_t to_setup[NR_MAX_NB_PDU_SESSIONS] = {0};
-  for (int i = 0; i < msg->nb_pdusessions_tosetup; ++i)
+  for (int i = 0; i < msg->nb_pdusessions_tosetup; ++i) {
     cp_pdusession_resource_item_to_pdusession(&to_setup[i], &msg->pdusession[i], UE->rrc_ue_id);
+    to_setup[i].nas_seq = UE->nas_seq++;
+  }
 
   /** Set AMBR if provided (optional) */
   if (msg->has_ue_ambr) {
@@ -1143,6 +1147,7 @@ static void nr_rrc_update_pdusession(gNB_RRC_INST *rrc,
   pdusession_t *dst = &session->param;
   dst->pdusession_id = sessMod->pdusession_id;
   dst->nas_pdu = sessMod->nas_pdu;
+  dst->nas_seq = UE->nas_seq++;
   dst->nssai = sessMod->nssai;
   DevAssert(dst->qos.data);
 

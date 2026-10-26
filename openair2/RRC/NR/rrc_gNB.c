@@ -938,6 +938,7 @@ void rrc_gNB_enqueue_nas(gNB_RRC_UE_t *UE, byte_array_t nas)
     return;
   rrc_nas_entry_t *e = calloc_or_fail(1, sizeof(*e));
   e->nas = nas;
+  e->seq = UE->nas_seq++;
   STAILQ_INSERT_TAIL(&UE->nas_queue, e, next);
 }
 
@@ -952,10 +953,36 @@ byte_array_t rrc_gNB_dequeue_nas(gNB_RRC_UE_t *UE)
   return nas;
 }
 
-/** @brief Move the queued NAS PDUs to an RRCReconfiguration, after the PDUs it already has.
+/** @brief Queue the NAS PDUs of the PDU sessions in the order of reception (TS 38.300 §7.6) */
+static void rrc_gNB_queue_session_nas(gNB_RRC_UE_t *UE)
+{
+  FOR_EACH_SEQ_ARR (rrc_pdu_session_param_t *, session, &UE->pduSessions) {
+    if (session->param.nas_pdu.len == 0)
+      continue;
+    rrc_nas_entry_t *e = calloc_or_fail(1, sizeof(*e));
+    e->nas = session->param.nas_pdu;
+    e->seq = session->param.nas_seq;
+    session->param.nas_pdu = (byte_array_t){0};
+
+    rrc_nas_entry_t *prev = NULL;
+    rrc_nas_entry_t *it;
+    STAILQ_FOREACH (it, &UE->nas_queue, next) {
+      if (it->seq > e->seq)
+        break;
+      prev = it;
+    }
+    if (prev)
+      STAILQ_INSERT_AFTER(&UE->nas_queue, prev, e, next);
+    else
+      STAILQ_INSERT_HEAD(&UE->nas_queue, e, next);
+  }
+}
+
+/** @brief Move the NAS PDUs of the UE to an RRCReconfiguration.
  * Not for reconfiguration with sync: dedicatedNAS-MessageList is absent there (TS 38.331 §6.2.2, condition nonHO) */
 void rrc_gNB_add_nas_to_reconfig(gNB_RRC_UE_t *UE, nr_rrc_reconfig_param_t *params)
 {
+  rrc_gNB_queue_session_nas(UE);
   while (!STAILQ_EMPTY(&UE->nas_queue) && params->num_nas_msg < MAX_DRBS_PER_UE)
     params->dedicated_NAS_msg_list[params->num_nas_msg++] = rrc_gNB_dequeue_nas(UE);
 }
@@ -979,13 +1006,6 @@ nr_rrc_reconfig_param_t get_RRCReconfiguration_params(gNB_RRC_INST *rrc, gNB_RRC
 
   FOR_EACH_SEQ_ARR(rrc_pdu_session_param_t *, item, &UE->pduSessions) {
     pdusession_t *session = &item->param;
-    // Collect NAS PDUs
-    if (session->nas_pdu.len > 0) {
-      params.dedicated_NAS_msg_list[params.num_nas_msg++] = session->nas_pdu;
-      session->nas_pdu.buf = NULL;
-      session->nas_pdu.len = 0;
-      LOG_D(NR_RRC, "Transfer NAS info with size %ld to RRCReconfiguration params\n", session->nas_pdu.len);
-    }
     // Collect DRBs to release for PDU sessions marked for release
     if (item->status == PDU_SESSION_STATUS_TORELEASE || item->status == PDU_SESSION_STATUS_NOTIFYONRELEASE) {
       if (!params.drb_rel)
