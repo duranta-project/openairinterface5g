@@ -331,6 +331,9 @@ typedef struct {
   int n0_power_tot_dB;
   //! estimated avg noise power per RB per RX ant (lin)
   fourDimArray_t *n0_subband_power;
+  bool n0_measured[MAX_BWP_SIZE];
+  //! Noise on the middle RB for PUCCH format 0, including interference at DC.
+  uint32_t pucch0_dc_noise[MAX_ANT];
   //! estimated avg subband noise power (dB)
   int n0_subband_power_avg_dB;
   //! estimated avg subband noise power per antenna (dB)
