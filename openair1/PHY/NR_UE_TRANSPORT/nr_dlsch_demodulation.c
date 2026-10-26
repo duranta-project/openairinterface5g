@@ -659,10 +659,6 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
   // Reinterpret flat dl_ch_estimates_ext as [nl][nbRx][rx_size_symbol]
   c16_t(*chFext)[nbRx][rx_size_symbol] = (void *)dl_ch_estimates_ext;
 
-  c16_t *p_rxComp[nl];
-  for (int l = 0; l < nl; l++)
-    p_rxComp[l] = rxdataF_comp[l];
-
   const int frame = proc->frame_rx;
   const int nr_slot_rx = proc->nr_slot_rx;
   uint8_t slot = 0;
@@ -857,16 +853,17 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
                           pdsch_buf_size_max,
                           nbRx,
                           nl,
+                          pdsch_buf_size_max,
                           rxdataF_ext,
                           chFext,
                           dl_ch_mag,
                           dl_ch_magb,
                           dl_ch_magr,
-                          p_rxComp,
+                          rxdataF_comp,
                           need_rho ? (c16_t(*)[nl][pdsch_buf_size_max])rho_dl : NULL,
                           ptrs_phase,
                           dlsch->cw_info.qamModOrder,
-                          0, // symbol already baked into p_rxComp
+                          0, // rxdataF_comp holds this symbol only
                           *log2_maxh);
   stop_meas_nr_ue_phy(ue, DLSCH_CHANNEL_COMPENSATION_STATS);
   if (meas_enabled) {
@@ -962,6 +959,7 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
     // with the ml receiver): fused Gram-fed per-RE MMSE (L=1) + per-layer LLR, as in the gNB inner_rx.
     __attribute__((aligned(32))) int16_t sym_llr[2][llr_per_symbol];
     int16_t *p_symllr[2] = {sym_llr[0], sym_llr[1]};
+    c16_t *p_rxComp[2] = {rxdataF_comp[0], rxdataF_comp[1]};
     start_meas_nr_ue_phy(ue, DLSCH_LLR_STATS);
     nr_compute_MMSE_llr(p_rxComp,
                         rx_size_symbol,
