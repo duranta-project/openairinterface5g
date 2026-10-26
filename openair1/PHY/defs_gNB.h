@@ -348,6 +348,8 @@ typedef struct PHY_MEASUREMENTS_gNB_s {
   int n0_power_tot_dB;
   //! estimated avg noise power per RB per RX ant (lin)
   fourDimArray_t *n0_subband_power;
+  //! Linear PUCCH format 0 noise power per receive port and RB, zero until measured.
+  float pucch0_noise[MAX_ANT][MAX_BWP_SIZE];
   //! estimated avg subband noise power (dB)
   int n0_subband_power_avg_dB;
   //! estimated avg subband noise power per antenna (dB)

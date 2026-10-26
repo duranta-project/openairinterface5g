@@ -250,6 +250,7 @@ void phy_free_nr_gNB(PHY_VARS_gNB *gNB)
 {
   PHY_MEASUREMENTS_gNB *meas = &gNB->measurements;
   free_and_zero(meas->n0_subband_power);
+  memset(meas->pucch0_noise, 0, sizeof(meas->pucch0_noise));
 
   free_ul_reference_signal_sequences();
   free_gnb_lowpapr_sequences();

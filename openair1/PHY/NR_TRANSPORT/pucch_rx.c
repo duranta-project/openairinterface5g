@@ -192,7 +192,10 @@ void nr_decode_pucch0(PHY_VARS_gNB *gNB,
   uint8_t index = 0;
 
   const int nb_re_pucch = NR_NB_SC_PER_RB * pucch_pdu->prb_size; // prb size is 1
-  int64_t signal_energy = 0, signal_energy_ant0 = 0;
+  uint64_t signal_energy = 0, signal_energy_ant0 = 0;
+  // Both gNB and pucchsim pass a view starting at the first selected receive port.
+  const int first_ant = rxdataF - gNB->common_vars.rxdataF;
+  double noise[2] = {0};
 
   c64_t xr[num_sp_streams][nb_symbols][nb_re_pucch] __attribute__((aligned(32)));
   for (int l = 0; l < nb_symbols; l++) {
@@ -211,12 +214,15 @@ void nr_decode_pucch0(PHY_VARS_gNB *gNB,
         printf("x (%d,%d), xr (%ld,%ld)\n", x_re[l][n], x_im[l][n], xr[aa][l][n].r, xr[aa][l][n].i);
 #endif
       }
-      int energ = signal_energy_nodc(rp, nb_re_pucch);
+      const uint32_t energ = signal_energy_nodc(rp, nb_re_pucch);
       signal_energy += energ;
+      if (pucch_pdu->bit_len_harq)
+        noise[l] += gNB->measurements.pucch0_noise[first_ant + aa][prb_offset[l]];
       if (aa == 0)
         signal_energy_ant0 += energ;
     }
   }
+  const uint64_t signal_sum = signal_energy;
   signal_energy /= nb_symbols * num_sp_streams;
   signal_energy_ant0 /= nb_symbols;
   int pucch_power_dBtimes10 = 10 * dB_fixed(signal_energy);
@@ -311,22 +317,23 @@ void nr_decode_pucch0(PHY_VARS_gNB *gNB,
   uci_stats->pucch0_n01 = pucch0_n01;
   uci_stats->pucch0_thres = gNB->pucch0_thres;
 
-  // estimate CQI for MAC (from antenna port 0 only)
-  int max_n0 =
-      max(gNB->measurements.n0_subband_power_tot_dB[prb_offset[0]], gNB->measurements.n0_subband_power_tot_dB[prb_offset[1]]);
-  const int SNRtimes10 = pucch_power_dBtimes10 - (10 * max_n0);
+  const int max_n0 = max(pucch0_n00, pucch0_n01);
+  int SNRtimes10;
   int cqi;
-  if (SNRtimes10 < -640)
-    cqi = 0;
-  else if (SNRtimes10 > 635)
-    cqi = 255;
-  else
-    cqi = (640 + SNRtimes10) / 5;
-
   bool no_conf = false;
-  if (nr_sequences > 1) {
-    if (/*xrtmag_dBtimes10 < (30+xrtmag_next_dBtimes10) ||*/ SNRtimes10 < gNB->pucch0_thres) {
-      no_conf = true;
+  if (pucch_pdu->bit_len_harq == 0) {
+    SNRtimes10 = pucch_power_dBtimes10 - 10 * max_n0;
+    cqi = min(255, max(0, (640 + SNRtimes10) / 5));
+  } else {
+    // All ports are measured together. Both hops must have a noise estimate.
+    const bool measured = noise[0] > 0 && noise[nb_symbols - 1] > 0;
+    const double denominator = nb_symbols * max(noise[0], noise[1]);
+    const double snr_x10 = measured && signal_sum ? 100.0 * log10(signal_sum / denominator) : -640;
+    no_conf = !measured || !signal_sum || snr_x10 < gNB->pucch0_thres;
+    SNRtimes10 = lround(snr_x10);
+    // MAC reserves CQI 255 for unavailable measurements.
+    cqi = measured ? min(254, max(0, (640 + SNRtimes10) / 5)) : 0xff;
+    if (no_conf) {
       LOG_D(PHY,
             "%d.%d PUCCH bad confidence: %d threshold, %d, %d, %d\n",
             frame,
