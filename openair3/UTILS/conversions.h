@@ -2,10 +2,16 @@
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  */
 
-#include "assertions.h"
-
 #ifndef CONVERSIONS_H_
 #define CONVERSIONS_H_
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "assertions.h"
+#include "utils.h"
 
 # define ntoh_int32_buf(bUF)        \
     ((uint32_t)(*((uint8_t*)bUF)) << 24) | ((*((uint8_t*)bUF + 1)) << 16) | ((*((uint8_t*)bUF + 2)) << 8)   \
