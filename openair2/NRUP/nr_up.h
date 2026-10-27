@@ -27,6 +27,8 @@ typedef enum nr_up_transfer_user_data_action_e {
   NR_UP_TRANSFER_DROP,
 } nr_up_transfer_user_data_action_t;
 
+typedef void (*nr_up_drb_discard_fn_t)(ue_id_t ue_id, rb_id_t drb_id, int sdu_id);
+
 /** Request to send DDS */
 typedef struct nr_up_data_delivery_status_req_s {
   ue_id_t ue_id;
@@ -47,6 +49,8 @@ typedef struct nr_up_if_s {
   nr_up_data_delivery_status_fn_t data_delivery_status;
   /** RLC to PDCP DRB delivery (backend set at init) */
   nr_up_dds_user_data_fn_t dds_user_data;
+  /// PDCP discardTimer: discard the DRB PDUs up to sdu_id not transmitted yet; NULL: not supported (F1/CU)
+  nr_up_drb_discard_fn_t discard_drb;
 } nr_up_if_t;
 
 /** Last DDS reported toward the peer (mono sync or F1 DU TX). */
