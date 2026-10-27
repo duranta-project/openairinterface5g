@@ -285,7 +285,7 @@ static void nr_rrc_f1_ho_acknowledge(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
     params.masterKeyUpdate = true;
     params.nextHopChainingCount = UE->nh_ncc;
   }
-  UE->xids[params.transaction_id] = RRC_DEDICATED_RECONF;
+  rrc_start_transaction(UE, params.transaction_id, RRC_DEDICATED_RECONF);
   byte_array_t buffer = rrc_gNB_encode_RRCReconfiguration(UE, params);
   free_RRCReconfiguration_params(params);
   if (!buffer.len) {
@@ -591,7 +591,7 @@ static byte_array_t rrc_gNB_encode_HandoverCommand(gNB_RRC_UE_t *UE, gNB_RRC_INS
   when receiving reconfiguration with sync [...]. Similarly, for DRBs
   PDCP re-establishment is necessary with derivation of new UP keys */
   nr_rrc_reconfig_param_t params = get_RRCReconfiguration_params(rrc, UE, (1 << 1) | (1 << 2), true);
-  UE->xids[params.transaction_id] = RRC_DEDICATED_RECONF;
+  rrc_start_transaction(UE, params.transaction_id, RRC_DEDICATED_RECONF);
 
   params.security_config = sec;
   params.masterKeyUpdate = true;
