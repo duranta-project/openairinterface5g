@@ -13,7 +13,7 @@
 
 static pthread_mutex_t   timer_thread_mutex   = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t    timer_thread_cond    = PTHREAD_COND_INITIALIZER;
-static volatile uint64_t timer_thread_curtime = 0;
+static _Atomic uint64_t timer_thread_curtime = 0;
 
 static void *nr_pdcp_timer_thread(void *_nr_pdcp_ue_manager)
 {

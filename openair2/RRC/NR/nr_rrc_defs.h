@@ -137,6 +137,7 @@ typedef enum {
   RRC_UECAPABILITY_ENQUIRY,
   RRC_F1_NRDC_IN_PROGRESS,
   RRC_SECURITY_MODE_COMMAND,
+  RRC_RELEASE_LOCAL, /* RRCSetup unanswered: F1 UE context release sent, RRC context removed at its completion */
 } rrc_action_t;
 
 typedef struct nr_rrc_config {
@@ -260,6 +261,8 @@ typedef struct gNB_RRC_UE_s {
   seq_arr_t drbs;
 
   rrc_action_t xids[NR_RRC_TRANSACTION_IDENTIFIER_NUMBER];
+  /// PDCP time (ms) after which the transaction of this xid is given up, 0 when not supervised
+  uint64_t xid_deadline_ms[NR_RRC_TRANSACTION_IDENTIFIER_NUMBER];
   uint8_t e_rab_release_command_flag;
   uint32_t ue_rrc_inactivity_timer;
   uint32_t                           ue_reestablishment_counter;
