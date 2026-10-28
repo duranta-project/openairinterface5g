@@ -907,8 +907,8 @@ nfapi_nr_ue_csi_payload_t nr_ue_aperiodic_csi_reporting(NR_UE_MAC_INST_t *mac, d
     return csi;
   const int state = csi_request.val - 1;
   if (state >= n_states) {
-    // a false DCI: the gNB never sends a codepoint beyond the configured trigger states
-    LOG_W(NR_MAC, "Ignoring CSI request codepoint %d with %d trigger states (false DCI?)\n", csi_request.val, n_states);
+    // e.g. a request sent for a new configuration not applied yet
+    LOG_E(NR_MAC, "CSI request codepoint %d but %d trigger states, no CSI report\n", csi_request.val, n_states);
     return csi;
   }
   NR_CSI_AperiodicTriggerState_t *trigger_state = aperiodicTriggerStateList->list.array[state];
