@@ -71,6 +71,10 @@ static NR_UE_NR_Capability_t *create_minimal_capability(int band, bool with_band
   AssertFatal(cap, "out of memory\n");
   asn1cSequenceAdd(cap->rf_Parameters.supportedBandListNR.list, NR_BandNR_t, bandnr);
   bandnr->bandNR = band;
+  // 256QAM in DL and UL: the gNB then uses the MCS table 1 in both directions (TS 38.214 5.1.3.1 and 6.1.4.1)
+  asn1cCallocOne(bandnr->pusch_256QAM, NR_BandNR__pusch_256QAM_supported);
+  asn1cCalloc(cap->phy_Parameters.phy_ParametersFR1, phy_fr1);
+  asn1cCallocOne(phy_fr1->pdsch_256QAM_FR1, NR_Phy_ParametersFR1__pdsch_256QAM_FR1_supported);
   if (!with_band_combination)
     return cap;
 
