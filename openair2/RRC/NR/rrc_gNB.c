@@ -983,7 +983,7 @@ static void rrc_gNB_queue_session_nas(gNB_RRC_UE_t *UE)
 void rrc_gNB_add_nas_to_reconfig(gNB_RRC_UE_t *UE, nr_rrc_reconfig_param_t *params)
 {
   rrc_gNB_queue_session_nas(UE);
-  while (!STAILQ_EMPTY(&UE->nas_queue) && params->num_nas_msg < MAX_DRBS_PER_UE)
+  while (!STAILQ_EMPTY(&UE->nas_queue) && params->num_nas_msg < NR_MAX_DEDICATED_NAS_MSG)
     params->dedicated_NAS_msg_list[params->num_nas_msg++] = rrc_gNB_dequeue_nas(UE);
 }
 
