@@ -16,7 +16,6 @@ extern "C" {
 #endif
 
 #define ORU_MAX_BF_WEIGHTS 64
-#define ORU_MAX_BFW_COUNTS 4 // weight counts per vector the O-RU accepts at once
 #define MAX_DL_STREAMS_PER_SYMBOL 16 // cap on distinct (eaxc, beam) pairs declared for one DL symbol
 // Cap on U-Plane PRB-run fragments stored for one DL symbol, across all (eaxc, beam) pairs. O-RAN CUS
 // 5.5 allows application fragmentation: a 273-PRB symbol needs ten uncompressed or six BFP9
@@ -218,11 +217,10 @@ void *init_packet_processor(int numerology,
 void write_ul_iq(void *context, uint32_t *rxdataF, int symbol, const ul_job_t *job);
 void write_prach_iq(void *context, uint32_t **txdataF, int nb_rx, int frame, int slot_in_frame, int symbol);
 void cleanup_packet_processor(void *context);
-// Accepts ext1/ext11 weight vectors of each of the num_counts counts (M-plane array element counts). A vector is decoded
-// with the first count its extLen fits, so the counts must differ by 4 or more: 4 weights of 4 bits or more take a 4-byte
-// extLen word. No count ignores dynamic weights.
-void set_bf_weight_counts(void *context, const int *counts, int num_counts);
-// set_bf_weight_counts() with the one count num_bf_weights, or none for 0
+// Weights per ext1/ext11 vector: K of the tx-array (DL) and of the rx-array (UL and PRACH), O-RAN CUS 7.7.1.3 NOTE 1.
+// 0 ignores the dynamic weights of that direction.
+void set_bf_weight_counts(void *context, int num_weights_dl, int num_weights_ul);
+// set_bf_weight_counts() with num_bf_weights in both directions
 void set_num_bf_weights(void *context, int num_bf_weights);
 // Static U-Plane compression, an M-Plane setting: comp_method in both directions at iq_width (PRACH: prach_iq_width,
 // 0 = iq_width), with no udCompHdr in the U-Plane. iq_width 0 keeps the dynamic compression: DL takes the IQ width from
@@ -248,10 +246,16 @@ int read_dl_iq_streams(void *context,
 // Beam the DU declared (C-Plane section type 3 beamId) for PRACH stream `aarx` at `symbol` of `slot_in_frame`, or -1
 // when no PRACH C-Plane section covers that symbol.
 int get_prach_beam_id(void *context, int slot_in_frame, int aarx, int symbol);
-// As get_prach_beam_id(), and *bfw gets that section's dynamic weights, read per bundle with get_bf_weights(). With SE11
-// the bundles have their own beamIds and the returned section beamId is ignored (CUS 7.9.4.1).
-// On -1, *bfw has no bundles.
-int get_prach_bfw_set(void *context, int slot_in_frame, int aarx, int symbol, oru_bfw_set_t *bfw);
+// PRACH C-Plane section (Section Type 3) of a stream at a symbol
+typedef struct {
+  int beam_id; // section beamId; with SE11 the bundles have their own beamIds and this one is ignored (CUS 7.9.4.1)
+  int start_prb; // startPrbc
+  int re_offset; // RE of the section where write_prach_iq() puts the first sequence bin
+  oru_bfw_set_t bfw; // dynamic weights, read per bundle with get_bf_weights()
+} oru_prach_section_t;
+// Section of PRACH stream `aarx` at `symbol` of `slot_in_frame`. Returns false when no PRACH C-Plane section covers that
+// symbol: then *sect has no bundles.
+bool get_prach_section(void *context, int slot_in_frame, int aarx, int symbol, oru_prach_section_t *sect);
 // Copies bundle `bundle` of `set`: its weights and its beamId. Returns the weight count of its vector.
 // Returns 0 if the beamId has no dynamic weights (static codebook).
 // Returns -1 if the weights were overwritten (bfw_stale; *beam_id unset).

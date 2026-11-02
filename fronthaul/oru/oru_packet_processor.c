@@ -166,7 +166,7 @@ typedef struct {
   dl_symbol_job_t dl_symbol_jobs[MAX_CONCURRENT_DL_JOBS];
   dl_symbol_job_t *dl_symbol_rx_window[NUM_CONCURRENT_DL_SYMBOL_WINDOWS];
   bool was_dl_symbol_completed[NUM_CONCURRENT_DL_SYMBOL_WINDOWS];
-  // The C-Plane thread sends PRACH jobs to the PRACH reader (get_prach_bfw_set() and write_prach_iq(), one thread)
+  // The C-Plane thread sends PRACH jobs to the PRACH reader (get_prach_section() and write_prach_iq(), one thread)
   // through prach_ready_jobs. The reader returns them through prach_free_jobs. Each table, indexed by
   // slot % PRACH_SLOT_DEPTH, has one user only.
   struct rte_ring *prach_free_jobs;
@@ -205,8 +205,9 @@ typedef struct {
   rte_spinlock_t ul_send_lock;
   size_t mtu;
   fh_comp_method_t comp_method;
-  int bfw_counts[ORU_MAX_BFW_COUNTS]; // weight counts per ext1/ext11 vector, tried in order
-  int num_bfw_counts;
+  // weights per ext1/ext11 vector, 0 ignores dynamic weights
+  int bfw_num_weights_dl;
+  int bfw_num_weights_ul; // also PRACH
   // static compression: IQ widths of comp_method in both directions, 0 when dynamic
   uint8_t static_iq_width;
   uint8_t static_prach_iq_width;
@@ -393,34 +394,26 @@ void *init_packet_processor(int numerology,
 }
 
 // Call before C-Plane traffic starts: new counts drop the stored weights, and the C-Plane thread writes them without a lock.
-void set_bf_weight_counts(void *context, const int *counts, int num_counts)
+void set_bf_weight_counts(void *context, int num_weights_dl, int num_weights_ul)
 {
   oru_packet_processor_context_t *ctx = (oru_packet_processor_context_t *)context;
-  AssertFatal(num_counts >= 0 && num_counts <= ORU_MAX_BFW_COUNTS,
-              "%d weight counts, at most %d supported\n",
-              num_counts,
-              ORU_MAX_BFW_COUNTS);
-  for (int i = 0; i < num_counts; i++) {
-    AssertFatal(counts[i] > 0 && counts[i] <= ORU_MAX_BF_WEIGHTS,
-                "weight count %d out of range [1..%d]\n",
-                counts[i],
-                ORU_MAX_BF_WEIGHTS);
-    for (int j = 0; j < i; j++)
-      AssertFatal(abs(counts[i] - counts[j]) >= 4,
-                  "weight counts %d and %d must differ by 4 or more to tell their vectors apart\n",
-                  counts[j],
-                  counts[i]);
-  }
-  if (num_counts != ctx->num_bfw_counts || memcmp(counts, ctx->bfw_counts, num_counts * sizeof(*counts)) != 0)
+  AssertFatal(num_weights_dl >= 0 && num_weights_dl <= ORU_MAX_BF_WEIGHTS,
+              "DL weight count %d out of range [0..%d]\n",
+              num_weights_dl,
+              ORU_MAX_BF_WEIGHTS);
+  AssertFatal(num_weights_ul >= 0 && num_weights_ul <= ORU_MAX_BF_WEIGHTS,
+              "UL weight count %d out of range [0..%d]\n",
+              num_weights_ul,
+              ORU_MAX_BF_WEIGHTS);
+  if (num_weights_dl != ctx->bfw_num_weights_dl || num_weights_ul != ctx->bfw_num_weights_ul)
     reset_bf_weights(ctx);
-  memcpy(ctx->bfw_counts, counts, num_counts * sizeof(*counts));
-  ctx->num_bfw_counts = num_counts;
+  ctx->bfw_num_weights_dl = num_weights_dl;
+  ctx->bfw_num_weights_ul = num_weights_ul;
 }
 
 void set_num_bf_weights(void *context, int num_bf_weights)
 {
-  AssertFatal(num_bf_weights >= 0, "num_bf_weights %d is negative\n", num_bf_weights);
-  set_bf_weight_counts(context, &num_bf_weights, num_bf_weights > 0);
+  set_bf_weight_counts(context, num_bf_weights, num_bf_weights);
 }
 
 oru_eaxc_lists_t oru_eaxc_ru_port_lists(int prach_eaxc_offset)
@@ -1087,6 +1080,7 @@ static const uint8_t *parse_section_extensions(oru_packet_processor_context_t *c
                                                uint16_t beam_id,
                                                int start_prb,
                                                int num_prb,
+                                               int n_weights,
                                                oru_bfw_set_t *bfw);
 
 void handle_prach_cplane_packet(oru_packet_processor_context_t *ctx,
@@ -1156,6 +1150,7 @@ void handle_prach_cplane_packet(oru_packet_processor_context_t *ctx,
                                                    section->hdr.u.s3.beamId,
                                                    section->hdr.u1.common.startPrbc,
                                                    num_prb,
+                                                   ctx->bfw_num_weights_ul,
                                                    &bfw);
     const uint16_t section_id = section->hdr.u1.common.sectionId;
     if (section_id != SECTION_ID_UNCOUPLED && fh_bitmap_test(cited, section_id)) {
@@ -1280,69 +1275,60 @@ static oru_bfw_set_t bfw_ext11_set(oru_packet_processor_context_t *ctx,
   return set;
 }
 
-// Decodes the weights of an ext1 of ext_len bytes and stores them for beam_id. Without configured weights it only counts
+// Decodes the n_weights weights of an ext1 of ext_len bytes and stores them for beam_id. With n_weights 0 it only counts
 // the ext1. Returns false if the weights don't decode.
-static bool parse_section_ext1(oru_packet_processor_context_t *ctx, uint16_t beam_id, const uint8_t *ext, size_t ext_len)
+static bool parse_section_ext1(oru_packet_processor_context_t *ctx,
+                               uint16_t beam_id,
+                               const uint8_t *ext,
+                               size_t ext_len,
+                               int n_weights)
 {
   ctx->stats.cplane_ext1_received++;
-  if (ctx->num_bfw_counts == 0)
+  if (n_weights == 0)
     return true;
   c16_t weights[ORU_MAX_BF_WEIGHTS];
-  // The first count whose length fits; another error is the same for every count
-  for (int c = 0; c < ctx->num_bfw_counts; c++) {
-    const int n = ctx->bfw_counts[c];
-    xran_ext_err_t err = xran_decode_bfw_ext1(ext, ext_len, n, weights);
-    if (err == XRAN_EXT_ERR_EXT_LEN)
-      continue;
-    if (err != XRAN_EXT_OK)
-      return false;
-    bfw_store(ctx, beam_id, weights, n);
-    return true;
-  }
-  return false;
+  if (xran_decode_bfw_ext1(ext, ext_len, n_weights, weights) != XRAN_EXT_OK)
+    return false;
+  bfw_store(ctx, beam_id, weights, n_weights);
+  return true;
 }
 
-// Decodes the beamIds and weights of an ext11 of ext_len bytes for a section of num_prb PRBs from start_prb and stores each
-// bundle's weights for its beamId; *bfw gets the bundles. Without configured weights it only counts the ext11. Returns
-// false if the extension doesn't decode.
+// Decodes the beamIds and n_weights weights per bundle of an ext11 of ext_len bytes for a section of num_prb PRBs from
+// start_prb and stores each bundle's weights for its beamId; *bfw gets the bundles. With n_weights 0 it only counts the
+// ext11. Returns false if the extension doesn't decode.
 static bool parse_section_ext11(oru_packet_processor_context_t *ctx,
                                 int start_prb,
                                 const uint8_t *ext,
                                 size_t ext_len,
                                 int num_prb,
+                                int n_weights,
                                 oru_bfw_set_t *bfw)
 {
   ctx->stats.cplane_ext11_received++;
-  if (ctx->num_bfw_counts == 0)
+  if (n_weights == 0)
     return true;
   xran_bfw_ext11_hdr_t hdr;
   int num_bundles;
-  // The first count whose length fits; another error is the same for every count
-  for (int c = 0; c < ctx->num_bfw_counts; c++) {
-    const int n = ctx->bfw_counts[c];
-    xran_ext_err_t err = xran_decode_bfw_ext11(ext,
-                                               ext_len,
-                                               num_prb,
-                                               n,
-                                               ctx->ext11_max_bundles,
-                                               &hdr,
-                                               &num_bundles,
-                                               ctx->ext11_beam_ids,
-                                               ctx->ext11_weights);
-    if (err == XRAN_EXT_ERR_EXT_LEN)
-      continue;
-    if (err != XRAN_EXT_OK)
-      return false;
-    *bfw = bfw_ext11_set(ctx, start_prb, &hdr, num_bundles, n);
-    return true;
-  }
-  return false;
+  if (xran_decode_bfw_ext11(ext,
+                            ext_len,
+                            num_prb,
+                            n_weights,
+                            ctx->ext11_max_bundles,
+                            &hdr,
+                            &num_bundles,
+                            ctx->ext11_beam_ids,
+                            ctx->ext11_weights)
+      != XRAN_EXT_OK)
+    return false;
+  *bfw = bfw_ext11_set(ctx, start_prb, &hdr, num_bundles, n_weights);
+  return true;
 }
 
 // Walks the extension chain in [ext, end) of a section of num_prb PRBs from start_prb, with the given beamId and ef,
 // counting malformed ext1, ext11 and other extensions, and a chain that ends before an extension its ef promised. Returns
-// the end of the chain, or NULL at the first error, since the rest of the chain can't be located. A decoded ext11 sets
-// *bfw. Otherwise *bfw gets the weights stored for beam_id, by an ext1 of this section or an earlier one.
+// the end of the chain, or NULL at the first error, since the rest of the chain can't be located. ext1/ext11 vectors
+// have n_weights weights, the count of the section's direction. A decoded ext11 sets *bfw. Otherwise *bfw gets the
+// weights stored for beam_id, by an ext1 of this section or an earlier one.
 static const uint8_t *parse_section_extensions(oru_packet_processor_context_t *ctx,
                                                const uint8_t *ext,
                                                const uint8_t *end,
@@ -1350,6 +1336,7 @@ static const uint8_t *parse_section_extensions(oru_packet_processor_context_t *c
                                                uint16_t beam_id,
                                                int start_prb,
                                                int num_prb,
+                                               int n_weights,
                                                oru_bfw_set_t *bfw)
 {
   *bfw = (oru_bfw_set_t){0};
@@ -1373,10 +1360,10 @@ static const uint8_t *parse_section_extensions(oru_packet_processor_context_t *c
     bool valid = true;
     switch (ext_type) {
       case XRAN_CP_SECTIONEXTCMD_1:
-        valid = parse_section_ext1(ctx, beam_id, ext, ext_len);
+        valid = parse_section_ext1(ctx, beam_id, ext, ext_len, n_weights);
         break;
       case XRAN_CP_SECTIONEXTCMD_11:
-        valid = parse_section_ext11(ctx, start_prb, ext, ext_len, num_prb, bfw);
+        valid = parse_section_ext11(ctx, start_prb, ext, ext_len, num_prb, n_weights, bfw);
         break;
       default: // skipped
         break;
@@ -1388,7 +1375,7 @@ static const uint8_t *parse_section_extensions(oru_packet_processor_context_t *c
     }
     ext += ext_len;
   }
-  if (bfw->num_bundles == 0 && ctx->num_bfw_counts > 0)
+  if (bfw->num_bundles == 0 && n_weights > 0)
     *bfw = bfw_section_set(ctx, start_prb, num_prb, bfw_lookup(ctx, beam_id));
   return ext;
 }
@@ -1504,6 +1491,7 @@ static void handle_section1_message(oru_packet_processor_context_t *ctx,
                                                    section->hdr.u.s1.beamId,
                                                    section->hdr.u1.common.startPrbc,
                                                    num_prb,
+                                                   is_dl ? ctx->bfw_num_weights_dl : ctx->bfw_num_weights_ul,
                                                    &bfw);
     const uint16_t section_id = section->hdr.u1.common.sectionId;
     if (section->hdr.u1.common.symInc)
@@ -1782,23 +1770,27 @@ static uint64_t prach_target_symbol(const oru_packet_processor_context_t *ctx, i
 
 int get_prach_beam_id(void *context, int slot_in_frame, int aarx, int symbol)
 {
-  oru_bfw_set_t bfw;
-  return get_prach_bfw_set(context, slot_in_frame, aarx, symbol, &bfw);
+  oru_prach_section_t sect;
+  return get_prach_section(context, slot_in_frame, aarx, symbol, &sect) ? sect.beam_id : -1;
 }
 
-int get_prach_bfw_set(void *context, int slot_in_frame, int aarx, int symbol, oru_bfw_set_t *bfw)
+bool get_prach_section(void *context, int slot_in_frame, int aarx, int symbol, oru_prach_section_t *sect)
 {
   oru_packet_processor_context_t *ctx = (oru_packet_processor_context_t *)context;
-  *bfw = (oru_bfw_set_t){0};
+  *sect = (oru_prach_section_t){0};
   if (ctx == NULL || slot_in_frame < 0 || slot_in_frame >= FH_MAX_SLOTS_PER_FRAME || aarx < 0 || aarx >= MAX_ANTENNAS)
-    return -1;
+    return false;
   const uint64_t target_absolute_symbol = prach_target_symbol(ctx, slot_in_frame, symbol);
   const prach_job_t *job = find_prach_job(ctx, slot_in_frame, aarx, target_absolute_symbol);
   if (job == NULL || target_absolute_symbol < job->start_absolute_symbol
       || target_absolute_symbol >= job->start_absolute_symbol + job->num_symbols)
-    return -1;
-  *bfw = job->bfw;
-  return job->beam_id;
+    return false;
+  // prach_kbar counts int16 values: the sequence starts at RE prach_kbar / 2 of the section
+  *sect = (oru_prach_section_t){.beam_id = job->beam_id,
+                                .start_prb = job->start_prb,
+                                .re_offset = ctx->prach_kbar / 2,
+                                .bfw = job->bfw};
+  return true;
 }
 
 int get_bf_weights(void *context, const oru_bfw_set_t *set, int bundle, uint16_t *beam_id, c16_t *weights)

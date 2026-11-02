@@ -2847,75 +2847,76 @@ void test_bf_weight_cache(void)
   cleanup_packet_processor(ctx);
 }
 
-// Vectors of more than one weight count in one O-RU
+// DL vectors have the K of the tx-array and UL vectors the K of the rx-array. The beamId cache is shared by both directions.
 void test_bf_weight_counts(void)
 {
   void *ctx = test_init_ctx(&test_ctx_defaults);
-  // 1030 + 7 is in the UL slots of the 5-slot pattern
-  const uint64_t cur_sym = 1030;
+  uint64_t cur_sym = 1000;
   handle_absolute_symbol_tick(ctx, cur_sym);
-  const int counts[2] = {2, 6};
-  set_bf_weight_counts(ctx, counts, 2);
+  set_bf_weight_counts(ctx, 6, 2);
   oru_packet_processor_stats_t stats;
   uint16_t beam_id;
   c16_t w[ORU_MAX_BF_WEIGHTS];
 
-  // ext1 with 2 weights for beam 7
+  // DL ext11 with 6 weights for beams 100 and 101: decoded
+  static uint8_t ext11[EXT11_TEST_BUF_SIZE];
+  size_t len = build_ext11(ext11, false, false, 2, 2, 6);
+  send_section1(ctx, XRAN_DIR_DL, cur_sym + 7, 1, 9, 0, 4, ext11, len);
+  // DL ext1 with 2 weights, the UL count: not decoded
   const c16_t w1[2] = {{1, 2}, {3, 4}};
   uint8_t ext1[12];
   size_t ext1_len = build_ext1_2w(ext1, w1);
+  send_section1(ctx, XRAN_DIR_DL, cur_sym + 7, 2, 7, 10, 4, ext1, ext1_len);
+  get_packet_processor_stats(ctx, &stats);
+  assert(stats.bfw_updates == 2 && stats.cplane_err_sect_ext11 == 0 && stats.cplane_err_sect_ext1 == 1);
+
+  // 1030 + 7 is in the UL slots of the 5-slot pattern
+  cur_sym = 1030;
+  handle_absolute_symbol_tick(ctx, cur_sym);
+
+  // UL ext1 with 2 weights for beam 7: decoded
   ul_job_t job = send_ul_section(ctx, cur_sym, 7, 4, ext1, ext1_len);
   assert(get_bf_weights(ctx, &job.bfw, 0, &beam_id, w) == 2 && beam_id == 7 && weights_equal(w, w1, 2));
 
-  // ext11 with 6 weights for beams 100 and 101
-  static uint8_t ext11[EXT11_TEST_BUF_SIZE];
-  size_t len = build_ext11(ext11, false, false, 2, 2, 6);
-  job = send_ul_section(ctx, cur_sym, 3, 4, ext11, len);
-  assert(job.bfw.num_bundles == 2);
-  for (int b = 0; b < 2; b++) {
-    assert(get_bf_weights(ctx, &job.bfw, b, &beam_id, w) == 6 && beam_id == 100 + b);
-    for (int k = 0; k < 6; k++)
-      assert(w[k].r == ext11_weight(b, k).r && w[k].i == ext11_weight(b, k).i);
-  }
-
-  // ext11 without weights: each bundle gets the weights of its beamId, whatever their count
+  // UL ext11 without weights: each bundle gets the weights stored for its beamId, from either direction
   len = build_ext11(ext11, false, true, 2, 2, 0);
   ext11[8] = 7; // second bundle's beamId (5-byte header, then 2 bytes per bundle)
   job = send_ul_section(ctx, cur_sym, 3, 4, ext11, len);
   assert(get_bf_weights(ctx, &job.bfw, 0, &beam_id, w) == 6 && beam_id == 100);
+  for (int k = 0; k < 6; k++)
+    assert(w[k].r == ext11_weight(0, k).r && w[k].i == ext11_weight(0, k).i);
   assert(get_bf_weights(ctx, &job.bfw, 1, &beam_id, w) == 2 && beam_id == 7 && weights_equal(w, w1, 2));
 
-  // 6 weights for beam 7 replace its 2
-  len = build_ext11(ext11, false, false, 4, 1, 6);
-  set_ext11_beams(ext11, 1, 6, 7);
-  job = send_ul_section(ctx, cur_sym, 3, 4, ext11, len);
-  assert(get_bf_weights(ctx, &job.bfw, 0, &beam_id, w) == 6 && beam_id == 7);
-  get_packet_processor_stats(ctx, &stats);
-  assert(stats.bfw_updates == 4 && stats.cplane_err_sect_ext11 == 0);
-
-  // 4 weights is no configured count: the ext11 doesn't decode, and the section uses its beamId
-  len = build_ext11(ext11, false, false, 2, 2, 4);
+  // UL ext11 with 6 weights, the DL count: not decoded, and the section uses the weights of its beamId
+  len = build_ext11(ext11, false, false, 2, 2, 6);
   job = send_ul_section(ctx, cur_sym, 7, 4, ext11, len);
   get_packet_processor_stats(ctx, &stats);
-  assert(stats.cplane_err_sect_ext11 == 1 && stats.bfw_updates == 4);
-  assert(job.bfw.num_bundles == 1 && get_bf_weights(ctx, &job.bfw, 0, &beam_id, w) == 6 && beam_id == 7);
+  assert(stats.cplane_err_sect_ext11 == 1 && stats.bfw_updates == 3);
+  assert(job.bfw.num_bundles == 1 && get_bf_weights(ctx, &job.bfw, 0, &beam_id, w) == 2 && beam_id == 7);
+
+  // The same counts keep the stored weights; another count drops them
+  set_bf_weight_counts(ctx, 6, 2);
+  assert(get_bf_weights(ctx, &job.bfw, 0, &beam_id, w) == 2);
+  set_bf_weight_counts(ctx, 6, 6);
+  assert(get_bf_weights(ctx, &job.bfw, 0, &beam_id, w) == -1);
 
   cleanup_packet_processor(ctx);
 }
 
 // Section Type 3: ext1/ext11 weights are stored as for Type 1 and each PRACH job carries its own set, read by symbol with
-// get_prach_bfw_set() and get_bf_weights()
+// get_prach_section() and get_bf_weights()
 void test_prach_bf_weights(void)
 {
   void *ctx = init_prach_test_ctx();
-  set_num_bf_weights(ctx, 2);
+  // PRACH vectors have the UL count
+  set_bf_weight_counts(ctx, 4, 2);
   const int num_symbols_per_frame = 10 * 2 * 14;
   const int slot_in_frame = (1035 % num_symbols_per_frame) / 14;
   const int symbol = 1035 % 14;
   // Each case uses the same slot of a later frame, which releases the previous case's jobs
   uint64_t target_sym = 1035;
   oru_packet_processor_stats_t stats;
-  oru_bfw_set_t set;
+  oru_prach_section_t sect;
   uint16_t beam_id;
   c16_t w[2];
 
@@ -2925,12 +2926,13 @@ void test_prach_bf_weights(void)
   size_t ext1_len = build_ext1_2w(ext1, w1);
   const test_section3_t with_ext1 = {1, 5, ext1, ext1_len, false, 3};
   send_prach_cplane(ctx, target_sym, 1, &with_ext1, 1);
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 0, symbol, &set) == 5);
-  assert(set.num_bundles == 1 && set.bundle_prbs == 20 && set.first_prb == 3);
-  assert(get_bf_weights(ctx, &set, 0, &beam_id, w) == 2 && beam_id == 5 && weights_equal(w, w1, 2));
+  assert(get_prach_section(ctx, slot_in_frame, 0, symbol, &sect) && sect.beam_id == 5);
+  assert(sect.start_prb == 3 && sect.re_offset == TEST_PRACH_KBAR / 2 && sect.bfw.num_bundles == 1 && sect.bfw.bundle_prbs == 20
+         && sect.bfw.first_prb == 3);
+  assert(get_bf_weights(ctx, &sect.bfw, 0, &beam_id, w) == 2 && beam_id == 5 && weights_equal(w, w1, 2));
   // No C-Plane for this stream, or for a symbol before the section
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 1, symbol, &set) == -1);
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 0, symbol - 1, &set) == -1);
+  assert(!get_prach_section(ctx, slot_in_frame, 1, symbol, &sect));
+  assert(!get_prach_section(ctx, slot_in_frame, 0, symbol - 1, &sect));
 
   // Two TDM occasions (symbols 5-8 and 9-12), without extensions: beam 5 gets the weights stored above, beam 9 has none
   // (static codebook)
@@ -2939,11 +2941,11 @@ void test_prach_bf_weights(void)
   handle_absolute_symbol_tick(ctx, target_sym - 5); // beam lookups resolve the symbol nearest to now
   send_prach_cplane(ctx, target_sym - symbol + 5, 1, &occasion_a, 1);
   send_prach_cplane(ctx, target_sym - symbol + 9, 1, &occasion_b, 1);
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 0, 5, &set) == 5);
-  assert(set.num_bundles == 1 && set.bundle_prbs == 20 && set.first_prb == 0);
-  assert(get_bf_weights(ctx, &set, 0, &beam_id, w) == 2 && beam_id == 5 && weights_equal(w, w1, 2));
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 0, 9, &set) == 9);
-  assert(set.num_bundles == 0);
+  assert(get_prach_section(ctx, slot_in_frame, 0, 5, &sect) && sect.beam_id == 5);
+  assert(sect.bfw.num_bundles == 1 && sect.bfw.bundle_prbs == 20 && sect.bfw.first_prb == 0);
+  assert(get_bf_weights(ctx, &sect.bfw, 0, &beam_id, w) == 2 && beam_id == 5 && weights_equal(w, w1, 2));
+  assert(get_prach_section(ctx, slot_in_frame, 0, 9, &sect) && sect.beam_id == 9);
+  assert(sect.bfw.num_bundles == 0);
 
   // ext11 with weights: 10 bundles of 2 PRBs from PRB 4, beamIds 100 + b; the section beamId 6 is ignored
   uint8_t ext[EXT11_TEST_BUF_SIZE];
@@ -2951,11 +2953,11 @@ void test_prach_bf_weights(void)
   target_sym += num_symbols_per_frame;
   handle_absolute_symbol_tick(ctx, target_sym - 5); // beam lookups resolve the symbol nearest to now
   send_prach_cplane(ctx, target_sym, 1, &with_ext11, 1);
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 0, symbol, &set) == 6);
-  assert(set.num_bundles == 10 && set.bundle_prbs == 2 && set.first_prb == 4);
-  assert(oru_bfw_bundle(&set, 23) == 9);
+  assert(get_prach_section(ctx, slot_in_frame, 0, symbol, &sect) && sect.beam_id == 6);
+  assert(sect.bfw.num_bundles == 10 && sect.bfw.bundle_prbs == 2 && sect.bfw.first_prb == 4);
+  assert(oru_bfw_bundle(&sect.bfw, 23) == 9);
   for (int b = 0; b < 10; b++) {
-    assert(get_bf_weights(ctx, &set, b, &beam_id, w) == 2 && beam_id == 100 + b);
+    assert(get_bf_weights(ctx, &sect.bfw, b, &beam_id, w) == 2 && beam_id == 100 + b);
     assert(weights_equal(w, (c16_t[]){ext11_weight(b, 0), ext11_weight(b, 1)}, 2));
   }
 
@@ -2967,13 +2969,13 @@ void test_prach_bf_weights(void)
   target_sym += num_symbols_per_frame;
   handle_absolute_symbol_tick(ctx, target_sym - 5); // beam lookups resolve the symbol nearest to now
   send_prach_cplane(ctx, target_sym, 1, &with_ext11, 1);
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 0, symbol, &set) == 6);
-  assert(set.num_bundles == 6 && set.bundle_prbs == 4 && set.first_prb == 3);
+  assert(get_prach_section(ctx, slot_in_frame, 0, symbol, &sect) && sect.beam_id == 6);
+  assert(sect.start_prb == 4 && sect.bfw.num_bundles == 6 && sect.bfw.bundle_prbs == 4 && sect.bfw.first_prb == 3);
   for (int b = 0; b < 5; b++) {
-    assert(get_bf_weights(ctx, &set, b, &beam_id, w) == 2 && beam_id == 100 + b);
+    assert(get_bf_weights(ctx, &sect.bfw, b, &beam_id, w) == 2 && beam_id == 100 + b);
     assert(weights_equal(w, (c16_t[]){ext11_weight(b, 0), ext11_weight(b, 1)}, 2));
   }
-  assert(get_bf_weights(ctx, &set, 5, &beam_id, w) == 0 && beam_id == 200);
+  assert(get_bf_weights(ctx, &sect.bfw, 5, &beam_id, w) == 0 && beam_id == 200);
 
   // A malformed ext11 (extLen past the end of the packet) on beam 5: the section gets beam 5's stored weights
   with_ext11.ext_len = build_ext11(ext, false, false, 2, 10, 2);
@@ -2982,8 +2984,8 @@ void test_prach_bf_weights(void)
   target_sym += num_symbols_per_frame;
   handle_absolute_symbol_tick(ctx, target_sym - 5); // beam lookups resolve the symbol nearest to now
   send_prach_cplane(ctx, target_sym, 1, &with_ext11, 1);
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 0, symbol, &set) == 5);
-  assert(set.num_bundles == 1 && get_bf_weights(ctx, &set, 0, &beam_id, w) == 2 && weights_equal(w, w1, 2));
+  assert(get_prach_section(ctx, slot_in_frame, 0, symbol, &sect) && sect.beam_id == 5);
+  assert(sect.bfw.num_bundles == 1 && get_bf_weights(ctx, &sect.bfw, 0, &beam_id, w) == 2 && weights_equal(w, w1, 2));
 
   get_packet_processor_stats(ctx, &stats);
   assert(stats.bfw_updates == 11 && stats.cplane_err_sect_ext11 == 1 && stats.bfw_stale == 0);
