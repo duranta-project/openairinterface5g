@@ -575,11 +575,11 @@ static void ref_check_bfw(void *ctx, const oru_bfw_set_t *set, int ant, int slot
 static void ref_check_prach_bfw(void *ctx, int slot)
 {
   for (int a = 0; a < REF_NUM_ANT; a++) {
-    oru_bfw_set_t set;
-    if (get_prach_bfw_set(ctx, slot, a, 0, &set) < 0) // the reference PRACH starts at symbol 0
+    oru_prach_section_t sect;
+    if (!get_prach_section(ctx, slot, a, 0, &sect)) // the reference PRACH starts at symbol 0
       continue;
     uint64_t errors = ref_cnt.errors;
-    ref_check_bfw_set(ctx, &set, "PRACH", a, slot, 0, 0, REF_PRACH_NUM_PRB);
+    ref_check_bfw_set(ctx, &sect.bfw, "PRACH", a, slot, 0, 0, REF_PRACH_NUM_PRB);
     if (ref_cnt.errors == errors)
       ref_cnt.bfw_prach_jobs++;
   }

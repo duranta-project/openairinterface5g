@@ -170,7 +170,7 @@ typedef struct {
   dl_symbol_job_t dl_symbol_jobs[MAX_CONCURRENT_DL_JOBS];
   dl_symbol_job_t *dl_symbol_rx_window[NUM_CONCURRENT_DL_SYMBOL_WINDOWS];
   bool was_dl_symbol_completed[NUM_CONCURRENT_DL_SYMBOL_WINDOWS];
-  // The C-Plane thread sends PRACH jobs to the PRACH reader (get_prach_bfw_set() and write_prach_iq(), one thread)
+  // The C-Plane thread sends PRACH jobs to the PRACH reader (get_prach_section() and write_prach_iq(), one thread)
   // through prach_ready_jobs. The reader returns them through prach_free_jobs. Each table, indexed by
   // slot % PRACH_SLOT_DEPTH, has one user only.
   struct rte_ring *prach_free_jobs;
@@ -1812,23 +1812,27 @@ static uint64_t prach_target_symbol(const oru_packet_processor_context_t *ctx, i
 
 int get_prach_beam_id(void *context, int slot_in_frame, int aarx, int symbol)
 {
-  oru_bfw_set_t bfw;
-  return get_prach_bfw_set(context, slot_in_frame, aarx, symbol, &bfw);
+  oru_prach_section_t sect;
+  return get_prach_section(context, slot_in_frame, aarx, symbol, &sect) ? sect.beam_id : -1;
 }
 
-int get_prach_bfw_set(void *context, int slot_in_frame, int aarx, int symbol, oru_bfw_set_t *bfw)
+bool get_prach_section(void *context, int slot_in_frame, int aarx, int symbol, oru_prach_section_t *sect)
 {
   oru_packet_processor_context_t *ctx = (oru_packet_processor_context_t *)context;
-  *bfw = (oru_bfw_set_t){0};
+  *sect = (oru_prach_section_t){0};
   if (ctx == NULL || slot_in_frame < 0 || slot_in_frame >= MAX_SLOTS_PER_FRAME || aarx < 0 || aarx >= MAX_ANTENNAS)
-    return -1;
+    return false;
   const uint64_t target_absolute_symbol = prach_target_symbol(ctx, slot_in_frame, symbol);
   const prach_job_t *job = find_prach_job(ctx, slot_in_frame, aarx, target_absolute_symbol);
   if (job == NULL || target_absolute_symbol < job->start_absolute_symbol
       || target_absolute_symbol >= job->start_absolute_symbol + job->num_symbols)
-    return -1;
-  *bfw = job->bfw;
-  return job->beam_id;
+    return false;
+  // prach_kbar counts int16 values: the sequence starts at RE prach_kbar / 2 of the section
+  *sect = (oru_prach_section_t){.beam_id = job->beam_id,
+                                .start_prb = job->start_prb,
+                                .re_offset = ctx->prach_kbar / 2,
+                                .bfw = job->bfw};
+  return true;
 }
 
 int get_bf_weights(void *context, const oru_bfw_set_t *set, int bundle, uint16_t *beam_id, c16_t *weights)

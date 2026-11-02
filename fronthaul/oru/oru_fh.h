@@ -47,6 +47,8 @@ typedef struct {
   oru_fh_tdd_pattern_t tdd_pattern;
   oru_eaxc_lists_t eaxc_lists; // the configured lists, or oru_eaxc_ru_port_lists(prach_eaxc_offset)
   int prach_kbar;
+  int bfw_counts[ORU_MAX_BFW_COUNTS]; // (bfwI, bfwQ) pairs per ext1/ext11 weight vector, one per count the DU sends
+  int num_bfw_counts; // 0 ignores dynamic weights
 } oru_fh_config_t;
 
 /**
@@ -145,15 +147,29 @@ void oru_fh_rx_send_prach(void *handle, uint32_t **prachF, int nb_rx, int frame,
 int oru_fh_poll_ul_job(void *handle, ul_job_t *job);
 
 /**
- * @brief Beam the DU declared for a PRACH stream (C-Plane section type 3 beamId).
+ * @brief PRACH C-Plane section the DU declared for a PRACH stream: beamId, startPrbc and ext1/ext11 weights.
  *
  * @param handle Pointer to the fronthaul handle.
  * @param slot Slot in frame.
  * @param stream PRACH stream (eAxC minus the PRACH eAxC offset).
  * @param symbol Symbol in slot, as passed to oru_fh_rx_send_prach().
- * @return The beam id, or -1 when no PRACH C-Plane section covers that slot, stream and symbol.
+ * @param sect Set to the section. Its weights are read per bundle with oru_fh_get_bf_weights().
+ * @return false when no PRACH C-Plane section covers that slot, stream and symbol.
  */
-int oru_fh_get_prach_beam_id(void *handle, int slot, int stream, int symbol);
+bool oru_fh_get_prach_section(void *handle, int slot, int stream, int symbol, oru_prach_section_t *sect);
+
+/**
+ * @brief Copy the dynamic weights of one PRB bundle of a stream or job, see get_bf_weights().
+ *
+ * @param handle Pointer to the fronthaul handle.
+ * @param set Weights handle of a DL stream, UL job or PRACH section (dl_iq_stream_t.bfw, ul_job_t.bfw,
+ *            oru_prach_section_t.bfw).
+ * @param bundle Bundle index, 0..set->num_bundles - 1.
+ * @param beam_id Set to the bundle's beamId, unless -1 is returned.
+ * @param weights Filled with the weights, at least ORU_MAX_BF_WEIGHTS entries.
+ * @return The weight count, 0 to use the codebook for *beam_id, or -1 if the weights were overwritten (skip the bundle).
+ */
+int oru_fh_get_bf_weights(void *handle, const oru_bfw_set_t *set, int bundle, uint16_t *beam_id, c16_t *weights);
 
 /**
  * @brief Get the DL-direction symbol bitmask for the configured TDD pattern.

@@ -2723,7 +2723,7 @@ void test_bf_weight_counts(void)
 }
 
 // Section Type 3: ext1/ext11 weights are stored as for Type 1 and each PRACH job carries its own set, read by symbol with
-// get_prach_bfw_set() and get_bf_weights()
+// get_prach_section() and get_bf_weights()
 void test_prach_bf_weights(void)
 {
   void *ctx = init_prach_test_ctx();
@@ -2734,7 +2734,7 @@ void test_prach_bf_weights(void)
   // Each case uses the same slot of a later frame, which releases the previous case's jobs
   uint64_t target_sym = 1035;
   oru_packet_processor_stats_t stats;
-  oru_bfw_set_t set;
+  oru_prach_section_t sect;
   uint16_t beam_id;
   c16_t w[2];
 
@@ -2744,12 +2744,13 @@ void test_prach_bf_weights(void)
   size_t ext1_len = build_ext1_2w(ext1, w1);
   const test_section3_t with_ext1 = {1, 5, ext1, ext1_len, false, 3};
   send_prach_cplane(ctx, target_sym, 1, &with_ext1, 1);
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 0, symbol, &set) == 5);
-  assert(set.num_bundles == 1 && set.bundle_prbs == 20 && set.first_prb == 3);
-  assert(get_bf_weights(ctx, &set, 0, &beam_id, w) == 2 && beam_id == 5 && weights_equal(w, w1, 2));
+  assert(get_prach_section(ctx, slot_in_frame, 0, symbol, &sect) && sect.beam_id == 5);
+  assert(sect.start_prb == 3 && sect.re_offset == TEST_PRACH_KBAR / 2 && sect.bfw.num_bundles == 1 && sect.bfw.bundle_prbs == 20
+         && sect.bfw.first_prb == 3);
+  assert(get_bf_weights(ctx, &sect.bfw, 0, &beam_id, w) == 2 && beam_id == 5 && weights_equal(w, w1, 2));
   // No C-Plane for this stream, or for a symbol before the section
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 1, symbol, &set) == -1);
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 0, symbol - 1, &set) == -1);
+  assert(!get_prach_section(ctx, slot_in_frame, 1, symbol, &sect));
+  assert(!get_prach_section(ctx, slot_in_frame, 0, symbol - 1, &sect));
 
   // Two TDM occasions (symbols 5-8 and 9-12), without extensions: beam 5 gets the weights stored above, beam 9 has none
   // (static codebook)
@@ -2758,11 +2759,11 @@ void test_prach_bf_weights(void)
   handle_absolute_symbol_tick(ctx, target_sym - 5); // beam lookups resolve the symbol nearest to now
   send_prach_cplane(ctx, target_sym - symbol + 5, 1, &occasion_a, 1);
   send_prach_cplane(ctx, target_sym - symbol + 9, 1, &occasion_b, 1);
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 0, 5, &set) == 5);
-  assert(set.num_bundles == 1 && set.bundle_prbs == 20 && set.first_prb == 0);
-  assert(get_bf_weights(ctx, &set, 0, &beam_id, w) == 2 && beam_id == 5 && weights_equal(w, w1, 2));
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 0, 9, &set) == 9);
-  assert(set.num_bundles == 0);
+  assert(get_prach_section(ctx, slot_in_frame, 0, 5, &sect) && sect.beam_id == 5);
+  assert(sect.bfw.num_bundles == 1 && sect.bfw.bundle_prbs == 20 && sect.bfw.first_prb == 0);
+  assert(get_bf_weights(ctx, &sect.bfw, 0, &beam_id, w) == 2 && beam_id == 5 && weights_equal(w, w1, 2));
+  assert(get_prach_section(ctx, slot_in_frame, 0, 9, &sect) && sect.beam_id == 9);
+  assert(sect.bfw.num_bundles == 0);
 
   // ext11 with weights: 10 bundles of 2 PRBs from PRB 4, beamIds 100 + b; the section beamId 6 is ignored
   uint8_t ext[EXT11_TEST_BUF_SIZE];
@@ -2770,11 +2771,11 @@ void test_prach_bf_weights(void)
   target_sym += num_symbols_per_frame;
   handle_absolute_symbol_tick(ctx, target_sym - 5); // beam lookups resolve the symbol nearest to now
   send_prach_cplane(ctx, target_sym, 1, &with_ext11, 1);
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 0, symbol, &set) == 6);
-  assert(set.num_bundles == 10 && set.bundle_prbs == 2 && set.first_prb == 4);
-  assert(oru_bfw_bundle(&set, 23) == 9);
+  assert(get_prach_section(ctx, slot_in_frame, 0, symbol, &sect) && sect.beam_id == 6);
+  assert(sect.bfw.num_bundles == 10 && sect.bfw.bundle_prbs == 2 && sect.bfw.first_prb == 4);
+  assert(oru_bfw_bundle(&sect.bfw, 23) == 9);
   for (int b = 0; b < 10; b++) {
-    assert(get_bf_weights(ctx, &set, b, &beam_id, w) == 2 && beam_id == 100 + b);
+    assert(get_bf_weights(ctx, &sect.bfw, b, &beam_id, w) == 2 && beam_id == 100 + b);
     assert(weights_equal(w, (c16_t[]){ext11_weight(b, 0), ext11_weight(b, 1)}, 2));
   }
 
@@ -2786,13 +2787,13 @@ void test_prach_bf_weights(void)
   target_sym += num_symbols_per_frame;
   handle_absolute_symbol_tick(ctx, target_sym - 5); // beam lookups resolve the symbol nearest to now
   send_prach_cplane(ctx, target_sym, 1, &with_ext11, 1);
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 0, symbol, &set) == 6);
-  assert(set.num_bundles == 6 && set.bundle_prbs == 4 && set.first_prb == 3);
+  assert(get_prach_section(ctx, slot_in_frame, 0, symbol, &sect) && sect.beam_id == 6);
+  assert(sect.start_prb == 4 && sect.bfw.num_bundles == 6 && sect.bfw.bundle_prbs == 4 && sect.bfw.first_prb == 3);
   for (int b = 0; b < 5; b++) {
-    assert(get_bf_weights(ctx, &set, b, &beam_id, w) == 2 && beam_id == 100 + b);
+    assert(get_bf_weights(ctx, &sect.bfw, b, &beam_id, w) == 2 && beam_id == 100 + b);
     assert(weights_equal(w, (c16_t[]){ext11_weight(b, 0), ext11_weight(b, 1)}, 2));
   }
-  assert(get_bf_weights(ctx, &set, 5, &beam_id, w) == 0 && beam_id == 200);
+  assert(get_bf_weights(ctx, &sect.bfw, 5, &beam_id, w) == 0 && beam_id == 200);
 
   // A malformed ext11 (extLen past the end of the packet) on beam 5: the section gets beam 5's stored weights
   with_ext11.ext_len = build_ext11(ext, false, false, 2, 10, 2);
@@ -2801,8 +2802,8 @@ void test_prach_bf_weights(void)
   target_sym += num_symbols_per_frame;
   handle_absolute_symbol_tick(ctx, target_sym - 5); // beam lookups resolve the symbol nearest to now
   send_prach_cplane(ctx, target_sym, 1, &with_ext11, 1);
-  assert(get_prach_bfw_set(ctx, slot_in_frame, 0, symbol, &set) == 5);
-  assert(set.num_bundles == 1 && get_bf_weights(ctx, &set, 0, &beam_id, w) == 2 && weights_equal(w, w1, 2));
+  assert(get_prach_section(ctx, slot_in_frame, 0, symbol, &sect) && sect.beam_id == 5);
+  assert(sect.bfw.num_bundles == 1 && get_bf_weights(ctx, &sect.bfw, 0, &beam_id, w) == 2 && weights_equal(w, w1, 2));
 
   get_packet_processor_stats(ctx, &stats);
   assert(stats.bfw_updates == 11 && stats.cplane_err_sect_ext11 == 1 && stats.bfw_stale == 0);

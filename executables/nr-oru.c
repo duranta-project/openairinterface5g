@@ -111,6 +111,7 @@
 #define CONFIG_STRING_EAXC_UL "eaxc_ul"
 #define CONFIG_STRING_EAXC_PRACH "eaxc_prach"
 #define CONFIG_STRING_EAXC_SRS "eaxc_srs"
+#define CONFIG_STRING_BFW_NUM_WEIGHTS "bfw_num_weights"
 
 #define HLP_DPDK_DEVICES "DPDK devices to use for the O-RU."
 #define HLP_RX_CORE "The CPU core to be used to deploy dpdk RX worker for O-RU."
@@ -130,6 +131,9 @@
 #define HLP_EAXC_UL "UL eAxC IDs, e.g. cuBB eAxC_id_pusch; ID i is UL stream (or RX antenna) i. Empty: RU port layout."
 #define HLP_EAXC_PRACH "PRACH eAxC IDs, e.g. cuBB eAxC_id_prach; ID i is PRACH stream i. Empty: prach_eaxc_offset."
 #define HLP_EAXC_SRS "SRS eAxC IDs, e.g. cuBB eAxC_id_srs; ID i is RX antenna i, not beamformed. Empty: no SRS."
+#define HLP_BFW_NUM_WEIGHTS                                                                                           \
+  "Weight counts of the ext1/ext11 vectors from the DU (L_TRX), e.g. [32, 64] for dynamic and static weights; empty " \
+  "= [nb_tx]. Codebook mode only. The O-RU applies the first nb_tx (DL) or nb_rx (UL)."
 #define HLP_CLOCK_TIMEBASE \
   "Timescale of CLOCK_REALTIME for FH GPS mapping: utc (default, GPS = unix - epoch + 18) or tai (GPS = unix - epoch - 19)."
 
@@ -165,7 +169,8 @@
   {CONFIG_STRING_EAXC_DL,                    HLP_EAXC_DL,           0,                      .iptr=NULL,       .defintarrayval=NULL,         TYPE_INTARRAY,     0}, \
   {CONFIG_STRING_EAXC_UL,                    HLP_EAXC_UL,           0,                      .iptr=NULL,       .defintarrayval=NULL,         TYPE_INTARRAY,     0}, \
   {CONFIG_STRING_EAXC_PRACH,                 HLP_EAXC_PRACH,        0,                      .iptr=NULL,       .defintarrayval=NULL,         TYPE_INTARRAY,     0}, \
-  {CONFIG_STRING_EAXC_SRS,                   HLP_EAXC_SRS,          0,                      .iptr=NULL,       .defintarrayval=NULL,         TYPE_INTARRAY,     0}  \
+  {CONFIG_STRING_EAXC_SRS,                   HLP_EAXC_SRS,          0,                      .iptr=NULL,       .defintarrayval=NULL,         TYPE_INTARRAY,     0}, \
+  {CONFIG_STRING_BFW_NUM_WEIGHTS,            HLP_BFW_NUM_WEIGHTS,   0,                      .iptr=NULL,       .defintarrayval=NULL,         TYPE_INTARRAY,     0}  \
 }
 // clang-format on
 
@@ -602,6 +607,29 @@ int get_oru_options(ORU_t *oru)
       AssertFatal(fh_cfg->eaxc_lists.num[k] > 0, "%s is empty: set it with the other eAxC lists\n", eaxc_names[k]);
     fh_cfg->eaxc_lists.key_mask = 0xFFFF;
   }
+  // Codebook mode also applies ext1/ext11 weights from the DU. The DU can send more weights than TXRUs, and more than one
+  // count, e.g. one for dynamic and one for static weights. The combine applies the first nb_tx (DL) or nb_rx (UL).
+  const paramdef_t *bfw_counts = gpd(fh_param, nump, CONFIG_STRING_BFW_NUM_WEIGHTS);
+  fh_cfg->num_bfw_counts = 0;
+  if (oru->codebook.nb_fh_streams <= 0 && bfw_counts->numelt > 0)
+    LOG_W(HW, "%s is ignored: the O-RU applies ext1/ext11 weights in codebook mode only\n", CONFIG_STRING_BFW_NUM_WEIGHTS);
+  if (oru->codebook.nb_fh_streams > 0) {
+    AssertFatal(bfw_counts->numelt <= ORU_MAX_BFW_COUNTS,
+                "%s has %d weight counts, at most %d supported\n",
+                CONFIG_STRING_BFW_NUM_WEIGHTS,
+                bfw_counts->numelt,
+                ORU_MAX_BFW_COUNTS);
+    for (int i = 0; i < bfw_counts->numelt; i++) {
+      AssertFatal(bfw_counts->iptr[i] >= oru->ru->nb_tx,
+                  "%s: %d weights is less than nb_tx %d\n",
+                  CONFIG_STRING_BFW_NUM_WEIGHTS,
+                  bfw_counts->iptr[i],
+                  oru->ru->nb_tx);
+      fh_cfg->bfw_counts[fh_cfg->num_bfw_counts++] = bfw_counts->iptr[i];
+    }
+    if (fh_cfg->num_bfw_counts == 0)
+      fh_cfg->bfw_counts[fh_cfg->num_bfw_counts++] = oru->ru->nb_tx;
+  }
 
   AssertFatal(gpd(fh_param, nump, CONFIG_STRING_T2A_UP)->numelt == 2, "Two parameters required for %s\n", CONFIG_STRING_T2A_UP);
   fh_cfg->T2a_up_min_uS = gpd(fh_param, nump, CONFIG_STRING_T2A_UP)->iptr[0];
@@ -800,7 +828,7 @@ static void assemble_dl_symbol(ORU_t *oru,
   const int n_sc = n_rb_dl * NR_NB_SC_PER_RB;
   c16_t rotation = *(fp->symbol_rotation[0] + (slot % fp->slots_per_subframe) * fp->symbols_per_slot + symbol);
 
-  combine_dl_streams(txDataF, ru->nb_tx, n_sc, streams, num_streams, &oru->codebook, NULL, rotation);
+  combine_dl_streams(txDataF, ru->nb_tx, n_sc, streams, num_streams, &oru->codebook, &oru->bfw_source, rotation);
 }
 
 static pthread_mutex_t south_read_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -985,18 +1013,28 @@ void receive_prach(ORU_t *oru, int frame, int slot, int symbol, int prach_symbol
   }
 
   // Codebook mode: PRACH goes out in beam space like PUSCH - one stream per fronthaul stream, each
-  // combined with the beam the DU declared for it in the section type 3 C-Plane.
+  // combined with the beam or the ext1/ext11 weights the DU declared for it in the section type 3 C-Plane.
   const int nb_streams = cb->nb_fh_streams;
   c16_t beamF[nb_streams][NR_PRACH_SEQ_LEN_L];
   c16_t *beamF_ptr[nb_streams];
   for (int s = 0; s < nb_streams; s++) {
     beamF_ptr[s] = beamF[s];
-    const int beam_id = oru_fh_get_prach_beam_id(oru->fronthaul, slot, s, symbol);
-    if (beam_id < 0) {
+    oru_prach_section_t sect;
+    if (!oru_fh_get_prach_section(oru->fronthaul, slot, s, symbol, &sect)) {
       memset(beamF[s], 0, sizeof(beamF[s])); // no C-Plane for this stream: write_prach_iq() skips it
       continue;
     }
-    combine_ul_beam_fd((const c16_t *const *)rxdataF_ptr, ru->nb_rx, 0, NR_PRACH_SEQ_LEN_L, cb, beam_id, s, beamF[s]);
+    combine_ul_prach_beam((const c16_t *const *)rxdataF_ptr,
+                          ru->nb_rx,
+                          NR_PRACH_SEQ_LEN_L,
+                          sect.re_offset,
+                          sect.start_prb,
+                          cb,
+                          sect.beam_id,
+                          s,
+                          &oru->bfw_source,
+                          &sect.bfw,
+                          beamF[s]);
   }
   oru_fh_rx_send_prach(oru->fronthaul, (uint32_t **)beamF_ptr, nb_streams, frame, slot, symbol);
 }
@@ -1033,8 +1071,18 @@ static void receive_pusch(ORU_t *oru, int frame, int slot, int symbol, ul_job_t 
 
   c16_t rxdataF[nbins] __attribute__((aligned(32)));
   if (beamforming) {
-    // UL Rx beamforming: combine the per-antenna FFTs via the codebook over this job's PRBs only
-    combine_ul_beam_prbs(ant_fft, ru->nb_rx, nbins, job->start_prb, job->num_prb, cb, job->beam_id, aarx, NULL, NULL, rxdataF);
+    // UL Rx beamforming: combine the per-antenna FFTs via the codebook or the DU's weights over this job's PRBs only
+    combine_ul_beam_prbs(ant_fft,
+                         ru->nb_rx,
+                         nbins,
+                         job->start_prb,
+                         job->num_prb,
+                         cb,
+                         job->beam_id,
+                         aarx,
+                         &oru->bfw_source,
+                         &job->bfw,
+                         rxdataF);
   } else if (re1 > re0) {
     // No beamforming: the received antenna's FFT is shared by every section of that antenna in this symbol, so
     // the job's PRBs are copied before the rotation
