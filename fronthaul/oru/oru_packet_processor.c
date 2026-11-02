@@ -209,6 +209,7 @@ typedef struct {
   // static compression: IQ widths of comp_method in both directions, 0 when dynamic
   uint8_t static_iq_width;
   uint8_t static_prach_iq_width;
+  bool bfw_decode_warned; // logged the first ext1/ext11 whose weights didn't decode
   // ext11 decode output, sized at init for ORU_MAX_BF_WEIGHTS
   int ext11_max_bundles;
   uint16_t *ext11_beam_ids;
@@ -288,6 +289,7 @@ static dl_fragment_t *add_dl_fragment(dl_symbol_job_t *job,
 // Forgets the weights of every beamId. get_bf_weights() then reads earlier sets as stale.
 static void reset_bf_weights(oru_packet_processor_context_t *ctx)
 {
+  ctx->bfw_decode_warned = false;
   for (int b = 0; b < ORU_BFW_NUM_BEAM_IDS; b++)
     ctx->bfw_beam_slot[b] = ORU_BFW_NO_SLOT;
   for (int i = 0; i < ORU_BFW_SLOTS; i++) {
@@ -1337,6 +1339,23 @@ static bool parse_section_ext11(oru_packet_processor_context_t *ctx,
   return false;
 }
 
+// Counts an ext1/ext11 whose weights don't decode and logs the first: a DU sending another weight count fails every one
+static void bfw_decode_failed(oru_packet_processor_context_t *ctx, uint8_t ext_type)
+{
+  count_section_ext_error(ctx, ext_type);
+  if (!ctx->bfw_decode_warned) {
+    char counts[8 * ORU_MAX_BFW_COUNTS] = "";
+    for (int c = 0, len = 0; c < ctx->num_bfw_counts; c++)
+      len += snprintf(counts + len, sizeof(counts) - len, "%s%d", c ? ", " : "", ctx->bfw_counts[c]);
+    LOG_W(HW,
+          "ext%d weights don't decode for %s weights per vector (malformed, or the DU sends another count), using the "
+          "weights stored for the section beamId, else the codebook\n",
+          ext_type,
+          counts);
+  }
+  ctx->bfw_decode_warned = true;
+}
+
 // Walks the extension chain in [ext, end) of a section of num_prb PRBs from start_prb, with the given beamId and ef,
 // counting malformed ext1, ext11 and other extensions, and a chain that ends before an extension its ef promised. Returns
 // the end of the chain, or NULL at the first error, since the rest of the chain can't be located. A decoded ext11 sets
@@ -1380,7 +1399,7 @@ static const uint8_t *parse_section_extensions(oru_packet_processor_context_t *c
         break;
     }
     if (!valid) {
-      count_section_ext_error(ctx, ext_type);
+      bfw_decode_failed(ctx, ext_type);
       ext = NULL;
       break;
     }
