@@ -150,7 +150,11 @@ static int get_nb_re_pusch(NR_DL_FRAME_PARMS *frame_parms,
   return re_pusch;
 }
 
-static void inner_rx(PHY_VARS_gNB *gNB,
+// Returns true iff it wrote the final layer-demapped + descrambled codeword LLRs straight into
+// llr_cw at the store (fused paths only); the caller then skips its demap + unscramble/demux pass.
+// llr_cw is this symbol's slice of the UE's ulsch_llrs (or NULL to keep the per-layer path via
+// llr[]); scramble is the matching descrambling-sequence slice.
+static bool inner_rx(PHY_VARS_gNB *gNB,
                      int slot,
                      NR_DL_FRAME_PARMS *frame_parms,
                      c16_t **ul_ch_estimates,
@@ -168,7 +172,9 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                      c16_t cpe,
                      c16_t *rxFext_slot,
                      c16_t *chFext_slot,
-                     const uint8_t mod_orders[rel15_ul->nrOfLayers])
+                     const uint8_t mod_orders[rel15_ul->nrOfLayers],
+                     int16_t *llr_cw,
+                     const int16_t *scramble)
 {
   int nb_layer = rel15_ul->nrOfLayers;
   int nb_rx_ant = rel15_ul->param_v4.numSpatialStreamIndices;
@@ -282,8 +288,9 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                             output_shift,
                             llr[0],
                             llr[1],
-                            NULL,
-                            NULL);
+                            llr_cw,
+                            llr_cw ? scramble : NULL);
+      return llr_cw != NULL;
     } else if (gNB->pusch_mimo_rx != NR_PUSCH_RX_MMSE && mod_orders[0] == mod_orders[1]) {
       // the ML receivers take one modulation order: MU-MIMO UEs with different ones are received with MMSE
       nr_compute_ML_llr(&rxdataF_comp[0][symbol * buffer_length],
@@ -322,7 +329,8 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                           false);
     }
   }
-  if (fuse_1layer)
+  if (fuse_1layer) {
+    // Single layer: per-layer LLR order is the codeword order, so llr_cw only adds descrambling.
     nr_inner_rx_1layer(nb_re_pusch,
                        buffer_length,
                        nb_rx_ant,
@@ -331,9 +339,10 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                        cpe,
                        rel15_ul->qam_mod_order,
                        output_shift,
-                       llr[0],
-                       NULL);
-  else if (nb_layer != 2) // 2-layer 256QAM MMSE is now handled inside nr_compute_MMSE_llr above
+                       llr_cw ? llr_cw : llr[0],
+                       llr_cw ? scramble : NULL);
+    return llr_cw != NULL;
+  } else if (nb_layer != 2) // 2-layer 256QAM MMSE is now handled inside nr_compute_MMSE_llr above
     for (int aatx = 0; aatx < nb_layer; aatx++)
       nr_compute_llr(&rxdataF_comp[aatx][symbol * buffer_length],
                      rxF_ch_maga[aatx],
@@ -343,6 +352,7 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                      nb_re_pusch,
                      symbol,
                      mod_orders[aatx]);
+  return false;
 }
 
 typedef struct {
@@ -733,7 +743,26 @@ static void nr_pusch_symbol_processing(void *arg)
     for (int l = 0; l < rel15_ul->nrOfLayers; l++)
       llrss[l] = llrs[l];
 
-    inner_rx(gNB,
+    // Fold layer demap + descramble into the fused kernels' store when the symbol needs no UCI
+    // demultiplexing and carries a single UE: then this symbol's LLRs go straight into the UE's
+    // ulsch_llrs at the same offset/sequence the unscramble pass below would use. inner_rx returns
+    // whether it did (only its fused paths do); otherwise the per-layer path + post-pass run.
+    const nr_uci_mapping_t *map0 = &rdata->map_uci[0];
+    const bool fold = rdata->group_size == 1 && map0->d_ack[symbol] == 0 && map0->d_csi1[symbol] == 0 && map0->d_csi2[symbol] == 0;
+    // the symbol's scrambling sequence, +1 or -1 per LLR (one spare word: the kernels read whole vectors)
+    const int nl0 = rdata->rel15_ul_group[0]->nrOfLayers;
+    const int first_bit = fold ? rdata->llr_offset[0][symbol] * nl0 : 0;
+    const int nb_words = fold ? (first_bit % 32 + nb_re_pusch * nl0 * rdata->rel15_ul_group[0]->qam_mod_order + 31) / 32 : 0;
+    int16_t s_seq_words[(nb_words + 1) * 32] __attribute__((aligned(32)));
+    int16_t *llr_cw = NULL;
+    const int16_t *scramble = NULL;
+    if (fold) {
+      nr_codeword_unscrambling_expand(rdata->scrambling_gold[0] + first_bit / 32, nb_words, s_seq_words);
+      llr_cw = &rdata->pusch_vars_group[0]->ulsch_llrs[map0->ulsch_offset[symbol]];
+      scramble = s_seq_words + first_bit % 32;
+    }
+
+    const bool cw_written = inner_rx(gNB,
              slot,
              frame_parms,
              rdata->ul_ch_estimates,
@@ -751,7 +780,11 @@ static void nr_pusch_symbol_processing(void *arg)
              rdata->ptrs_cpe[symbol],
              rdata->rxFext_slot_mem,
              rdata->pusch_ch_est_dmrs_interpl_slot_mem,
-             mod_orders);
+             mod_orders,
+             llr_cw,
+             scramble);
+    if (cw_written)
+      continue; // layer demap + descramble already folded into the store
 
     for (int u = 0; u < rdata->group_size; u++) {
       // layer de-mapping
