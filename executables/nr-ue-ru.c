@@ -418,6 +418,11 @@ void nrue_ru_set_freq(PHY_VARS_NR_UE *UE, uint64_t ul_carrier, uint64_t dl_carri
   dev->trx_set_freq_func(dev, cfg);
 }
 
+const openair0_tx_power_t *nrue_ru_tx_power(const PHY_VARS_NR_UE *UE)
+{
+  return &nrue_rus.openair0_dev[UE->rf_map.card].tx_power;
+}
+
 void nrue_ru_get_freq(const PHY_VARS_NR_UE *UE, uint64_t *ul_carrier, uint64_t *dl_carrier, int channel)
 {
   const openair0_config_t *cfg = &openair0_cfg_g[UE->rf_map.card];
