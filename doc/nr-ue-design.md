@@ -17,7 +17,7 @@ The UE exits when at any point in operation it gets out of synchronization. When
 
 UE uses actors which are threads dedicated to particular activity. Sync Actor handles initial sync. DL Actors handle DLSCH PHY procedures. UL procedures are are run on the UL Actor
 
-![design](images/nr-ue-threads.svg)
+![design](https://raw.githubusercontent.com/duranta-project/assets/f6db2c61ad781b82afba7c50b919d91431d44841/openairinterface5g/images/doc/nr-ue-threads.svg)
 
 ### Initial Synchronization Block
 ```mermaid

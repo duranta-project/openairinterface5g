@@ -24,7 +24,7 @@ position ("new pos"), it will trigger an event such that the CU triggers a
 handover of the UE from DU0 to DU1. Alternatively, a manual trigger can do the
 same.
 
-![F1 Handover setup](./RRC/ho.png)
+![F1 Handover setup](https://raw.githubusercontent.com/duranta-project/assets/f6db2c61ad781b82afba7c50b919d91431d44841/openairinterface5g/images/doc/RRC/ho.png)
 
 ## What is a gNB neighbor?
 
