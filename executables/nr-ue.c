@@ -988,6 +988,7 @@ void *UE_thread(void *arg)
 
   c16_t *sync_buf[fp->nb_antennas_rx];
   memset(sync_buf, 0, sizeof(sync_buf)); // mandatory for CI compile options
+  UE->tx_power = nrue_ru_tx_power(UE);
 
   while (!oai_exit) {
     if (syncRunning) {

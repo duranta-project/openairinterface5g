@@ -217,6 +217,10 @@ typedef struct {
   bool active;
   int num_prach_slots;
   fapi_nr_ul_config_prach_pdu prach_pdu;
+  /// time domain power (per sample, int16 units) of the preamble at amplitude AMP, and the format, PRACH subcarrier
+  /// spacing and sequence length it was measured for (see prach_energy_key())
+  int energy_at_amp;
+  int energy_key;
 } NR_UE_PRACH;
 
 typedef struct {
@@ -326,6 +330,8 @@ typedef struct PHY_VARS_NR_UE_s {
   uint8_t CC_id;
   /// \brief Mapping of CC_id antennas to cards
   openair0_rf_map_t rf_map;
+  /// TX power calibration of the radio device of this UE; NULL without device (simulators): not calibrated
+  const openair0_tx_power_t *tx_power;
   /// index of this UE among the clients of its RU (rf_map.card)
   int ru_client;
   /// \brief Indicator that UE should perform band scanning
