@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <math.h>
 #include <pthread.h>
+#include <errno.h>
 
 /* exe */
 #include <common/utils/nr/nr_common.h>
@@ -44,6 +45,33 @@ static void clear_ul_config_request(NR_UE_MAC_INST_t *mac)
     ul_config->number_pdus = 0;
     verifyMutex(pthread_mutex_unlock(&ul_config->mutex_ul_config));
   }
+}
+
+static bool has_pending_pusch(const NR_UE_MAC_INST_t *mac)
+{
+  if (!mac->ul_config_request)
+    return false;
+
+  // The caller holds if_mutex, which also serializes grant admission. PHY consumes entries under their mutexes.
+  for (int i = 0; i < mac->frame_structure.numb_slots_frame; i++) {
+    fapi_nr_ul_config_request_t *ul_config = mac->ul_config_request + i;
+    // A busy entry may still contain a grant; defer fallback without waiting for PHY.
+    int ret = pthread_mutex_trylock(&ul_config->mutex_ul_config);
+    if (ret == EBUSY)
+      return true;
+    AssertFatal(ret == 0, "Failure in mutex management ret=%d\n", ret);
+    bool pending = false;
+    for (int j = 0; j < ul_config->number_pdus; j++) {
+      if (ul_config->ul_config_list[j].pdu_type == FAPI_NR_UL_CONFIG_TYPE_PUSCH) {
+        pending = true;
+        break;
+      }
+    }
+    verifyMutex(pthread_mutex_unlock(&ul_config->mutex_ul_config));
+    if (pending)
+      return true;
+  }
+  return false;
 }
 
 fapi_nr_ul_config_request_pdu_t *lockGet_ul_config(NR_UE_MAC_INST_t *mac, frame_t frame_tx, int slot_tx, uint8_t pdu_type)
@@ -103,7 +131,8 @@ NR_LC_SCHEDULING_INFO *get_scheduling_info_from_lcid(NR_UE_MAC_INST_t *mac, NR_L
 
 static void trigger_regular_bsr(NR_UE_MAC_INST_t *mac, NR_LogicalChannelIdentity_t lcid, bool sr_DelayTimerApplied)
 {
-  // Regular BSR trigger
+  // A new regular BSR can require another access attempt even if the SR resource is still missing.
+  mac->sr_fallback_ra_triggered = false;
   mac->scheduling_info.BSR_reporting_active |= NR_BSR_TRIGGER_REGULAR;
   mac->scheduling_info.regularBSR_trigger_lcid = lcid;
   LOG_D(NR_MAC, "Triggering regular BSR for LCID %ld\n", lcid);
@@ -1576,32 +1605,32 @@ static void nr_update_sr(NR_UE_MAC_INST_t *mac, bool BSRsent)
   // if the UL-SCH resources available for a new transmission do not meet the LCP mapping restrictions
   // TODO not implemented
 
-  NR_UE_UL_BWP_t *current_UL_BWP = mac->current_UL_BWP;
-  NR_PUCCH_Config_t *pucch_Config = current_UL_BWP ? current_UL_BWP->pucch_Config : NULL;
-
-  if (lc_info->sr_id < 0 || lc_info->sr_id >= NR_MAX_SR_ID)
-    LOG_E(NR_MAC, "No SR corresponding to this LCID\n"); // TODO not sure what to do here
-  else {
-    nr_sr_info_t *sr = &sched_info->sr_info[lc_info->sr_id];
-    if (!sr->pending) {
-      if (check_pucchres_for_pending_SR(pucch_Config, lc_info->sr_id)) {
-        // trigger SR
-        LOG_D(NR_MAC, "Triggering SR for ID %d\n", lc_info->sr_id);
-        mac->sr_fallback_ra_triggered = false;
-        sr->pending = true;
-        sr->counter = 0;
-      } else if (!mac->sr_fallback_ra_triggered && !mac->ra.ra_pucch) {
-        // initiate a Random Access procedure on the SpCell and cancel the pending SR
-        // if the MAC entity has no valid PUCCH resource configured for the pending SR
-        // Wait until any pending Msg4/MsgB HARQ feedback PUCCH has been transmitted
-        sr->pending = false;
-        sr->counter = 0;
-        nr_timer_stop(&sr->prohibitTimer);
-        mac->sr_fallback_ra_triggered = true;
-        schedule_RA_after_SR_failure(mac);
-      }
-    }
+  if (lc_info->sr_id < 0 || lc_info->sr_id >= NR_MAX_SR_ID) {
+    LOG_E(NR_MAC, "No SR corresponding to this LCID\n");
+    return;
   }
+
+  nr_sr_info_t *sr = &sched_info->sr_info[lc_info->sr_id];
+  if (check_pucchres_for_pending_SR(mac->current_UL_BWP->pucch_Config, lc_info->sr_id)) {
+    mac->sr_fallback_ra_triggered = false;
+    if (!sr->pending) {
+      LOG_D(NR_MAC, "Triggering SR for ID %d\n", lc_info->sr_id);
+      sr->pending = true;
+      sr->counter = 0;
+    }
+    return;
+  }
+
+  // Finish Msg4/MsgB feedback and queued PUSCH before leaving UE_CONNECTED.
+  if (mac->sr_fallback_ra_triggered || get_softmodem_params()->phy_test || mac->ra.ra_pucch || has_pending_pusch(mac))
+    return;
+
+  // TS 38.321 5.4.4: without a valid PUCCH resource, cancel only this SR and start random access.
+  sr->pending = false;
+  sr->counter = 0;
+  nr_timer_stop(&sr->prohibitTimer);
+  mac->sr_fallback_ra_triggered = true;
+  trigger_MAC_UE_RA(mac, NULL);
 }
 
 static void nr_update_rlc_buffers_status(NR_UE_MAC_INST_t *mac, frame_t frameP, slot_t slotP)
