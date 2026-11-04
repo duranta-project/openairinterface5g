@@ -47,6 +47,7 @@ _Static_assert(ORU_MAX_SRS_EAXC < ORU_EAXC_NONE, "an SRS antenna index fits oru_
 #define MAX_MBUFS_PER_SYMBOL 64
 #define MAX_SLOTS_PER_FRAME 160
 #define MAX_PRACH_JOBS 4 // PRACH C-Plane sections per slot and PRACH stream: one per start symbol (TDM occasion)
+#define PRACH_SLOT_DEPTH MAX_SLOTS_PER_FRAME // slots of PRACH jobs held at once
 #define XRAN_IQ_BITS_UNCOMPRESSED 16 /* xRAN table 7.7.1.1-1: udIqWidth=0 means 16-bit samples */
 #define NUM_SECTION_IDS 4096 // 12-bit sectionId
 #define SECTION_ID_UNCOUPLED 4095 // O-RAN CUS 7.5.3.1: sent when C-Plane and U-Plane aren't coupled via sectionId
@@ -110,7 +111,6 @@ typedef struct {
 } dl_symbol_job_t;
 
 typedef struct {
-  bool active;
   uint64_t start_absolute_symbol;
   uint32_t num_symbols;
   int section_id;
@@ -118,10 +118,11 @@ typedef struct {
   int start_prb;
   int filter_id;
   uint16_t beam_id; // section type 3 beamId: the PRACH beam for this stream (UL Rx beamforming)
+  oru_bfw_set_t bfw; // dynamic weights of this section
   fh_comp_method_t comp_method;
   uint8_t iq_width;
   uint16_t eaxc; // eAxC ID of the corresponding C-Plane message (ecpriRtcid)
-  bool served; // write_prach_iq() sent U-Plane for it
+  _Atomic(bool) served; // write_prach_iq() sent U-Plane for it: the reader is done with the job
 } prach_job_t;
 typedef struct {
   _Atomic(uint64_t) dl_tdd_mismatch;
@@ -145,7 +146,11 @@ typedef struct {
   dl_symbol_job_t dl_symbol_jobs[MAX_CONCURRENT_DL_JOBS];
   dl_symbol_job_t *dl_symbol_rx_window[NUM_CONCURRENT_DL_SYMBOL_WINDOWS];
   bool was_dl_symbol_completed[NUM_CONCURRENT_DL_SYMBOL_WINDOWS];
-  prach_job_t prach_jobs[MAX_SLOTS_PER_FRAME][MAX_ANTENNAS][MAX_PRACH_JOBS];
+  // Ring of PRACH_SLOT_DEPTH slots, indexed by slot % PRACH_SLOT_DEPTH, read without a lock by get_prach_bfw_set() and
+  // write_prach_iq(). The C-Plane thread rewrites a slot only PRACH_SLOT_DEPTH slots later. It cannot wait for the
+  // reader, so it counts a job that write_prach_iq() did not mark served in prach_sections_unserved.
+  prach_job_t prach_jobs[PRACH_SLOT_DEPTH][MAX_ANTENNAS][MAX_PRACH_JOBS];
+  _Atomic(uint8_t) num_prach_jobs[PRACH_SLOT_DEPTH][MAX_ANTENNAS]; // active jobs, at the start of prach_jobs
   uint64_t current_absolute_symbol;
   uint64_t window_tail_symbol;
   uint64_t cplane_closed_tail_symbol;
@@ -885,10 +890,11 @@ static unsigned handle_ul_cplane_section(oru_packet_processor_context_t *ctx,
   return SECTION_ERR_TOO_SLOW;
 }
 
-// Registers PRACH section section_id of stream aarx starting at start_symbol. Jobs of an earlier slot are released
-// first. Sections starting at different symbols are TDM occasions, one job each. nr-oru extracts a single FDM occasion,
-// so a second section starting at the same symbol is unsupported. Returns NULL for such a section, a duplicate or a
-// full pool, with its SECTION_ERR_* flag added to errors.
+// Returns the free job for PRACH section section_id of stream aarx starting at start_symbol; the caller fills it and
+// then increments num_prach_jobs. Jobs of an earlier slot are released first. Sections starting at different symbols are
+// TDM occasions, one job each. nr-oru extracts a single FDM occasion, so a second section starting at the same symbol
+// is unsupported. Returns NULL for such a section, a duplicate or a full pool, with its SECTION_ERR_* flag added to
+// errors.
 static prach_job_t *add_prach_job(oru_packet_processor_context_t *ctx,
                                   int slot_in_frame,
                                   int aarx,
@@ -896,20 +902,19 @@ static prach_job_t *add_prach_job(oru_packet_processor_context_t *ctx,
                                   int section_id,
                                   unsigned *errors)
 {
-  prach_job_t *jobs = ctx->prach_jobs[slot_in_frame][aarx];
-  prach_job_t *free_job = NULL;
-  for (int i = 0; i < MAX_PRACH_JOBS; i++) {
-    prach_job_t *job = &jobs[i];
-    if (job->active && job->start_absolute_symbol / NR_SYMBOLS_PER_SLOT != start_symbol / NR_SYMBOLS_PER_SLOT) {
-      if (!job->served)
+  prach_job_t *jobs = ctx->prach_jobs[slot_in_frame % PRACH_SLOT_DEPTH][aarx];
+  _Atomic(uint8_t) *num_jobs = &ctx->num_prach_jobs[slot_in_frame % PRACH_SLOT_DEPTH][aarx];
+  int n = atomic_load_explicit(num_jobs, memory_order_relaxed);
+  // The active jobs all belong to one slot
+  if (n > 0 && jobs[0].start_absolute_symbol / NR_SYMBOLS_PER_SLOT != start_symbol / NR_SYMBOLS_PER_SLOT) {
+    for (int i = 0; i < n; i++)
+      if (!atomic_load_explicit(&jobs[i].served, memory_order_acquire))
         ctx->stats.prach_sections_unserved++;
-      job->active = false;
-    }
-    if (!job->active) {
-      if (free_job == NULL)
-        free_job = job;
-      continue;
-    }
+    n = 0;
+    atomic_store_explicit(num_jobs, 0, memory_order_relaxed);
+  }
+  for (int i = 0; i < n; i++) {
+    const prach_job_t *job = &jobs[i];
     if (job->start_absolute_symbol != start_symbol)
       continue;
     if (job->section_id == section_id) {
@@ -937,12 +942,12 @@ static prach_job_t *add_prach_job(oru_packet_processor_context_t *ctx,
     }
     return NULL;
   }
-  if (free_job == NULL) {
+  if (n == MAX_PRACH_JOBS) {
     *errors |= SECTION_ERR_PRACH_POOL;
     return NULL;
   }
-  free_job->served = false;
-  return free_job;
+  atomic_store_explicit(&jobs[n].served, false, memory_order_relaxed);
+  return &jobs[n];
 }
 
 // The active PRACH job of stream aarx whose symbols contain symbol, or another active job of the slot when none does,
@@ -950,10 +955,9 @@ static prach_job_t *add_prach_job(oru_packet_processor_context_t *ctx,
 static prach_job_t *find_prach_job(oru_packet_processor_context_t *ctx, int slot_in_frame, int aarx, uint64_t symbol)
 {
   prach_job_t *found = NULL;
-  for (int i = 0; i < MAX_PRACH_JOBS; i++) {
-    prach_job_t *job = &ctx->prach_jobs[slot_in_frame][aarx][i];
-    if (!job->active)
-      continue;
+  const int n = atomic_load_explicit(&ctx->num_prach_jobs[slot_in_frame % PRACH_SLOT_DEPTH][aarx], memory_order_acquire);
+  for (int i = 0; i < n; i++) {
+    prach_job_t *job = &ctx->prach_jobs[slot_in_frame % PRACH_SLOT_DEPTH][aarx][i];
     if (symbol >= job->start_absolute_symbol && symbol < job->start_absolute_symbol + job->num_symbols)
       return job;
     found = job;
@@ -961,8 +965,8 @@ static prach_job_t *find_prach_job(oru_packet_processor_context_t *ctx, int slot
   return found;
 }
 
-// Registers one Type 3 section of a PRACH C-Plane message for PRACH flow, starting at start_symbol. Returns the
-// SECTION_ERR_* flags of the section.
+// Registers one Type 3 section of a PRACH C-Plane message for PRACH flow, starting at start_symbol, with its dynamic
+// weights. Returns the SECTION_ERR_* flags of the section.
 static unsigned add_prach_section(oru_packet_processor_context_t *ctx,
                                   const struct xran_cp_radioapp_section3_header *hdr,
                                   const struct xran_cp_radioapp_section3 *section,
@@ -970,13 +974,13 @@ static unsigned add_prach_section(oru_packet_processor_context_t *ctx,
                                   int slot_in_frame,
                                   uint64_t start_symbol,
                                   int num_prb,
+                                  const oru_bfw_set_t *bfw,
                                   oru_pcap_cplane_snap_t *snap)
 {
   unsigned errors = 0;
   prach_job_t *job = add_prach_job(ctx, slot_in_frame, flow.index, start_symbol, section->hdr.u1.common.sectionId, &errors);
   if (job == NULL)
     return errors;
-  job->active = true;
   job->start_absolute_symbol = start_symbol;
   job->num_symbols = section->hdr.u.s3.numSymbol;
   job->section_id = section->hdr.u1.common.sectionId;
@@ -984,9 +988,12 @@ static unsigned add_prach_section(oru_packet_processor_context_t *ctx,
   job->start_prb = section->hdr.u1.common.startPrbc;
   job->filter_id = hdr->cmnhdr.field.filterIndex;
   job->beam_id = section->hdr.u.s3.beamId;
+  job->bfw = *bfw;
   job->comp_method = (fh_comp_method_t)hdr->udComp.udCompMeth;
   job->iq_width = hdr->udComp.udIqWidth == 0 ? XRAN_IQ_BITS_UNCOMPRESSED : hdr->udComp.udIqWidth;
   job->eaxc = flow.eaxc;
+  // Publishes the job to find_prach_job() in other threads
+  atomic_fetch_add_explicit(&ctx->num_prach_jobs[slot_in_frame % PRACH_SLOT_DEPTH][flow.index], 1, memory_order_release);
   RATELIMIT(PRACH_ERR_LOG_RATELIMIT, {
     LOG_A(HW, "PRACH JOB added slot_in_frame %d, aarx %d, target_absolute_symbol %lu\n", slot_in_frame, flow.index, start_symbol);
   });
@@ -1069,7 +1076,8 @@ void handle_prach_cplane_packet(oru_packet_processor_context_t *ctx,
     // Type 3 PRBs are in the SCS of frameStructure (O-RAN CUS 7.5.2.13), taken to be the carrier's: PRACH formats with
     // another SCS aren't supported. numPrbc 0 is then all carrier PRBs (7.5.3.6).
     const int num_prb = section->hdr.u1.common.numPrbc == 0 ? ctx->num_prb : section->hdr.u1.common.numPrbc;
-    // Validates ext1/ext11 formatting as for Type 1; weights are extracted in a later stage
+    // ext1/ext11 weights are stored as for Type 1
+    oru_bfw_set_t bfw;
     const uint8_t *next = parse_section_extensions(ctx,
                                                    sect + sizeof(*section),
                                                    end,
@@ -1077,13 +1085,13 @@ void handle_prach_cplane_packet(oru_packet_processor_context_t *ctx,
                                                    section->hdr.u.s3.beamId,
                                                    section->hdr.u1.common.startPrbc,
                                                    num_prb,
-                                                   NULL);
+                                                   &bfw);
     const uint16_t section_id = section->hdr.u1.common.sectionId;
     if (section_id != SECTION_ID_UNCOUPLED && test_bit(cited, section_id)) {
       ctx->stats.cplane_section_repeated++;
     } else {
       set_bit(cited, section_id);
-      errors |= add_prach_section(ctx, hdr, section, flow, slot_in_frame, target_absolute_symbol, num_prb, snap);
+      errors |= add_prach_section(ctx, hdr, section, flow, slot_in_frame, target_absolute_symbol, num_prb, &bfw, snap);
     }
     // A malformed chain hides where the next section starts
     if (next == NULL)
@@ -1201,13 +1209,9 @@ static oru_bfw_set_t bfw_ext11_set(oru_packet_processor_context_t *ctx,
   return set;
 }
 
-// Decodes the weights of an ext1 of ext_len bytes and, if store is set, stores them for beam_id. Without configured
-// weights it only counts the ext1. Returns false if the weights don't decode.
-static bool parse_section_ext1(oru_packet_processor_context_t *ctx,
-                               uint16_t beam_id,
-                               const uint8_t *ext,
-                               size_t ext_len,
-                               bool store)
+// Decodes the weights of an ext1 of ext_len bytes and stores them for beam_id. Without configured weights it only counts
+// the ext1. Returns false if the weights don't decode.
+static bool parse_section_ext1(oru_packet_processor_context_t *ctx, uint16_t beam_id, const uint8_t *ext, size_t ext_len)
 {
   ctx->stats.cplane_ext1_received++;
   if (ctx->num_bfw_counts == 0)
@@ -1221,16 +1225,15 @@ static bool parse_section_ext1(oru_packet_processor_context_t *ctx,
       continue;
     if (err != XRAN_EXT_OK)
       return false;
-    if (store)
-      bfw_store(ctx, beam_id, weights, n);
+    bfw_store(ctx, beam_id, weights, n);
     return true;
   }
   return false;
 }
 
 // Decodes the beamIds and weights of an ext11 of ext_len bytes for a section of num_prb PRBs from start_prb and stores each
-// bundle's weights for its beamId; *bfw, if not NULL, gets the bundles. Without configured weights it only counts the
-// ext11. Returns false if the extension doesn't decode.
+// bundle's weights for its beamId; *bfw gets the bundles. Without configured weights it only counts the ext11. Returns
+// false if the extension doesn't decode.
 static bool parse_section_ext11(oru_packet_processor_context_t *ctx,
                                 int start_prb,
                                 const uint8_t *ext,
@@ -1259,8 +1262,7 @@ static bool parse_section_ext11(oru_packet_processor_context_t *ctx,
       continue;
     if (err != XRAN_EXT_OK)
       return false;
-    if (bfw)
-      *bfw = bfw_ext11_set(ctx, start_prb, &hdr, num_bundles, n);
+    *bfw = bfw_ext11_set(ctx, start_prb, &hdr, num_bundles, n);
     return true;
   }
   return false;
@@ -1269,8 +1271,7 @@ static bool parse_section_ext11(oru_packet_processor_context_t *ctx,
 // Walks the extension chain in [ext, end) of a section of num_prb PRBs from start_prb, with the given beamId and ef,
 // counting malformed ext1, ext11 and other extensions, and a chain that ends before an extension its ef promised. Returns
 // the end of the chain, or NULL at the first error, since the rest of the chain can't be located. A decoded ext11 sets
-// *bfw. Otherwise *bfw gets the weights stored for beam_id, by an ext1 of this section or an earlier one. With bfw NULL,
-// the weights are only decoded.
+// *bfw. Otherwise *bfw gets the weights stored for beam_id, by an ext1 of this section or an earlier one.
 static const uint8_t *parse_section_extensions(oru_packet_processor_context_t *ctx,
                                                const uint8_t *ext,
                                                const uint8_t *end,
@@ -1280,8 +1281,7 @@ static const uint8_t *parse_section_extensions(oru_packet_processor_context_t *c
                                                int num_prb,
                                                oru_bfw_set_t *bfw)
 {
-  if (bfw)
-    *bfw = (oru_bfw_set_t){0};
+  *bfw = (oru_bfw_set_t){0};
 
   // Walk the extension chain until ef is 0
   while (ef) {
@@ -1302,7 +1302,7 @@ static const uint8_t *parse_section_extensions(oru_packet_processor_context_t *c
     bool valid = true;
     switch (ext_type) {
       case XRAN_CP_SECTIONEXTCMD_1:
-        valid = parse_section_ext1(ctx, beam_id, ext, ext_len, bfw != NULL);
+        valid = parse_section_ext1(ctx, beam_id, ext, ext_len);
         break;
       case XRAN_CP_SECTIONEXTCMD_11:
         valid = parse_section_ext11(ctx, start_prb, ext, ext_len, num_prb, bfw);
@@ -1317,7 +1317,7 @@ static const uint8_t *parse_section_extensions(oru_packet_processor_context_t *c
     }
     ext += ext_len;
   }
-  if (bfw && bfw->num_bundles == 0 && ctx->num_bfw_counts > 0)
+  if (bfw->num_bundles == 0 && ctx->num_bfw_counts > 0)
     *bfw = bfw_section_set(ctx, start_prb, num_prb, bfw_lookup(ctx, beam_id));
   return ext;
 }
@@ -1744,7 +1744,14 @@ static uint64_t prach_target_symbol(const oru_packet_processor_context_t *ctx, i
 
 int get_prach_beam_id(void *context, int slot_in_frame, int aarx, int symbol)
 {
+  oru_bfw_set_t bfw;
+  return get_prach_bfw_set(context, slot_in_frame, aarx, symbol, &bfw);
+}
+
+int get_prach_bfw_set(void *context, int slot_in_frame, int aarx, int symbol, oru_bfw_set_t *bfw)
+{
   oru_packet_processor_context_t *ctx = (oru_packet_processor_context_t *)context;
+  *bfw = (oru_bfw_set_t){0};
   if (ctx == NULL || slot_in_frame < 0 || slot_in_frame >= MAX_SLOTS_PER_FRAME || aarx < 0 || aarx >= MAX_ANTENNAS)
     return -1;
   const uint64_t target_absolute_symbol = prach_target_symbol(ctx, slot_in_frame, symbol);
@@ -1752,6 +1759,7 @@ int get_prach_beam_id(void *context, int slot_in_frame, int aarx, int symbol)
   if (job == NULL || target_absolute_symbol < job->start_absolute_symbol
       || target_absolute_symbol >= job->start_absolute_symbol + job->num_symbols)
     return -1;
+  *bfw = job->bfw;
   return job->beam_id;
 }
 
@@ -2055,7 +2063,7 @@ void write_prach_iq(void *context, uint32_t **txdataF, int nb_rx, int frame, int
     }
 
     mbufs[num_mbufs++] = pkt;
-    job->served = true;
+    atomic_store_explicit(&job->served, true, memory_order_release);
 
     struct xran_ecpri_hdr *ecpri_header = (struct xran_ecpri_hdr *)buf;
     uint16_t ecpri_payload_size = (uint16_t)(header_length - 4 + data_len);
