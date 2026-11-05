@@ -1817,6 +1817,7 @@ static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
       UE->xids[xid] = RRC_ACTION_NONE;
     }
   }
+  UE->srb2_suspended = true;
   rrc_gNB_generate_RRCReestablishment(ue_context_p, old_rnti, current_cell);
   return;
 
@@ -2146,6 +2147,10 @@ void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
   if (rrc_gNB_is_security_mode_pending(UE))
     return;
 
+  /* No DLInformationTransfer while SRB2 is suspended (TS 38.331 §6.2.2) */
+  if (UE->srb2_suspended)
+    return;
+
   while (!STAILQ_EMPTY(&UE->nas_queue))
     rrc_gNB_send_dl_information_transfer(rrc, UE, rrc_gNB_dequeue_nas(UE));
 }
@@ -2364,6 +2369,8 @@ static void handle_rrcReconfigurationComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *U
   uint8_t xid = reconfig_complete->rrc_TransactionIdentifier;
   UE->ue_reconfiguration_counter++;
   UE->ongoing_reconfiguration = false;
+  /* The first RRCReconfiguration after reestablishment resumes SRB2 (TS 38.331 §5.3.5.3) */
+  UE->srb2_suspended = false;
 
   bool start_nrdc = false;
 
@@ -2438,6 +2445,10 @@ static void handle_rrcReconfigurationComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *U
   };
   rrc->mac_rrc.ue_context_modification_request(ue_data.du_assoc_id, &req);
   /* nothing to be freed */
+
+  /* Send the waiting NAS PDUs only now: after reestablishment, the request above makes the DU re-establish
+   * RLC for SRB2, which discards everything sent before */
+  rrc_forward_ue_nas_message(rrc, UE);
 
   if (start_nrdc)
     rrc_gnb_nrdc_start(rrc, UE);

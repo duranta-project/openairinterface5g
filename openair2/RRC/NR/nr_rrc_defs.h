@@ -287,6 +287,7 @@ typedef struct gNB_RRC_UE_s {
   /* Downlink NAS PDUs waiting for an RRC message, in sending order (TS 38.300 §7.6) */
   STAILQ_HEAD(rrc_nas_queue_s, rrc_nas_entry_s) nas_queue;
   uint32_t nas_seq; // reception order of the next NAS PDU
+  bool srb2_suspended; // from reestablishment until the next RRCReconfigurationComplete (TS 38.331 §5.3.5.3)
 
   /* TS 38.413 9.3.3.23 / 38.304 §7.1: 0..1023, or UINT16_MAX if absent */
   uint16_t ue_identity_index;
