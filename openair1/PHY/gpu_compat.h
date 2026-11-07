@@ -133,6 +133,9 @@ typedef cudaEvent_t    gpuEvent_t;
 #define gpuDeviceScheduleSpin  hipDeviceScheduleSpin
 #define gpuDeviceScheduleYield hipDeviceScheduleYield
 #define gpuDeviceScheduleBlockingSync hipDeviceScheduleBlockingSync
+#define gpuEventElapsedTime    hipEventElapsedTime
+#define gpuMallocManaged       hipMallocManaged
+#define gpuMemcpyDeviceToDevice hipMemcpyDeviceToDevice
 
 #define gpuGraph_t             hipGraph_t
 #define gpuGraphExec_t         hipGraphExec_t
@@ -192,6 +195,9 @@ typedef cudaEvent_t    gpuEvent_t;
 #define gpuDeviceScheduleSpin  cudaDeviceScheduleSpin
 #define gpuDeviceScheduleYield cudaDeviceScheduleYield
 #define gpuDeviceScheduleBlockingSync cudaDeviceScheduleBlockingSync
+#define gpuEventElapsedTime    cudaEventElapsedTime
+#define gpuMallocManaged       cudaMallocManaged
+#define gpuMemcpyDeviceToDevice cudaMemcpyDeviceToDevice
 
 #define gpuGraph_t             cudaGraph_t
 #define gpuGraphExec_t         cudaGraphExec_t
