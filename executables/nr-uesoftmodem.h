@@ -36,7 +36,7 @@ extern uint16_t ue_id_g;
 #define CONFIG_HLP_UE_START_SPACING \
   "Delay in ms between the first cell search of consecutive UE instances (--num-ues), to spread their random accesses\n"
 #define  CONFIG_HLP_PDSCH_MIMO_HIRES      "256QAM 2-layer L-best with the fp32 metric: ~0.2-0.6 dB better at 70% throughput (MCS 20-26), ~1.4 dB at MCS 27, for ~16% more detector cost\n"
-#define  CONFIG_HLP_PDSCH_MIMO_RX         "multi-layer PDSCH receiver: mmse (default), ml (2-layer QPSK..64QAM), lbest (2-layer up to 256QAM)\n"
+#define  CONFIG_HLP_PDSCH_MIMO_RX         "multi-layer PDSCH receiver: auto (default: ml for QPSK/16QAM, mmse for 64/256QAM with >= 4 Rx, lbest otherwise), mmse, ml (2-layer QPSK..64QAM), lbest (2-layer up to 256QAM)\n"
 #define  CONFIG_HLP_RX2TX                  "Defines ue capability in slots to produce an UL feedback from its relative DL meassage (DCI->ULSCH or PDSCH->PUCCH)"
 #define  CONFIG_HLP_SL_SYNCSOURCEUE        "Sidelink UE acts as SYNC REF UE"
 
@@ -94,7 +94,7 @@ extern uint16_t ue_id_g;
   {"ue-fd-sync-timeout",       "FD-UE sync search timeout in ms (default 5000)", 0, .iptr=&nrUE_params.ue_fd_sync_timeout_ms, .defintval=5000, TYPE_INT, 0}, \
   {"sync-ref",                     CONFIG_HLP_SL_SYNCSOURCEUE, 0,               .uptr=&(nrUE_params.sync_ref),               .defuintval=0,     TYPE_UINT32,   0}, \
   {"ue-start-spacing",             CONFIG_HLP_UE_START_SPACING, 0,              .iptr=&nrUE_params.ue_start_spacing_ms,      .defintval=0,      TYPE_INT,      0}, \
-  {"pdsch-mimo-receiver",          CONFIG_HLP_PDSCH_MIMO_RX,   0,               .strptr=&nrUE_params.pdsch_mimo_receiver,    .defstrval="mmse", TYPE_STRING,   0}, \
+  {"pdsch-mimo-receiver",          CONFIG_HLP_PDSCH_MIMO_RX,   0,               .strptr=&nrUE_params.pdsch_mimo_receiver,    .defstrval="auto", TYPE_STRING,   0}, \
   {"pdsch-mimo-hires",             CONFIG_HLP_PDSCH_MIMO_HIRES, PARAMFLAG_BOOL, .iptr=&nrUE_params.pdsch_mimo_hires,       .defintval=0,      TYPE_INT,      0}, \
 }
 // clang-format on
