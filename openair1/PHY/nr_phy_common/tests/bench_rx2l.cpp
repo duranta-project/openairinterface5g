@@ -84,7 +84,7 @@ int main(int argc, char **argv)
                             r10.data(),
                             nb_re,
                             qm,
-                            lbest);
+                            lbest, 0);
         auto b = std::chrono::steady_clock::now();
         us += std::chrono::duration<double, std::micro>(b - a).count();
       }
