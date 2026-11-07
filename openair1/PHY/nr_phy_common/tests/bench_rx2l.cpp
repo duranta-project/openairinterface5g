@@ -46,34 +46,13 @@ int main(int argc, char **argv)
     for (int it = 0; it < iters; it++) {
       double us = 0;
       for (int s = 0; s < nsym; s++) {
-        memcpy(w0.data(), s0.data(), B * sizeof(c16_t)); // MMSE equalizes in place
+        memcpy(w0.data(), s0.data(), B * sizeof(c16_t));
         memcpy(w1.data(), s1.data(), B * sizeof(c16_t));
         c16_t *comp[2] = {w0.data(), w1.data()};
         const uint8_t mod_orders[2] = {(uint8_t)qm, (uint8_t)qm};
         auto a = std::chrono::steady_clock::now();
         if (mmse)
-          nr_compute_MMSE_llr(comp,
-                              B,
-                              B,
-                              4,
-                              2,
-                              // the C++ declaration takes the C variable-length arrays as plain pointers
-                              (c16_t **)mag.data(),
-                              (c16_t **)magb.data(),
-                              (c16_t **)magc.data(),
-                              (c16_t ***)chF.data(),
-                              nb_re / 12,
-                              mod_orders,
-                              12,
-                              0,
-                              nb_re,
-                              100,
-                              r00.data(),
-                              r01.data(),
-                              r10.data(),
-                              r11.data(),
-                              llr,
-                              false);
+          nr_compute_MMSE_llr(comp[0], comp[1], r00.data(), r01.data(), r10.data(), r11.data(), llr[0], llr[1], nb_re, qm, qm, 100);
         else
           nr_compute_ML_llr(w0.data(),
                             w1.data(),
