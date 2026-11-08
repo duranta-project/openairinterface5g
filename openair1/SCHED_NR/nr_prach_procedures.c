@@ -117,14 +117,26 @@ void L1_nr_prach_procedures(PHY_VARS_gNB *gNB, prach_item_t *prach_id, nfapi_nr_
       if (ind->num_preamble > 0)
         rach_ind->number_of_pdus++;
     }
-    // PRACH noise estimate: from every occasion during the first NUM_PRACH_RX_FOR_NOISE_ESTIMATE ones (the MAC does not
-    // broadcast the MIB before, so they contain only noise), then only from occasions without detected preamble: otherwise
-    // under a sustained RACH load I0 follows the preamble energy, the detection threshold rises above it and the gNB stops
-    // detecting the preambles.
-    // Occasions without any energy (-900, e.g. empty occasions in rfsim without noise) are not noise samples: they would
-    // pull I0 down to -90 dB and make the gNB detect anything.
-    if ((!prach_noise_ready || !prach_above_threshold) && res.max_preamble_energy > -900)
-      gNB->measurements.prach_I0 = ((gNB->measurements.prach_I0 * 900) >> 10) + ((res.max_preamble_energy * 124) >> 10);
+    // PRACH noise estimate: set by the first NUM_PRACH_RX_FOR_NOISE_ESTIMATE occasions only (the MAC does not broadcast the
+    // MIB before, so they contain only noise). Without any energy in them (-900, e.g. rfsim or vrtsim without noise), I0
+    // keeps its initial 0 dB and the detection relies on the peak to floor ratio: a later occasion with energy and no
+    // distinct peak can be the collision of many preambles. Taken as noise, it raises the threshold above all the
+    // preambles, and no other occasion lowers it: no random access any more.
+    // Then I0 follows the occasions without detected preamble, at most i0_max_rise above it: a preamble just below the
+    // threshold is not noise, I0 must not climb to the preambles, but it still follows a rising noise floor by steps.
+    const int i0_max_rise = 60; // dB x10
+    const bool energy = res.max_preamble_energy > -900;
+    const bool noise_sample = energy && res.num_detected == 0
+                              && (!prach_noise_ready
+                                  || (gNB->prach_I0_samples > 0
+                                      && res.max_preamble_energy <= gNB->measurements.prach_I0 + i0_max_rise));
+    if (noise_sample) {
+      if (gNB->prach_I0_samples == 0) {
+        gNB->measurements.prach_I0 = res.max_preamble_energy;
+        gNB->prach_I0_samples = 1;
+      } else
+        gNB->measurements.prach_I0 = ((gNB->measurements.prach_I0 * 900) >> 10) + ((res.max_preamble_energy * 124) >> 10);
+    }
     if (frame == 0)
       LOG_I(PHY, "prach_I0 = %.1f dB\n", gNB->measurements.prach_I0 / 10.0);
     if (gNB->prach_energy_counter < NUM_PRACH_RX_FOR_NOISE_ESTIMATE)
