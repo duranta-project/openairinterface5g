@@ -5,6 +5,7 @@
 #include <math.h>
 #include "nr_mac.h"
 #include "nr_mac_common.h"
+#include "common/utils/oai_asn1.h"
 #include "NR_PagingCycle.h"
 #include "common/utils/bits.h"
 #include <limits.h>
@@ -4628,87 +4629,119 @@ static void compute_li_bitlen(const NR_CSI_ReportConfig_t *csi_reportconfig, uin
   }
 }
 
-static void get_n1n2_o1o2_singlepanel(int *n1,
-                                      int *n2,
-                                      int *o1,
-                                      int *o2,
-                                      const struct NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo *morethantwo)
+// a_k of a codebook subset restriction, a_{A_c - 1} first in the BIT STRING (TS 38.331 CodebookConfig), into bit k % 64 of
+// word k / 64; all set if longer than 128 bits (16 ports and more, not searched by the UE PHY)
+static void codebook_subset_from_bit_string(const BIT_STRING_t *bs, uint64_t subset[2])
+{
+  const int nbits = bs->size * 8 - bs->bits_unused;
+  if (nbits > 128) {
+    subset[0] = subset[1] = UINT64_MAX;
+    return;
+  }
+  subset[0] = subset[1] = 0;
+  for (int k = 0; k < nbits; k++) {
+    const int pos = nbits - 1 - k;
+    if ((bs->buf[pos / 8] >> (7 - pos % 8)) & 1)
+      subset[k / 64] |= 1ULL << (k % 64);
+  }
+}
+
+static void get_n1n2_o1o2_singlepanel(
+    int *n1,
+    int *n2,
+    int *o1,
+    int *o2,
+    const BIT_STRING_t **subset_restriction,
+    const struct NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo *morethantwo)
 {
   // Table 5.2.2.2.1-2 in 38.214 for supported configurations
   switch(morethantwo->n1_n2.present){
     case (NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_two_one_TypeI_SinglePanel_Restriction):
+      *subset_restriction = &morethantwo->n1_n2.choice.two_one_TypeI_SinglePanel_Restriction;
       *n1 = 2;
       *n2 = 1;
       *o1 = 4;
       *o2 = 1;
       break;
     case (NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_two_two_TypeI_SinglePanel_Restriction):
+      *subset_restriction = &morethantwo->n1_n2.choice.two_two_TypeI_SinglePanel_Restriction;
       *n1 = 2;
       *n2 = 2;
       *o1 = 4;
       *o2 = 4;
       break;
     case (NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_four_one_TypeI_SinglePanel_Restriction):
+      *subset_restriction = &morethantwo->n1_n2.choice.four_one_TypeI_SinglePanel_Restriction;
       *n1 = 4;
       *n2 = 1;
       *o1 = 4;
       *o2 = 1;
       break;
     case (NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_three_two_TypeI_SinglePanel_Restriction):
+      *subset_restriction = &morethantwo->n1_n2.choice.three_two_TypeI_SinglePanel_Restriction;
       *n1 = 3;
       *n2 = 2;
       *o1 = 4;
       *o2 = 4;
       break;
     case (NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_six_one_TypeI_SinglePanel_Restriction):
+      *subset_restriction = &morethantwo->n1_n2.choice.six_one_TypeI_SinglePanel_Restriction;
       *n1 = 6;
       *n2 = 1;
       *o1 = 4;
       *o2 = 1;
       break;
     case (NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_four_two_TypeI_SinglePanel_Restriction):
+      *subset_restriction = &morethantwo->n1_n2.choice.four_two_TypeI_SinglePanel_Restriction;
       *n1 = 4;
       *n2 = 2;
       *o1 = 4;
       *o2 = 4;
       break;
     case (NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_eight_one_TypeI_SinglePanel_Restriction):
+      *subset_restriction = &morethantwo->n1_n2.choice.eight_one_TypeI_SinglePanel_Restriction;
       *n1 = 8;
       *n2 = 1;
       *o1 = 4;
       *o2 = 1;
       break;
     case (NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_four_three_TypeI_SinglePanel_Restriction):
+      *subset_restriction = &morethantwo->n1_n2.choice.four_three_TypeI_SinglePanel_Restriction;
       *n1 = 4;
       *n2 = 3;
       *o1 = 4;
       *o2 = 4;
       break;
     case (NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_six_two_TypeI_SinglePanel_Restriction):
+      *subset_restriction = &morethantwo->n1_n2.choice.six_two_TypeI_SinglePanel_Restriction;
       *n1 = 6;
       *n2 = 2;
       *o1 = 4;
       *o2 = 4;
       break;
     case (NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_twelve_one_TypeI_SinglePanel_Restriction):
+      *subset_restriction = &morethantwo->n1_n2.choice.twelve_one_TypeI_SinglePanel_Restriction;
       *n1 = 12;
       *n2 = 1;
       *o1 = 4;
       *o2 = 1;
       break;
     case (NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_four_four_TypeI_SinglePanel_Restriction):
+      *subset_restriction = &morethantwo->n1_n2.choice.four_four_TypeI_SinglePanel_Restriction;
       *n1 = 4;
       *n2 = 4;
       *o1 = 4;
       *o2 = 4;
       break;
     case (NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_eight_two_TypeI_SinglePanel_Restriction):
+      *subset_restriction = &morethantwo->n1_n2.choice.eight_two_TypeI_SinglePanel_Restriction;
       *n1 = 8;
       *n2 = 2;
       *o1 = 4;
       *o2 = 4;
       break;
     case (NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_sixteen_one_TypeI_SinglePanel_Restriction):
+      *subset_restriction = &morethantwo->n1_n2.choice.sixteen_one_TypeI_SinglePanel_Restriction;
       *n1 = 16;
       *n2 = 1;
       *o1 = 4;
@@ -4903,6 +4936,8 @@ static void compute_pmi_bitlen(const NR_CSI_ReportConfig_t *csi_reportconfig, ui
              NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts_PR_two) {
             csi_report->N1 = 1;
             csi_report->N2 = 1;
+            csi_report->codebook_mode = 1;
+            codebook_subset_from_bit_string(&sp->nrOfAntennaPorts.choice.two->twoTX_CodebookSubsetRestriction, csi_report->codebook_subset);
             if (i == 0)
               csi_report->csi_meas_bitlen.pmi_x2_bitlen[i] = 2;
             if (i == 1)
@@ -4910,11 +4945,13 @@ static void compute_pmi_bitlen(const NR_CSI_ReportConfig_t *csi_reportconfig, ui
           }
           else {  // more than two
             int n1, n2, o1, o2;
-            get_n1n2_o1o2_singlepanel(&n1, &n2, &o1, &o2, sp->nrOfAntennaPorts.choice.moreThanTwo);
+            const BIT_STRING_t *subset_restriction;
+            get_n1n2_o1o2_singlepanel(&n1, &n2, &o1, &o2, &subset_restriction, sp->nrOfAntennaPorts.choice.moreThanTwo);
             set_bitlen_size_singlepanel(&csi_report->csi_meas_bitlen, n1, n2, o1, o2, i + 1, type1->codebookMode);
             csi_report->N1 = n1;
             csi_report->N2 = n2;
             csi_report->codebook_mode = type1->codebookMode;
+            codebook_subset_from_bit_string(subset_restriction, csi_report->codebook_subset);
           }
         }
         else
@@ -5003,6 +5040,11 @@ void compute_csi_bitlen(const NR_CSI_MeasConfig_t *csi_MeasConfig, nr_csi_report
 
     reportQuantity_type = csi_reportconfig->reportQuantity.present;
     csi_report->reportQuantity_type = reportQuantity_type;
+    // set by compute_pmi_bitlen() for reports with PMI only
+    csi_report->codebook_mode = 0;
+    csi_report->N1 = 0;
+    csi_report->N2 = 0;
+    memset(csi_report->codebook_subset, 0, sizeof(csi_report->codebook_subset));
     csi_report->reportConfigId = csi_reportconfig->reportConfigId;
     csi_report->reportQuantity_type_r16 = NR_CSI_ReportConfig__ext2__reportQuantity_r16_PR_NOTHING;
     if (csi_reportconfig->ext2 != NULL && csi_reportconfig->ext2->reportQuantity_r16)

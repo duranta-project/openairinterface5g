@@ -33,3 +33,8 @@ add_test(NAME test_llr_2layer
 
 add_executable(bench_rx2l bench_rx2l.cpp)
 target_link_libraries(bench_rx2l PRIVATE PHY_NR nr_phy_common minimal_lib)
+
+add_executable(test_csi_pmi test_csi_pmi.cpp)
+target_link_libraries(test_csi_pmi PRIVATE nr_csi_pmi GTest::gtest GTest::gtest_main)
+add_dependencies(tests test_csi_pmi)
+add_test(NAME test_csi_pmi COMMAND ./test_csi_pmi)
