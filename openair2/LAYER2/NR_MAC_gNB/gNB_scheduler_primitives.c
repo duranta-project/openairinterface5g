@@ -4003,10 +4003,9 @@ bool nr_mac_request_release_ue(const gNB_MAC_INST *nrmac, NR_UE_info_t *UE)
   }
   f1_ue_data_t ue_data = du_get_f1_ue_data(UE->rnti);
   f1ap_ue_context_rel_req_t request = {
-    .gNB_CU_ue_id = ue_data.secondary_ue,
-    .gNB_DU_ue_id = UE->rnti,
-    .cause = F1AP_CAUSE_RADIO_NETWORK,
-    .cause_value = F1AP_CauseRadioNetwork_rl_failure_rlc,
+      .gNB_CU_ue_id = ue_data.secondary_ue,
+      .gNB_DU_ue_id = UE->rnti,
+      .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_RL_FAILURE_RLC},
   };
   nrmac->mac_rrc.ue_context_release_request(&request);
 
@@ -4138,11 +4137,10 @@ void nr_mac_trigger_reconfiguration(const gNB_MAC_INST *nrmac, nr_cell_sched_t *
   };
   f1_ue_data_t ue_data = du_get_f1_ue_data(UE->rnti);
   f1ap_ue_context_modif_required_t required = {
-    .gNB_CU_ue_id = ue_data.secondary_ue,
-    .gNB_DU_ue_id = UE->rnti,
-    .du_to_cu_rrc_information = &du2cu,
-    .cause = F1AP_CAUSE_RADIO_NETWORK,
-    .cause_value = F1AP_CauseRadioNetwork_action_desirable_for_radio_reasons,
+      .gNB_CU_ue_id = ue_data.secondary_ue,
+      .gNB_DU_ue_id = UE->rnti,
+      .du_to_cu_rrc_information = &du2cu,
+      .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_ACTION_DESIRABLE_FOR_RADIO_REASONS},
   };
   nrmac->mac_rrc.ue_context_modification_required(&required);
 }

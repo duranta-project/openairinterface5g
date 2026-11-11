@@ -2227,7 +2227,7 @@ struct F1AP_F1AP_PDU *encode_ue_context_modif_required(const f1ap_ue_context_mod
   ie4->id = F1AP_ProtocolIE_ID_id_Cause;
   ie4->criticality = F1AP_Criticality_ignore;
   ie4->value.present = F1AP_UEContextModificationRequiredIEs__value_PR_Cause;
-  ie4->value.choice.Cause = encode_f1ap_cause(msg->cause, msg->cause_value);
+  ie4->value.choice.Cause = encode_f1ap_cause(&msg->cause);
 
   return pdu;
 }
@@ -2265,7 +2265,7 @@ bool decode_ue_context_modif_required(const struct F1AP_F1AP_PDU *pdu, f1ap_ue_c
         break;
       case F1AP_ProtocolIE_ID_id_Cause:
         _EQ_CHECK_INT(ie->value.present, F1AP_UEContextModificationRequiredIEs__value_PR_Cause);
-        _F1_CHECK_EXP(decode_f1ap_cause(ie->value.choice.Cause, &out->cause, &out->cause_value));
+        _F1_CHECK_EXP(decode_f1ap_cause(&ie->value.choice.Cause, &out->cause));
         break;
       default:
         PRINT_ERROR("F1AP_ProtocolIE_ID_id %ld unknown, skipping\n", ie->id);
@@ -2285,7 +2285,6 @@ f1ap_ue_context_modif_required_t cp_ue_context_modif_required(const f1ap_ue_cont
       .gNB_CU_ue_id = orig->gNB_CU_ue_id,
       .gNB_DU_ue_id = orig->gNB_DU_ue_id,
       .cause = orig->cause,
-      .cause_value = orig->cause_value,
   };
 
   if (orig->du_to_cu_rrc_information) {
@@ -2305,8 +2304,8 @@ bool eq_ue_context_modif_required(const f1ap_ue_context_modif_required_t *a, con
   _EQ_CHECK_INT(a->gNB_DU_ue_id, b->gNB_DU_ue_id);
   _EQ_CHECK_OPTIONAL_PTR(a, b, du_to_cu_rrc_information);
   _F1_CHECK_EXP(!a->du_to_cu_rrc_information || eq_du_to_cu_rrc_info(a->du_to_cu_rrc_information, b->du_to_cu_rrc_information));
-  _EQ_CHECK_INT(a->cause, b->cause);
-  _EQ_CHECK_LONG(a->cause_value, b->cause_value);
+  _EQ_CHECK_INT(a->cause.type, b->cause.type);
+  _EQ_CHECK_INT(a->cause.value, b->cause.value);
   return true;
 }
 
@@ -2468,7 +2467,7 @@ struct F1AP_F1AP_PDU *encode_ue_context_modif_refuse(const f1ap_ue_context_modif
   ie3->id = F1AP_ProtocolIE_ID_id_Cause;
   ie3->criticality = F1AP_Criticality_ignore;
   ie3->value.present = F1AP_UEContextModificationRefuseIEs__value_PR_Cause;
-  ie3->value.choice.Cause = encode_f1ap_cause(msg->cause, msg->cause_value);
+  ie3->value.choice.Cause = encode_f1ap_cause(&msg->cause);
 
   return pdu;
 }
@@ -2501,7 +2500,7 @@ bool decode_ue_context_modif_refuse(const struct F1AP_F1AP_PDU *pdu, f1ap_ue_con
         break;
       case F1AP_ProtocolIE_ID_id_Cause:
         _EQ_CHECK_INT(ie->value.present, F1AP_UEContextModificationRefuseIEs__value_PR_Cause);
-        _F1_CHECK_EXP(decode_f1ap_cause(ie->value.choice.Cause, &out->cause, &out->cause_value));
+        _F1_CHECK_EXP(decode_f1ap_cause(&ie->value.choice.Cause, &out->cause));
         break;
       default:
         PRINT_ERROR("F1AP_ProtocolIE_ID_id %ld unknown, skipping\n", ie->id);
@@ -2521,7 +2520,6 @@ f1ap_ue_context_modif_refuse_t cp_ue_context_modif_refuse(const f1ap_ue_context_
       .gNB_CU_ue_id = orig->gNB_CU_ue_id,
       .gNB_DU_ue_id = orig->gNB_DU_ue_id,
       .cause = orig->cause,
-      .cause_value = orig->cause_value,
   };
   return cp;
 }
@@ -2533,8 +2531,8 @@ bool eq_ue_context_modif_refuse(const f1ap_ue_context_modif_refuse_t *a, const f
 {
   _EQ_CHECK_INT(a->gNB_CU_ue_id, b->gNB_CU_ue_id);
   _EQ_CHECK_INT(a->gNB_DU_ue_id, b->gNB_DU_ue_id);
-  _EQ_CHECK_INT(a->cause, b->cause);
-  _EQ_CHECK_LONG(a->cause_value, b->cause_value);
+  _EQ_CHECK_INT(a->cause.type, b->cause.type);
+  _EQ_CHECK_INT(a->cause.value, b->cause.value);
   return true;
 }
 
@@ -2581,7 +2579,7 @@ struct F1AP_F1AP_PDU *encode_ue_context_rel_req(const f1ap_ue_context_rel_req_t 
   ie3->id = F1AP_ProtocolIE_ID_id_Cause;
   ie3->criticality = F1AP_Criticality_ignore;
   ie3->value.present = F1AP_UEContextReleaseRequestIEs__value_PR_Cause;
-  ie3->value.choice.Cause = encode_f1ap_cause(msg->cause, msg->cause_value);
+  ie3->value.choice.Cause = encode_f1ap_cause(&msg->cause);
 
   return pdu;
 }
@@ -2614,7 +2612,7 @@ bool decode_ue_context_rel_req(const struct F1AP_F1AP_PDU *pdu, f1ap_ue_context_
         break;
       case F1AP_ProtocolIE_ID_id_Cause:
         _EQ_CHECK_INT(ie->value.present, F1AP_UEContextReleaseRequestIEs__value_PR_Cause);
-        _F1_CHECK_EXP(decode_f1ap_cause(ie->value.choice.Cause, &out->cause, &out->cause_value));
+        _F1_CHECK_EXP(decode_f1ap_cause(&ie->value.choice.Cause, &out->cause));
         break;
       default:
         PRINT_ERROR("F1AP_ProtocolIE_ID_id %ld unknown, skipping\n", ie->id);
@@ -2634,7 +2632,6 @@ f1ap_ue_context_rel_req_t cp_ue_context_rel_req(const f1ap_ue_context_rel_req_t 
     .gNB_CU_ue_id = orig->gNB_CU_ue_id,
     .gNB_DU_ue_id = orig->gNB_DU_ue_id,
     .cause = orig->cause,
-    .cause_value = orig->cause_value,
   };
   return cp;
 }
@@ -2646,8 +2643,8 @@ bool eq_ue_context_rel_req(const f1ap_ue_context_rel_req_t *a, const f1ap_ue_con
 {
   _EQ_CHECK_INT(a->gNB_CU_ue_id, b->gNB_CU_ue_id);
   _EQ_CHECK_INT(a->gNB_DU_ue_id, b->gNB_DU_ue_id);
-  _EQ_CHECK_INT(a->cause, b->cause);
-  _EQ_CHECK_LONG(a->cause_value, b->cause_value);
+  _EQ_CHECK_INT(a->cause.type, b->cause.type);
+  _EQ_CHECK_INT(a->cause.value, b->cause.value);
   return true;
 }
 
@@ -2694,7 +2691,7 @@ struct F1AP_F1AP_PDU *encode_ue_context_rel_cmd(const f1ap_ue_context_rel_cmd_t 
   ie3->id = F1AP_ProtocolIE_ID_id_Cause;
   ie3->criticality = F1AP_Criticality_ignore;
   ie3->value.present = F1AP_UEContextReleaseCommandIEs__value_PR_Cause;
-  ie3->value.choice.Cause = encode_f1ap_cause(cmd->cause, cmd->cause_value);
+  ie3->value.choice.Cause = encode_f1ap_cause(&cmd->cause);
 
   /* optional: RRC Container */
   if (cmd->rrc_container != NULL) {
@@ -2753,7 +2750,7 @@ bool decode_ue_context_rel_cmd(const struct F1AP_F1AP_PDU *pdu, f1ap_ue_context_
         break;
       case F1AP_ProtocolIE_ID_id_Cause:
         _EQ_CHECK_INT(ie->value.present, F1AP_UEContextReleaseCommandIEs__value_PR_Cause);
-        _F1_CHECK_EXP(decode_f1ap_cause(ie->value.choice.Cause, &out->cause, &out->cause_value));
+        _F1_CHECK_EXP(decode_f1ap_cause(&ie->value.choice.Cause, &out->cause));
         break;
       case F1AP_ProtocolIE_ID_id_RRCContainer:
         _EQ_CHECK_INT(ie->value.present, F1AP_UEContextReleaseCommandIEs__value_PR_RRCContainer);
@@ -2794,7 +2791,6 @@ f1ap_ue_context_rel_cmd_t cp_ue_context_rel_cmd(const f1ap_ue_context_rel_cmd_t 
     .gNB_CU_ue_id = orig->gNB_CU_ue_id,
     .gNB_DU_ue_id = orig->gNB_DU_ue_id,
     .cause = orig->cause,
-    .cause_value = orig->cause_value,
   };
   CP_OPT_BYTE_ARRAY(cp.rrc_container, orig->rrc_container);
   if (orig->rrc_container) {
@@ -2813,8 +2809,8 @@ bool eq_ue_context_rel_cmd(const f1ap_ue_context_rel_cmd_t *a, const f1ap_ue_con
 {
   _EQ_CHECK_INT(a->gNB_CU_ue_id, b->gNB_CU_ue_id);
   _EQ_CHECK_INT(a->gNB_DU_ue_id, b->gNB_DU_ue_id);
-  _EQ_CHECK_INT(a->cause, b->cause);
-  _EQ_CHECK_LONG(a->cause_value, b->cause_value);
+  _EQ_CHECK_INT(a->cause.type, b->cause.type);
+  _EQ_CHECK_INT(a->cause.value, b->cause.value);
   _EQ_CHECK_OPTIONAL_IE(a, b, rrc_container, eq_ba);
   _EQ_CHECK_OPTIONAL_IE(a, b, srb_id, _EQ_CHECK_INT);
   _EQ_CHECK_OPTIONAL_IE(a, b, old_gNB_DU_ue_id, _EQ_CHECK_INT);

@@ -1715,8 +1715,7 @@ static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
       f1ap_ue_context_rel_cmd_t cmd = {
           .gNB_CU_ue_id = UE->rrc_ue_id,
           .gNB_DU_ue_id = old_du_ue_id,
-          .cause = F1AP_CAUSE_RADIO_NETWORK,
-          .cause_value = F1AP_CauseRadioNetwork_normal_release,
+          .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_NORMAL_RELEASE},
       };
       rrc->mac_rrc.ue_context_release_command(old_du_assoc_id, &cmd);
       LOG_I(NR_RRC,
@@ -2914,8 +2913,7 @@ static void rrc_CU_process_ue_context_release_request(MessageDef *msg_p, sctp_as
     f1ap_ue_context_rel_cmd_t ue_context_release_cmd = {
         .gNB_CU_ue_id = req->gNB_CU_ue_id,
         .gNB_DU_ue_id = req->gNB_DU_ue_id,
-        .cause = F1AP_CAUSE_RADIO_NETWORK,
-        .cause_value = 10, // 10 = F1AP_CauseRadioNetwork_normal_release
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_NORMAL_RELEASE},
         .srb_id = &srbid, // C-ifRRCContainer => is added below
     };
     deliver_ue_ctxt_release_data_t data = {.rrc = rrc, .release_cmd = &ue_context_release_cmd, .assoc_id = assoc_id};
@@ -2943,8 +2941,7 @@ static void rrc_CU_process_ue_context_release_request(MessageDef *msg_p, sctp_as
       f1ap_ue_context_rel_cmd_t cmd = {
           .gNB_CU_ue_id = UE->rrc_ue_id,
           .gNB_DU_ue_id = source_ctx->du_ue_id,
-          .cause = F1AP_CAUSE_RADIO_NETWORK,
-          .cause_value = 5, // 5 = F1AP_CauseRadioNetwork_interaction_with_other_procedure
+          .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_INTERACTION_WITH_OTHER_PROCEDURE},
       };
       rrc->mac_rrc.ue_context_release_command(assoc_id, &cmd);
       nr_rrc_finalize_ho(UE);
@@ -3114,10 +3111,9 @@ static void rrc_CU_process_ue_modification_required(MessageDef *msg_p, instance_
   if (ue_context_p == NULL) {
     LOG_E(RRC, "Could not find UE context for CU UE ID %d, cannot handle UE context modification request\n", required->gNB_CU_ue_id);
     f1ap_ue_context_modif_refuse_t refuse = {
-      .gNB_CU_ue_id = required->gNB_CU_ue_id,
-      .gNB_DU_ue_id = required->gNB_DU_ue_id,
-      .cause = F1AP_CAUSE_RADIO_NETWORK,
-      .cause_value = F1AP_CauseRadioNetwork_unknown_or_already_allocated_gnb_cu_ue_f1ap_id,
+        .gNB_CU_ue_id = required->gNB_CU_ue_id,
+        .gNB_DU_ue_id = required->gNB_DU_ue_id,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_UNKNOWN_OR_ALREADY_ALLOCATED_GNB_CU_UE_F1AP_ID},
     };
     rrc->mac_rrc.ue_context_modification_refuse(msg_p->ittiMsgHeader.originInstance, &refuse);
     return;
@@ -3155,8 +3151,7 @@ static void rrc_CU_process_ue_modification_required(MessageDef *msg_p, instance_
     f1ap_ue_context_modif_refuse_t refuse = {
         .gNB_CU_ue_id = required->gNB_CU_ue_id,
         .gNB_DU_ue_id = required->gNB_DU_ue_id,
-        .cause = F1AP_CAUSE_RADIO_NETWORK,
-        .cause_value = F1AP_CauseRadioNetwork_interaction_with_other_procedure,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_INTERACTION_WITH_OTHER_PROCEDURE},
     };
     rrc->mac_rrc.ue_context_modification_refuse(msg_p->ittiMsgHeader.originInstance, &refuse);
     return;
@@ -4329,11 +4324,10 @@ void rrc_gNB_generate_RRCRelease(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
   RETURN_IF_INVALID_ASSOC_ID(ue_data.du_assoc_id);
   int srbid = 1;
   f1ap_ue_context_rel_cmd_t ue_context_release_cmd = {
-    .gNB_CU_ue_id = UE->rrc_ue_id,
-    .gNB_DU_ue_id = ue_data.secondary_ue,
-    .cause = F1AP_CAUSE_RADIO_NETWORK,
-    .cause_value = 10, // 10 = F1AP_CauseRadioNetwork_normal_release
-    .srb_id = &srbid, // C-ifRRCContainer => is added below
+      .gNB_CU_ue_id = UE->rrc_ue_id,
+      .gNB_DU_ue_id = ue_data.secondary_ue,
+      .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_NORMAL_RELEASE},
+      .srb_id = &srbid, // C-ifRRCContainer => is added below
   };
   deliver_ue_ctxt_release_data_t data = {.rrc = rrc, .release_cmd = &ue_context_release_cmd, .assoc_id = ue_data.du_assoc_id};
   nr_pdcp_data_req_srb(UE->rrc_ue_id, DL_SCH_LCID_DCCH, rrc_gNB_mui++, size, buffer, rrc_deliver_ue_ctxt_release_cmd, &data);

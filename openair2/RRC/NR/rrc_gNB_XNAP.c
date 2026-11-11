@@ -523,10 +523,9 @@ void rrc_gNB_xn_ho_target_abort(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const char 
   nr_ho_target_cu_t *target = UE->ho_context->target;
   if (target->du_ue_id != 0 && target->cell != NULL) {
     f1ap_ue_context_rel_cmd_t cmd = {
-      .gNB_CU_ue_id = UE->rrc_ue_id,
-      .gNB_DU_ue_id = target->du_ue_id,
-      .cause = F1AP_CAUSE_RADIO_NETWORK,
-      .cause_value = 5, // 5 = F1AP_CauseRadioNetwork_interaction_with_other_procedure
+        .gNB_CU_ue_id = UE->rrc_ue_id,
+        .gNB_DU_ue_id = target->du_ue_id,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_INTERACTION_WITH_OTHER_PROCEDURE},
     };
     rrc->mac_rrc.ue_context_release_command(target->cell->assoc_id, &cmd);
   }
@@ -729,10 +728,9 @@ int rrc_gNB_process_XNAP_UE_CONTEXT_RELEASE(gNB_RRC_INST *rrc, instance_t instan
   if (cu_exists_f1_ue_data(UE->rrc_ue_id) && cu_get_f1_ue_data(UE->rrc_ue_id).du_assoc_id != 0) {
     f1_ue_data_t ue_f1 = cu_get_f1_ue_data(UE->rrc_ue_id);
     f1ap_ue_context_rel_cmd_t cmd = {
-      .gNB_CU_ue_id = UE->rrc_ue_id,
-      .gNB_DU_ue_id = ue_f1.secondary_ue,
-      .cause = F1AP_CAUSE_RADIO_NETWORK,
-      .cause_value = 10, // 10 = F1AP_CauseRadioNetwork_normal_release
+        .gNB_CU_ue_id = UE->rrc_ue_id,
+        .gNB_DU_ue_id = ue_f1.secondary_ue,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_NORMAL_RELEASE},
     };
     rrc->mac_rrc.ue_context_release_command(ue_f1.du_assoc_id, &cmd);
     /* UE will be freed after UE context release complete */

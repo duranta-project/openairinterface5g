@@ -210,9 +210,9 @@ void f1_setup_response(const f1ap_setup_resp_t *resp)
 void f1_setup_failure(const f1ap_setup_failure_t *failure)
 {
   LOG_E(MAC,
-        "the CU reported F1AP Setup Failure (cause %d/%ld), is there a configuration mismatch?\n",
-        failure->cause,
-        failure->cause_value);
+        "the CU reported F1AP Setup Failure (cause %d/%u), is there a configuration mismatch?\n",
+        failure->cause.type,
+        failure->cause.value);
   exit(1);
 }
 
@@ -1098,10 +1098,9 @@ void ue_context_modification_refuse(const f1ap_ue_context_modif_refuse_t *refuse
   if (release) {
     LOG_W(NR_MAC, "Context Modification Required after MSG3 with C-RNTI, requesting release\n");
     f1ap_ue_context_rel_req_t request = {
-      .gNB_CU_ue_id = refuse->gNB_CU_ue_id,
-      .gNB_DU_ue_id = refuse->gNB_DU_ue_id,
-      .cause = F1AP_CAUSE_RADIO_NETWORK,
-      .cause_value = F1AP_CauseRadioNetwork_procedure_cancelled,
+        .gNB_CU_ue_id = refuse->gNB_CU_ue_id,
+        .gNB_DU_ue_id = refuse->gNB_DU_ue_id,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_PROCEDURE_CANCELLED},
     };
     mac->mac_rrc.ue_context_release_request(&request);
   }
@@ -1315,7 +1314,7 @@ void trp_information_request(const f1ap_trp_information_req_t *req)
   if (positioning_config == NULL) {
     LOG_E(NR_PHY, "No TRPs configured for positioning in the configuration file\n");
     f1ap_trp_information_failure_t fail = {.transaction_id = req->transaction_id};
-    fail.cause = F1AP_CAUSE_RADIO_NETWORK;
+    fail.cause = (f1ap_cause_t){.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_UNSPECIFIED};
     mac->mac_rrc.trp_information_failure(&fail);
     return;
   }
@@ -1338,7 +1337,7 @@ void trp_information_request(const f1ap_trp_information_req_t *req)
     if (unsupported) {
       LOG_E(NR_MAC, "TRP Information Request: requested information type %d not available\n", types->trp_information_type_item[i]);
       f1ap_trp_information_failure_t fail = {.transaction_id = req->transaction_id};
-      fail.cause = F1AP_CAUSE_RADIO_NETWORK;
+      fail.cause = (f1ap_cause_t){.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_UNSPECIFIED};
       mac->mac_rrc.trp_information_failure(&fail);
       return;
     }
