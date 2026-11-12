@@ -405,11 +405,7 @@ static void process_ul_data(int tti, int frame, int slot, PHY_VARS_gNB *gNB, str
   }
   join_task_ans(&ans);
 
-  for (int i = 0; i < num_prach; i++) {
-    // prach_l1rx_queue never full: emptied by rx_func() every slot
-    bool success = spsc_q_put(&gNB->prach_l1rx_queue, &prach[i], sizeof(prach[i]));
-    DevAssert(success);
-  }
+  put_nr_prach_result(&gNB->prach_l1rx_queue, prach, num_prach);
 }
 
 /* @brief split 7.2 FH thread: starts xran, then per slot reads UL data and pushes the TX job.

@@ -22,9 +22,14 @@ typedef struct {
   int sample_offset_slot;
 } prach_ru_params_t;
 
-static prach_ru_params_t get_prach_ru_params(prach_item_t *p,
-                                             int prachStartSymbol,
-                                             NR_DL_FRAME_PARMS *fp)
+/* This job stays in its queue entry until the worker finishes and L1 copies the requests. */
+typedef struct {
+  prach_slot_t slot;
+  const NR_DL_FRAME_PARMS *fp;
+  atomic_bool ready;
+} prach_job_t;
+
+static prach_ru_params_t get_prach_ru_params(const prach_item_t *p, int prachStartSymbol, const NR_DL_FRAME_PARMS *fp)
 {
   prach_ru_params_t par = {0};
   const int sum = fp->ofdm_symbol_size + fp->nb_prefix_samples;
@@ -214,7 +219,7 @@ void init_nr_prach(PHY_VARS_gNB *gNB)
   bool ret;
   ret = spsc_q_alloc(&gNB->prach_ru_queue, num_prach, sizeof(prach_item_t));
   DevAssert(ret);
-  ret = spsc_q_alloc(&gNB->prach_l1rx_queue, num_prach, sizeof(prach_item_t));
+  ret = spsc_q_alloc(&gNB->prach_l1rx_queue, num_prach, sizeof(prach_job_t));
   DevAssert(ret);
 }
 
@@ -224,8 +229,11 @@ void reset_nr_prach(PHY_VARS_gNB *gNB)
   prach_item_t p;
   while (spsc_q_get(&gNB->prach_ru_queue, &p, sizeof(p)))
     free_nr_prach_entry(&p);
-  while (spsc_q_get(&gNB->prach_l1rx_queue, &p, sizeof(p)))
-    free_nr_prach_entry(&p);
+  prach_job_t job;
+  while (spsc_q_get(&gNB->prach_l1rx_queue, &job, sizeof(job))) {
+    for (int i = 0; i < job.slot.num_prach; i++)
+      free_nr_prach_entry(&job.slot.prach[i]);
+  }
   spsc_q_free(&gNB->prach_ru_queue);
   spsc_q_free(&gNB->prach_l1rx_queue);
 }
@@ -233,14 +241,20 @@ void reset_nr_prach(PHY_VARS_gNB *gNB)
 void free_nr_prach_entry(prach_item_t *p)
 {
   free(p->prach_buf);
+  free(p->samples);
+}
+
+// A long PRACH request is due in its last slot.
+static fsn_t prach_end(const prach_item_t *p, int mu)
+{
+  return fsn_add_delta((fsn_t){p->frame, p->slot, mu}, p->num_slots - 1);
 }
 
 static bool drop_old_prach(const void *data, void *user)
 {
   const prach_item_t *p = data;
   const fsn_t *now = user;
-  // account for long PRACH over more than 1 slot
-  const fsn_t t = {p->frame, p->slot + p->num_slots - 1, now->mu};
+  const fsn_t t = prach_end(p, now->mu);
   bool drop = fsn_in_the_past(t, *now);
   if (drop)
     LOG_E(NR_PHY, "%4d.%2d PRACH job is in the past (%4d.%2d)\n", now->f, now->s, t.f, t.s);
@@ -249,25 +263,27 @@ static bool drop_old_prach(const void *data, void *user)
 
 static bool get_current_prach(const void *data, void *user)
 {
-  const prach_item_t *p = data;
   const fsn_t *now = user;
-  // account for long PRACH over more than 1 slot
-  const fsn_t t = {p->frame, p->slot + p->num_slots - 1, now->mu};
-  return fsn_equal(t, *now);
+  return fsn_equal(prach_end(data, now->mu), *now);
 }
 
 bool get_next_nr_prach(spsc_q_t *q, const fsn_t *now, prach_item_t *p)
 {
-  prach_item_t stale;
-  while (spsc_q_get_if(q, drop_old_prach, (void *)now, &stale, sizeof(stale)))
-    free_nr_prach_entry(&stale);
+  while (spsc_q_get_if(q, drop_old_prach, (void *)now, p, sizeof(*p)))
+    free_nr_prach_entry(p);
   return spsc_q_get_if(q, get_current_prach, (void *)now, p, sizeof(*p));
 }
 
-/* PRBs/symbols of a PRACH occasion: the preambles must not be counted as noise in the I0 measurement of the UL slots it
-   covers. Called from L1_nr_prach_procedures(), in the L1 RX thread as phy_procedures_gNB_uespec_RX() that reads it. The RU
-   queues the occasion once its last slot is received, before the L1 RX job of this slot: the earlier slots of a long
-   format are already measured */
+static bool same_prach_slot(const void *data, void *user)
+{
+  const prach_item_t *p = data;
+  const prach_item_t *first = user;
+  return p->frame == first->frame && p->slot == first->slot && p->num_slots == first->num_slots;
+}
+
+/* PRBs/symbols of a PRACH occasion, excluded from the UL I0 measurement. The local RU records only the current slot,
+   before publishing its L1 job; RX-slot reuse protects the mask from overwrite. Synchronous fronthaul paths update it
+   in rx_func(), before the measurement. Earlier slots of a long format have already been measured. */
 void nr_prach_rb_mask_update(PHY_VARS_gNB *gNB, const prach_item_t *prach)
 {
   const nfapi_nr_prach_pdu_t *prach_pdu = &prach->pdu;
@@ -309,6 +325,42 @@ void nr_prach_rb_mask_update(PHY_VARS_gNB *gNB, const prach_item_t *prach)
   }
 }
 
+static bool prach_slot_ready(const void *data, void *out)
+{
+  const prach_job_t *job = data;
+  if (!atomic_load_explicit(&job->ready, memory_order_acquire))
+    return false;
+  prach_slot_t *slot = out;
+  slot->num_prach = job->slot.num_prach;
+  memcpy(slot->prach, job->slot.prach, slot->num_prach * sizeof(*slot->prach));
+  return true;
+}
+
+bool get_nr_prach_result(spsc_q_t *q, prach_slot_t *s)
+{
+  // Copy the requests before releasing the entry for reuse by the RU.
+  return spsc_q_get_if(q, prach_slot_ready, s, NULL, sizeof(prach_job_t));
+}
+
+// Fronthaul has finished processing these requests before handing them to L1.
+void put_nr_prach_result(spsc_q_t *q, const prach_item_t *p, int count)
+{
+  while (count > 0) {
+    prach_job_t *job = spsc_q_reserve(q, sizeof(*job));
+    DevAssert(job);
+    int n = 1;
+    while (n < count && p[n].frame == p->frame && p[n].slot == p->slot)
+      ++n;
+    DevAssert(n <= NUMBER_OF_NR_PRACH_MAX);
+    memcpy(job->slot.prach, p, n * sizeof(*p));
+    job->slot.num_prach = n;
+    atomic_init(&job->ready, true);
+    spsc_q_publish(q);
+    p += n;
+    count -= n;
+  }
+}
+
 void nr_schedule_rx_prach(PHY_VARS_gNB *gNB, int SFN, int Slot, nfapi_nr_prach_pdu_t *prach_pdu)
 {
   const int fmt = prach_pdu->prach_format;
@@ -331,8 +383,6 @@ void nr_schedule_rx_prach(PHY_VARS_gNB *gNB, int SFN, int Slot, nfapi_nr_prach_p
       .nb_rx = num_rx_per_beam,
       .Xu = gNB->X_u,
       .rx_prach = &gNB->rx_prach,
-      // TODO can be made permanently allocated?
-      .prach_buf = calloc_or_fail(1, sizeof(c16_t) * prach.nb_rx * NUMBER_OF_NR_RU_PRACH_OCCASIONS_MAX * NR_PRACH_SEQ_LEN_L),
   };
   const int num_beams = prach_pdu->beamforming.dig_bf_interface;
   int n_symb = get_nr_prach_duration(prach_pdu->prach_format);
@@ -359,11 +409,39 @@ void nr_schedule_rx_prach(PHY_VARS_gNB *gNB, int SFN, int Slot, nfapi_nr_prach_p
       prach.ant_start = ant_start;
     }
   }
+  prach.prach_buf = calloc_or_fail(prach.nb_rx, sizeof(*prach.prach_buf));
+  // Time-domain RUs copy the occasions' samples for their worker; FHI/IF4p5 and simulators use only prach_buf.
+  if (gNB->num_RU > 0 && gNB->RU_list[0]->feprx) {
+    DevAssert(prach_pdu->num_prach_ocas > 0 && prach_pdu->num_prach_ocas <= NUMBER_OF_NR_RU_PRACH_OCCASIONS_MAX);
+    const prach_ru_params_t params = get_prach_ru_params(&prach, prach_pdu->prach_start_symbol, fp);
+    const size_t bytes_per_rx = (size_t)prach_pdu->num_prach_ocas * params.reps * params.dftlen * sizeof(c16_t);
+    DevAssert(prach.nb_rx > 0 && (size_t)prach.nb_rx <= (SIZE_MAX - 64) / bytes_per_rx);
+    prach.samples = malloc16(prach.nb_rx * bytes_per_rx);
+    DevAssert(prach.samples);
+  }
   bool found = spsc_q_put(&gNB->prach_ru_queue, &prach, sizeof(prach));
   if (!found) {
     LOG_W(NR_PHY, "%4d.%2d PRACH occ queue is full: dropping PRACH request\n", SFN, Slot);
     free_nr_prach_entry(&prach);
   }
+}
+
+static void prach_dft_combine(const c16_t *samples, const prach_ru_params_t *params, c16_t *rxsigF)
+{
+  c16_t tmp[params->dftlen] __attribute__((aligned(32)));
+  dft(params->dftsize, (int16_t *)samples, (int16_t *)tmp, 1);
+  // Coherent combining assumes the channel is unchanged across repetitions.
+  int k = params->k;
+  for (int j = 0; j < params->N_ZC; j++, k++) {
+    if (k == params->dftlen)
+      k = 0;
+    rxsigF[j] = c16add(rxsigF[j], tmp[k]);
+  }
+}
+
+static int prach_sample_offset(const prach_item_t *p, NR_DL_FRAME_PARMS *fp, int N_TA_offset, const prach_ru_params_t *params)
+{
+  return (int)get_samples_slot_timestamp(fp, p->slot) + params->sample_offset_slot - N_TA_offset + params->Ncp;
 }
 
 static void rx_nr_prach_ru_internal_rep(prach_item_t *p,
@@ -376,26 +454,24 @@ static void rx_nr_prach_ru_internal_rep(prach_item_t *p,
                                         c16_t (*rxsigF)[NR_PRACH_SEQ_LEN_L])
 {
   AssertFatal(rep >= 0 && rep < params->reps, "rep %d is out of range (reps = %d)\n", rep, params->reps);
+  const int offset = prach_sample_offset(p, fp, N_TA_offset, params) + rep * params->dftlen;
+  for (int aa = 0; aa < p->nb_rx; aa++)
+    prach_dft_combine((c16_t *)&rxdata[ant_offset + aa][offset], params, rxsigF[aa]);
+}
 
-  int slot2 = p->prach_sequence_length ? p->slot : p->slot;
-  int sample_offset = get_samples_slot_timestamp(fp, slot2) + params->sample_offset_slot - N_TA_offset + params->Ncp + rep * params->dftlen;
-
-  for (int aa = 0; aa < p->nb_rx; aa++) {
-    int idx = ant_offset + aa;
-    c16_t *prach2 = (c16_t *)&rxdata[idx][sample_offset];
-
-    // do DFT for the specific repetition
-    c16_t tmp[params->dftlen] __attribute__((aligned(32)));
-    dft(params->dftsize, (int16_t *)prach2, (int16_t *)tmp, 1);
-    // Coherent combining of PRACH repetitions (assumes channel does not change, to be revisted for "long" PRACH)
-    LOG_D(PHY, "Doing PRACH combining of repetition %d/%d N_ZC %d\n", rep, params->reps, params->N_ZC);
-    int k2 = params->k;
-    for (int j = 0; j < params->N_ZC; j++, k2++) {
-      if (k2 == params->dftlen)
-        k2 = 0;
-      rxsigF[aa][j] = c16add(rxsigF[aa][j], tmp[k2]);
-    }
+static int prach_ant_start(const prach_item_t *p, int occasion, bool das)
+{
+  int ant_offset = 0;
+  if (p->pdu.beamforming.dig_bf_interface > 1) {
+    AssertFatal(occasion < p->pdu.beamforming.dig_bf_interface,
+                "Num of PRACH Occasions must be same as number of beams in beamforming mode\n");
+    ant_offset = occasion * p->nb_rx;
   }
+  // TODO: Remove assumption of contiguous ports after DAS is properly handled in beamforming
+  return get_first_ant_idx(das,
+                           p->nb_rx,
+                           p->pdu.beamforming.prgs_list[0].dig_bf_interface_list[0].beam_idx,
+                           p->pdu.param_v4.numSpatialStreamIndices > 0 ? p->pdu.param_v4.spatialStreamIndices[ant_offset] : 0);
 }
 
 static void rx_nr_prach_ru_internal(prach_item_t *p,
@@ -410,20 +486,7 @@ static void rx_nr_prach_ru_internal(prach_item_t *p,
   c16_t rxsigF_tmp[p->nb_rx][NR_PRACH_SEQ_LEN_L];
   memset(rxsigF_tmp, 0, sizeof(rxsigF_tmp));
 
-  const uint8_t num_beams = p->pdu.beamforming.dig_bf_interface;
-  // When more than one beams, then each occasion is on one beam
-  int ant_offset = 0;
-  if (num_beams > 1) {
-    AssertFatal(prachOccasion < num_beams, "Num of PRACH Occasions must be same as number of beams in beamforming mode\n");
-    ant_offset = prachOccasion * p->nb_rx;
-  }
-
-  // TODO: Remove assumption of contiguous ports after DAS is properly handled in beamforming
-  uint16_t ant_start =
-      get_first_ant_idx(das,
-                        p->nb_rx,
-                        p->pdu.beamforming.prgs_list[0].dig_bf_interface_list[0].beam_idx,
-                        p->pdu.param_v4.numSpatialStreamIndices > 0 ? p->pdu.param_v4.spatialStreamIndices[ant_offset] : 0);
+  const int ant_start = prach_ant_start(p, prachOccasion, das);
 
   for (int rep = 0; rep < params.reps; rep++) {
     rx_nr_prach_ru_internal_rep(p, ant_start, rxdata, fp, N_TA_offset, rep, &params, rxsigF_tmp);
@@ -459,6 +522,97 @@ void rx_nr_prach_ru_rep(prach_item_t *p,
   int prachStartSymbol = p->pdu.prach_start_symbol + prachOccasion * N_dur;
   prach_ru_params_t params = get_prach_ru_params(p, prachStartSymbol, fp);
   rx_nr_prach_ru_internal_rep(p, 0, rxdata, fp, N_TA_offset, rep, &params, rxsigF);
+}
+
+void init_nr_prach_ru(RU_t *ru, int prach_format)
+{
+  NR_DL_FRAME_PARMS *fp = ru->nr_frame_parms;
+  const nfapi_nr_prach_config_t *cfg = &ru->config.prach_config;
+  prach_item_t p = {.pdu.prach_format = prach_format,
+                    .prach_sequence_length = cfg->prach_sequence_length.value,
+                    .numerology_index = fp->numerology_index,
+                    .mu = cfg->prach_sub_c_spacing.value};
+  prach_ru_params_t params = get_prach_ru_params(&p, 0, fp);
+  // Prepare the shared DFT tables on first use here, rather than in the first PRACH worker task.
+  c16_t *scratch = malloc16_clear(2 * (size_t)params.dftlen * sizeof(c16_t));
+  dft(params.dftsize, (int16_t *)scratch, (int16_t *)(scratch + params.dftlen), 1);
+  free(scratch);
+}
+
+static void prach_ru_task(void *arg)
+{
+  prach_job_t *job = arg;
+  for (int i = 0; i < job->slot.num_prach; i++) {
+    const prach_item_t *p = &job->slot.prach[i];
+    // DFT geometry and frequency extraction are identical for every time occasion.
+    const prach_ru_params_t params = get_prach_ru_params(p, p->pdu.prach_start_symbol, job->fp);
+    const c16_t *samples = p->samples;
+    for (int oc = 0; oc < p->pdu.num_prach_ocas; oc++) {
+      // prach_buf is zeroed at allocation: combine the repetitions in place
+      for (int aa = 0; aa < p->nb_rx; aa++) {
+        for (int rep = 0; rep < params.reps; rep++, samples += params.dftlen)
+          prach_dft_combine(samples, &params, p->prach_buf[aa][oc]);
+      }
+    }
+  }
+  // Publish all results to L1 before signaling completion. This is the worker's last job access.
+  atomic_store_explicit(&job->ready, true, memory_order_release);
+}
+
+// Copy the samples before the radio reuses its frame buffer.
+// At slot 0 the timing offset can place the first sample in the previous frame.
+static void copy_prach_samples(RU_t *ru, const prach_item_t *p, bool das)
+{
+  NR_DL_FRAME_PARMS *fp = ru->nr_frame_parms;
+  const int frame_samples = fp->samples_per_frame;
+  const int duration = get_nr_prach_duration(p->pdu.prach_format);
+  c16_t *dst = p->samples;
+  for (int oc = 0; oc < p->pdu.num_prach_ocas; oc++) {
+    const prach_ru_params_t params = get_prach_ru_params(p, p->pdu.prach_start_symbol + oc * duration, fp);
+    const int length = params.reps * params.dftlen;
+    DevAssert(length <= frame_samples);
+    int offset = prach_sample_offset(p, fp, ru->N_TA_offset, &params);
+    offset = (offset % frame_samples + frame_samples) % frame_samples;
+    const int first = min(length, frame_samples - offset);
+    const int ant = prach_ant_start(p, oc, das);
+    DevAssert(ant + p->nb_rx <= ru->nb_rx);
+    for (int aa = 0; aa < p->nb_rx; aa++, dst += length) {
+      memcpy(dst, ru->common.rxdata[ant + aa] + offset, first * sizeof(c16_t));
+      if (first < length)
+        memcpy(dst + first, ru->common.rxdata[ant + aa], (length - first) * sizeof(c16_t));
+    }
+  }
+}
+
+void process_nr_prach_ru(RU_t *ru, const fsn_t *now)
+{
+  PHY_VARS_gNB *gNB = ru->gNB_list[0];
+  spsc_q_t *results = &gNB->prach_l1rx_queue;
+  prach_job_t *job;
+  while ((job = spsc_q_reserve(results, sizeof(*job)))) {
+    prach_slot_t *s = &job->slot;
+    if (!get_next_nr_prach(&gNB->prach_ru_queue, now, &s->prach[0]))
+      break;
+    s->num_prach = 1
+                   + spsc_q_get_while(&gNB->prach_ru_queue,
+                                      same_prach_slot,
+                                      &s->prach[0],
+                                      s->prach + 1,
+                                      sizeof(*s->prach),
+                                      NUMBER_OF_NR_PRACH_MAX - 1);
+    for (int i = 0; i < s->num_prach; i++) {
+      prach_item_t mask = s->prach[i];
+      mask.frame = now->f;
+      mask.slot = now->s;
+      mask.num_slots = 1;
+      nr_prach_rb_mask_update(gNB, &mask);
+      copy_prach_samples(ru, &s->prach[i], gNB->enable_analog_das);
+    }
+    job->fp = ru->nr_frame_parms;
+    atomic_init(&job->ready, false);
+    spsc_q_publish(results);
+    pushTpool(ru->threadPool, (task_t){.func = prach_ru_task, .args = job});
+  }
 }
 
 rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)

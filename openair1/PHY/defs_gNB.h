@@ -44,7 +44,14 @@ typedef struct {
   c16_t (*Xu)[839];
   time_stats_t *rx_prach;
   c16_t (*prach_buf)[NUMBER_OF_NR_RU_PRACH_OCCASIONS_MAX][NR_PRACH_SEQ_LEN_L];
+  c16_t *samples; // time-domain RU: copy of the occasions' samples, input of its worker
 } prach_item_t;
+
+/// PRACH requests of one original RX slot, handed off to L1 together for one RACH indication
+typedef struct {
+  int num_prach;
+  prach_item_t prach[NUMBER_OF_NR_PRACH_MAX];
+} prach_slot_t;
 
 typedef struct {
   int dump_frame;
@@ -369,6 +376,8 @@ typedef struct PHY_VARS_gNB_s {
   NR_gNB_COMMON common_vars;
   spsc_q_t prach_ru_queue;
   spsc_q_t prach_l1rx_queue;
+  /// PDUs of the RACH indication that rx_func() builds and sends for one PRACH RX slot
+  nfapi_nr_prach_indication_pdu_t rach_pdu_list[NFAPI_NR_RACH_IND_MAX_PDU];
   /// PRACH PRBs/symbols per UL slot (indexed by absolute slot modulo NR_PRACH_RB_MASK_SLOTS)
   nr_prach_rb_mask_t prach_rb_mask[NR_PRACH_RB_MASK_SLOTS];
   // TODO: can we remove c from NR_gNB_DLSCH_t and put it on the stack?
