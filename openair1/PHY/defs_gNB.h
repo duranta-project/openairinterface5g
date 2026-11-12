@@ -64,7 +64,14 @@ typedef struct {
   c16_t (*Xu)[839];
   time_stats_t *rx_prach;
   c16_t (*prach_buf)[NUMBER_OF_NR_RU_PRACH_OCCASIONS_MAX][NR_PRACH_SEQ_LEN_L];
+  c16_t *samples; // time-domain RU: copy of the occasions' samples, input of its worker
 } prach_item_t;
+
+/// PRACH requests of one original RX slot, handed off to L1 together for one RACH indication
+typedef struct {
+  int num_prach;
+  prach_item_t prach[NUMBER_OF_NR_PRACH_MAX];
+} prach_slot_t;
 
 typedef struct {
   int dump_frame;
