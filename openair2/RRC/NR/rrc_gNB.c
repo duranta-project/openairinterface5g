@@ -841,8 +841,6 @@ void free_RRCReconfiguration_params(nr_rrc_reconfig_param_t params)
   ASN_STRUCT_FREE(asn_DEF_NR_SRB_ToAddModList, params.srb_config_list);
   ASN_STRUCT_FREE(asn_DEF_NR_SecurityConfig, params.security_config);
   free(params.drb_rel);
-  for (int i = 0; i < params.num_nas_msg; i++)
-    FREE_AND_ZERO_BYTE_ARRAY(params.dedicated_NAS_msg_list[i]);
 }
 
 NR_MeasConfig_t *nr_rrc_get_measconfig(const gNB_RRC_INST *rrc, uint64_t nr_cellid, gNB_RRC_UE_t *ue)
@@ -953,7 +951,8 @@ byte_array_t rrc_gNB_dequeue_nas(gNB_RRC_UE_t *UE)
   return nas;
 }
 
-/** @brief Queue the NAS PDUs of the PDU sessions in the order of reception (TS 38.300 §7.6) */
+/** @brief Queue the NAS PDUs of the PDU sessions in the order of reception (TS 38.300 §7.6), but after the
+ * PDUs already sent */
 static void rrc_gNB_queue_session_nas(gNB_RRC_UE_t *UE)
 {
   FOR_EACH_SEQ_ARR (rrc_pdu_session_param_t *, session, &UE->pduSessions) {
@@ -966,8 +965,9 @@ static void rrc_gNB_queue_session_nas(gNB_RRC_UE_t *UE)
 
     rrc_nas_entry_t *prev = NULL;
     rrc_nas_entry_t *it;
+    int pos = 0;
     STAILQ_FOREACH (it, &UE->nas_queue, next) {
-      if (it->seq > e->seq)
+      if (pos++ >= UE->n_nas_sent && it->seq > e->seq)
         break;
       prev = it;
     }
@@ -978,13 +978,28 @@ static void rrc_gNB_queue_session_nas(gNB_RRC_UE_t *UE)
   }
 }
 
-/** @brief Move the NAS PDUs of the UE to an RRCReconfiguration.
+/** @brief Add the NAS PDUs of the UE to an RRCReconfiguration. They stay queued until the UE completes it.
+ * If another RRCReconfiguration with NAS PDUs is outstanding, they wait for its completion instead.
  * Not for reconfiguration with sync: dedicatedNAS-MessageList is absent there (TS 38.331 §6.2.2, condition nonHO) */
 void rrc_gNB_add_nas_to_reconfig(gNB_RRC_UE_t *UE, nr_rrc_reconfig_param_t *params)
 {
   rrc_gNB_queue_session_nas(UE);
-  while (!STAILQ_EMPTY(&UE->nas_queue) && params->num_nas_msg < NR_MAX_DEDICATED_NAS_MSG)
-    params->dedicated_NAS_msg_list[params->num_nas_msg++] = rrc_gNB_dequeue_nas(UE);
+  if (UE->n_nas_sent > 0)
+    return;
+
+  const rrc_nas_entry_t *e;
+  STAILQ_FOREACH (e, &UE->nas_queue, next) {
+    if (params->num_nas_msg == NR_MAX_DEDICATED_NAS_MSG) // the others wait for the RRCReconfigurationComplete
+      break;
+    params->dedicated_NAS_msg_list[params->num_nas_msg++] = e->nas;
+  }
+}
+
+/** @brief The UE has the NAS PDUs of the outstanding RRCReconfiguration, if any: free them */
+static void rrc_gNB_free_sent_nas(gNB_RRC_UE_t *UE)
+{
+  for (; UE->n_nas_sent > 0; UE->n_nas_sent--)
+    free_byte_array(rrc_gNB_dequeue_nas(UE));
 }
 
 /** @brief Prepare the instance of RRCReconfigurationParams to be pass to RRC encoding */
@@ -1030,6 +1045,7 @@ nr_rrc_reconfig_param_t get_RRCReconfiguration_params(gNB_RRC_INST *rrc, gNB_RRC
   return params;
 }
 
+/** @brief Encode an RRCReconfiguration. On success, its NAS PDUs count as sent: the UE has to complete it */
 byte_array_t rrc_gNB_encode_RRCReconfiguration(gNB_RRC_UE_t *UE, nr_rrc_reconfig_param_t params)
 {
   byte_array_t msg = do_RRCReconfiguration(&params);
@@ -1038,6 +1054,10 @@ byte_array_t rrc_gNB_encode_RRCReconfiguration(gNB_RRC_UE_t *UE, nr_rrc_reconfig
     return msg;
   }
   LOG_DUMPMSG(NR_RRC, DEBUG_RRC, msg.buf, msg.len, "[MSG] RRC Reconfiguration\n");
+  if (params.num_nas_msg > 0) {
+    UE->nas_xid = params.transaction_id;
+    UE->n_nas_sent = params.num_nas_msg;
+  }
   return msg;
 }
 
@@ -1817,6 +1837,9 @@ static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
       UE->xids[xid] = RRC_ACTION_NONE;
     }
   }
+  /* The UE might not have received the NAS PDUs of the outstanding RRCReconfiguration: repeat them in the
+   * first RRCReconfiguration after reestablishment, which also resumes SRB2 */
+  UE->n_nas_sent = 0;
   UE->srb2_suspended = true;
   rrc_gNB_generate_RRCReestablishment(ue_context_p, old_rnti, current_cell);
   return;
@@ -2151,6 +2174,11 @@ void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
   if (UE->srb2_suspended)
     return;
 
+  /* The first n_nas_sent PDUs are in the outstanding RRCReconfiguration: do not send them again. The others
+   * wait, because RRCReconfiguration (SRB1) and DLInformationTransfer (SRB2) might be delivered in different order */
+  if (UE->n_nas_sent > 0)
+    return;
+
   while (!STAILQ_EMPTY(&UE->nas_queue))
     rrc_gNB_send_dl_information_transfer(rrc, UE, rrc_gNB_dequeue_nas(UE));
 }
@@ -2369,6 +2397,10 @@ static void handle_rrcReconfigurationComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *U
   uint8_t xid = reconfig_complete->rrc_TransactionIdentifier;
   UE->ue_reconfiguration_counter++;
   UE->ongoing_reconfiguration = false;
+  /* A handover command follows the outstanding NAS PDUs on SRB1: its completion confirms them, even if their
+   * own RRCReconfigurationComplete was lost */
+  if (UE->nas_xid == xid || UE->ho_context != NULL)
+    rrc_gNB_free_sent_nas(UE);
   /* The first RRCReconfiguration after reestablishment resumes SRB2 (TS 38.331 §5.3.5.3) */
   UE->srb2_suspended = false;
 

@@ -284,8 +284,11 @@ typedef struct gNB_RRC_UE_s {
   // Aggregate Maximum Bit Rate
   nr_rrc_ambr_t ambr;
 
-  /* Downlink NAS PDUs waiting for an RRC message, in sending order (TS 38.300 §7.6) */
+  /* Downlink NAS PDUs in sending order (TS 38.300 §7.6). The first n_nas_sent are in the outstanding
+   * RRCReconfiguration nas_xid and stay queued until the UE completes it */
   STAILQ_HEAD(rrc_nas_queue_s, rrc_nas_entry_s) nas_queue;
+  int n_nas_sent;
+  int nas_xid; // only valid if n_nas_sent > 0
   uint32_t nas_seq; // reception order of the next NAS PDU
   bool srb2_suspended; // from reestablishment until the next RRCReconfigurationComplete (TS 38.331 §5.3.5.3)
 
