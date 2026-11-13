@@ -40,6 +40,9 @@ typedef struct {
   struct xran_fh_config fh_config[XRAN_PORTS_NUM];
 } oran_eth_state_t;
 
+/* DL U-plane source of RU antennas without an L1 baseband port */
+static int32_t *dl_zero_ant;
+
 /* Must be called from the FH thread, pinned to its final core */
 static int trx_oran_start(oran_eth_state_t *s)
 {
@@ -98,6 +101,8 @@ static void trx_oran_end(oran_eth_state_t *s)
   }
   xran_cleanup();
   xran_mem_mgr_leak_detector_destroy();
+  free(dl_zero_ant);
+  dl_zero_ant = NULL;
 }
 
 static int trx_oran_stop(oran_eth_state_t *s)
@@ -134,17 +139,6 @@ static int trx_oran_get_stats(oran_eth_state_t *s)
     LOG_I(HW, "xran_get_time_stats(): total thread time %ld, total time essential tasks %ld, num cores used %d\n", total_time, used_time, num_core_used);
   printf("ORAN: %s\n", __FUNCTION__);
   return (0);
-}
-
-static void oran_prec_bf(struct PHY_VARS_gNB_s *gNB, int frame, int slot)
-{
-  split7_config_t *s7cfg = &gNB->fhi72_transport->s7cfg;
-  const uint32_t samples_per_slot_wCP = gNB->frame_parms.samples_per_slot_wCP;
-  START_MEAS_FULL_SLOT(&s7cfg->prec_bf, s7cfg->slot_dir[slot], NR_DOWNLINK_SLOT);
-  // L1 already applied any digital beamforming: txdataF holds the baseband ports
-  for (int i = 0; i < gNB->common_vars.num_tx_bb; ++i)
-    memcpy(s7cfg->txdataF_BF[i], gNB->common_vars.txdataF[i], samples_per_slot_wCP * sizeof(int32_t));
-  STOP_MEAS_FULL_SLOT(&s7cfg->prec_bf, s7cfg->slot_dir[slot], NR_DOWNLINK_SLOT);
 }
 
 static void oran_cp(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int slot)
@@ -207,7 +201,7 @@ static void dl_up_task(void *arg)
 }
 
 /* one task per (xran port, antenna) on the RU thread pool, the last one on this thread */
-static void oran_dl_up(split7_config_t *s7cfg, int frame, int slot)
+static void oran_dl_up(split7_config_t *s7cfg, c16_t **txdataF, int num_tx, int frame, int slot)
 {
   const struct xran_fh_init *fh_init = get_xran_fh_init();
   const int buf_id = (s7cfg->slots_per_frame * frame + slot) % XRAN_N_FE_BUF_LEN;
@@ -220,11 +214,13 @@ static void oran_dl_up(split7_config_t *s7cfg, int frame, int slot)
     const struct xran_fh_config *fh_cfg = get_xran_fh_config(xran_port);
     oran_buf_list_t *bufs = get_xran_buffers(xran_port);
     const int fft_size = 1 << fh_cfg->perMu[fh_cfg->mu_number[0]].nDLFftSize;
-    for (int ant_id = 0; ant_id < fh_cfg->neAxc; ant_id++)
+    for (int ant_id = 0; ant_id < fh_cfg->neAxc; ant_id++) {
+      const int ant = ant_id + xran_port * fh_cfg->neAxc;
       jobs[num_jobs++] = (dl_up_job_t){.srccp = &bufs->srccp[ant_id][buf_id],
                                        .src = &bufs->src[ant_id][buf_id],
-                                       .txdataF_ant = s7cfg->txdataF_BF[ant_id + xran_port * fh_cfg->neAxc],
+                                       .txdataF_ant = ant < num_tx ? (int32_t *)txdataF[ant] : dl_zero_ant,
                                        .fft_size = fft_size};
+    }
   }
 
   task_ans_t ans;
@@ -478,8 +474,8 @@ static void *split7_thread(void *param)
 __attribute__((__visibility__("default"))) int oran_fhi72_init(struct PHY_VARS_gNB_s *gNB)
 {
   oran_eth_state_t *eth = oran_fhi72_configure(&gNB->fhi72_transport->s7cfg);
+  dl_zero_ant = calloc_or_fail((1 << gNB->fhi72_transport->s7cfg.fftSize) * XRAN_NUM_OF_SYMBOL_PER_SLOT, sizeof(*dl_zero_ant));
 
-  gNB->fhi72_transport->prec_bf = oran_prec_bf;
   gNB->fhi72_transport->dl_up = oran_dl_up;
   gNB->fhi72_transport->cp = oran_cp;
 

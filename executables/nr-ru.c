@@ -452,7 +452,6 @@ void fill_split7_2_config(const RU_t *ru)
   for (int i = 0; i < ru->nb_rx; i++)
     split7->rx_freq[i] = fp->ul_CarrierFreq;
   split7->rxdataF = ru->common.rxdataF;
-  split7->txdataF_BF = ru->common.txdataF_BF;
   split7->tpool = ru->threadPool;
 
   const nfapi_nr_prach_config_t *prach_config = &config->prach_config;

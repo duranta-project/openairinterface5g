@@ -421,7 +421,7 @@ static int16_t xran_compress_iq_section(int32_t *pos_start, uint8_t *dst, int nu
   return payload_len;
 }
 
-/** @details Write PDSCH IQ-data of one antenna from OAI txdataF_BF buffer to xran buffers.
+/** @details Write PDSCH IQ-data of one antenna from the L1 txdataF buffer to xran buffers.
  * If I/Q compression (bitwidth < 16 bits) is configured, compresses the data before writing.
  * srccp/src are the antenna's C-plane PRB map and U-plane buffers of the slot, so antennas are
  * independent. Handles either PRB-map layout:
