@@ -253,8 +253,6 @@ typedef struct {
   /// - second index: logical antenna [0..nb_rx/nb_tx]
   uint16_t **beam_id;
   int num_beams_period;
-  /// beam IDs are forwarded to the radio or fronthaul
-  bool analog_bf;
   /// with a digital beam table: its entry for each of the NR_MAX_DBT_BEAM_IDX beam IDs, NULL if the ID is
   /// not in the table. NULL without a table.
   const nfapi_nr_dig_beam_t **dbt_lut;
