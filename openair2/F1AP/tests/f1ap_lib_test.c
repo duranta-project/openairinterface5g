@@ -1149,6 +1149,52 @@ static void test_f1ap_ue_context_setup_response_simple()
   printf("%s() successful\n", __func__);
 }
 
+static void test_f1ap_ue_context_setup_failure(void)
+{
+  f1ap_ue_context_setup_failure_t orig = {
+      .gNB_CU_ue_id = f1ap_test_rand_range(0, F1AP_GNB_CU_UE_F1AP_ID_MAX),
+      .gNB_DU_ue_id = malloc_or_fail(sizeof(*orig.gNB_DU_ue_id)),
+      .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_CELL_NOT_AVAILABLE},
+  };
+  *orig.gNB_DU_ue_id = f1ap_test_rand_range(0, F1AP_GNB_DU_UE_F1AP_ID_MAX);
+
+  F1AP_F1AP_PDU_t *f1enc = encode_ue_context_setup_failure(&orig);
+  F1AP_F1AP_PDU_t *f1dec = f1ap_encode_decode(f1enc);
+  f1ap_msg_free(f1enc);
+
+  f1ap_ue_context_setup_failure_t decoded = {0};
+  bool ret = decode_ue_context_setup_failure(f1dec, &decoded);
+  AssertFatal(ret, "decode_ue_context_setup_failure(): could not decode message\n");
+  f1ap_msg_free(f1dec);
+
+  AssertFatal(eq_ue_context_setup_failure(&orig, &decoded), "eq_ue_context_setup_failure(): decoded message doesn't match\n");
+  free_ue_context_setup_failure(&decoded);
+
+  f1ap_ue_context_setup_failure_t cp = cp_ue_context_setup_failure(&orig);
+  AssertFatal(eq_ue_context_setup_failure(&orig, &cp), "eq_ue_context_setup_failure(): copied message doesn't match\n");
+
+  free_ue_context_setup_failure(&orig);
+  free_ue_context_setup_failure(&cp);
+
+  f1ap_ue_context_setup_failure_t orig_no_du = {
+      .gNB_CU_ue_id = f1ap_test_rand_range(0, F1AP_GNB_CU_UE_F1AP_ID_MAX),
+      .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_CELL_NOT_AVAILABLE},
+  };
+  f1enc = encode_ue_context_setup_failure(&orig_no_du);
+  f1dec = f1ap_encode_decode(f1enc);
+  f1ap_msg_free(f1enc);
+  memset(&decoded, 0, sizeof(decoded));
+  ret = decode_ue_context_setup_failure(f1dec, &decoded);
+  AssertFatal(ret, "decode_ue_context_setup_failure() without DU id failed\n");
+  f1ap_msg_free(f1dec);
+  AssertFatal(eq_ue_context_setup_failure(&orig_no_du, &decoded),
+              "eq_ue_context_setup_failure(): no-DU decoded message doesn't match\n");
+  free_ue_context_setup_failure(&decoded);
+  free_ue_context_setup_failure(&orig_no_du);
+
+  printf("%s() successful\n", __func__);
+}
+
 static void test_f1ap_ue_context_modification_request()
 {
   f1ap_ue_context_mod_req_t orig = {
@@ -2777,6 +2823,7 @@ int main()
   test_f1ap_ue_context_setup_request_simple();
   test_f1ap_ue_context_setup_response();
   test_f1ap_ue_context_setup_response_simple();
+  test_f1ap_ue_context_setup_failure();
   test_f1ap_ue_context_modification_request();
   test_f1ap_ue_context_modification_request_simple();
   test_f1ap_ue_context_modification_response();

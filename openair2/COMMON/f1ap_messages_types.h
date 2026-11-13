@@ -74,6 +74,8 @@
 
 #define F1AP_MAX_NO_OF_TNL_ASSOCIATIONS 32
 #define F1AP_MAX_NO_UE_ID 65536
+#define F1AP_GNB_CU_UE_F1AP_ID_MAX UINT32_C(4294967295)
+#define F1AP_GNB_DU_UE_F1AP_ID_MAX UINT32_C(4294967295)
 
 /* 9.3.1.42 of 3GPP TS 38.473 - gNB-CU System Information */
 #define F1AP_MAX_NO_SIB_TYPES 32
@@ -600,6 +602,16 @@ typedef struct f1ap_ue_context_setup_resp_s {
   int srbs_len;
   f1ap_srb_setup_t *srbs;
 } f1ap_ue_context_setup_resp_t;
+
+/** UE Context Setup Failure (TS 38.473 clause 8.3.1.3 / UEContextSetupFailureIEs) */
+typedef struct f1ap_ue_context_setup_failure_s {
+  /* gNB-CU UE F1AP ID (M) */
+  uint32_t gNB_CU_ue_id;
+  /* gNB-DU UE F1AP ID (O) */
+  uint32_t *gNB_DU_ue_id;
+  /* Cause (M) */
+  f1ap_cause_t cause;
+} f1ap_ue_context_setup_failure_t;
 
 typedef struct f1ap_ue_context_mod_req_s {
   uint32_t gNB_CU_ue_id;
