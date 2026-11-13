@@ -57,7 +57,7 @@ static void tx_split72(PHY_VARS_gNB *gNB, int slot_type, int frame_tx, int slot_
   if (dl_slot)
     STOP_MEAS_FULL_SLOT(&gNB->phy_proc_tx, slot_type, NR_DOWNLINK_SLOT);
   // beam API - fill TX and/or RX beam IDs
-  if (gNB->common_vars.analog_bf)
+  if (gNB->common_vars.beam_id)
     t->cp(&t->s7cfg, gNB->common_vars.beam_id, frame_tx, slot_tx);
   if (dl_slot) // xran sends DL U-plane only in DL/mixed slots
     t->dl_up(&t->s7cfg, gNB->common_vars.txdataF, gNB->common_vars.num_tx_bb, frame_tx, slot_tx);
@@ -73,7 +73,7 @@ static void tx_split8(PHY_VARS_gNB *gNB, int slot_type, int frame_tx, int slot_t
     STOP_MEAS_FULL_SLOT(&gNB->phy_proc_tx, slot_type, NR_DOWNLINK_SLOT);
   }
   // beam API - fill TX and/or RX beam IDs
-  if (gNB->common_vars.analog_bf)
+  if (gNB->common_vars.beam_id)
     ru->fh_south_ctrl(ru, frame_tx, slot_tx, timestamp_tx);
   // DL is also sent in UL slots with continuous TX and rfsim
   if (dl_slot || get_softmodem_params()->continuous_tx || IS_SOFTMODEM_RFSIM)
