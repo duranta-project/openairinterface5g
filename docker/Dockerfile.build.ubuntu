@@ -12,6 +12,16 @@ ARG BUILD_OPTION
 
 ARG E2AP_VERSION=E2AP_V3
 ARG KPM_VERSION=KPM_V3_00
+# CUDA_VERSION=X.Y (e.g. 13.2) installs that CUDA toolkit and builds the ldpc_cuda LDPC offload library; empty disables CUDA
+ARG CUDA_VERSION=
+
+RUN if [ -n "$CUDA_VERSION" ]; then \
+      wget https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/$(uname -m | sed s/aarch64/sbsa/)/cuda-keyring_1.1-1_all.deb -O /tmp/cuda-keyring.deb && \
+      dpkg -i /tmp/cuda-keyring.deb && \
+      apt-get update && \
+      apt-get install --yes cuda-toolkit-$(echo $CUDA_VERSION | tr . -) && \
+      rm -rf /tmp/cuda-keyring.deb /var/lib/apt/lists/*; \
+    fi
 
 RUN rm -Rf /oai-ran
 WORKDIR /oai-ran
@@ -26,9 +36,11 @@ RUN \
     /bin/sh oaienv && \
     cd cmake_targets && \
     mkdir -p log && \
+    LIBS="telnetsrv enbscope uescope nrscope" && \
+    if [ -n "$CUDA_VERSION" ]; then LIBS="$LIBS ldpc_cuda"; export CUDACXX=/usr/local/cuda-$CUDA_VERSION/bin/nvcc; fi && \
     ./build_oai -c --ninja \
       --eNB --gNB --RU --UE --nrUE \
-      --build-lib "telnetsrv enbscope uescope nrscope" \
+      --build-lib "$LIBS" \
       -w USRP -t Ethernet -w BLADERF \
       --build-e2 --cmake-opt -DKPM_VERSION=$KPM_VERSION --cmake-opt -DE2AP_VERSION=$E2AP_VERSION \
       --cmake-opt -DOAI_VRTSIM_TAPS_CLIENT=ON \
