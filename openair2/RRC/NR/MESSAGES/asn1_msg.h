@@ -153,6 +153,20 @@ int do_RRCReestablishmentRequest(uint8_t *buffer,
 
 byte_array_t do_RRCResumeRequest(uint32_t short_i_rnti, uint16_t resume_mac_i, NR_ResumeCause_t cause);
 
+/** Parameters of RRCResume (TS 38.331 clause 6.2.2). The keys change on resume: PDCP of SRB2 and of all DRBs
+ * is to be re-established (reestablishPDCP, TS 38.331 clause 6.3.2) */
+typedef struct {
+  uint8_t transaction_id;
+  // CellGroupConfig of the DU
+  byte_array_t masterCellGroup;
+  // mandatory, encoder takes ownership
+  NR_SRB_ToAddModList_t *srb_config_list;
+  // optional (none if the UE has only multicast MRBs), encoder takes ownership
+  NR_DRB_ToAddModList_t *drb_config_list;
+} nr_rrc_resume_params_t;
+
+byte_array_t do_RRCResume(const nr_rrc_resume_params_t *params);
+
 int do_RRCReestablishment(int8_t nh_ncc, uint8_t *const buffer, size_t buffer_size, const uint8_t Transaction_id);
 
 int do_RRCReestablishmentComplete(uint8_t *buffer, size_t buffer_size, int64_t rrc_TransactionIdentifier);

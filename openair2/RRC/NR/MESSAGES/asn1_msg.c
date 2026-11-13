@@ -60,6 +60,8 @@
 #include "NR_RRCReconfigurationComplete-IEs.h"
 #include "NR_DLInformationTransfer.h"
 #include "NR_RRCReestablishmentRequest.h"
+#include "NR_RRCResume.h"
+#include "NR_RRCResume-IEs.h"
 #include "NR_PCCH-Message.h"
 #include "NR_PagingRecord.h"
 #include "NR_Paging-v1700-IEs.h"
@@ -1154,6 +1156,45 @@ byte_array_t do_RRCResumeRequest(uint32_t short_i_rnti, uint16_t resume_mac_i, N
   }
   msg.len = val;
   LOG_D(NR_RRC, "[UE] RRCResumeRequest Encoded %zu bytes\n", msg.len);
+  return msg;
+}
+
+/** @brief Encode RRCResume (TS 38.331 clause 6.2.2).
+ * @param params takes ownership of the SRB and DRB lists
+ * @return the encoded message, to be freed by the caller; empty if the encoding failed */
+byte_array_t do_RRCResume(const nr_rrc_resume_params_t *params)
+{
+  NR_DL_DCCH_Message_t dl_dcch_msg = {0};
+  dl_dcch_msg.message.present = NR_DL_DCCH_MessageType_PR_c1;
+  asn1cCalloc(dl_dcch_msg.message.choice.c1, c1);
+  c1->present = NR_DL_DCCH_MessageType__c1_PR_rrcResume;
+  asn1cCalloc(c1->choice.rrcResume, rrcResume);
+  rrcResume->rrc_TransactionIdentifier = params->transaction_id;
+  rrcResume->criticalExtensions.present = NR_RRCResume__criticalExtensions_PR_rrcResume;
+  asn1cCalloc(rrcResume->criticalExtensions.choice.rrcResume, ies);
+
+  const byte_array_t *mcg = &params->masterCellGroup;
+  DevAssert(mcg->buf && mcg->len > 0);
+  ies->masterCellGroup = calloc_or_fail(1, sizeof(*ies->masterCellGroup));
+  OCTET_STRING_fromBuf(ies->masterCellGroup, (const char *)mcg->buf, mcg->len);
+
+  DevAssert(params->srb_config_list);
+  asn1cCalloc(ies->radioBearerConfig, rbc);
+  rbc->srb_ToAddModList = params->srb_config_list;
+  rbc->drb_ToAddModList = params->drb_config_list;
+
+  if (LOG_DEBUGFLAG(DEBUG_ASN1))
+    xer_fprint(stdout, &asn_DEF_NR_DL_DCCH_Message, &dl_dcch_msg);
+
+  byte_array_t msg = {0};
+  int val = uper_encode_to_new_buffer(&asn_DEF_NR_DL_DCCH_Message, NULL, &dl_dcch_msg, (void **)&msg.buf);
+  ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_NR_DL_DCCH_Message, &dl_dcch_msg);
+  if (val <= 0) {
+    LOG_E(NR_RRC, "ASN1 message encoding failed (RRCResume, %d)!\n", val);
+    return msg;
+  }
+  msg.len = val;
+  LOG_D(NR_RRC, "RRCResume Encoded %zu bytes\n", msg.len);
   return msg;
 }
 

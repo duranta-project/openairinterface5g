@@ -203,6 +203,68 @@ TEST(nr_asn1, rrc_suspend)
   }
 }
 
+static NR_DRB_ToAddModList_t *make_drb_config_list(void)
+{
+  NR_DRB_ToAddModList_t *list = (NR_DRB_ToAddModList_t *)calloc_or_fail(1, sizeof(*list));
+  for (int i = 1; i <= 2; i++) {
+    NR_DRB_ToAddMod_t *drb = (NR_DRB_ToAddMod_t *)calloc_or_fail(1, sizeof(*drb));
+    ASN_SEQUENCE_ADD(&list->list, drb);
+    drb->drb_Identity = i;
+    drb->reestablishPDCP = (long *)calloc_or_fail(1, sizeof(*drb->reestablishPDCP));
+    *drb->reestablishPDCP = 0;
+  }
+  return list;
+}
+
+/* SRB2 and the DRBs must be re-established on resume (TS 38.331 clause 6.3.2, reestablishPDCP) */
+TEST(nr_asn1, rrc_resume)
+{
+  NR_SRB_ToAddModList_t *srbs = (NR_SRB_ToAddModList_t *)calloc_or_fail(1, sizeof(*srbs));
+  NR_SRB_ToAddMod_t *srb2 = (NR_SRB_ToAddMod_t *)calloc_or_fail(1, sizeof(*srb2));
+  srb2->srb_Identity = 2;
+  srb2->reestablishPDCP = (long *)calloc_or_fail(1, sizeof(*srb2->reestablishPDCP));
+  *srb2->reestablishPDCP = NR_SRB_ToAddMod__reestablishPDCP_true;
+  ASSERT_EQ(asn_sequence_add(&srbs->list, srb2), 0);
+
+  uint8_t cgc[] = {0x01, 0x02, 0x03};
+  nr_rrc_resume_params_t params = {};
+  params.transaction_id = 1;
+  params.masterCellGroup = {.len = sizeof(cgc), .buf = cgc};
+  params.srb_config_list = srbs;
+  params.drb_config_list = make_drb_config_list();
+  byte_array_t ba = do_RRCResume(&params);
+  ASSERT_NE(ba.buf, nullptr);
+  ASSERT_GT(ba.len, 0u);
+
+  NR_DL_DCCH_Message_t *msg = decode_dl_dcch(ba.buf, ba.len, NR_DL_DCCH_MessageType__c1_PR_rrcResume);
+  ASSERT_NE(msg, nullptr);
+  const NR_RRCResume_t *resume = msg->message.choice.c1->choice.rrcResume;
+  EXPECT_EQ(resume->rrc_TransactionIdentifier, params.transaction_id);
+  ASSERT_EQ(resume->criticalExtensions.present, NR_RRCResume__criticalExtensions_PR_rrcResume);
+  const NR_RRCResume_IEs_t *ies = resume->criticalExtensions.choice.rrcResume;
+  ASSERT_NE(ies->masterCellGroup, nullptr);
+  ASSERT_EQ(ies->masterCellGroup->size, sizeof(cgc));
+  EXPECT_EQ(memcmp(ies->masterCellGroup->buf, cgc, sizeof(cgc)), 0);
+  const NR_RadioBearerConfig_t *rbc = ies->radioBearerConfig;
+  ASSERT_NE(rbc, nullptr);
+  ASSERT_NE(rbc->srb_ToAddModList, nullptr);
+  ASSERT_EQ(rbc->srb_ToAddModList->list.count, 1);
+  const NR_SRB_ToAddMod_t *srb = rbc->srb_ToAddModList->list.array[0];
+  EXPECT_EQ(srb->srb_Identity, 2);
+  ASSERT_NE(srb->reestablishPDCP, nullptr);
+  EXPECT_EQ(*srb->reestablishPDCP, NR_SRB_ToAddMod__reestablishPDCP_true);
+  ASSERT_NE(rbc->drb_ToAddModList, nullptr);
+  ASSERT_EQ(rbc->drb_ToAddModList->list.count, 2);
+  for (int i = 0; i < 2; i++) {
+    const NR_DRB_ToAddMod_t *drb = rbc->drb_ToAddModList->list.array[i];
+    EXPECT_EQ(drb->drb_Identity, i + 1);
+    ASSERT_NE(drb->reestablishPDCP, nullptr);
+    EXPECT_EQ(*drb->reestablishPDCP, NR_DRB_ToAddMod__reestablishPDCP_true);
+  }
+  ASN_STRUCT_FREE(asn_DEF_NR_DL_DCCH_Message, msg);
+  free_byte_array(ba);
+}
+
 static void encode_decode_paging(nr_paging_params_t params, nr_paging_params_t *decoded_params)
 {
   byte_array_t msg = do_NR_Paging(1, &params);
@@ -312,19 +374,6 @@ static NR_SRB_ToAddModList_t *make_srb_config_list(void)
     srb->srb_Identity = i;
     srb->reestablishPDCP = (long *)calloc_or_fail(1, sizeof(*srb->reestablishPDCP));
     *srb->reestablishPDCP = 0;
-  }
-  return list;
-}
-
-static NR_DRB_ToAddModList_t *make_drb_config_list(void)
-{
-  NR_DRB_ToAddModList_t *list = (NR_DRB_ToAddModList_t *)calloc_or_fail(1, sizeof(*list));
-  for (int i = 1; i <= 2; i++) {
-    NR_DRB_ToAddMod_t *drb = (NR_DRB_ToAddMod_t *)calloc_or_fail(1, sizeof(*drb));
-    ASN_SEQUENCE_ADD(&list->list, drb);
-    drb->drb_Identity = i;
-    drb->reestablishPDCP = (long *)calloc_or_fail(1, sizeof(*drb->reestablishPDCP));
-    *drb->reestablishPDCP = 0;
   }
   return list;
 }
