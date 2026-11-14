@@ -1016,6 +1016,7 @@ void nr_get_Msg3_MsgA_PUSCH_payload(NR_UE_MAC_INST_t *mac, uint8_t *buf, int TBS
 void nr_ra_succeeded(NR_UE_MAC_INST_t *mac, const frame_t frame, const int slot)
 {
   RA_config_t *ra = &mac->ra;
+  ra->time_alignment_timer_started = false;
 
   if (ra->cfra) {
     LOG_A(NR_MAC, "[UE %d][%d.%d][RAPROC] RA procedure succeeded. CFRA: RAR successfully received.\n", mac->ue_id, frame, slot);
@@ -1065,6 +1066,10 @@ void nr_ra_contention_resolution_failed(NR_UE_MAC_INST_t *mac)
   // MSG3 with C-RNTI is a L2 procedure, we shouldn't send any indication to RRC
   if (!mac->msg3_C_RNTI)
     nr_mac_rrc_msg3_ind(mac->ue_id, 0, true);
+  if (ra->time_alignment_timer_started) {
+    nr_timer_stop(&mac->time_alignment_timer);
+    ra->time_alignment_timer_started = false;
+  }
   NR_PRACH_RESOURCES_t *prach_resources = &ra->prach_resources;
   prach_resources->preamble_tx_counter++;
   if (prach_resources->preamble_tx_counter == ra->preambleTransMax + 1) {
@@ -1147,6 +1152,8 @@ void prepare_msg4_msgb_feedback(NR_UE_MAC_INST_t *mac, int pid, int ack_nack)
 void reset_ra(NR_UE_MAC_INST_t *nr_mac, bool free_prach)
 {
   RA_config_t *ra = &nr_mac->ra;
+  if (ra->time_alignment_timer_started)
+    nr_timer_stop(&nr_mac->time_alignment_timer);
   if (ra->rach_ConfigDedicated)
     asn1cFreeStruc(asn_DEF_NR_RACH_ConfigDedicated, ra->rach_ConfigDedicated);
   memset(ra, 0, sizeof(RA_config_t));
