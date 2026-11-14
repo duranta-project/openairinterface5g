@@ -613,6 +613,16 @@ typedef struct f1ap_ue_context_setup_failure_s {
   f1ap_cause_t cause;
 } f1ap_ue_context_setup_failure_t;
 
+/** UE Context Modification Failure (TS 38.473 clause 8.3.4.3 / UEContextModificationFailureIEs) */
+typedef struct f1ap_ue_context_modification_failure_s {
+  /* gNB-CU UE F1AP ID (M) */
+  uint32_t gNB_CU_ue_id;
+  /* gNB-DU UE F1AP ID (M) */
+  uint32_t gNB_DU_ue_id;
+  /* Cause (M) */
+  f1ap_cause_t cause;
+} f1ap_ue_context_modification_failure_t;
+
 typedef struct f1ap_ue_context_mod_req_s {
   uint32_t gNB_CU_ue_id;
   uint32_t gNB_DU_ue_id;

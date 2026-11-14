@@ -1751,6 +1751,126 @@ void free_ue_context_setup_failure(f1ap_ue_context_setup_failure_t *msg)
 }
 
 /**
+ * @brief Encode UE Context Modification Failure (TS 38.473 clause 8.3.4.3 / 9.2.2)
+ *        gNB-DU -> gNB-CU
+ */
+F1AP_F1AP_PDU_t *encode_ue_context_modification_failure(const f1ap_ue_context_modification_failure_t *msg)
+{
+  F1AP_F1AP_PDU_t *pdu = calloc_or_fail(1, sizeof(*pdu));
+  pdu->present = F1AP_F1AP_PDU_PR_unsuccessfulOutcome;
+
+  /* Type (M) */
+  asn1cCalloc(pdu->choice.unsuccessfulOutcome, type);
+  type->procedureCode = F1AP_ProcedureCode_id_UEContextModification;
+  type->criticality = F1AP_Criticality_reject;
+  type->value.present = F1AP_UnsuccessfulOutcome__value_PR_UEContextModificationFailure;
+  F1AP_UEContextModificationFailure_t *out = &type->value.choice.UEContextModificationFailure;
+
+  /* gNB-CU UE F1AP ID (M) */
+  AssertFatal(msg->gNB_CU_ue_id <= F1AP_GNB_CU_UE_F1AP_ID_MAX,
+              "gNB-CU UE F1AP ID %u exceeds F1AP_GNB_CU_UE_F1AP_ID_MAX %u\n",
+              msg->gNB_CU_ue_id,
+              F1AP_GNB_CU_UE_F1AP_ID_MAX);
+  asn1cSequenceAdd(out->protocolIEs.list, F1AP_UEContextModificationFailureIEs_t, ie1);
+  ie1->id = F1AP_ProtocolIE_ID_id_gNB_CU_UE_F1AP_ID;
+  ie1->criticality = F1AP_Criticality_reject;
+  ie1->value.present = F1AP_UEContextModificationFailureIEs__value_PR_GNB_CU_UE_F1AP_ID;
+  ie1->value.choice.GNB_CU_UE_F1AP_ID = msg->gNB_CU_ue_id;
+
+  /* gNB-DU UE F1AP ID (M) */
+  AssertFatal(msg->gNB_DU_ue_id <= F1AP_GNB_DU_UE_F1AP_ID_MAX,
+              "gNB-DU UE F1AP ID %u exceeds F1AP_GNB_DU_UE_F1AP_ID_MAX %u\n",
+              msg->gNB_DU_ue_id,
+              F1AP_GNB_DU_UE_F1AP_ID_MAX);
+  asn1cSequenceAdd(out->protocolIEs.list, F1AP_UEContextModificationFailureIEs_t, ie2);
+  ie2->id = F1AP_ProtocolIE_ID_id_gNB_DU_UE_F1AP_ID;
+  ie2->criticality = F1AP_Criticality_reject;
+  ie2->value.present = F1AP_UEContextModificationFailureIEs__value_PR_GNB_DU_UE_F1AP_ID;
+  ie2->value.choice.GNB_DU_UE_F1AP_ID = msg->gNB_DU_ue_id;
+
+  /* Cause (M) */
+  asn1cSequenceAdd(out->protocolIEs.list, F1AP_UEContextModificationFailureIEs_t, ie3);
+  ie3->id = F1AP_ProtocolIE_ID_id_Cause;
+  ie3->criticality = F1AP_Criticality_ignore;
+  ie3->value.present = F1AP_UEContextModificationFailureIEs__value_PR_Cause;
+  ie3->value.choice.Cause = encode_f1ap_cause(&msg->cause);
+
+  return pdu;
+}
+
+/**
+ * @brief Decode UE Context Modification Failure (TS 38.473 clause 8.3.4.3 / 9.2.2)
+ *        gNB-DU -> gNB-CU
+ */
+bool decode_ue_context_modification_failure(const struct F1AP_F1AP_PDU *pdu, f1ap_ue_context_modification_failure_t *out)
+{
+  DevAssert(pdu != NULL);
+  DevAssert(out != NULL);
+  memset(out, 0, sizeof(*out));
+
+  _EQ_CHECK_INT(pdu->present, F1AP_F1AP_PDU_PR_unsuccessfulOutcome);
+  F1AP_UnsuccessfulOutcome_t *type = pdu->choice.unsuccessfulOutcome;
+  _EQ_CHECK_LONG(type->procedureCode, F1AP_ProcedureCode_id_UEContextModification);
+  _EQ_CHECK_INT(type->value.present, F1AP_UnsuccessfulOutcome__value_PR_UEContextModificationFailure);
+  F1AP_UEContextModificationFailure_t *in = &type->value.choice.UEContextModificationFailure;
+
+  /* Check mandatory IEs first */
+  F1AP_UEContextModificationFailureIEs_t *ie;
+  F1AP_LIB_FIND_IE(F1AP_UEContextModificationFailureIEs_t, ie, &in->protocolIEs.list, F1AP_ProtocolIE_ID_id_gNB_CU_UE_F1AP_ID, true);
+  F1AP_LIB_FIND_IE(F1AP_UEContextModificationFailureIEs_t, ie, &in->protocolIEs.list, F1AP_ProtocolIE_ID_id_gNB_DU_UE_F1AP_ID, true);
+  F1AP_LIB_FIND_IE(F1AP_UEContextModificationFailureIEs_t, ie, &in->protocolIEs.list, F1AP_ProtocolIE_ID_id_Cause, true);
+
+  for (int i = 0; i < in->protocolIEs.list.count; ++i) {
+    ie = in->protocolIEs.list.array[i];
+    AssertError(ie != NULL, return false, "in->protocolIEs.list.array[i] is NULL");
+    switch (ie->id) {
+      case F1AP_ProtocolIE_ID_id_gNB_CU_UE_F1AP_ID:
+        _EQ_CHECK_INT(ie->value.present, F1AP_UEContextModificationFailureIEs__value_PR_GNB_CU_UE_F1AP_ID);
+        _F1_CHECK_EXP(ie->value.choice.GNB_CU_UE_F1AP_ID >= 0 && ie->value.choice.GNB_CU_UE_F1AP_ID <= F1AP_GNB_CU_UE_F1AP_ID_MAX);
+        out->gNB_CU_ue_id = ie->value.choice.GNB_CU_UE_F1AP_ID;
+        break;
+      case F1AP_ProtocolIE_ID_id_gNB_DU_UE_F1AP_ID:
+        _EQ_CHECK_INT(ie->value.present, F1AP_UEContextModificationFailureIEs__value_PR_GNB_DU_UE_F1AP_ID);
+        _F1_CHECK_EXP(ie->value.choice.GNB_DU_UE_F1AP_ID >= 0 && ie->value.choice.GNB_DU_UE_F1AP_ID <= F1AP_GNB_DU_UE_F1AP_ID_MAX);
+        out->gNB_DU_ue_id = ie->value.choice.GNB_DU_UE_F1AP_ID;
+        break;
+      case F1AP_ProtocolIE_ID_id_Cause:
+        _EQ_CHECK_INT(ie->value.present, F1AP_UEContextModificationFailureIEs__value_PR_Cause);
+        _F1_CHECK_EXP(decode_f1ap_cause(&ie->value.choice.Cause, &out->cause));
+        break;
+      default:
+        PRINT_ERROR("F1AP_ProtocolIE_ID_id %ld unknown, skipping\n", ie->id);
+        break;
+    }
+  }
+
+  return true;
+}
+
+/** @brief UE Context Modification Failure deep copy */
+f1ap_ue_context_modification_failure_t cp_ue_context_modification_failure(const f1ap_ue_context_modification_failure_t *msg)
+{
+  return *msg;
+}
+
+/** @brief UE Context Modification Failure equality check */
+bool eq_ue_context_modification_failure(const f1ap_ue_context_modification_failure_t *a,
+                                        const f1ap_ue_context_modification_failure_t *b)
+{
+  _EQ_CHECK_INT(a->gNB_CU_ue_id, b->gNB_CU_ue_id);
+  _EQ_CHECK_INT(a->gNB_DU_ue_id, b->gNB_DU_ue_id);
+  _EQ_CHECK_INT(a->cause.type, b->cause.type);
+  _EQ_CHECK_INT(a->cause.value, b->cause.value);
+  return true;
+}
+
+/** @brief Free UE Context Modification Failure */
+void free_ue_context_modification_failure(f1ap_ue_context_modification_failure_t *msg)
+{
+  UNUSED(msg);
+}
+
+/**
  * @brief Encode F1 UE context modification request to ASN.1
  */
 F1AP_F1AP_PDU_t *encode_ue_context_mod_req(const f1ap_ue_context_mod_req_t *req)

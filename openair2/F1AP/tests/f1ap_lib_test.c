@@ -1195,6 +1195,36 @@ static void test_f1ap_ue_context_setup_failure(void)
   printf("%s() successful\n", __func__);
 }
 
+static void test_f1ap_ue_context_modification_failure(void)
+{
+  f1ap_ue_context_modification_failure_t orig = {
+      .gNB_CU_ue_id = f1ap_test_rand_range(0, F1AP_GNB_CU_UE_F1AP_ID_MAX),
+      .gNB_DU_ue_id = f1ap_test_rand_range(0, F1AP_GNB_DU_UE_F1AP_ID_MAX),
+      .cause = f1ap_test_rand_cause(F1AP_CAUSE_RADIO_NETWORK),
+  };
+
+  F1AP_F1AP_PDU_t *f1enc = encode_ue_context_modification_failure(&orig);
+  F1AP_F1AP_PDU_t *f1dec = f1ap_encode_decode(f1enc);
+  f1ap_msg_free(f1enc);
+
+  f1ap_ue_context_modification_failure_t decoded = {0};
+  bool ret = decode_ue_context_modification_failure(f1dec, &decoded);
+  AssertFatal(ret, "decode_ue_context_modification_failure(): could not decode message\n");
+  f1ap_msg_free(f1dec);
+
+  AssertFatal(eq_ue_context_modification_failure(&orig, &decoded),
+              "eq_ue_context_modification_failure(): decoded message doesn't match\n");
+  free_ue_context_modification_failure(&decoded);
+
+  f1ap_ue_context_modification_failure_t cp = cp_ue_context_modification_failure(&orig);
+  AssertFatal(eq_ue_context_modification_failure(&orig, &cp),
+              "eq_ue_context_modification_failure(): copied message doesn't match\n");
+  free_ue_context_modification_failure(&orig);
+  free_ue_context_modification_failure(&cp);
+
+  printf("%s() successful\n", __func__);
+}
+
 static void test_f1ap_ue_context_modification_request()
 {
   f1ap_ue_context_mod_req_t orig = {
@@ -2824,6 +2854,7 @@ int main()
   test_f1ap_ue_context_setup_response();
   test_f1ap_ue_context_setup_response_simple();
   test_f1ap_ue_context_setup_failure();
+  test_f1ap_ue_context_modification_failure();
   test_f1ap_ue_context_modification_request();
   test_f1ap_ue_context_modification_request_simple();
   test_f1ap_ue_context_modification_response();

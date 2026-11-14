@@ -28,6 +28,13 @@ f1ap_ue_context_setup_failure_t cp_ue_context_setup_failure(const f1ap_ue_contex
 bool eq_ue_context_setup_failure(const f1ap_ue_context_setup_failure_t *a, const f1ap_ue_context_setup_failure_t *b);
 void free_ue_context_setup_failure(f1ap_ue_context_setup_failure_t *msg);
 
+struct F1AP_F1AP_PDU *encode_ue_context_modification_failure(const f1ap_ue_context_modification_failure_t *msg);
+bool decode_ue_context_modification_failure(const struct F1AP_F1AP_PDU *pdu, f1ap_ue_context_modification_failure_t *out);
+f1ap_ue_context_modification_failure_t cp_ue_context_modification_failure(const f1ap_ue_context_modification_failure_t *msg);
+bool eq_ue_context_modification_failure(const f1ap_ue_context_modification_failure_t *a,
+                                        const f1ap_ue_context_modification_failure_t *b);
+void free_ue_context_modification_failure(f1ap_ue_context_modification_failure_t *msg);
+
 struct F1AP_F1AP_PDU *encode_ue_context_mod_req(const f1ap_ue_context_mod_req_t *msg);
 bool decode_ue_context_mod_req(const struct F1AP_F1AP_PDU *pdu, f1ap_ue_context_mod_req_t *out);
 f1ap_ue_context_mod_req_t cp_ue_context_mod_req(const f1ap_ue_context_mod_req_t *orig);
