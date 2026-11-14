@@ -107,7 +107,8 @@ void init_nr_gNB_pusch_llr_pool(PHY_VARS_gNB *gNB)
   gNB->pusch_llr_pool = gpuHostAlloc_or_fail(gNB->pusch_llr_pool_size * sizeof(int16_t), gpuHostAllocMapped);
   gNB->pusch_llr_pool_dev = gpuHostGetDevicePointer_or_fail(gNB->pusch_llr_pool);
 #else
-  gNB->pusch_llr_pool = malloc16(gNB->pusch_llr_pool_size * sizeof(int16_t));
+  // an inner-RX module may write its LLRs there in place (alloc_host)
+  gNB->pusch_llr_pool = nr_irx_alloc_rx_buffer(gNB->pusch_llr_pool_size * sizeof(int16_t));
 #endif
 }
 
@@ -119,7 +120,7 @@ void free_nr_gNB_pusch_llr_pool(PHY_VARS_gNB *gNB)
 #ifdef LDPC_CUDA
   gpuFreeHost(gNB->pusch_llr_pool);
 #else
-  free(gNB->pusch_llr_pool);
+  nr_irx_free_rx_buffer(gNB->pusch_llr_pool);
 #endif
   gNB->pusch_llr_pool = NULL;
 }
