@@ -1544,8 +1544,8 @@ static int rfsimulator_read(openair0_device_t *device, openair0_timestamp_t *pti
         sample_t *out = (sample_t *)samplesVoid[x];
         if (noise_power > 0) {
           for (int i = 0; i < nsamps; i++) {
-            out[i].r = lroundf(noise_power * gaussZiggurat(0.0, 1.0));
-            out[i].i = lroundf(noise_power * gaussZiggurat(0.0, 1.0));
+            out[i].r = f_to_i16_sat(noise_power * (float)gaussZiggurat(0.0, 1.0));
+            out[i].i = f_to_i16_sat(noise_power * (float)gaussZiggurat(0.0, 1.0));
           }
         } else
           memset(out, 0, sampleToByte(nsamps, 1));
