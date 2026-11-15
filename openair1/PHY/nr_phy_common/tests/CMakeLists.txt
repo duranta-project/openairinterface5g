@@ -43,8 +43,9 @@ target_link_libraries(test_csi_pmi PRIVATE nr_csi_pmi GTest::gtest GTest::gtest_
 add_dependencies(tests test_csi_pmi)
 add_test(NAME test_csi_pmi COMMAND ./test_csi_pmi)
 
-# OpenCL inner-RX module against the CPU FP16 receiver without contraction (bit-exact on GPUs running the exact FP16
-# operations, same decisions on those running mad); skipped without an OpenCL GPU
+# OpenCL inner-RX module against the CPU receivers: 2 layers against the FP16 receiver without contraction (bit-exact on
+# GPUs running the exact FP16 operations, same decisions on those running mad), single layer bit-exact against the
+# production nr_inner_rx; skipped without an OpenCL GPU
 if (ENABLE_PHY_OPENCL AND NR_LBEST_F16_FLAGS)
   add_library(nr_lbest_f16_exact OBJECT ../src/nr_lbest_f16.c)
   target_compile_options(nr_lbest_f16_exact PRIVATE ${NR_LBEST_F16_FLAGS} -ffp-contract=off)
@@ -52,7 +53,7 @@ if (ENABLE_PHY_OPENCL AND NR_LBEST_F16_FLAGS)
   target_include_directories(nr_lbest_f16_exact PRIVATE ../inc/)
   add_executable(test_irx_cl test_irx_cl.c $<TARGET_OBJECTS:inner_rx_cl_obj> $<TARGET_OBJECTS:nr_lbest_f16_exact>)
   target_include_directories(test_irx_cl PRIVATE ../inc/)
-  target_link_libraries(test_irx_cl PRIVATE OpenCL::OpenCL UTIL m pthread)
+  target_link_libraries(test_irx_cl PRIVATE OpenCL::OpenCL PHY_NR nr_phy_common minimal_lib m pthread)
   add_dependencies(tests test_irx_cl)
   add_test(NAME test_irx_cl COMMAND ./test_irx_cl)
   set_tests_properties(test_irx_cl PROPERTIES SKIP_RETURN_CODE 77 LABELS "opencl")
