@@ -233,6 +233,7 @@ static void reset_neighboring_cell_info(fapi_nr_neighboring_cell_t *neighbor_cel
   neighboring_cell_info->ssb_slot = -1;
   neighboring_cell_info->valid_meas = false;
   neighboring_cell_info->consec_fail = 0;
+  neighboring_cell_info->last_meas_slot = -1;
   neighbor_cell->is_candidate = false;
   if (!neighbor_cell->Nid_cell_was_configured)
     neighbor_cell->Nid_cell = -1;
@@ -320,6 +321,7 @@ static bool search_neighboring_cell(UE_nr_rxtx_proc_t *proc,
     neighboring_cell_info->pss_search_start = search_params.pss_res.pos - 16;
     neighboring_cell_info->pss_search_length = 32 + frame_parms->ofdm_symbol_size;
     neighboring_cell_info->ssb_slot = proc->nr_slot_rx;
+    neighboring_cell_info->last_meas_slot = proc->frame_rx * frame_parms->slots_per_frame + proc->nr_slot_rx;
   }
 
   return cell_detected;
@@ -353,7 +355,7 @@ static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
   pss_detection_result_t pss_res = pss_info.pss_elem_info[0];
 
   if (!pss_res.success) {
-    if (neighboring_cell_info->valid_meas)
+    if (neighboring_cell_info->ssb_slot != -1)
       neighboring_cell_info->consec_fail++;
     LOG_D(NR_PHY,
           "PSS validation failed for PCI=%d (slot=%d, search window: start=%d, length=%d, peak=%d dB, avg=%d dB), consec_fail=%d\n",
@@ -369,7 +371,7 @@ static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
 
   int ssb_time_offset = neighboring_cell_info->pss_search_start + pss_res.pos - frame_parms->nb_prefix_samples;
   if (ssb_time_offset < 0) {
-    if (neighboring_cell_info->valid_meas)
+    if (neighboring_cell_info->ssb_slot != -1)
       neighboring_cell_info->consec_fail++;
     return false; // pss position is too close to buffer beginning
   }
@@ -397,7 +399,7 @@ static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
   sss_detection_result_t res = rx_sss_nr(&p_sss, &pss_res, known_pci, rxdataF);
 
   if (!res.success) {
-    if (neighboring_cell_info->valid_meas)
+    if (neighboring_cell_info->ssb_slot != -1)
       neighboring_cell_info->consec_fail++;
     LOG_D(NR_PHY, "Known PCI validation failed for PCI=%d, consec_fail=%d\n", known_pci, neighboring_cell_info->consec_fail);
     return false;
@@ -498,6 +500,46 @@ static void search_new_neighboring_cell(UE_nr_rxtx_proc_t *proc, PHY_VARS_NR_UE 
   }
 }
 
+uint32_t nr_ue_get_ssb_arfcn(const NR_DL_FRAME_PARMS *frame_parms)
+{
+  uint32_t band_size_hz = frame_parms->N_RB_DL * 12 * frame_parms->subcarrier_spacing;
+  int ssb_center_sc = frame_parms->ssb_start_subcarrier + 120; // ssb is 20 PRBs -> 240 sub-carriers
+  uint64_t ssb_freq = frame_parms->dl_CarrierFreq - (band_size_hz / 2) + frame_parms->subcarrier_spacing * ssb_center_sc;
+  return to_nrarfcn(ssb_freq);
+}
+
+bool is_neighboring_cell_due(const PHY_VARS_NR_UE *ue, int cell_idx, const UE_nr_rxtx_proc_t *proc)
+{
+  const fapi_nr_neighboring_cell_t *neighbor_cell = &ue->nrUE_config.meas_config.nr_neighboring_cell[cell_idx];
+  if (neighbor_cell->active == 0 || neighbor_cell->Nid_cell == (uint16_t)-1 || neighbor_cell->Nid_cell == ue->frame_parms.Nid_cell)
+    return false;
+
+  const uint32_t serving_ssb_freq = nr_ue_get_ssb_arfcn(&ue->frame_parms);
+  if (neighbor_cell->ssb_freq != 0 && neighbor_cell->ssb_freq != serving_ssb_freq)
+    return false;
+
+  const neighboring_cell_info_t *cell_info = &ue->measurements.neighboring_cell_info[cell_idx];
+  const int spf = ue->frame_parms.slots_per_frame;
+  const int cycle = 1024 * spf;
+  const int now = proc->frame_rx * spf + proc->nr_slot_rx;
+
+  const int last = cell_info->last_meas_slot;
+  const int elapsed = (now - last + cycle) % cycle;
+  if (cell_info->ssb_slot == -1) {
+    // Advance one slot per frame, even through UL slots. The extra frame flips the parity on each sweep.
+    const uint64_t frame = (uint64_t)proc->hfn_rx * MAX_FRAME_NUMBER + proc->frame_rx;
+    const int search_slot = frame % (spf + 1);
+    return last < 0 || (elapsed > spf && proc->nr_slot_rx == search_slot);
+  }
+
+  if (proc->nr_slot_rx != cell_info->ssb_slot)
+    return false;
+
+  // Confirm a blind detection at the next 20 ms opportunity. Only a measurement starts the 200 ms interval.
+  const int min_slots = cell_info->valid_meas ? NR_UE_MEAS_PERIOD_MS * spf / 10 : 2 * spf;
+  return last < 0 || (elapsed >= min_slots && elapsed % (2 * spf) == 0);
+}
+
 static void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_NR_UE *ue, c16_t **rxdata)
 {
   // Generate PSS time-domain sequences once for all neighbor cells
@@ -514,22 +556,22 @@ static void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_N
   const uint32_t rxdataF_sz = frame_parms->ofdm_symbol_size;
   __attribute__((aligned(32))) c16_t rxdataF[NR_N_SYMBOLS_SSB][frame_parms->nb_antennas_rx][rxdataF_sz];
 
+  const int spf = frame_parms->slots_per_frame;
+  const int now = proc->frame_rx * spf + proc->nr_slot_rx;
+
   for (int cell_idx = 0; cell_idx < NUMBER_OF_NEIGHBORING_CELLS_MAX; cell_idx++) {
+    if (!is_neighboring_cell_due(ue, cell_idx, proc))
+      continue;
+
     fapi_nr_neighboring_cell_t *neighbor_cell = &ue->nrUE_config.meas_config.nr_neighboring_cell[cell_idx];
-    if (neighbor_cell->active == 0 || neighbor_cell->Nid_cell == (uint16_t)-1 || neighbor_cell->Nid_cell == frame_parms->Nid_cell) {
-      continue;
-    }
-
     neighboring_cell_info_t *neighboring_cell_info = &ue->measurements.neighboring_cell_info[cell_idx];
-    if (neighboring_cell_info->pss_search_length == 0) {
+    if (neighboring_cell_info->pss_search_length == 0)
       neighboring_cell_info->pss_search_length = frame_parms->samples_per_slot_wCP + frame_parms->ofdm_symbol_size;
-      neighboring_cell_info->ssb_slot = -1;
-    }
-
-    if (neighboring_cell_info->ssb_slot != -1 && neighboring_cell_info->ssb_slot != proc->nr_slot_rx)
-      continue;
 
     if (!validate_known_pci(frame_parms, neighbor_cell, neighboring_cell_info, rxdata, rxdataF, pssTime, proc->nr_slot_rx)) {
+      if (neighboring_cell_info->ssb_slot == -1)
+        neighboring_cell_info->last_meas_slot = now;
+
       if (neighboring_cell_info->consec_fail >= NEIGHBOR_CELL_MAX_CONSECUTIVE_FAILURES) {
         if (neighbor_cell->is_candidate) {
           LOG_D(NR_PHY, "Neighbor cell confirmation failed for candidate with PCI=%d\n", neighbor_cell->Nid_cell);
@@ -543,6 +585,8 @@ static void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_N
       }
       continue;
     }
+
+    neighboring_cell_info->last_meas_slot = now;
 
     // RSRP measurements
     uint8_t sss_symbol = SSS_SYMBOL_NB - PSS_SYMBOL_NB;
