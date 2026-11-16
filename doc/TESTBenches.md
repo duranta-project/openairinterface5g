@@ -284,6 +284,12 @@ please also refer to the [dedicated documentation](../docker/README.md).
   - Labels:
     https://github.com/duranta-project/openairinterface5g/labels/5G-NR
     https://github.com/duranta-project/openairinterface5g/labels/nrUE
+- [RAN-SA-Celeos-NTN](https://jenkins-oai.eurecom.fr/job/RAN-SA-Celeos-NTN/)
+  - Purpose: test NTN GEO with Celeos channel emulator
+  - Hardware: USRP B210 (gNB + nrUE), USRP X300 (Celeos channel emulator)
+  - Labels:
+    https://github.com/duranta-project/openairinterface5g/labels/5G-NR
+    https://github.com/duranta-project/openairinterface5g/labels/nrUE
 
 ### Scheduled pipelines
 
