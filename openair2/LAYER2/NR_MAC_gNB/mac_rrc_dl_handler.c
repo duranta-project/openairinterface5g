@@ -1326,9 +1326,9 @@ static void fill_prs_configuration(f1ap_prs_configuration_t *out,
     set->point_a = du_cell->tdd.freqinfo.arfcn;
   }
   set->num_rb = cfg->num_rb;
-  set->start_prb = cfg->rb_offset;
+  set->start_prb = cfg->start_rb;
   set->comb_size = cfg->comb_size;
-  set->cp_type = 0;
+  set->cp_type = cfg->cp_type;
   set->resource_set_periodicity = cfg->period;
   set->resource_set_slot_offset = cfg->offset;
   set->resource_repetition_factor = cfg->repetition;
@@ -1343,12 +1343,13 @@ static void fill_prs_configuration(f1ap_prs_configuration_t *out,
   set->prs_resource_list_length = cfg->num_prs_resources;
   set->prs_resource = calloc_or_fail(cfg->num_prs_resources, sizeof(*set->prs_resource));
   for (int k = 0; k < cfg->num_prs_resources; k++) {
+    const nr_mac_prs_resource_t *res = &cfg->resource[k];
     f1ap_prs_resource_t *r = &set->prs_resource[k];
     r->prs_resource_id = k;
-    r->sequence_id = cfg->resource[k].sequence_id;
-    r->re_offset = cfg->resource[k].re_offset;
-    r->resource_slot_offset = cfg->resource[k].slot_offset;
-    r->resource_symbol_offset = cfg->resource[k].symbol_start;
+    r->sequence_id = res->sequence_id;
+    r->re_offset = res->comb_offset;
+    r->resource_slot_offset = res->slot_offset;
+    r->resource_symbol_offset = res->first_symbol;
   }
 }
 
