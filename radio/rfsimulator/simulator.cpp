@@ -1255,8 +1255,12 @@ static float rx_noise_amplitude(const rfsimulator_state_t *t)
   double sigma2 = 0;
   if (get_noise_power_dBFS() != INVALID_DBFS_VALUE)
     sigma2 += pow(10.0, .1 * get_noise_power_dBFS());
-  if (nf >= 0)
+  if (nf >= 0) {
+    /* -174 dBm/Hz: thermal noise density kT at T = 290 K. The noise bandwidth is the sample rate, the whole band
+       the samples represent. -30 is the RX reference of the PHY (0 dBFS is +30 dBm at rx_gain 0), not a device
+       calibration. /2: half of the power in each of the real and imaginary components */
     sigma2 += pow(10.0, .1 * (-174.0 + 10 * log10(t->sample_rate) + nf - 30.0 + t->rx_gain_dB)) / 2;
+  }
   return (float)(32767.0 * sqrt(sigma2));
 }
 
@@ -1501,8 +1505,18 @@ static int rfsimulator_read(openair0_device_t *device, openair0_timestamp_t *pti
       LOG_I(HW, "No connected device, generating void samples...\n");
 
     if (!flushInput(t, t->wait_timeout, false)) {
-      for (int x = 0; x < nbAnt; x++)
-        memset(samplesVoid[x], 0, sampleToByte(nsamps, 1));
+      // nothing is received: silence, with the receiver noise as when a peer is connected
+      const float noise_power = rx_noise_amplitude(t);
+      for (int x = 0; x < nbAnt; x++) {
+        sample_t *out = (sample_t *)samplesVoid[x];
+        if (noise_power > 0) {
+          for (int i = 0; i < nsamps; i++) {
+            out[i].r = lroundf(noise_power * gaussZiggurat(0.0, 1.0));
+            out[i].i = lroundf(noise_power * gaussZiggurat(0.0, 1.0));
+          }
+        } else
+          memset(out, 0, sampleToByte(nsamps, 1));
+      }
 
       t->nextRxTstamp += nsamps;
 
@@ -1584,7 +1598,7 @@ static int rfsimulator_read(openair0_device_t *device, openair0_timestamp_t *pti
         nsamps,
         *ptimestamp,
         t->nextRxTstamp,
-        signal_energy_nodc(samples[0], nsamps));
+        signal_energy_nodc((sample_t *)samplesVoid[0], nsamps)); // samples[] was advanced by the loop above
 
   /* trace only first antenna */
   T(T_USRP_RX_ANT0, T_INT(t->nextRxTstamp), T_BUFFER(samplesVoid[0], (int)sampleToByte(nsamps, 1)));
