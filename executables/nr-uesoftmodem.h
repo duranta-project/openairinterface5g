@@ -150,5 +150,11 @@ extern void fill_ue_band_info(void);
 extern void init_NR_UE(int, char *, char *, char *, int, int);
 extern void init_NR_UE_threads(PHY_VARS_NR_UE *ue);
 void *UE_thread(void *arg);
+int UE_dl_preprocessing(PHY_VARS_NR_UE *UE,
+                        const UE_nr_rxtx_proc_t *proc,
+                        int *tx_wait_for_dlsch,
+                        nr_phy_data_t *phy_data,
+                        bool *stats_printed,
+                        bool *sl_stats_printed);
 void init_nr_ue_vars(PHY_VARS_NR_UE *ue, uint8_t UE_id);
 #endif
