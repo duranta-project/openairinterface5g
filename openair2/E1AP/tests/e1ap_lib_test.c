@@ -736,7 +736,7 @@ static void test_bearer_context_modification_request(void)
   orig.pduSessionRem = calloc_or_fail(2, sizeof(*orig.pduSessionRem));
   orig.pduSessionRem[0] = pdu_session_to_remove;
   orig.pduSessionRem[1] = pdu_session_to_remove_2;
-  *orig.bearerContextStatus = BEARER_SUSPEND;
+  *orig.bearerContextStatus = uniformrandom() < 0.5 ? BEARER_SUSPEND : BEARER_RESUME;
   *orig.inactivityTimer = 1000;
 
   *orig.ueDlAggMaxBitRate = uniformrandom() * (NR_MAX_BIT_RATE + 1);
