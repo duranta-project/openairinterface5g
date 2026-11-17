@@ -161,11 +161,19 @@ int CU_handle_UE_CONTEXT_MODIFICATION_RESPONSE(instance_t instance, sctp_assoc_t
 
 int CU_handle_UE_CONTEXT_MODIFICATION_FAILURE(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream, F1AP_F1AP_PDU_t *pdu)
 {
-  UNUSED(instance);
-  UNUSED(assoc_id);
   UNUSED(stream);
-  UNUSED(pdu);
-  AssertFatal(1 == 0, "Not implemented yet\n");
+  f1ap_ue_context_modification_failure_t fail = {0};
+  if (!decode_ue_context_modification_failure(pdu, &fail)) {
+    LOG_E(F1AP, "cannot decode F1 UE Context Modification Failure\n");
+    free_ue_context_modification_failure(&fail);
+    return -1;
+  }
+
+  MessageDef *msg_p = itti_alloc_new_message(TASK_DU_F1, 0, F1AP_UE_CONTEXT_MODIFICATION_FAILURE);
+  msg_p->ittiMsgHeader.originInstance = assoc_id;
+  F1AP_UE_CONTEXT_MODIFICATION_FAILURE(msg_p) = fail;
+  itti_send_msg_to_task(TASK_RRC_GNB, instance, msg_p);
+  return 0;
 }
 
 int CU_handle_UE_CONTEXT_MODIFICATION_REQUIRED(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream, F1AP_F1AP_PDU_t *pdu)

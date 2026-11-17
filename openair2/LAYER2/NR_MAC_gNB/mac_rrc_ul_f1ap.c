@@ -83,6 +83,13 @@ static void ue_context_modification_response_f1ap(const f1ap_ue_context_mod_resp
   itti_send_msg_to_task(TASK_DU_F1, 0, msg);
 }
 
+static void ue_context_modification_failure_f1ap(const f1ap_ue_context_modification_failure_t *fail)
+{
+  MessageDef *msg = itti_alloc_new_message(TASK_MAC_GNB, 0, F1AP_UE_CONTEXT_MODIFICATION_FAILURE);
+  F1AP_UE_CONTEXT_MODIFICATION_FAILURE(msg) = cp_ue_context_modification_failure(fail);
+  itti_send_msg_to_task(TASK_DU_F1, 0, msg);
+}
+
 static void ue_context_modification_required_f1ap(const f1ap_ue_context_modif_required_t *required)
 {
   MessageDef *msg = itti_alloc_new_message(TASK_MAC_GNB, 0, F1AP_UE_CONTEXT_MODIFICATION_REQUIRED);
@@ -165,6 +172,7 @@ void mac_rrc_ul_f1ap_init(struct nr_mac_rrc_ul_if_s *mac_rrc)
   mac_rrc->ue_context_setup_response = ue_context_setup_response_f1ap;
   mac_rrc->ue_context_setup_failure = ue_context_setup_failure_f1ap;
   mac_rrc->ue_context_modification_response = ue_context_modification_response_f1ap;
+  mac_rrc->ue_context_modification_failure = ue_context_modification_failure_f1ap;
   mac_rrc->ue_context_modification_required = ue_context_modification_required_f1ap;
   mac_rrc->ue_context_release_request = ue_context_release_request_f1ap;
   mac_rrc->ue_context_release_complete = ue_context_release_complete_f1ap;

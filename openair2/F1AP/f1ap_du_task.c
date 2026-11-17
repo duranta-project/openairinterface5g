@@ -173,6 +173,11 @@ void *F1AP_DU_task(void *arg)
         DU_send_UE_CONTEXT_MODIFICATION_RESPONSE(assoc_id, &F1AP_UE_CONTEXT_MODIFICATION_RESP(msg));
         break;
 
+      case F1AP_UE_CONTEXT_MODIFICATION_FAILURE:
+        DU_send_UE_CONTEXT_MODIFICATION_FAILURE(assoc_id, &F1AP_UE_CONTEXT_MODIFICATION_FAILURE(msg));
+        free_ue_context_modification_failure(&F1AP_UE_CONTEXT_MODIFICATION_FAILURE(msg));
+        break;
+
       case F1AP_UE_CONTEXT_RELEASE_REQ: // from MAC
         DU_send_UE_CONTEXT_RELEASE_REQUEST(assoc_id,
                                            &F1AP_UE_CONTEXT_RELEASE_REQ(msg));

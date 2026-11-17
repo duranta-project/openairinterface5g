@@ -17,6 +17,7 @@ typedef void (*gnb_du_configuration_update_t)(const f1ap_gnb_du_configuration_up
 typedef void (*ue_context_setup_response_func_t)(const f1ap_ue_context_setup_resp_t *resp);
 typedef void (*ue_context_setup_failure_func_t)(const f1ap_ue_context_setup_failure_t *fail);
 typedef void (*ue_context_modification_response_func_t)(const f1ap_ue_context_mod_resp_t *resp);
+typedef void (*ue_context_modification_failure_func_t)(const f1ap_ue_context_modification_failure_t *fail);
 typedef void (*ue_context_modification_required_func_t)(const f1ap_ue_context_modif_required_t *t);
 typedef void (*ue_context_release_request_func_t)(const f1ap_ue_context_rel_req_t* req);
 typedef void (*ue_context_release_complete_func_t)(const f1ap_ue_context_rel_cplt_t *complete);
