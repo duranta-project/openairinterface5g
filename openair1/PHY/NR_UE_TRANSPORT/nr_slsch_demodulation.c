@@ -475,21 +475,27 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
       uint8_t qam_orders[nrOfLayers];
       for (int l = 0; l < nrOfLayers; l++)
         qam_orders[l] = qam_mod_order;
+      // the compensated symbols of one OFDM symbol, contiguous over the layers, then copied to the per-layer buffers
+      c16_t comp[nrOfLayers][ext_buffer_length] __attribute__((aligned(32)));
       nr_channel_compensation(ext_buffer_length,
                               ext_buffer_length,
                               frame_parms->nb_antennas_rx,
                               nrOfLayers,
+                              ext_buffer_length,
                               rxFext,
                               (c16_t(*)[frame_parms->nb_antennas_rx][ext_buffer_length])chFext,
                               rxF_ch_maga,
                               rxF_ch_magb,
                               rxF_ch_magc,
-                              pusch_vars->rxdataF_comp,
+                              comp,
                               nrOfLayers > 1 ? rho : NULL,
                               (c16_t){.r = INT16_MAX},
                               qam_orders,
-                              symbol,
+                              0,
                               pusch_vars->log2_maxh);
+      for (int l = 0; l < nrOfLayers; l++)
+        memcpy(&pusch_vars->rxdataF_comp[l][symbol * ext_buffer_length], comp[l], sizeof(comp[l]));
+
 
       /*---------------------------------------------------------------------------------------------------- */
       /*--------------------  LLRs computation  -------------------------------------------------------------*/
