@@ -164,6 +164,11 @@ void *F1AP_DU_task(void *arg)
         free_ue_context_setup_resp(&F1AP_UE_CONTEXT_SETUP_RESP(msg));
         break;
 
+      case F1AP_UE_CONTEXT_SETUP_FAILURE:
+        DU_send_UE_CONTEXT_SETUP_FAILURE(assoc_id, &F1AP_UE_CONTEXT_SETUP_FAILURE(msg));
+        free_ue_context_setup_failure(&F1AP_UE_CONTEXT_SETUP_FAILURE(msg));
+        break;
+
       case F1AP_UE_CONTEXT_MODIFICATION_RESP:
         DU_send_UE_CONTEXT_MODIFICATION_RESPONSE(assoc_id, &F1AP_UE_CONTEXT_MODIFICATION_RESP(msg));
         break;

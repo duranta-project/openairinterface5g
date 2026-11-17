@@ -2898,6 +2898,37 @@ static void rrc_CU_process_ue_context_setup_response(MessageDef *msg_p, instance
   }
 }
 
+/** @brief Process F1 UE Context Setup Failure (TS 38.473 clause 8.3.1.3).
+ *  During inter-DU HO (TS 38.401 clause 8.2.1.1 steps 3-4) Failure means the
+ *  target DU never created a UE context: drop HO without an F1 Release. */
+static void rrc_CU_process_ue_context_setup_failure(MessageDef *msg_p, instance_t instance)
+{
+  f1ap_ue_context_setup_failure_t *fail = &F1AP_UE_CONTEXT_SETUP_FAILURE(msg_p);
+  gNB_RRC_INST *rrc = RC.nrrrc[instance];
+  rrc_gNB_ue_context_t *ue_context_p = rrc_gNB_get_ue_context(rrc, fail->gNB_CU_ue_id);
+  if (!ue_context_p) {
+    LOG_E(RRC, "could not find UE context for CU UE ID %u on Setup Failure, aborting\n", fail->gNB_CU_ue_id);
+    return;
+  }
+  gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
+  LOG_E(NR_RRC,
+        "UE %u: F1 UE Context Setup Failure cause (%d, %d)\n",
+        UE->rrc_ue_id,
+        fail->cause.type,
+        fail->cause.value);
+
+  if (!UE->ho_context)
+    return;
+
+  /* N2/Xn target: report preparation failure (AMF / source gNB) */
+  if (UE->ho_context->target && UE->ho_context->target->ho_failure) {
+    UE->ho_context->target->ho_failure(rrc, UE->rrc_ue_id, HO_CAUSE_FAILURE_IN_TARGET);
+    return;
+  }
+
+  nr_rrc_finalize_ho(UE);
+}
+
 static void rrc_CU_process_ue_context_release_request(MessageDef *msg_p, sctp_assoc_t assoc_id)
 {
   const int instance = 0;
@@ -4062,6 +4093,11 @@ void *rrc_gnb_task(void *args_p)
       case F1AP_UE_CONTEXT_SETUP_RESP:
         rrc_CU_process_ue_context_setup_response(msg_p, instance);
         free_ue_context_setup_resp(&F1AP_UE_CONTEXT_SETUP_RESP(msg_p));
+        break;
+
+      case F1AP_UE_CONTEXT_SETUP_FAILURE:
+        rrc_CU_process_ue_context_setup_failure(msg_p, instance);
+        free_ue_context_setup_failure(&F1AP_UE_CONTEXT_SETUP_FAILURE(msg_p));
         break;
 
       case F1AP_UE_CONTEXT_MODIFICATION_RESP:

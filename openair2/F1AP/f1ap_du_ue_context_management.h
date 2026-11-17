@@ -11,7 +11,7 @@
 int DU_send_UE_CONTEXT_SETUP_RESPONSE(sctp_assoc_t assoc_id, f1ap_ue_context_setup_resp_t *resp);
 
 int DU_handle_UE_CONTEXT_SETUP_REQUEST(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream, F1AP_F1AP_PDU_t *pdu);
-int DU_send_UE_CONTEXT_SETUP_FAILURE(sctp_assoc_t assoc_id);
+int DU_send_UE_CONTEXT_SETUP_FAILURE(sctp_assoc_t assoc_id, const f1ap_ue_context_setup_failure_t *fail);
 
 
 /*
