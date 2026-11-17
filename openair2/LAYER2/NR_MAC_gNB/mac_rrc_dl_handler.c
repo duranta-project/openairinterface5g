@@ -582,7 +582,12 @@ static NR_UE_info_t *create_new_UE(gNB_MAC_INST *mac,
   bool success = du_add_f1_ue_data(rnti, &new_ue_data);
   DevAssert(success);
   NR_UE_info_t *UE = get_new_nr_ue_inst(&mac->UE_info.uid_allocator, rnti, NULL, cell);
-  AssertFatal(UE->uid < MAX_MOBILES_PER_GNB, "cannot create UE context, UE context setup failure not implemented\n");
+  if (UE->uid >= MAX_MOBILES_PER_GNB) {
+    du_remove_f1_ue_data(rnti);
+    release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
+    LOG_E(NR_MAC, "cannot create UE context, uid exhausted\n");
+    return NULL;
+  }
 
   NR_CellGroupConfig_t *cellGroupConfig = NULL;
   NR_COMMON_channels_t *cc = &cell->common_channels;
@@ -619,6 +624,7 @@ static NR_UE_info_t *create_new_UE(gNB_MAC_INST *mac,
     DevAssert(res);
   } else {
     if (!add_new_ra_ue(&mac->UE_info, UE)) {
+      du_remove_f1_ue_data(rnti);
       release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
       LOG_E(NR_MAC, "UE list full while creating new UE\n");
       return NULL;
@@ -765,10 +771,29 @@ void ue_context_setup_request(const f1ap_ue_context_setup_req_t *req)
     DevAssert(is_SA);
     UE = find_connected_nr_ue(&mac->UE_info, *req->gNB_DU_ue_id);
   }
-  /* create_new_UE() returns NULL if no RNTI is available or the RA list is full
-   * (e.g. many simultaneous handovers into this cell), find_connected_nr_ue() if the CU
-   * sent an unknown gNB_DU_ue_id: check here, before any dereference below */
-  AssertFatal(UE, "no UE found or could not be created, but UE Context Setup Failed not implemented\n");
+  /* create_new_UE() returns NULL if no RNTI is available, uid exhausted, or the RA list
+   * is full; find_connected_nr_ue() if the CU sent an unknown gNB_DU_ue_id.
+   * TS 38.473 clause 8.3.1.3: reply with UE Context Setup Failure */
+  if (!UE) {
+    NR_SCHED_UNLOCK(&mac->sched_lock);
+    f1ap_ue_context_setup_failure_t fail = {
+        .gNB_CU_ue_id = req->gNB_CU_ue_id,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK,
+                  .value = ue_id_provided ? F1AP_RADIO_CAUSE_UNKNOWN_OR_ALREADY_ALLOCATED_GNB_DU_UE_F1AP_ID
+                                          : F1AP_RADIO_CAUSE_NO_RADIO_RESOURCES_AVAILABLE},
+    };
+    if (req->gNB_DU_ue_id) {
+      fail.gNB_DU_ue_id = malloc_or_fail(sizeof(*fail.gNB_DU_ue_id));
+      *fail.gNB_DU_ue_id = *req->gNB_DU_ue_id;
+    }
+    mac->mac_rrc.ue_context_setup_failure(&fail);
+    free_ue_context_setup_failure(&fail);
+    ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, source_cg);
+    ASN_STRUCT_FREE(asn_DEF_NR_CG_ConfigInfo, cg_configinfo);
+    ASN_STRUCT_FREE(asn_DEF_NR_MeasurementTimingConfiguration, mtc);
+    ASN_STRUCT_FREE(asn_DEF_NR_UE_NR_Capability, ue_cap);
+    return;
+  }
   resp.gNB_DU_ue_id = UE->rnti;
   if (!ue_id_provided) {
     /* new UE: report the C-RNTI we allocated back to the CU */
