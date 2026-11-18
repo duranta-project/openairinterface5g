@@ -43,7 +43,7 @@ static bool supported_bw_comparison(int bw_mhz, const NR_SupportedBandwidth_t *s
 // id matching the SCS is used. fsd == NULL means no band combination was reported: the per-CC
 // lists of every FeatureSetDownlink are candidates, and *set_id returns the set holding the chosen
 // id (or, if the UE reports no FeatureSetDownlink, every per-CC entry is a candidate and *set_id is 0).
-static int select_dl_percc_id(const NR_FeatureSets_t *fs, const NR_FeatureSetDownlink_t *fsd, int scs, int bw_mhz, int *set_id)
+static int select_dl_percc_id(const NR_FeatureSets_t *fs, const NR_FeatureSetDownlink_t *fsd, int scs, int bw_mhz, int *set_id, bool *covers_bw)
 {
   int best = 0, best_set = 0;
   bool best_fits_bw = false;
@@ -63,8 +63,6 @@ static int select_dl_percc_id(const NR_FeatureSets_t *fs, const NR_FeatureSetDow
       if (cc->supportedSubcarrierSpacingDL != scs)
         continue;
       bool fits_bw = supported_bw_comparison(bw_mhz, &cc->supportedBandwidthDL, cc->channelBW_90mhz);
-      if (fsd && !fits_bw)
-        continue;
       long layers = cc->maxNumberMIMO_LayersPDSCH ? 2 << *cc->maxNumberMIMO_LayersPDSCH : 0;
       if (best == 0 || (fits_bw && (!best_fits_bw || layers > best_layers))) {
         best = id;
@@ -74,14 +72,16 @@ static int select_dl_percc_id(const NR_FeatureSets_t *fs, const NR_FeatureSetDow
       }
     }
   }
-  if (best && !best_fits_bw)
+  if (covers_bw)
+    *covers_bw = best_fits_bw;
+  else if (best && !best_fits_bw)
     LOG_W(NR_MAC, "No FeatureSetDownlinkPerCC-Id covers %d MHz, using id %d\n", bw_mhz, best);
   if (set_id)
     *set_id = best_set;
   return best;
 }
 
-static int select_ul_percc_id(const NR_FeatureSets_t *fs, const NR_FeatureSetUplink_t *fsu, int scs, int bw_mhz, int *set_id)
+static int select_ul_percc_id(const NR_FeatureSets_t *fs, const NR_FeatureSetUplink_t *fsu, int scs, int bw_mhz, int *set_id, bool *covers_bw)
 {
   int best = 0, best_set = 0;
   bool best_fits_bw = false;
@@ -101,8 +101,6 @@ static int select_ul_percc_id(const NR_FeatureSets_t *fs, const NR_FeatureSetUpl
       if (cc->supportedSubcarrierSpacingUL != scs)
         continue;
       bool fits_bw = supported_bw_comparison(bw_mhz, &cc->supportedBandwidthUL, cc->channelBW_90mhz);
-      if (fsu && !fits_bw)
-        continue;
       long layers = 0;
       if (cc->mimo_CB_PUSCH && cc->mimo_CB_PUSCH->maxNumberMIMO_LayersCB_PUSCH)
         layers = 1 << *cc->mimo_CB_PUSCH->maxNumberMIMO_LayersCB_PUSCH;
@@ -119,7 +117,9 @@ static int select_ul_percc_id(const NR_FeatureSets_t *fs, const NR_FeatureSetUpl
       }
     }
   }
-  if (best && !best_fits_bw)
+  if (covers_bw)
+    *covers_bw = best_fits_bw;
+  else if (best && !best_fits_bw)
     LOG_W(NR_MAC, "No FeatureSetUplinkPerCC-Id covers %d MHz, using id %d\n", bw_mhz, best);
   if (set_id)
     *set_id = best_set;
@@ -127,7 +127,7 @@ static int select_ul_percc_id(const NR_FeatureSets_t *fs, const NR_FeatureSetUpl
 }
 
 // Attempts to resolve DL/UL feature-set-per-CC ids for one specific (featureSetCombination, pos) candidate.
-// *ids is written only on success, so a rejected candidate never leaks partial results to the caller.
+// Save the first SCS match in *ids as a fallback. Return true when every present direction covers the cell bandwidth.
 static bool get_ids_from_fs_combination(const NR_UE_NR_Capability_t *cap,
                                         long featureSetCombination,
                                         int pos,
@@ -158,6 +158,7 @@ static bool get_ids_from_fs_combination(const NR_UE_NR_Capability_t *cap,
   NR_feature_set_ids_t res = {0};
   res.dlset_id = fs->choice.nr->downlinkSetNR; /* 0 = no DL carrier here, per 38.306 */
   res.ulset_id = fs->choice.nr->uplinkSetNR;   /* 0 = no UL carrier here, per 38.306 */
+  bool dl_fits_bw = true, ul_fits_bw = true;
   if (res.dlset_id > 0) {
     long idx = res.dlset_id - 1;
     if (!cap->featureSets->featureSetsDownlink || idx >= cap->featureSets->featureSetsDownlink->list.count) {
@@ -165,9 +166,9 @@ static bool get_ids_from_fs_combination(const NR_UE_NR_Capability_t *cap,
       return false;
     }
     const NR_FeatureSetDownlink_t *fsd = cap->featureSets->featureSetsDownlink->list.array[idx];
-    res.dl_feature_set_percc_id = select_dl_percc_id(cap->featureSets, fsd, scs, bw_mhz, NULL);
+    res.dl_feature_set_percc_id = select_dl_percc_id(cap->featureSets, fsd, scs, bw_mhz, NULL, &dl_fits_bw);
     if (res.dl_feature_set_percc_id == 0) {
-      LOG_W(NR_MAC, "No FeatureSetDownlinkPerCC-Id fits DL SCS %d and %d MHz\n", scs, bw_mhz);
+      LOG_D(NR_MAC, "No FeatureSetDownlinkPerCC-Id fits DL SCS %d\n", scs);
       return false;
     }
   }
@@ -178,14 +179,16 @@ static bool get_ids_from_fs_combination(const NR_UE_NR_Capability_t *cap,
       return false;
     }
     const NR_FeatureSetUplink_t *fsu = cap->featureSets->featureSetsUplink->list.array[idx];
-    res.ul_feature_set_percc_id = select_ul_percc_id(cap->featureSets, fsu, scs, bw_mhz, NULL);
+    res.ul_feature_set_percc_id = select_ul_percc_id(cap->featureSets, fsu, scs, bw_mhz, NULL, &ul_fits_bw);
     if (res.ul_feature_set_percc_id == 0) {
-      LOG_W(NR_MAC, "No FeatureSetUplinkPerCC-Id fits UL SCS %d and %d MHz\n", scs, bw_mhz);
+      LOG_D(NR_MAC, "No FeatureSetUplinkPerCC-Id fits UL SCS %d\n", scs);
       return false;
     }
   }
-  *ids = res;
-  return true;
+  bool covers_bw = dl_fits_bw && ul_fits_bw;
+  if (covers_bw || (ids->dlset_id == 0 && ids->ulset_id == 0))
+    *ids = res;
+  return covers_bw;
 }
 
 NR_feature_set_ids_t feature_set_ids_handler(const NR_UE_NR_Capability_t *cap,
@@ -240,8 +243,8 @@ NR_feature_set_ids_t get_feature_set_ids(const NR_UE_NR_Capability_t *cap, int b
       return ids;
     }
     LOG_W(NR_MAC, "UE reported no band combinations, selecting per-CC feature sets from the full lists\n");
-    ids.dl_feature_set_percc_id = select_dl_percc_id(cap->featureSets, NULL, scs, bw_mhz, &ids.dlset_id);
-    ids.ul_feature_set_percc_id = select_ul_percc_id(cap->featureSets, NULL, scs, bw_mhz, &ids.ulset_id);
+    ids.dl_feature_set_percc_id = select_dl_percc_id(cap->featureSets, NULL, scs, bw_mhz, &ids.dlset_id, NULL);
+    ids.ul_feature_set_percc_id = select_ul_percc_id(cap->featureSets, NULL, scs, bw_mhz, &ids.ulset_id, NULL);
     return ids;
   }
 
@@ -284,6 +287,10 @@ NR_feature_set_ids_t get_feature_set_ids(const NR_UE_NR_Capability_t *cap, int b
         AssertFatal(false, "Unsupported NR RAT type\n");
     }
   }
-  LOG_E(NR_MAC, "No band combination matched the input band %d\n", band);
-  return (NR_feature_set_ids_t){0};
+  if (ids.dlset_id || ids.ulset_id)
+    LOG_W(NR_MAC, "No feature set covers %d MHz for SCS %d, using DL/UL per-CC IDs %d/%d\n",
+          bw_mhz, scs, ids.dl_feature_set_percc_id, ids.ul_feature_set_percc_id);
+  else
+    LOG_E(NR_MAC, "No band combination matched the input band %d\n", band);
+  return ids;
 }
