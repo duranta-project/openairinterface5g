@@ -433,7 +433,8 @@ int get_pusch_tx_power_ue(NR_UE_MAC_INST_t *mac,
                           uint32_t sum_bits_in_codeblocks,
                           int delta_pusch,
                           bool is_rar_tx_retx,
-                          bool transform_precoding)
+                          bool transform_precoding,
+                          nr_ue_pusch_phr_t *phr)
 {
   LOG_D(NR_MAC,
         "PUSCH tx power determination num_rb=%d start_prb=%d nb_symb_sch=%u nb_dmrs_prb=%u nb_ptrs_prb=%u Qm=%u R= %u "
@@ -497,7 +498,8 @@ int get_pusch_tx_power_ue(NR_UE_MAC_INST_t *mac,
 
   int mu = current_UL_BWP->scs;
 
-  int M_pusch_component = 10 * log10((pow(2, mu)) * num_rb);
+  const double bandwidth_db = 10 * log10(pow(2, mu) * num_rb);
+  const int M_pusch_component = bandwidth_db; // Keep the existing whole-dB term for transmit power control.
   int P_CMAX = nr_get_Pcmax(mac->p_Max,
                             mac->nr_band,
                             mac->frame_structure.frame_type,
@@ -565,7 +567,13 @@ int get_pusch_tx_power_ue(NR_UE_MAC_INST_t *mac,
         alpha * pathloss,
         DELTA_TF,
         f_b_f_c);
-  return min(P_CMAX, P_O_PUSCH + M_pusch_component + alpha * pathloss + DELTA_TF + f_b_f_c);
+  if (phr) {
+    // Alpha is in tenths and pathloss in whole dB. Avoid crossing a PH threshold through float rounding.
+    const float alpha_pl = roundf(10.0f * alpha * pathloss) / 10.0f;
+    const float report_power = P_O_PUSCH + bandwidth_db + alpha_pl + DELTA_TF + f_b_f_c;
+    *phr = (nr_ue_pusch_phr_t){.required_power = report_power, .pcmax = P_CMAX};
+  }
+  return min(P_CMAX, pusch_power_without_f_b_f_c + f_b_f_c);
 }
 
 int get_srs_tx_power_ue(NR_UE_MAC_INST_t *mac,
