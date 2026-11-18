@@ -44,6 +44,8 @@ _Static_assert(ORU_MAX_SRS_EAXC < ORU_EAXC_NONE, "an SRS antenna index fits oru_
 #define MAX_SECTIONS_PER_DL_STREAM 16 // C-Plane sections (e.g. split PRB ranges) sharing one (eaxc, beam) stream in a DL symbol
 #define MAX_MBUFS_PER_SYMBOL 64
 #define MAX_PRACH_JOBS 4 // PRACH C-Plane sections per slot and PRACH stream: one per start symbol (TDM occasion)
+// TS 38.211 Tables 6.3.3.2-2 to 6.3.3.2-4: occasions repeat every x frames (n_SFN mod x = y), x <= 16
+#define PRACH_MAX_PERIOD_FRAMES 16
 #define NUM_SECTION_IDS 4096 // 12-bit sectionId
 #define SECTION_ID_UNCOUPLED 4095 // O-RAN CUS 7.5.3.1: sent when C-Plane and U-Plane aren't coupled via sectionId
 
@@ -855,20 +857,35 @@ static prach_job_t *add_prach_job(oru_packet_processor_context_t *ctx,
   return free_job;
 }
 
-// The active PRACH job of stream aarx whose symbols contain symbol, or another active job of the slot when none does,
-// or NULL.
-static prach_job_t *find_prach_job(oru_packet_processor_context_t *ctx, int slot_in_frame, int aarx, uint64_t symbol)
+// Where a PRACH U-Plane symbol falls for one stream. O-RAN CUS v16.01 §8.2.1: the DU selects the PRACH streams with
+// C-Plane, so a stream without an active job is not selected. A job stays selected for the maximum PRACH period after
+// its last symbol, so a lost C-Plane counts as stale and a stream the DU stops selecting stops counting.
+typedef enum { PRACH_COVERED, PRACH_EARLY, PRACH_STALE, PRACH_UNSELECTED } prach_match_t;
+
+// Matches symbol to the active PRACH jobs of stream aarx. *job_out is the job that covers symbol, else another active
+// job of the slot (EARLY: symbol is before it, STALE: after it), else NULL (UNSELECTED).
+static prach_match_t match_prach_job(oru_packet_processor_context_t *ctx,
+                                     int slot_in_frame,
+                                     int aarx,
+                                     uint64_t symbol,
+                                     prach_job_t **job_out)
 {
+  const uint64_t max_period = (uint64_t)PRACH_MAX_PERIOD_FRAMES * fh_symbols_per_frame(ctx->numerology);
   prach_job_t *found = NULL;
   for (int i = 0; i < MAX_PRACH_JOBS; i++) {
     prach_job_t *job = &ctx->prach_jobs[slot_in_frame][aarx][i];
-    if (!job->active)
+    if (!job->active || symbol >= job->start_absolute_symbol + job->num_symbols + max_period)
       continue;
-    if (symbol >= job->start_absolute_symbol && symbol < job->start_absolute_symbol + job->num_symbols)
-      return job;
+    if (symbol >= job->start_absolute_symbol && symbol < job->start_absolute_symbol + job->num_symbols) {
+      *job_out = job;
+      return PRACH_COVERED;
+    }
     found = job;
   }
-  return found;
+  *job_out = found;
+  if (found == NULL)
+    return PRACH_UNSELECTED;
+  return symbol < found->start_absolute_symbol ? PRACH_EARLY : PRACH_STALE;
 }
 
 // Registers one Type 3 section of a PRACH C-Plane message for PRACH flow, starting at start_symbol. Returns the
@@ -1451,10 +1468,8 @@ int get_prach_beam_id(void *context, int slot_in_frame, int aarx, int symbol)
   oru_packet_processor_context_t *ctx = (oru_packet_processor_context_t *)context;
   if (ctx == NULL || slot_in_frame < 0 || slot_in_frame >= FH_MAX_SLOTS_PER_FRAME || aarx < 0 || aarx >= MAX_ANTENNAS)
     return -1;
-  const uint64_t target_absolute_symbol = prach_target_symbol(ctx, slot_in_frame, symbol);
-  const prach_job_t *job = find_prach_job(ctx, slot_in_frame, aarx, target_absolute_symbol);
-  if (job == NULL || target_absolute_symbol < job->start_absolute_symbol
-      || target_absolute_symbol >= job->start_absolute_symbol + job->num_symbols)
+  prach_job_t *job;
+  if (match_prach_job(ctx, slot_in_frame, aarx, prach_target_symbol(ctx, slot_in_frame, symbol), &job) != PRACH_COVERED)
     return -1;
   return job->beam_id;
 }
@@ -1604,112 +1619,149 @@ void write_ul_iq(void *context, uint32_t *rxdataF, int symbol, const ul_job_t *j
     send_uplane(ctx, mbufs, num_mbufs);
 }
 
+// Builds the PRACH U-Plane packet of job for one symbol of stream aarx from its PRACH IQ iq. Returns NULL when no mbuf
+// is available or the job's PRBs cannot carry the sequence.
+static struct rte_mbuf *build_prach_packet(oru_packet_processor_context_t *ctx,
+                                           const prach_job_t *job,
+                                           const uint32_t *iq,
+                                           int frame,
+                                           int slot_in_frame,
+                                           int symbol)
+{
+  int section_id = job->section_id;
+  int num_ul_rbs = job->num_prb;
+  int start_prb = job->start_prb;
+  int filter_id = job->filter_id;
+
+  struct rte_mbuf *pkt = ctx->alloc_func(ctx->io_controller);
+  if (pkt == NULL) {
+    ctx->thread_safe_stats.prach_out_of_mbufs++;
+    ctx->thread_safe_stats.out_of_mbufs++;
+    RATELIMIT(PRACH_ERR_LOG_RATELIMIT, { LOG_W(HW, "PRACH UP: Failed to allocate mbuf\n"); });
+    return NULL;
+  }
+
+  const bool prach_compressed = job->comp_method != FH_COMP_NONE;
+  const size_t header_length = sizeof(struct xran_ecpri_hdr) + sizeof(struct radio_app_common_hdr) + sizeof(struct data_section_hdr)
+                               + ul_comp_hdr_len(ctx, job->comp_method);
+  const uint prach_length = 139;
+  // O-RAN CUS, 8.3.2: uncompressed U-plane sections carry all 12 complex REs of each advertised PRB.
+  size_t data_len = prach_compressed ? (size_t)FH_COMP_PRB_BYTES(job->iq_width) * FH_PRACH_NUM_PRBS
+                                     : (size_t)num_ul_rbs * NR_NB_SC_PER_RB * sizeof(c16_t);
+  if (!prach_compressed && data_len < (ctx->prach_kbar + prach_length * 2) * sizeof(uint16_t)) {
+    rte_pktmbuf_free(pkt);
+    return NULL;
+  }
+
+  char *buf = rte_pktmbuf_append(pkt, (uint16_t)(header_length + data_len));
+  if (buf == NULL) {
+    ctx->thread_safe_stats.prach_out_of_mbufs++;
+    ctx->thread_safe_stats.out_of_mbufs++;
+    rte_pktmbuf_free(pkt);
+    RATELIMIT(PRACH_ERR_LOG_RATELIMIT, { LOG_W(HW, "PRACH UP: Failed to append data to mbuf\n"); });
+    return NULL;
+  }
+
+  struct xran_ecpri_hdr *ecpri_header = (struct xran_ecpri_hdr *)buf;
+  uint16_t ecpri_payload_size = (uint16_t)(header_length - 4 + data_len);
+
+  fill_ecpri_header(ecpri_header, ECPRI_IQ_DATA, ecpri_payload_size, job->eaxc, 0 /* see send_uplane() */);
+
+  struct radio_app_common_hdr *radio_app_header = (struct radio_app_common_hdr *)(ecpri_header + 1);
+  fill_radio_app_header(radio_app_header, filter_id, XRAN_DIR_UL, frame & 0xff, slot_in_frame, symbol, ctx->numerology);
+
+  struct data_section_hdr *data_section_header = (struct data_section_hdr *)(radio_app_header + 1);
+  fill_data_section_header(data_section_header, num_ul_rbs, start_prb, section_id);
+
+  uint8_t *iq_data_start = put_ul_comp_hdr(ctx, (uint8_t *)(data_section_header + 1), job->comp_method, job->iq_width);
+  if (prach_compressed) {
+    fh_compress_prach(job->comp_method, job->iq_width, ctx->prach_kbar, (const int16_t *)iq, (int8_t *)iq_data_start);
+  } else {
+    const uint16_t *raw = (const uint16_t *)iq;
+    uint16_t *dst = (uint16_t *)iq_data_start;
+    memset(dst, 0, data_len);
+    for (int i = 0; i < prach_length * 2; i++)
+      dst[ctx->prach_kbar + i] = rte_cpu_to_be_16(raw[i]);
+  }
+  return pkt;
+}
+
+// Counts one PRACH miss for a symbol: no stream is selected (inactive), or the first selected stream that does not cover
+// the symbol (early or stale) is job of stream aarx.
+static void count_prach_miss(oru_packet_processor_context_t *ctx,
+                             prach_match_t miss,
+                             const prach_job_t *job,
+                             int aarx,
+                             uint64_t target_absolute_symbol,
+                             int slot_in_frame)
+{
+  if (miss == PRACH_COVERED)
+    return;
+  ctx->thread_safe_stats.prach_cplane_missing++;
+  if (miss == PRACH_UNSELECTED) {
+    ctx->thread_safe_stats.prach_cplane_missing_inactive++;
+    RATELIMIT(PRACH_ERR_LOG_RATELIMIT, {
+      LOG_W(HW, "PRACH UP: Missing C-Plane - Inactive symbol %lu for slot %d\n", target_absolute_symbol, slot_in_frame);
+    });
+    return;
+  }
+  if (miss == PRACH_EARLY)
+    ctx->thread_safe_stats.prach_cplane_missing_early++;
+  else
+    ctx->thread_safe_stats.prach_cplane_missing_stale++;
+  RATELIMIT(PRACH_ERR_LOG_RATELIMIT, {
+    LOG_W(HW,
+          "PRACH UP: Missing C-Plane - %s symbol %lu (job %lu-%lu) for slot %d, aarx %d\n",
+          miss == PRACH_EARLY ? "Early" : "Stale",
+          target_absolute_symbol,
+          job->start_absolute_symbol,
+          job->start_absolute_symbol + job->num_symbols,
+          slot_in_frame,
+          aarx);
+  });
+}
+
 void write_prach_iq(void *context, uint32_t **txdataF, int nb_rx, int frame, int slot_in_frame, int symbol)
 {
   oru_packet_processor_context_t *ctx = (oru_packet_processor_context_t *)context;
   if (ctx == NULL)
     return;
 
+  if (slot_in_frame < 0 || slot_in_frame >= FH_MAX_SLOTS_PER_FRAME) {
+    RATELIMIT(PRACH_ERR_LOG_RATELIMIT, { LOG_W(HW, "PRACH UP: Invalid slot_in_frame %d\n", slot_in_frame); });
+    return;
+  }
+
   uint64_t target_absolute_symbol = prach_target_symbol(ctx, slot_in_frame, symbol);
   struct rte_mbuf *mbufs[MAX_MBUFS_PER_SYMBOL];
   uint32_t num_mbufs = 0;
+  // One miss for the symbol: UNSELECTED until a stream is selected, then the first selected stream that is not covered
+  prach_match_t miss = PRACH_UNSELECTED;
+  const prach_job_t *miss_job = NULL;
+  int miss_aarx = -1;
 
   for (int aarx = 0; aarx < nb_rx; aarx++) {
-    if (slot_in_frame < 0 || slot_in_frame >= FH_MAX_SLOTS_PER_FRAME) {
-      RATELIMIT(PRACH_ERR_LOG_RATELIMIT, { LOG_W(HW, "PRACH UP: Invalid slot_in_frame %d\n", slot_in_frame); });
+    prach_job_t *job;
+    const prach_match_t match = match_prach_job(ctx, slot_in_frame, aarx, target_absolute_symbol, &job);
+    if (match == PRACH_UNSELECTED)
       continue;
-    }
-    prach_job_t *job = find_prach_job(ctx, slot_in_frame, aarx, target_absolute_symbol);
-    if (job == NULL || target_absolute_symbol < job->start_absolute_symbol
-        || target_absolute_symbol >= job->start_absolute_symbol + job->num_symbols) {
-      ctx->thread_safe_stats.prach_cplane_missing++;
-      if (job == NULL) {
-        ctx->thread_safe_stats.prach_cplane_missing_inactive++;
-        RATELIMIT(PRACH_ERR_LOG_RATELIMIT,
-                  { LOG_W(HW, "PRACH UP: Missing C-Plane - Inactive job for slot %d, aarx %d\n", slot_in_frame, aarx); });
-      } else if (target_absolute_symbol < job->start_absolute_symbol) {
-        ctx->thread_safe_stats.prach_cplane_missing_early++;
-        RATELIMIT(PRACH_ERR_LOG_RATELIMIT, {
-          LOG_W(HW,
-                "PRACH UP: Missing C-Plane - Early symbol %lu (job start %lu) for slot %d, aarx %d\n",
-                target_absolute_symbol,
-                job->start_absolute_symbol,
-                slot_in_frame,
-                aarx);
-        });
-      } else {
-        ctx->thread_safe_stats.prach_cplane_missing_stale++;
-        RATELIMIT(PRACH_ERR_LOG_RATELIMIT, {
-          LOG_W(HW,
-                "PRACH UP: Missing C-Plane - Stale symbol %lu (job end %lu) for slot %d, aarx %d\n",
-                target_absolute_symbol,
-                job->start_absolute_symbol + job->num_symbols,
-                slot_in_frame,
-                aarx);
-        });
+    if (miss == PRACH_UNSELECTED)
+      miss = PRACH_COVERED;
+    if (match != PRACH_COVERED) {
+      if (miss == PRACH_COVERED) {
+        miss = match;
+        miss_job = job;
+        miss_aarx = aarx;
       }
       continue;
     }
-
-    int section_id = job->section_id;
-    int num_ul_rbs = job->num_prb;
-    int start_prb = job->start_prb;
-    int filter_id = job->filter_id;
-
-    struct rte_mbuf *pkt = ctx->alloc_func(ctx->io_controller);
-    if (pkt == NULL) {
-      ctx->thread_safe_stats.prach_out_of_mbufs++;
-      ctx->thread_safe_stats.out_of_mbufs++;
-      RATELIMIT(PRACH_ERR_LOG_RATELIMIT, { LOG_W(HW, "PRACH UP: Failed to allocate mbuf\n"); });
+    struct rte_mbuf *pkt = build_prach_packet(ctx, job, txdataF[aarx], frame, slot_in_frame, symbol);
+    if (pkt == NULL)
       continue;
-    }
-
-    const bool prach_compressed = job->comp_method != FH_COMP_NONE;
-    const size_t header_length = sizeof(struct xran_ecpri_hdr) + sizeof(struct radio_app_common_hdr)
-                                 + sizeof(struct data_section_hdr) + ul_comp_hdr_len(ctx, job->comp_method);
-    const uint prach_length = 139;
-    // O-RAN CUS, 8.3.2: uncompressed U-plane sections carry all 12 complex REs of each advertised PRB.
-    size_t data_len = prach_compressed ? (size_t)FH_COMP_PRB_BYTES(job->iq_width) * FH_PRACH_NUM_PRBS
-                                       : (size_t)num_ul_rbs * NR_NB_SC_PER_RB * sizeof(c16_t);
-    if (!prach_compressed && data_len < (ctx->prach_kbar + prach_length * 2) * sizeof(uint16_t)) {
-      rte_pktmbuf_free(pkt);
-      continue;
-    }
-
-    char *buf = rte_pktmbuf_append(pkt, (uint16_t)(header_length + data_len));
-    if (buf == NULL) {
-      ctx->thread_safe_stats.prach_out_of_mbufs++;
-      ctx->thread_safe_stats.out_of_mbufs++;
-      rte_pktmbuf_free(pkt);
-      RATELIMIT(PRACH_ERR_LOG_RATELIMIT, { LOG_W(HW, "PRACH UP: Failed to append data to mbuf\n"); });
-      continue;
-    }
-
     mbufs[num_mbufs++] = pkt;
     job->served = true;
-
-    struct xran_ecpri_hdr *ecpri_header = (struct xran_ecpri_hdr *)buf;
-    uint16_t ecpri_payload_size = (uint16_t)(header_length - 4 + data_len);
-
-    fill_ecpri_header(ecpri_header, ECPRI_IQ_DATA, ecpri_payload_size, job->eaxc, 0 /* see send_uplane() */);
-
-    struct radio_app_common_hdr *radio_app_header = (struct radio_app_common_hdr *)(ecpri_header + 1);
-    fill_radio_app_header(radio_app_header, filter_id, XRAN_DIR_UL, frame & 0xff, slot_in_frame, symbol, ctx->numerology);
-
-    struct data_section_hdr *data_section_header = (struct data_section_hdr *)(radio_app_header + 1);
-    fill_data_section_header(data_section_header, num_ul_rbs, start_prb, section_id);
-
-    uint8_t *iq_data_start = put_ul_comp_hdr(ctx, (uint8_t *)(data_section_header + 1), job->comp_method, job->iq_width);
-    if (prach_compressed) {
-      fh_compress_prach(job->comp_method, job->iq_width, ctx->prach_kbar, (const int16_t *)txdataF[aarx], (int8_t *)iq_data_start);
-    } else {
-      const uint16_t *raw = (const uint16_t *)txdataF[aarx];
-      uint16_t *dst = (uint16_t *)iq_data_start;
-      memset(dst, 0, data_len);
-      for (int i = 0; i < prach_length * 2; i++)
-        dst[ctx->prach_kbar + i] = rte_cpu_to_be_16(raw[i]);
-    }
   }
+  count_prach_miss(ctx, miss, miss_job, miss_aarx, target_absolute_symbol, slot_in_frame);
 
   if (num_mbufs > 0)
     send_uplane(ctx, mbufs, num_mbufs);

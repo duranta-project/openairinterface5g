@@ -3551,9 +3551,9 @@ typedef struct {
   bool all_prbs; // numPrbc 0 (all carrier PRBs) instead of 20
 } test_section3_t;
 
-// Sends one 4-symbol PRACH (Type 3) C-Plane message for PRACH stream 0 at symbol sym carrying n sections, with
+// Sends one 4-symbol PRACH (Type 3) C-Plane message for PRACH stream ru_port at symbol sym carrying n sections, with
 // numOfSections set to num_sections.
-static void send_prach_cplane(void *ctx, uint64_t sym, int num_sections, const test_section3_t *sec, int n)
+static void send_prach_cplane_stream(void *ctx, int ru_port, uint64_t sym, int num_sections, const test_section3_t *sec, int n)
 {
   const int slots_per_subframe = 2;
   const int num_symbols_per_frame = 10 * slots_per_subframe * 14;
@@ -3561,7 +3561,7 @@ static void send_prach_cplane(void *ctx, uint64_t sym, int num_sections, const t
   struct rte_mbuf *mbuf = rte_pktmbuf_alloc(mp);
   assert(mbuf != NULL);
   struct xran_ecpri_hdr *ecpri = (struct xran_ecpri_hdr *)rte_pktmbuf_append(mbuf, sizeof(struct xran_ecpri_hdr));
-  ecpri->ecpri_xtc_id = xran_compose_cid(&g_eaxcid_config, 0, 0, 0, 0);
+  ecpri->ecpri_xtc_id = xran_compose_cid(&g_eaxcid_config, 0, 0, 0, ru_port);
   struct xran_cp_radioapp_section3_header *apphdr =
       (struct xran_cp_radioapp_section3_header *)rte_pktmbuf_append(mbuf, sizeof(struct xran_cp_radioapp_section3_header));
   memset(apphdr, 0, sizeof(*apphdr));
@@ -3593,6 +3593,11 @@ static void send_prach_cplane(void *ctx, uint64_t sym, int num_sections, const t
     }
   }
   handle_cplane_packet(ctx, mbuf);
+}
+
+static void send_prach_cplane(void *ctx, uint64_t sym, int num_sections, const test_section3_t *sec, int n)
+{
+  send_prach_cplane_stream(ctx, 0, sym, num_sections, sec, n);
 }
 
 static int g_prach_section_ids[16];
@@ -3700,6 +3705,64 @@ void test_prach_occasions(void)
 
   cleanup_packet_processor(ctx);
   printf("PRACH occasions passed!\n");
+}
+
+// O-RAN CUS v16.01 §8.2.1: the DU selects the PRACH streams with C-Plane. A symbol is one miss when no stream is
+// selected (inactive), or when a selected stream does not cover it (early or stale), not one miss for each stream.
+void test_prach_miss_counted_once(void)
+{
+  printf("Testing PRACH miss counted once over all streams...\n");
+  void *ctx = init_prach_test_ctx();
+  const uint64_t slot_sym = 1036; // symbol 0 of a slot
+  const int num_symbols_per_frame = 10 * 2 * 14;
+  const int frame = (slot_sym / num_symbols_per_frame) % 256;
+  const int slot_in_frame = (slot_sym % num_symbols_per_frame) / 14;
+  oru_packet_processor_stats_t stats;
+  uint32_t iq_input[100 * 12] = {0};
+  uint32_t *txdataF[2] = {iq_input, iq_input};
+
+  // No stream has C-Plane for the slot: one inactive miss
+  write_prach_iq(ctx, txdataF, 2, frame, slot_in_frame, 4);
+  get_packet_processor_stats(ctx, &stats);
+  assert(stats.prach_cplane_missing == 1 && stats.prach_cplane_missing_inactive == 1);
+
+  // Only stream 0 has C-Plane for symbols 4-7: stream 1 is not selected, so it is not a miss
+  const test_section3_t sec = {1, 5};
+  send_prach_cplane_stream(ctx, 0, slot_sym + 4, 1, &sec, 1);
+  write_prach_iq(ctx, txdataF, 2, frame, slot_in_frame, 4);
+  get_packet_processor_stats(ctx, &stats);
+  assert(g_packets_sent == 1 && stats.prach_cplane_missing == 1);
+
+  // Both streams have C-Plane for symbols 4-7: symbols 0 and 8 are one early and one stale miss
+  send_prach_cplane_stream(ctx, 1, slot_sym + 4, 1, &sec, 1);
+  write_prach_iq(ctx, txdataF, 2, frame, slot_in_frame, 0);
+  get_packet_processor_stats(ctx, &stats);
+  assert(stats.prach_cplane_missing == 2 && stats.prach_cplane_missing_early == 1);
+  write_prach_iq(ctx, txdataF, 2, frame, slot_in_frame, 8);
+  get_packet_processor_stats(ctx, &stats);
+  assert(stats.prach_cplane_missing == 3 && stats.prach_cplane_missing_stale == 1);
+  assert(stats.prach_cplane_missing_inactive == 1 && g_packets_sent == 1);
+
+  // One frame later the C-Plane of stream 1 is lost: stream 0 sends, stream 1 keeps its old job and is one miss
+  handle_absolute_symbol_tick(ctx, 1030 + num_symbols_per_frame); // the tick of init_prach_test_ctx(), one frame later
+  send_prach_cplane_stream(ctx, 0, slot_sym + num_symbols_per_frame + 4, 1, &sec, 1);
+  write_prach_iq(ctx, txdataF, 2, (frame + 1) % 256, slot_in_frame, 4);
+  get_packet_processor_stats(ctx, &stats);
+  assert(g_packets_sent == 2);
+  assert(stats.prach_cplane_missing == 4 && stats.prach_cplane_missing_stale == 2);
+
+  // The job of stream 1 stays selected for the maximum PRACH period (16 frames) after its last symbol, then expires
+  for (int age = 16; age <= 17; age++) {
+    handle_absolute_symbol_tick(ctx, 1030 + age * num_symbols_per_frame);
+    send_prach_cplane_stream(ctx, 0, slot_sym + age * num_symbols_per_frame + 4, 1, &sec, 1);
+    write_prach_iq(ctx, txdataF, 2, (frame + age) % 256, slot_in_frame, 4);
+  }
+  get_packet_processor_stats(ctx, &stats);
+  assert(g_packets_sent == 4);
+  assert(stats.prach_cplane_missing == 5 && stats.prach_cplane_missing_stale == 3);
+
+  cleanup_packet_processor(ctx);
+  printf("PRACH miss counted once passed!\n");
 }
 
 // The sections of a multi-section PRACH message are found past each section's extension chain. They all start at the
@@ -4029,6 +4092,8 @@ int main(int argc, char **argv)
   }
   usleep(10000);
   test_prach_occasions();
+  usleep(10000);
+  test_prach_miss_counted_once();
   usleep(10000);
   test_prach_multi_section_message();
   usleep(10000);
