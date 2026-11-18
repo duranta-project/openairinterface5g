@@ -914,8 +914,17 @@ void ue_context_modification_request(const f1ap_ue_context_mod_req_t *req)
   NR_SCHED_LOCK(&mac->sched_lock);
   UE = find_connected_nr_ue(&RC.nrmac[0]->UE_info, req->gNB_DU_ue_id);
   if (!UE) {
+    /* TS 38.473 clause 8.3.4.3: reply with UE Context Modification Failure */
     LOG_E(NR_MAC, "could not find UE with RNTI %04x\n", req->gNB_DU_ue_id);
     NR_SCHED_UNLOCK(&mac->sched_lock);
+    f1ap_ue_context_modification_failure_t fail = {
+        .gNB_CU_ue_id = req->gNB_CU_ue_id,
+        .gNB_DU_ue_id = req->gNB_DU_ue_id,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_UNKNOWN_OR_ALREADY_ALLOCATED_GNB_DU_UE_F1AP_ID},
+    };
+    mac->mac_rrc.ue_context_modification_failure(&fail);
+    free_ue_context_modification_failure(&fail);
+    ASN_STRUCT_FREE(asn_DEF_NR_UE_NR_Capability, ue_cap);
     return;
   }
 
@@ -925,9 +934,16 @@ void ue_context_modification_request(const f1ap_ue_context_mod_req_t *req)
    * which cannot be encoded. */
   const bool config_query = req->gNB_DU_Configuration_Query != NULL && *req->gNB_DU_Configuration_Query;
   if (config_query && UE->reestablish_rlc && seq_arr_size(&UE->UE_sched_ctrl.lc_config) <= 1) {
-    // TODO UE Context Modification Failure does not exist, stop handling the request.
-    LOG_E(NR_MAC, "UE %04x: re-establishment with only one LCID, ignoring UE Context Modification Request\n", UE->rnti);
+    /* TS 38.473 clause 8.3.4.3: none of the requested modifications can be performed */
+    LOG_E(NR_MAC, "UE %04x: re-establishment with only one LCID, sending UE Context Modification Failure\n", UE->rnti);
     NR_SCHED_UNLOCK(&mac->sched_lock);
+    f1ap_ue_context_modification_failure_t fail = {
+        .gNB_CU_ue_id = req->gNB_CU_ue_id,
+        .gNB_DU_ue_id = req->gNB_DU_ue_id,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_UNSPECIFIED},
+    };
+    mac->mac_rrc.ue_context_modification_failure(&fail);
+    free_ue_context_modification_failure(&fail);
     ASN_STRUCT_FREE(asn_DEF_NR_UE_NR_Capability, ue_cap);
     return;
   }
