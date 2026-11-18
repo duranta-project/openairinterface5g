@@ -17,6 +17,7 @@
 #define PTRS_NR_H
 
 #include "nr/nr_common.h"
+#include <stdint.h>
 #include <sys/types.h>
 #include <platform_types.h>
 
@@ -63,6 +64,7 @@ typedef struct {
   uint16_t rnti;
   uint16_t ptrs_symb_pos;
   uint16_t dmrs_symb_pos;
+  uint16_t dmrs_group_pos;
   /// chest holds one symbol per DMRS symbol (see get_dmrs_row()) instead of one per symbol of the slot
   bool chest_per_dmrs;
 } ptrs_proc_t;

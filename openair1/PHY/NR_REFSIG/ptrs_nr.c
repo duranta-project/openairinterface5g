@@ -251,7 +251,7 @@ uint nr_ptrs_process_slot(const c16_t *rxdataF, const c16_t *chest, c16_t cpe[NR
   const int16_t amp = INT16_MAX;
   const uint k_rb_ref = get_ptrs_k_RB(p->num_rb, p->k_ptrs, p->rnti);
   const uint last_symbol = p->start_symb + p->num_symb - 1;
-  const uint16_t combined_ref_pos = p->dmrs_symb_pos | p->ptrs_symb_pos;
+  const uint16_t combined_ref_pos = p->dmrs_group_pos | p->ptrs_symb_pos;
 
   uint base_symbol = p->start_symb;
   int last_processed_ref = -1;
@@ -263,19 +263,19 @@ uint nr_ptrs_process_slot(const c16_t *rxdataF, const c16_t *chest, c16_t cpe[NR
   // TS38.211 7.4.1.2.2: If PTRS is present, the first symbol is either PTRS or DMRS.
   for (uint symbol = p->start_symb; symbol <= last_symbol; symbol++) {
     // DMRS estimates to be used for compensating this symbol.
-    const uint curr_dmrs = get_valid_dmrs_idx_for_channel_est(p->dmrs_symb_pos, symbol);
+    const uint curr_dmrs = get_valid_dmrs_idx_for_channel_est(p->dmrs_group_pos, symbol);
 
     if (last_processed_ref == symbol) {
       // Already estimated while interpolating the preceding symbols.
       base_phase = next_base_phase;
       base_symbol = symbol;
-    } else if (IS_BIT_SET(p->ptrs_symb_pos, symbol)) {
+    } else if (IS_BIT_SET(p->dmrs_group_pos, symbol)) {
       // Process PTRS symbol.
       base_phase = estimate_ptrs_symbol_phase(rxdataF, chest, curr_dmrs, symbol, k_rb_ref, p);
       base_symbol = symbol;
       last_processed_ref = symbol;
       processed_ptrs++;
-    } else if (IS_BIT_SET(p->dmrs_symb_pos, symbol)) {
+    } else if (IS_BIT_SET(p->dmrs_group_pos, symbol)) {
       // This symbol has DMRS. Set CPE to 0 because CPE estimated in PTRS symbols are with reference to DMRS.
       base_phase = (cd_t){.r = 1.0};
       base_symbol = symbol;
@@ -288,7 +288,7 @@ uint nr_ptrs_process_slot(const c16_t *rxdataF, const c16_t *chest, c16_t cpe[NR
         AssertFatal(ffs_to_next_ref != 1, "DMRS / PTRS symbol should not be processed here\n");
         const uint next_ref = symbol + ffs_to_next_ref - 1;
         if (last_processed_ref != next_ref) {
-          if (IS_BIT_SET(p->dmrs_symb_pos, next_ref)) {
+          if (IS_BIT_SET(p->dmrs_group_pos, next_ref)) {
             next_base_phase = (cd_t){.r = 1.0};
             if (curr_dmrs == next_ref) {
               // Use next DMRS to compute step_phase. Only till the first DMRS symbol.
