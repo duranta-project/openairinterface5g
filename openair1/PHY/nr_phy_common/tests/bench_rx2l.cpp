@@ -15,7 +15,7 @@ extern "C" {
 #include <random>
 
 // Per-slot (12 data symbols) cost of the 2-layer PUSCH LLR stage, from the matched-filter output
-// on: ML / L-best = nr_compute_ML_llr (full search / reduced search), MMSE = nr_compute_MMSE_llr
+// on: ML / L-best = nr_compute_ML_llr (full search / reduced search), MMSE = nr_compute_lbest1_llr (L-best at L = 1)
 // (Gram-fed 2x2 equalization + scalar LLR). All consume the same rxdataF_comp/ch_mag/rho that channel
 // compensation produces. usage: bench_rx2l ml|lbest|lbesthr|mmse [Qm]
 int main(int argc, char **argv)
@@ -52,7 +52,7 @@ int main(int argc, char **argv)
         const uint8_t mod_orders[2] = {(uint8_t)qm, (uint8_t)qm};
         auto a = std::chrono::steady_clock::now();
         if (mmse)
-          nr_compute_MMSE_llr(comp[0], comp[1], r00.data(), r01.data(), r10.data(), r11.data(), llr[0], llr[1], nb_re, qm, qm, 100);
+          nr_compute_lbest1_llr(comp[0], comp[1], r00.data(), r01.data(), r10.data(), r11.data(), llr[0], llr[1], nb_re, qm, qm, 100);
         else
           nr_compute_ML_llr(w0.data(),
                             w1.data(),
