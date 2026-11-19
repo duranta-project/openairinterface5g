@@ -11,6 +11,8 @@
 #include <stdint.h>
 #include "fh_compression.h"
 #include "oru_packet_processor.h"
+#include "xran_pkt_dmrs_bf_cfg.h"
+#include <stdbool.h>
 
 // Presence of the udCompHdr in the U-Plane sections
 typedef enum {
@@ -45,6 +47,7 @@ typedef struct {
   fh_tdd_pattern_t tdd_pattern;
   oru_eaxc_lists_t eaxc_lists; // the configured lists, or oru_eaxc_ru_port_lists(prach_eaxc_offset)
   int prach_kbar;
+  xran_dmrs_bf_cfg_t dmrs_bf; // mode XRAN_DMRS_BF_OFF (0) turns DMRS-BF off
 } oru_fh_config_t;
 
 /**
