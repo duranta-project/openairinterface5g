@@ -58,9 +58,9 @@
  * when true, clear d after rate dematching
  * \var c Pointers to code blocks after LDPC decoding (38.212 V15.4.0 section 5.2.2)
  * \var decodeSuccess pointer to the flag indicating that the decoding of the segment was successful
- * \var ans pointer to task answer used by the thread pool to detect task completion
- * \var p_ts_ldpc_decode pointer to decoding time stats
+ * \var ts_ldpc_decode pointer to decoding time stats
  */
+
 typedef struct nrLDPC_decoding_parameters_s {
   t_nrLDPC_dec_params decoderParms;
 
@@ -86,14 +86,26 @@ typedef struct nrLDPC_decoding_parameters_s {
   uint8_t *c;
   bool *decodeSuccess;
 
-  task_ans_t *ans;
-
-  time_single_t ts_ldpc_decode;
+  time_single_t *ts_ldpc_decode;
 } nrLDPC_decoding_parameters_t;
 
-static void nr_process_decode_segment(void *arg)
+/// The last segment counts the decoded segments of each TB and completes the slot
+static void nrLDPC_segment_completed(nrLDPC_slot_decoding_parameters_t *slot)
 {
-  nrLDPC_decoding_parameters_t *rdata = (nrLDPC_decoding_parameters_t *)arg;
+  if (!nrLDPC_task_is_last(slot))
+    return;
+  for (int tb = 0; tb < slot->nb_TBs; tb++) {
+    nrLDPC_TB_decoding_parameters_t *TB = &slot->TBs[tb];
+    *TB->processedSegments = 0;
+    for (int r = 0; r < TB->C; r++)
+      if (TB->decodeSuccess[r])
+        *TB->processedSegments = *TB->processedSegments + 1;
+  }
+  nrLDPC_task_complete_slot(slot);
+}
+
+static void nr_decode_segment(nrLDPC_decoding_parameters_t *rdata)
+{
   t_nrLDPC_dec_params *p_decoderParms = &rdata->decoderParms;
   const int K = rdata->K;
   const int Kprime = K - rdata->F;
@@ -144,9 +156,6 @@ static void nr_process_decode_segment(void *arg)
           rdata->F,
           K,
           K - rdata->F - 2 * (p_decoderParms->Z));
-
-    // Task completed
-    completed_task_ans(rdata->ans);
     return;
   }
 
@@ -179,7 +188,7 @@ static void nr_process_decode_segment(void *arg)
   //////////////////////////////////////////////////////////////////////////////////////////
 
   ////////////////////////////////// pl =====> llrProcBuf //////////////////////////////////
-  start_single_meas(&rdata->ts_ldpc_decode);
+  start_single_meas(rdata->ts_ldpc_decode);
   int decodeIterations = LDPCdecoder(p_decoderParms, l, (uint8_t *)llrProcBuf, NULL, rdata->abort_decode);
   AssertFatal(rdata->c, "rdata->c is null, A %d, K %d\n", rdata->A, rdata->K);
   if (decodeIterations < p_decoderParms->numMaxIter) {
@@ -190,72 +199,71 @@ static void nr_process_decode_segment(void *arg)
     memset(rdata->c, 0, K >> 3);
     *rdata->decodeSuccess = false;
   }
-  stop_single_meas(&rdata->ts_ldpc_decode);
-
-  // Task completed
-  completed_task_ans(rdata->ans);
+  stop_single_meas(rdata->ts_ldpc_decode);
 }
 
-int nrLDPC_prepare_TB_decoding(nrLDPC_slot_decoding_parameters_t *nrLDPC_slot_decoding_parameters,
-                               int pusch_id,
-                               thread_info_tm_t *t_info)
+/// Fills the parameters of segment r of a TB
+static void nrLDPC_prepare_segment_decoding(nrLDPC_TB_decoding_parameters_t *nrLDPC_TB_decoding_parameters,
+                                            int r,
+                                            nrLDPC_decoding_parameters_t *rdata)
 {
-  nrLDPC_TB_decoding_parameters_t *nrLDPC_TB_decoding_parameters = &nrLDPC_slot_decoding_parameters->TBs[pusch_id];
-
-  *nrLDPC_TB_decoding_parameters->processedSegments = 0;
   t_nrLDPC_dec_params decParams = {.check_crc = check_crc};
   decParams.BG = nrLDPC_TB_decoding_parameters->BG;
   decParams.Z = nrLDPC_TB_decoding_parameters->Z;
   decParams.numMaxIter = nrLDPC_TB_decoding_parameters->max_ldpc_iterations;
   decParams.outMode = nrLDPC_outMode_BIT;
 
-  for (int r = 0; r < nrLDPC_TB_decoding_parameters->C; r++) {
-    nrLDPC_decoding_parameters_t *rdata = &((nrLDPC_decoding_parameters_t *)t_info->buf)[t_info->len];
-    DevAssert(t_info->len < t_info->cap);
-    rdata->ans = t_info->ans;
-    t_info->len += 1;
-    int llr_offset;
-    if (r < nrLDPC_TB_decoding_parameters->first_rE2) {
-      decParams.R = nrLDPC_TB_decoding_parameters->R;
-      rdata->E = nrLDPC_TB_decoding_parameters->E;
-      llr_offset = r * rdata->E;
-    } else {
-      decParams.R = nrLDPC_TB_decoding_parameters->R2;
-      rdata->E = nrLDPC_TB_decoding_parameters->E2;
-      llr_offset = nrLDPC_TB_decoding_parameters->first_rE2 * nrLDPC_TB_decoding_parameters->E
-                   + (r - nrLDPC_TB_decoding_parameters->first_rE2) * rdata->E;
-    }
-    rdata->r = r;
-    rdata->decoderParms = decParams;
-    rdata->Kc = decParams.BG == 2 ? 52 : 68;
-    rdata->C = nrLDPC_TB_decoding_parameters->C;
-    rdata->A = nrLDPC_TB_decoding_parameters->A;
-    rdata->Qm = nrLDPC_TB_decoding_parameters->Qm;
-    rdata->K = nrLDPC_TB_decoding_parameters->K;
-    rdata->Z = nrLDPC_TB_decoding_parameters->Z;
-    rdata->F = nrLDPC_TB_decoding_parameters->F;
-    rdata->rv_index = nrLDPC_TB_decoding_parameters->rv_index;
-    rdata->tbslbrm = nrLDPC_TB_decoding_parameters->tbslbrm;
-    rdata->abort_decode = nrLDPC_TB_decoding_parameters->abort_decode;
-    rdata->d = nrLDPC_TB_decoding_parameters->d + r * rdata->Kc * rdata->Z;
-    rdata->d_to_be_cleared = nrLDPC_TB_decoding_parameters->d_to_be_cleared;
-    rdata->c = nrLDPC_TB_decoding_parameters->c + r * (rdata->K >> 3);
-    AssertFatal(rdata->c != NULL,
-                "rdata->c is null, r %d, K %d, A %d, rv_index %d, TB_decoding_parameters->c %p\n",
-                r,
-                rdata->K,
-                rdata->A,
-                rdata->rv_index,
-                nrLDPC_TB_decoding_parameters->c);
-    rdata->llr = nrLDPC_TB_decoding_parameters->llr + llr_offset; // rdata->Kc*rdata->Z;
-    rdata->decodeSuccess = &nrLDPC_TB_decoding_parameters->decodeSuccess[r];
-    reset_single_meas(&rdata->ts_ldpc_decode);
-    task_t t = {.func = &nr_process_decode_segment, .args = rdata};
-    pushTpool(nrLDPC_slot_decoding_parameters->threadPool, t);
-
-    LOG_D(PHY, "Added a block to decode, in pipe: %d, rdata->c %p\n", r, rdata->c);
+  int llr_offset;
+  if (r < nrLDPC_TB_decoding_parameters->first_rE2) {
+    decParams.R = nrLDPC_TB_decoding_parameters->R;
+    rdata->E = nrLDPC_TB_decoding_parameters->E;
+    llr_offset = r * rdata->E;
+  } else {
+    decParams.R = nrLDPC_TB_decoding_parameters->R2;
+    rdata->E = nrLDPC_TB_decoding_parameters->E2;
+    llr_offset = nrLDPC_TB_decoding_parameters->first_rE2 * nrLDPC_TB_decoding_parameters->E
+                 + (r - nrLDPC_TB_decoding_parameters->first_rE2) * rdata->E;
   }
-  return nrLDPC_TB_decoding_parameters->C;
+  rdata->r = r;
+  rdata->decoderParms = decParams;
+  rdata->Kc = decParams.BG == 2 ? 52 : 68;
+  rdata->C = nrLDPC_TB_decoding_parameters->C;
+  rdata->A = nrLDPC_TB_decoding_parameters->A;
+  rdata->Qm = nrLDPC_TB_decoding_parameters->Qm;
+  rdata->K = nrLDPC_TB_decoding_parameters->K;
+  rdata->Z = nrLDPC_TB_decoding_parameters->Z;
+  rdata->F = nrLDPC_TB_decoding_parameters->F;
+  rdata->rv_index = nrLDPC_TB_decoding_parameters->rv_index;
+  rdata->tbslbrm = nrLDPC_TB_decoding_parameters->tbslbrm;
+  rdata->abort_decode = nrLDPC_TB_decoding_parameters->abort_decode;
+  rdata->d = nrLDPC_TB_decoding_parameters->d + r * rdata->Kc * rdata->Z;
+  rdata->d_to_be_cleared = nrLDPC_TB_decoding_parameters->d_to_be_cleared;
+  rdata->c = nrLDPC_TB_decoding_parameters->c + r * (rdata->K >> 3);
+  AssertFatal(rdata->c != NULL,
+              "rdata->c is null, r %d, K %d, A %d, rv_index %d, TB_decoding_parameters->c %p\n",
+              r,
+              rdata->K,
+              rdata->A,
+              rdata->rv_index,
+              nrLDPC_TB_decoding_parameters->c);
+  rdata->llr = nrLDPC_TB_decoding_parameters->llr + llr_offset; // rdata->Kc*rdata->Z;
+  rdata->decodeSuccess = &nrLDPC_TB_decoding_parameters->decodeSuccess[r];
+  rdata->ts_ldpc_decode = &nrLDPC_TB_decoding_parameters->ts_ldpc_decode[r];
+  reset_single_meas(rdata->ts_ldpc_decode);
+}
+
+/// Decodes the next segment of the slot. One task is pushed per segment, so each task gets one.
+static void nr_process_decode_segment(void *arg)
+{
+  nrLDPC_slot_decoding_parameters_t *slot = arg;
+  int r = __atomic_fetch_add(&slot->next_task, 1, __ATOMIC_RELAXED);
+  int tb = 0;
+  while (r >= slot->TBs[tb].C)
+    r -= slot->TBs[tb++].C;
+  nrLDPC_decoding_parameters_t rdata;
+  nrLDPC_prepare_segment_decoding(&slot->TBs[tb], r, &rdata);
+  nr_decode_segment(&rdata);
+  nrLDPC_segment_completed(slot);
 }
 
 int32_t nrLDPC_coding_init(int max_num_pxsch)
@@ -271,34 +279,27 @@ int32_t nrLDPC_coding_shutdown(void)
 int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *nrLDPC_slot_decoding_parameters)
 {
   int nbSegments = 0;
-  for (int pusch_id = 0; pusch_id < nrLDPC_slot_decoding_parameters->nb_TBs; pusch_id++) {
-    nrLDPC_TB_decoding_parameters_t *nrLDPC_TB_decoding_parameters = &nrLDPC_slot_decoding_parameters->TBs[pusch_id];
-    nbSegments += nrLDPC_TB_decoding_parameters->C;
+  for (int pusch_id = 0; pusch_id < nrLDPC_slot_decoding_parameters->nb_TBs; pusch_id++)
+    nbSegments += nrLDPC_slot_decoding_parameters->TBs[pusch_id].C;
+  if (nbSegments == 0) {
+    nrLDPC_decoding_done(nrLDPC_slot_decoding_parameters);
+    return 0;
   }
-  nrLDPC_decoding_parameters_t arr[nbSegments];
+
+  const bool sync = !nrLDPC_slot_decoding_parameters->done;
   task_ans_t ans;
-  init_task_ans(&ans, nbSegments);
-  thread_info_tm_t t_info = {.buf = (uint8_t *)arr, .len = 0, .cap = nbSegments, .ans = &ans};
-
-  for (int pusch_id = 0; pusch_id < nrLDPC_slot_decoding_parameters->nb_TBs; pusch_id++) {
-    (void)nrLDPC_prepare_TB_decoding(nrLDPC_slot_decoding_parameters, pusch_id, &t_info);
+  if (sync) {
+    init_task_ans(&ans, 1);
+    nrLDPC_slot_decoding_parameters->ans = &ans;
   }
+  nrLDPC_slot_decoding_parameters->next_task = 0;
+  nrLDPC_slot_decoding_parameters->pending_tasks = nbSegments;
+  // with done, the last segment may complete the slot before the loop ends: read nothing from it
+  tpool_t *tpool = nrLDPC_slot_decoding_parameters->threadPool;
+  for (int r = 0; r < nbSegments; r++)
+    pushTpool(tpool, (task_t){.func = &nr_process_decode_segment, .args = nrLDPC_slot_decoding_parameters});
 
-  // Execute thread pool tasks
-  join_task_ans(t_info.ans);
-
-  size_t r_t_info = 0;
-  for (int pusch_id = 0; pusch_id < nrLDPC_slot_decoding_parameters->nb_TBs; pusch_id++) {
-    nrLDPC_TB_decoding_parameters_t *nrLDPC_TB_decoding_parameters = &nrLDPC_slot_decoding_parameters->TBs[pusch_id];
-    *nrLDPC_TB_decoding_parameters->processedSegments = 0;
-    for (int r = 0; r < nrLDPC_TB_decoding_parameters->C; r++) {
-      if (nrLDPC_TB_decoding_parameters->decodeSuccess[r])
-        *nrLDPC_TB_decoding_parameters->processedSegments = *nrLDPC_TB_decoding_parameters->processedSegments + 1;
-
-      nrLDPC_decoding_parameters_t *rdata = &((nrLDPC_decoding_parameters_t *)t_info.buf)[r_t_info];
-      r_t_info += 1;
-      nrLDPC_TB_decoding_parameters->ts_ldpc_decode[r] = rdata->ts_ldpc_decode;
-    }
-  }
+  if (sync)
+    join_task_ans(&ans);
   return 0;
 }
