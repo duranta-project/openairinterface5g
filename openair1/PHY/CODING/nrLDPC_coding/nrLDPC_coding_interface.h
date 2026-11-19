@@ -10,6 +10,7 @@
 #include "openair1/PHY/CODING/coding_defs.h"
 #include "openair1/PHY/CODING/nrLDPC_decoder/nrLDPCdecoder_defs.h"
 #include "common/utils/threadPool/thread-pool.h"
+#include "common/utils/threadPool/task_ans.h"
 
 #ifndef __NRLDPC_CODING_INTERFACE__H__
 #define __NRLDPC_CODING_INTERFACE__H__
@@ -91,6 +92,11 @@ typedef struct nrLDPC_TB_decoding_parameters_s{
  * in order to launch jobs internally
  * DEQUEUING THE JOBS IS DONE WITHIN THE IMPLEMENTATION
  * \var TBs array of TBs decoding parameters
+ * \var done optional: called once when the decoding has finished, from any thread, possibly
+ * before the decoder returns, only if it returns 0. The parameters must stay valid until then.
+ * NULL: the decoding has finished when the decoder returns.
+ * \var done_arg argument of done
+ * \var next_task, pending_tasks, ans used by the implementation to dispatch its tasks and complete the slot
  */
 typedef struct nrLDPC_slot_decoding_parameters_s{
   int frame;
@@ -98,6 +104,11 @@ typedef struct nrLDPC_slot_decoding_parameters_s{
   int nb_TBs;
   tpool_t *threadPool;
   nrLDPC_TB_decoding_parameters_t *TBs;
+  void (*done)(void *done_arg);
+  void *done_arg;
+  int next_task;
+  int pending_tasks;
+  task_ans_t *ans;
 } nrLDPC_slot_decoding_parameters_t;
 
 /**
@@ -185,6 +196,28 @@ typedef struct nrLDPC_slot_encoding_parameters_s{
   tpool_t *threadPool;
   nrLDPC_TB_encoding_parameters_t *TBs;
 } nrLDPC_slot_encoding_parameters_t;
+
+/// For decoders that finish before returning 0
+static inline void nrLDPC_decoding_done(const nrLDPC_slot_decoding_parameters_t *p)
+{
+  if (p->done)
+    p->done(p->done_arg);
+}
+
+/// Ends one of the pending_tasks of the slot: true for the last one, which then calls nrLDPC_task_complete_slot()
+static inline bool nrLDPC_task_is_last(nrLDPC_slot_decoding_parameters_t *p)
+{
+  return __atomic_sub_fetch(&p->pending_tasks, 1, __ATOMIC_ACQ_REL) == 0;
+}
+
+/// Completes the slot from its last task: done, or the synchronous caller. The slot may be gone after it.
+static inline void nrLDPC_task_complete_slot(nrLDPC_slot_decoding_parameters_t *p)
+{
+  if (p->done)
+    p->done(p->done_arg);
+  else
+    completed_task_ans(p->ans);
+}
 
 typedef int32_t(nrLDPC_coding_init_t)(int);
 typedef int32_t(nrLDPC_coding_shutdown_t)(void);

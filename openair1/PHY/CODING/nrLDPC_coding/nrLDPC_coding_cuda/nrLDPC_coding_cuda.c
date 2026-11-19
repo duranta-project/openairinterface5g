@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 #include <dlfcn.h>
+#include <string.h>
 
 #include "log.h"
 #include "openair1/PHY/CODING/nrLDPC_defs.h"
@@ -112,62 +113,85 @@ int nrLDPC_coding_encoder(nrLDPC_slot_encoding_parameters_t *slot_params)
 }
 
 void nr_process_decode_segment_cuda(nrLDPC_TB_decoding_parameters_t *);
-typedef struct {
-  nrLDPC_TB_decoding_parameters_t *tb;
-  task_ans_t *ans;
-} cuda_tb_task_t;
 
-static void cuda_decode_tb_task(void *arg)
+static bool cuda_decoder_supports(const nrLDPC_TB_decoding_parameters_t *tbp)
 {
-  cuda_tb_task_t *t = arg;
-  nr_process_decode_segment_cuda(t->tb);
-  completed_task_ans(t->ans);
+  return tbp->Z >= 128 && tbp->BG == 1;
 }
 
-int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *slot_params)
+/// Decodes on the CPU, in this thread, the TBs the GPU does not handle
+static void cuda_decode_cpu_tbs(nrLDPC_slot_decoding_parameters_t *slot_params)
 {
-  // this should be the same as previous nrLDPC_coding_decoder() in nrLDPC_coding_segment_decoder.c
-  nrLDPC_TB_decoding_parameters_t tbCPU[32] = {0};
+  nrLDPC_TB_decoding_parameters_t tbCPU[32];
   nrLDPC_slot_decoding_parameters_t cpu = {
       .frame = slot_params->frame,
       .slot = slot_params->slot,
       .threadPool = slot_params->threadPool,
       .TBs = tbCPU,
   };
-  AssertFatal(slot_params->nb_TBs <= 32, "%d TBs, at most 32 supported\n", slot_params->nb_TBs);
   int offset[32];
-  nrLDPC_TB_decoding_parameters_t *tbGPU[32];
+  for (int i = 0; i < slot_params->nb_TBs; i++) {
+    if (!cuda_decoder_supports(&slot_params->TBs[i])) {
+      offset[cpu.nb_TBs] = i;
+      cpu.TBs[cpu.nb_TBs++] = slot_params->TBs[i];
+    }
+  }
+  ldpc_cpu.nrLDPC_coding_decoder(&cpu);
+  // only the outputs: the GPU tasks read the other fields
+  for (int i = 0; i < cpu.nb_TBs; ++i) {
+    nrLDPC_TB_decoding_parameters_t *tb = &slot_params->TBs[offset[i]];
+    memcpy(tb->decodeSuccess, cpu.TBs[i].decodeSuccess, tb->C * sizeof(*tb->decodeSuccess));
+    memcpy(tb->ts_ldpc_decode, cpu.TBs[i].ts_ldpc_decode, tb->C * sizeof(*tb->ts_ldpc_decode));
+  }
+}
+
+/// Task i decodes the i-th TB the GPU handles. The last one completes the slot.
+static void cuda_decode_task(void *arg)
+{
+  nrLDPC_slot_decoding_parameters_t *slot_params = arg;
+  int i = __atomic_fetch_add(&slot_params->next_task, 1, __ATOMIC_RELAXED);
+  int tb = 0;
+  for (; tb < slot_params->nb_TBs; tb++)
+    if (cuda_decoder_supports(&slot_params->TBs[tb]) && i-- == 0)
+      break;
+  nr_process_decode_segment_cuda(&slot_params->TBs[tb]);
+  if (nrLDPC_task_is_last(slot_params))
+    nrLDPC_task_complete_slot(slot_params);
+}
+
+int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *slot_params)
+{
+  AssertFatal(slot_params->nb_TBs <= 32, "%d TBs, at most 32 supported\n", slot_params->nb_TBs);
   int nb_gpu = 0;
-  for (int pusch_id = 0; pusch_id < slot_params->nb_TBs; pusch_id++) {
-    nrLDPC_TB_decoding_parameters_t *tbp = &slot_params->TBs[pusch_id];
-    if (tbp->Z >= 128 && tbp->BG == 1) {
-      tbGPU[nb_gpu++] = tbp;
-    } else {
-      // this is not handled by CUDA, handle with CPU
-      offset[cpu.nb_TBs] = pusch_id;
-      cpu.TBs[cpu.nb_TBs++] = *tbp;
-    }
-  }
-  // TBs decode concurrently, each in its own decoder context (see ldpc_cuda_ctx_acquire()), in the thread pool; the last
-  // one in this thread unless it decodes the TBs the CPU handles
+  for (int i = 0; i < slot_params->nb_TBs; i++)
+    nb_gpu += cuda_decoder_supports(&slot_params->TBs[i]);
+  // no TB for the GPU: the CPU decoder completes the slot, without blocking with done
+  if (nb_gpu == 0)
+    return ldpc_cpu.nrLDPC_coding_decoder(slot_params);
+
+  // TBs for both: the CPU ones decode in this thread, which must not be a thread pool worker, so only synchronously
+  const bool mixed = nb_gpu < slot_params->nb_TBs;
+  const bool sync = !slot_params->done;
+  AssertFatal(sync || !mixed, "TBs for both the GPU and the CPU: synchronous decoding only\n");
+  tpool_t *tpool = slot_params->threadPool;
   task_ans_t ans;
-  cuda_tb_task_t tasks[32];
-  const int nb_pushed = !slot_params->threadPool ? 0 : (cpu.nb_TBs > 0 ? nb_gpu : (nb_gpu > 1 ? nb_gpu - 1 : 0));
-  if (nb_pushed > 0) {
-    init_task_ans(&ans, nb_pushed);
-    for (int i = 0; i < nb_pushed; i++) {
-      tasks[i] = (cuda_tb_task_t){.tb = tbGPU[i], .ans = &ans};
-      pushTpool(slot_params->threadPool, (task_t){.func = cuda_decode_tb_task, .args = &tasks[i]});
-    }
+  if (sync) {
+    init_task_ans(&ans, 1);
+    slot_params->ans = &ans;
   }
+  slot_params->next_task = 0;
+  slot_params->pending_tasks = nb_gpu;
+  // TBs for the GPU decode concurrently, each in its own decoder context (see ldpc_cuda_ctx_acquire()), in the thread
+  // pool. Synchronous: the last one in this thread. With done, the last task may complete the slot before the loop
+  // ends: read nothing from it.
+  const int nb_pushed = !tpool ? 0 : (sync ? nb_gpu - 1 : nb_gpu);
+  for (int i = 0; i < nb_pushed; i++)
+    pushTpool(tpool, (task_t){.func = cuda_decode_task, .args = slot_params});
+  if (mixed)
+    cuda_decode_cpu_tbs(slot_params);
   for (int i = nb_pushed; i < nb_gpu; i++)
-    nr_process_decode_segment_cuda(tbGPU[i]);
-  if (cpu.nb_TBs > 0) {
-    ldpc_cpu.nrLDPC_coding_decoder(&cpu);
-    for (int i = 0; i < cpu.nb_TBs; ++i)
-      slot_params->TBs[offset[i]] = cpu.TBs[i];
-  }
-  if (nb_pushed > 0)
+    cuda_decode_task(slot_params);
+  if (sync)
     join_task_ans(&ans);
   return 0;
 }
