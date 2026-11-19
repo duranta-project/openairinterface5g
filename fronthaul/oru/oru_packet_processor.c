@@ -1202,6 +1202,66 @@ static void handle_section1_message(oru_packet_processor_context_t *ctx,
   count_section1_errors(ctx, errors, is_dl);
 }
 
+// Registers the sections of a Section Type 5 C-Plane message (CUS v16.01 7.4.7). nr-oru uses Section Type 5 only for
+// UL DMRS-BF (clause 12.6), so it drops a DL message. Timing and TDD are checked once for the message, with the same
+// rules as handle_section1_message().
+static void handle_section5_message(oru_packet_processor_context_t *ctx, void *pkt, struct xran_cp_radioapp_section5_header *hdr)
+{
+  uint8_t *sect = (void *)rte_pktmbuf_adj(pkt, sizeof(*hdr));
+  if (sect == NULL) {
+    ctx->stats.cplane_err_hdr++;
+    return;
+  }
+  const uint8_t *end = sect + rte_pktmbuf_data_len((struct rte_mbuf *)pkt);
+  ctx->stats.cplane_received_st5++;
+  if (hdr->cmnhdr.field.dataDirection != XRAN_DIR_UL) {
+    ctx->stats.cplane_err_st5_dir++;
+    return;
+  }
+  if (hdr->cmnhdr.numOfSections == 0) {
+    ctx->stats.cplane_err_hdr++;
+    return;
+  }
+  const int32_t diff = cplane_symbol_diff(ctx, &hdr->cmnhdr);
+  fh_histogram_count(&ctx->stats.ul_cplane_hist, diff);
+  if (diff > (int32_t)ctx->T2a_max_cp_sym_diff) {
+    ctx->stats.cplane_err_early++;
+    return;
+  }
+  if (diff < (int32_t)ctx->T2a_min_cp_sym_diff) {
+    ctx->stats.cplane_err_late++;
+    return;
+  }
+  const uint64_t target_absolute_symbol = ctx->current_absolute_symbol + diff;
+  if (!fh_bitmap_test(ctx->ul_symbol_bitmask, target_absolute_symbol % ctx->symbol_bitmask_length)) {
+    ctx->stats.ul_tdd_mismatch++;
+    return;
+  }
+
+  uint8_t cited[NUM_SECTION_IDS / 8] = {0};
+  for (int i = 0; i < hdr->cmnhdr.numOfSections; i++) {
+    if ((size_t)(end - sect) < sizeof(struct xran_cp_radioapp_section5)) {
+      ctx->stats.cplane_err_hdr++;
+      break;
+    }
+    struct xran_cp_radioapp_section5 *section = (struct xran_cp_radioapp_section5 *)sect;
+    xran_swap_be64_inplace(section);
+    int num_prb = section->hdr.u1.common.numPrbc == 0 ? ctx->num_prb : section->hdr.u1.common.numPrbc;
+    const uint8_t *next = parse_section_extensions(ctx, sect + sizeof(*section), end, section->hdr.u.s5.ef, num_prb);
+    // A malformed chain hides the DMRS configuration of the section and where the next section starts
+    if (next == NULL)
+      break;
+    const uint16_t section_id = section->hdr.u1.common.sectionId;
+    if (section_id != SECTION_ID_UNCOUPLED && fh_bitmap_test(cited, section_id)) {
+      ctx->stats.cplane_section_repeated++;
+    } else {
+      fh_bitmap_set(cited, section_id);
+      ctx->stats.cplane_st5_sections++;
+    }
+    sect = (uint8_t *)next;
+  }
+}
+
 void handle_cplane_packet(void *context, void *pkt)
 {
   oru_packet_processor_context_t *ctx = (oru_packet_processor_context_t *)context;
@@ -1244,6 +1304,10 @@ void handle_cplane_packet(void *context, void *pkt)
       rte_pktmbuf_free(pkt);
       return;
     }
+    case XRAN_CP_SECTIONTYPE_5:
+      handle_section5_message(ctx, pkt, (struct xran_cp_radioapp_section5_header *)apphdr);
+      rte_pktmbuf_free(pkt);
+      return;
     default:
       ctx->stats.cplane_received_other++;
       rte_pktmbuf_free(pkt);
@@ -1292,6 +1356,12 @@ void print_packet_processor_stats(void *context)
           ctx->stats.cplane_err_dup_dl,
           ctx->stats.cplane_err_dup_ul,
           ctx->stats.cplane_err_dup_prach);
+  if (ctx->stats.cplane_received_st5 > 0)
+    LOG_I(HW,
+          "  C-Plane Section Type 5: %lu messages, %lu sections, %lu DL dropped\n",
+          ctx->stats.cplane_received_st5,
+          ctx->stats.cplane_st5_sections,
+          ctx->stats.cplane_err_st5_dir);
   if (ctx->stats.cplane_section_repeated > 0)
     LOG_I(HW, "  C-Plane Repeated sectionIds (first citation used): %lu\n", ctx->stats.cplane_section_repeated);
   if (ctx->stats.uplane_err_early > 0)
