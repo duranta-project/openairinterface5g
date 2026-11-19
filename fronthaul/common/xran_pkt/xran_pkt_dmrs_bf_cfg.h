@@ -87,6 +87,12 @@ int xran_dmrs_bf_map_layers(const xran_dmrs_bf_cfg_t *cfg,
                             int max_layers,
                             xran_dmrs_bf_layer_t *layers_out);
 
+// Writes the n decoded SE 24 entries in to out with their implicit values applied (CUS v16.01 7.7.24.3). An entryType 0
+// or 1 entry takes all fields of the last preceding entryType 2 or 3 entry, its entryType included, except
+// dmrsPortNumber and ueIdReset (0 for entryType 0, 1 for entryType 1). An entryType 3 entry gets dType 0 and
+// cdmWithoutData 2. in must come from xran_decode_se24(), so its first entry is entryType 2 or 3.
+void xran_dmrs_bf_resolve_se24(const xran_se24_entry_t *in, int n, xran_se24_entry_t *out);
+
 #ifdef __cplusplus
 }
 #endif

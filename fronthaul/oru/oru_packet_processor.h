@@ -109,6 +109,36 @@ typedef struct {
   int num_prb;
 } ul_job_t;
 
+// One scheduled UE layer of a user group
+typedef struct {
+  uint16_t eaxc; // eAxC ID that carries the layer
+  uint16_t ue_id; // 15 bits
+  uint16_t ue; // high bits of ue_id (the UE)
+  uint8_t layer; // low ue_id_layer_bits of ue_id (the layer of the UE)
+  xran_se24_entry_t dmrs; // SE 24 entry with the implicit values applied: entryType is 2 or 3
+} ug_layer_t;
+
+// One user group of one slot: a Section Type 5 section with its SE 10 and SE 24 (CUS v16.01 12.6.1.3.1.2). It is the
+// only C-Plane input of DMRS-BF.
+typedef struct {
+  uint64_t hyper_frame;
+  int frame;
+  int slot_in_frame;
+  int symbol; // startSymbolId
+  int num_symbols;
+  uint16_t section_id;
+  int start_prb;
+  int num_prb;
+  uint16_t re_mask;
+  // SE 24 header
+  uint8_t a_ipn_per_sym;
+  uint8_t ant_dmrs_snr;
+  uint8_t user_group_size;
+  uint8_t user_group_id;
+  int num_layers;
+  ug_layer_t layers[ORU_UG_MAX_LAYERS]; // in ueId order: section header first, then SE 10
+} ug_job_t;
+
 typedef struct {
   uint64_t total_cplane;
   uint64_t cplane_received_dl;
@@ -117,11 +147,19 @@ typedef struct {
   uint64_t cplane_received_srs; // UL Section Type 1 on an SRS eAxC, also counted in cplane_received_ul
   uint64_t cplane_received_other;
   uint64_t cplane_received_st5; // Section Type 5 (UE scheduling information) messages
-  uint64_t cplane_st5_sections; // Section Type 5 sections accepted
+  uint64_t cplane_st5_sections; // Section Type 5 sections queued as user-group jobs
   uint64_t cplane_err_st5_dir; // Section Type 5 with dataDirection DL: nr-oru supports only UL DMRS-BF
   uint64_t cplane_err_st5_cfg; // Section Type 5 with DMRS-BF off
   uint64_t cplane_err_st5_se10; // Section Type 5 section with a malformed SE 10, or one that doesn't fit the port lists
   uint64_t cplane_err_st5_no_layer; // Section Type 5 section with ueId 0x7FFF on all its ports
+  // Section Type 5 section without one valid SE 24 after SE 10, with one entry per layer and values in range
+  uint64_t cplane_err_st5_se24;
+  // Section Type 5 section with an extension other than SE 10 and SE 24 to SE 27, or SE 25 to SE 27 before SE 24
+  // (CUS v16.01 12.6.1.3.1.2). SE 6, 12 and 13 change the PRBs and symbols of the section: nr-oru does not support them.
+  uint64_t cplane_err_st5_ext;
+  // Section Type 5 section with rb 1 (7.5.3.2) or a numSymbol of 0, 15 or past the end of the slot (7.5.3.7)
+  uint64_t cplane_err_st5_section;
+  uint64_t ug_jobs_pool_exhausted; // user-group jobs not polled in time
   uint64_t total_uplane_received;
   uint64_t total_uplane_sent;
   uint64_t uplane_tx_dropped; // built, but not accepted by the transmit queue
@@ -234,6 +272,8 @@ int read_dl_iq_streams(void *context,
 int get_prach_beam_id(void *context, int slot_in_frame, int aarx, int symbol);
 int get_ready_job_count(void *context);
 int poll_ul_job(void *context, ul_job_t *job);
+// Dequeues the next user-group job into job. Returns 0, or -1 if there is none.
+int poll_ug_job(void *context, ug_job_t *job);
 void get_dl_symbol_bitmask(void *context, const uint8_t **bitmask, uint16_t *bit_length);
 
 void test_get_dl_cplane_info(void *context, uint64_t target_absolute_symbol, int ant_id, bool *cplane_received, int *section_id, int *expected_iq);

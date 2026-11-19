@@ -146,6 +146,15 @@ void oru_fh_rx_send_prach(void *handle, uint32_t **prachF, int nb_rx, int frame,
 int oru_fh_poll_ul_job(void *handle, ul_job_t *job);
 
 /**
+ * @brief Polls for the next user-group job (one Section Type 5 section, DMRS-BF).
+ *
+ * @param handle Pointer to the fronthaul handle.
+ * @param job Pointer to store the job.
+ * @returns 0 if successful, -1 otherwise
+ */
+int oru_fh_poll_ug_job(void *handle, ug_job_t *job);
+
+/**
  * @brief Beam the DU declared for a PRACH stream (C-Plane section type 3 beamId).
  *
  * @param handle Pointer to the fronthaul handle.
