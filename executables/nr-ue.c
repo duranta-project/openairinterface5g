@@ -703,7 +703,7 @@ static void UE_dl_processing(job_t *job)
   nr_phy_data_t *phy_data = &rxtxD->phy_data;
 
   if (UE->sl_mode == SL_MODE2_SUPPORTED)
-    pssch_processing(UE, proc, phy_data, (pdsch_scratch_t *)job->resource - UE->pdsch_scratch);
+    pssch_processing(UE, proc, phy_data, job);
   else
     pdsch_processing(UE, proc, phy_data, job);
 
