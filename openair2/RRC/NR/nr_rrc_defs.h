@@ -217,6 +217,8 @@ typedef struct gNB_RRC_UE_s {
   uint8_t kgnb[32];
   uint8_t nh[32];
   int8_t  nh_ncc;
+  /* NCC of the active KgNB (TS 33.501 §6.9.2.1.1); nh_ncc != kgnb_ncc: {nh, nh_ncc} is unused */
+  int8_t  kgnb_ncc;
 
   /* Used integrity/ciphering algorithms */
   NR_CipheringAlgorithm_t            ciphering_algorithm;
