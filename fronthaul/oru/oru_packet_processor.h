@@ -114,6 +114,9 @@ typedef struct {
   uint64_t cplane_received_prach;
   uint64_t cplane_received_srs; // UL Section Type 1 on an SRS eAxC, also counted in cplane_received_ul
   uint64_t cplane_received_other;
+  uint64_t cplane_received_st5; // Section Type 5 (UE scheduling information) messages
+  uint64_t cplane_st5_sections; // Section Type 5 sections accepted
+  uint64_t cplane_err_st5_dir; // Section Type 5 with dataDirection DL: nr-oru supports only UL DMRS-BF
   uint64_t total_uplane_received;
   uint64_t total_uplane_sent;
   uint64_t uplane_tx_dropped; // built, but not accepted by the transmit queue
