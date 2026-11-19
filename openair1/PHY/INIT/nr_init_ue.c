@@ -320,6 +320,7 @@ void free_nr_ue_pdsch_buffers(pdsch_scratch_t *buffers, int num_scratch)
 #endif
       free_and_zero(buffers[i].dec[c].b);
     }
+    free_and_zero(buffers[i].slsch_dec.c);
   }
 }
 
@@ -603,6 +604,12 @@ void sl_ue_phy_init(PHY_VARS_NR_UE *UE)
     LOG_I(PHY, "Allocating Transport Channel Buffers for SLSCH %d/%d\n", i, UE->max_nb_slsch);
     UE->slsch[i] = new_gNB_ulsch(UE->max_ldpc_iterations, sl_fp->N_RB_UL);
   }
+#ifndef LDPC_CUDA
+  // decoded segments of the SLSCH in flight in each DL slot buffer
+  const size_t slsch_c_bytes = (size_t)nr_ue_max_dlsch_segments(sl_fp->N_RB_UL, NR_MAX_NB_LAYERS) * 1056;
+  for (int i = 0; i < UE->pdsch_num_scratch; i++)
+    UE->pdsch_scratch[i].slsch_dec.c = malloc16(slsch_c_bytes);
+#endif
 
   // PSSCH vars allocation
   int Prx = sl_fp->nb_antennas_rx;
