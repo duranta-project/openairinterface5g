@@ -7,6 +7,7 @@
 #include "fh_compression.h"
 #include "fh_histogram.h"
 #include <stdbool.h>
+#include "xran_pkt_dmrs_bf_cfg.h"
 #include <stdint.h>
 #include <stddef.h>
 
@@ -15,6 +16,7 @@ extern "C" {
 #endif
 
 #define ORU_MAX_BF_WEIGHTS 64
+#define ORU_UG_MAX_LAYERS 12 // UE layers of one user group: one for each DMRS port 0 to 11 (CUS v16.01 7.7.24.9)
 #define MAX_DL_STREAMS_PER_SYMBOL 16 // cap on distinct (eaxc, beam) pairs declared for one DL symbol
 // Cap on U-Plane PRB-run fragments stored for one DL symbol, across all (eaxc, beam) pairs. O-RAN CUS
 // 5.5 allows application fragmentation: a 273-PRB symbol needs ten uncompressed or six BFP9
@@ -117,6 +119,9 @@ typedef struct {
   uint64_t cplane_received_st5; // Section Type 5 (UE scheduling information) messages
   uint64_t cplane_st5_sections; // Section Type 5 sections accepted
   uint64_t cplane_err_st5_dir; // Section Type 5 with dataDirection DL: nr-oru supports only UL DMRS-BF
+  uint64_t cplane_err_st5_cfg; // Section Type 5 with DMRS-BF off
+  uint64_t cplane_err_st5_se10; // Section Type 5 section with a malformed SE 10, or one that doesn't fit the port lists
+  uint64_t cplane_err_st5_no_layer; // Section Type 5 section with ueId 0x7FFF on all its ports
   uint64_t total_uplane_received;
   uint64_t total_uplane_sent;
   uint64_t uplane_tx_dropped; // built, but not accepted by the transmit queue
@@ -204,6 +209,10 @@ void set_num_bf_weights(void *context, int num_bf_weights);
 // the udCompHdr of each U-Plane section, and UL the method and IQ width from the C-Plane udCompHdr. cuBB always sends a
 // C-Plane udCompHdr of 0.
 void set_static_compression(void *context, int iq_width, int prach_iq_width);
+
+// Sets the static DMRS-BF config, which must pass xran_dmrs_bf_cfg_check(). Mode XRAN_DMRS_BF_OFF (the default) turns
+// DMRS-BF off: the O-RU then drops Section Type 5.
+void set_dmrs_bf_config(void *context, const xran_dmrs_bf_cfg_t *cfg);
 void handle_absolute_symbol_tick(void *context, uint64_t absolute_symbol);
 void handle_uplane_packet(void *context, void *pkt);
 void handle_cplane_packet(void *context, void *pkt);

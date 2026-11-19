@@ -3,7 +3,6 @@
  */
 
 #include "xran_pkt_dmrs_bf_cfg.h"
-#include "xran_pkt_ulpi.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -78,4 +77,78 @@ uint32_t xran_dmrs_bf_cfg_hash(const xran_dmrs_bf_cfg_t *cfg)
       h = fnv1a(h, l->members[j], 2);
   }
   return h;
+}
+
+#define UE_ID_NOT_SCHEDULED 0x7FFF // 7.7.10.1
+
+static const xran_dmrs_bf_port_list_t *find_port_list(const xran_dmrs_bf_cfg_t *cfg, uint16_t eaxc)
+{
+  for (int i = 0; i < cfg->num_port_lists; i++)
+    if (cfg->port_lists[i].representative == eaxc)
+      return &cfg->port_lists[i];
+  return NULL;
+}
+
+// eAxC at portListIndex index of l (1 is the representative), or -1 if index is outside the list
+static int port_list_eaxc(const xran_dmrs_bf_port_list_t *l, int index)
+{
+  if (index == 1)
+    return l->representative;
+  if (index < 2 || index - 2 >= l->num_members)
+    return -1;
+  return l->members[index - 2];
+}
+
+int xran_dmrs_bf_map_layers(const xran_dmrs_bf_cfg_t *cfg,
+                            uint16_t eaxc,
+                            uint16_t section_ue_id,
+                            const xran_se10_hdr_t *se10,
+                            const xran_se10_port_t *ports,
+                            int max_layers,
+                            xran_dmrs_bf_layer_t *layers_out)
+{
+  // All ports of the section, with the ones that are not scheduled
+  xran_dmrs_bf_layer_t all[XRAN_SE10_MAX_PORTS + 1];
+  int n_all = 0;
+  if (se10 == NULL) {
+    all[n_all++] = (xran_dmrs_bf_layer_t){eaxc, section_ue_id};
+  } else {
+    const xran_dmrs_bf_port_list_t *l = find_port_list(cfg, eaxc);
+    if (se10->beamGroupType != XRAN_SE10_BGT_10B && se10->beamGroupType != XRAN_SE10_BGT_11B)
+      return XRAN_DMRS_BF_MAP_ERR_BEAM_GROUP_TYPE;
+    if (l == NULL)
+      return XRAN_DMRS_BF_MAP_ERR_PORT_LIST;
+    const int n_ports = xran_se10_num_ports(se10);
+    if (se10->beamGroupType == XRAN_SE10_BGT_10B) {
+      if (n_ports > l->num_members)
+        return XRAN_DMRS_BF_MAP_ERR_NUM_PORTC;
+      all[n_all++] = (xran_dmrs_bf_layer_t){l->representative, section_ue_id};
+      for (int k = 0; k < n_ports; k++)
+        all[n_all++] = (xran_dmrs_bf_layer_t){l->members[k], ports[k].id};
+    } else {
+      int e = port_list_eaxc(l, se10->firstPortListIndex);
+      if (e < 0)
+        return XRAN_DMRS_BF_MAP_ERR_PORT_LIST_INDEX;
+      all[n_all++] = (xran_dmrs_bf_layer_t){e, section_ue_id};
+      for (int k = 0; k < n_ports; k++) {
+        e = port_list_eaxc(l, ports[k].portListIndex);
+        if (e < 0)
+          return XRAN_DMRS_BF_MAP_ERR_PORT_LIST_INDEX;
+        for (int j = 0; j < n_all; j++)
+          if (all[j].eaxc == e)
+            return XRAN_DMRS_BF_MAP_ERR_DUP_EAXC;
+        all[n_all++] = (xran_dmrs_bf_layer_t){e, ports[k].id};
+      }
+    }
+  }
+
+  int n = 0;
+  for (int i = 0; i < n_all; i++) {
+    if (all[i].ue_id == UE_ID_NOT_SCHEDULED)
+      continue;
+    if (n == max_layers)
+      return XRAN_DMRS_BF_MAP_ERR_TOO_MANY;
+    layers_out[n++] = all[i];
+  }
+  return n;
 }

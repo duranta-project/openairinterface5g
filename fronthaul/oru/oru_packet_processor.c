@@ -6,6 +6,7 @@
 #include "xran_pkt_api.h"
 #include "xran_pkt_ext.h"
 #include "xran_pkt_bfw.h"
+#include "xran_pkt_dmrs_bf_cfg.h"
 #include "oru_packet_processor.h"
 #include "oru_pcap.h"
 #include "fh_symbol.h"
@@ -157,6 +158,8 @@ typedef struct {
   int ext11_max_bundles;
   uint16_t *ext11_beam_ids;
   c16_t *ext11_weights;
+  xran_dmrs_bf_cfg_t dmrs_bf;
+  bool st5_cfg_warned;
 } oru_packet_processor_context_t;
 
 // U-Plane packets carry (eaxc, section_id) - find which beam-stream declared that section_id.
@@ -384,6 +387,13 @@ static uint8_t *put_ul_comp_hdr(const oru_packet_processor_context_t *ctx, uint8
   hdr->ud_comp_hdr.ud_iq_width = XRAN_CONVERT_IQWIDTH(iq_width);
   hdr->rsrvd = 0;
   return (uint8_t *)(hdr + 1);
+}
+
+void set_dmrs_bf_config(void *context, const xran_dmrs_bf_cfg_t *cfg)
+{
+  oru_packet_processor_context_t *ctx = (oru_packet_processor_context_t *)context;
+  AssertFatal(xran_dmrs_bf_cfg_check(cfg) == NULL, "invalid DMRS-BF config\n");
+  ctx->dmrs_bf = *cfg;
 }
 
 void cleanup_packet_processor(void *context)
@@ -1202,10 +1212,84 @@ static void handle_section1_message(oru_packet_processor_context_t *ctx,
   count_section1_errors(ctx, errors, is_dl);
 }
 
+// Walks the extension chain in [ext, end) of a Section Type 5 section whose header has the given ef. Writes where its
+// SE 10 is to se10 and se10_len (NULL and 0 without SE 10). Counts malformed extensions like parse_section_extensions(),
+// and a second SE 10 in cplane_err_st5_se10. Returns the end of the chain, or NULL at the first error.
+static const uint8_t *parse_st5_extensions(oru_packet_processor_context_t *ctx,
+                                           const uint8_t *ext,
+                                           const uint8_t *end,
+                                           bool ef,
+                                           const uint8_t **se10,
+                                           size_t *se10_len)
+{
+  *se10 = NULL;
+  *se10_len = 0;
+  while (ef) {
+    if (ext >= end) {
+      ctx->stats.cplane_err_sect_ext_chain++;
+      return NULL;
+    }
+    uint8_t ext_type = ext[0] & 0x7F;
+    ef = ext[0] & 0x80;
+    size_t ext_len;
+    if (xran_section_ext_len(ext_type, ext, end - ext, &ext_len) != XRAN_EXT_OK) {
+      count_section_ext_error(ctx, ext_type);
+      return NULL;
+    }
+    if (ext_type == XRAN_CP_SECTIONEXTCMD_10) {
+      if (*se10 != NULL) {
+        ctx->stats.cplane_err_st5_se10++;
+        return NULL;
+      }
+      *se10 = ext;
+      *se10_len = ext_len;
+    }
+    ext += ext_len;
+  }
+  return ext;
+}
+
+// Finds the UE layers of a Section Type 5 section on eAxC eaxc, with its SE 10 at se10 (NULL without SE 10), into
+// layers. Returns the number of layers, or -1 after counting a malformed SE 10, one that doesn't fit the port lists,
+// or a section without a scheduled UE layer.
+static int st5_section_layers(oru_packet_processor_context_t *ctx,
+                              const struct xran_cp_radioapp_section5 *section,
+                              uint16_t eaxc,
+                              const uint8_t *se10,
+                              size_t se10_len,
+                              xran_dmrs_bf_layer_t layers[ORU_UG_MAX_LAYERS])
+{
+  xran_se10_hdr_t hdr;
+  xran_se10_port_t ports[XRAN_SE10_MAX_PORTS];
+  if (se10 != NULL && xran_decode_se10(se10, se10_len, XRAN_SE10_MAX_PORTS, &hdr, ports) != XRAN_EXT_OK) {
+    ctx->stats.cplane_err_st5_se10++;
+    return -1;
+  }
+  int n = xran_dmrs_bf_map_layers(&ctx->dmrs_bf,
+                                  eaxc,
+                                  section->hdr.u.s5.ueId,
+                                  se10 ? &hdr : NULL,
+                                  se10 ? ports : NULL,
+                                  ORU_UG_MAX_LAYERS,
+                                  layers);
+  if (n < 0) {
+    ctx->stats.cplane_err_st5_se10++;
+    return -1;
+  }
+  if (n == 0) {
+    ctx->stats.cplane_err_st5_no_layer++;
+    return -1;
+  }
+  return n;
+}
+
 // Registers the sections of a Section Type 5 C-Plane message (CUS v16.01 7.4.7). nr-oru uses Section Type 5 only for
 // UL DMRS-BF (clause 12.6), so it drops a DL message. Timing and TDD are checked once for the message, with the same
 // rules as handle_section1_message().
-static void handle_section5_message(oru_packet_processor_context_t *ctx, void *pkt, struct xran_cp_radioapp_section5_header *hdr)
+static void handle_section5_message(oru_packet_processor_context_t *ctx,
+                                    void *pkt,
+                                    struct xran_cp_radioapp_section5_header *hdr,
+                                    uint16_t eaxc)
 {
   uint8_t *sect = (void *)rte_pktmbuf_adj(pkt, sizeof(*hdr));
   if (sect == NULL) {
@@ -1216,6 +1300,19 @@ static void handle_section5_message(oru_packet_processor_context_t *ctx, void *p
   ctx->stats.cplane_received_st5++;
   if (hdr->cmnhdr.field.dataDirection != XRAN_DIR_UL) {
     ctx->stats.cplane_err_st5_dir++;
+    return;
+  }
+  // DMRS-BF is only for PUSCH (CUS v16.01 12.6.1.1): the eAxC must be on the UL eAxC list, not the SRS one
+  if (oru_eaxc_index(&ctx->eaxc_map, ORU_EAXC_UL, eaxc) < 0) {
+    ctx->stats.invalid_eaxc_id++;
+    return;
+  }
+  if (ctx->dmrs_bf.mode == XRAN_DMRS_BF_OFF) {
+    ctx->stats.cplane_err_st5_cfg++;
+    // The DU sends DMRS-BF to an O-RU without it: every Section Type 5 is dropped, so log the first
+    if (!ctx->st5_cfg_warned)
+      LOG_W(HW, "UL CP: Section Type 5 dropped, DMRS-BF is off in the O-RU config\n");
+    ctx->st5_cfg_warned = true;
     return;
   }
   if (hdr->cmnhdr.numOfSections == 0) {
@@ -1246,19 +1343,23 @@ static void handle_section5_message(oru_packet_processor_context_t *ctx, void *p
     }
     struct xran_cp_radioapp_section5 *section = (struct xran_cp_radioapp_section5 *)sect;
     xran_swap_be64_inplace(section);
-    int num_prb = section->hdr.u1.common.numPrbc == 0 ? ctx->num_prb : section->hdr.u1.common.numPrbc;
-    const uint8_t *next = parse_section_extensions(ctx, sect + sizeof(*section), end, section->hdr.u.s5.ef, num_prb);
+    const uint8_t *se10;
+    size_t se10_len;
+    const uint8_t *next = parse_st5_extensions(ctx, sect + sizeof(*section), end, section->hdr.u.s5.ef, &se10, &se10_len);
     // A malformed chain hides the DMRS configuration of the section and where the next section starts
     if (next == NULL)
       break;
+    sect = (uint8_t *)next;
     const uint16_t section_id = section->hdr.u1.common.sectionId;
     if (section_id != SECTION_ID_UNCOUPLED && fh_bitmap_test(cited, section_id)) {
       ctx->stats.cplane_section_repeated++;
-    } else {
-      fh_bitmap_set(cited, section_id);
-      ctx->stats.cplane_st5_sections++;
+      continue;
     }
-    sect = (uint8_t *)next;
+    fh_bitmap_set(cited, section_id);
+    xran_dmrs_bf_layer_t layers[ORU_UG_MAX_LAYERS];
+    if (st5_section_layers(ctx, section, eaxc, se10, se10_len, layers) < 0)
+      continue;
+    ctx->stats.cplane_st5_sections++;
   }
 }
 
@@ -1305,7 +1406,7 @@ void handle_cplane_packet(void *context, void *pkt)
       return;
     }
     case XRAN_CP_SECTIONTYPE_5:
-      handle_section5_message(ctx, pkt, (struct xran_cp_radioapp_section5_header *)apphdr);
+      handle_section5_message(ctx, pkt, (struct xran_cp_radioapp_section5_header *)apphdr, eaxc);
       rte_pktmbuf_free(pkt);
       return;
     default:
@@ -1358,10 +1459,14 @@ void print_packet_processor_stats(void *context)
           ctx->stats.cplane_err_dup_prach);
   if (ctx->stats.cplane_received_st5 > 0)
     LOG_I(HW,
-          "  C-Plane Section Type 5: %lu messages, %lu sections, %lu DL dropped\n",
+          "  C-Plane Section Type 5: %lu messages, %lu sections, %lu DL dropped, %lu with DMRS-BF off, %lu bad SE 10, "
+          "%lu without a scheduled UE layer\n",
           ctx->stats.cplane_received_st5,
           ctx->stats.cplane_st5_sections,
-          ctx->stats.cplane_err_st5_dir);
+          ctx->stats.cplane_err_st5_dir,
+          ctx->stats.cplane_err_st5_cfg,
+          ctx->stats.cplane_err_st5_se10,
+          ctx->stats.cplane_err_st5_no_layer);
   if (ctx->stats.cplane_section_repeated > 0)
     LOG_I(HW, "  C-Plane Repeated sectionIds (first citation used): %lu\n", ctx->stats.cplane_section_repeated);
   if (ctx->stats.uplane_err_early > 0)
