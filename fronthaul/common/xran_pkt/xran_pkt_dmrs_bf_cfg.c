@@ -3,6 +3,7 @@
  */
 
 #include "xran_pkt_dmrs_bf_cfg.h"
+#include "common/utils/assertions.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -151,4 +152,24 @@ int xran_dmrs_bf_map_layers(const xran_dmrs_bf_cfg_t *cfg,
     layers_out[n++] = all[i];
   }
   return n;
+}
+
+void xran_dmrs_bf_resolve_se24(const xran_se24_entry_t *in, int n, xran_se24_entry_t *out)
+{
+  const xran_se24_entry_t *last = NULL; // last preceding entryType 2 or 3
+  for (int i = 0; i < n; i++) {
+    if (in[i].entryType >= XRAN_SE24_ENTRY_CP_OFDM) {
+      last = &in[i];
+      out[i] = in[i];
+    } else {
+      AssertFatal(last != NULL, "SE 24 entry %d has entryType %d and no entry to inherit from\n", i, in[i].entryType);
+      out[i] = *last;
+      out[i].dmrsPortNumber = in[i].dmrsPortNumber;
+      out[i].ueIdReset = in[i].entryType == XRAN_SE24_ENTRY_INHERIT_RESET;
+    }
+    if (out[i].entryType == XRAN_SE24_ENTRY_DFT_S_OFDM) {
+      out[i].dType = 0;
+      out[i].cdmWithoutData = 2;
+    }
+  }
 }
