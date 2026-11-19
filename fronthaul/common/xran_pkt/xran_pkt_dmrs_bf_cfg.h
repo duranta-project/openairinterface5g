@@ -5,6 +5,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "xran_pkt_ulpi.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -56,6 +57,35 @@ const char *xran_dmrs_bf_cfg_check(const xran_dmrs_bf_cfg_t *cfg);
 // 32-bit FNV-1a hash of the fields of cfg, which must pass xran_dmrs_bf_cfg_check(). Each field is hashed big-endian,
 // in struct order, with the width of its wire or config range, so the hash does not depend on the struct layout.
 uint32_t xran_dmrs_bf_cfg_hash(const xran_dmrs_bf_cfg_t *cfg);
+
+// One scheduled UE layer of a Section Type 5 section
+typedef struct {
+  uint16_t eaxc; // eAxC ID of the layer
+  uint16_t ue_id; // 15 bits
+} xran_dmrs_bf_layer_t;
+
+typedef enum {
+  XRAN_DMRS_BF_MAP_ERR_PORT_LIST = -1, // SE 10 on an eAxC that is not a representative in cfg
+  XRAN_DMRS_BF_MAP_ERR_BEAM_GROUP_TYPE = -2, // beamGroupType 00b or 01b: not allowed in Section Type 5
+  XRAN_DMRS_BF_MAP_ERR_NUM_PORTC = -3, // 10b: more listed ports than members
+  XRAN_DMRS_BF_MAP_ERR_PORT_LIST_INDEX = -4, // 11b: portListIndex outside the port list
+  XRAN_DMRS_BF_MAP_ERR_DUP_EAXC = -5, // 11b: two layers on one eAxC
+  XRAN_DMRS_BF_MAP_ERR_TOO_MANY = -6, // more layers than the caller has room for
+} xran_dmrs_bf_map_err_t;
+
+// Writes the scheduled UE layers of a Section Type 5 section on eAxC eaxc to layers_out (CUS v16.01 7.9.3.2,
+// 12.6.1.3.1.3). layers_out has room for max_layers. The section header ueId is the first port. Its eAxC is the
+// representative, or with 11b the eAxC at se10->firstPortListIndex. Each SE 10 port follows. With 10b, the n-th port
+// is the n-th member. With 11b, it is the eAxC at its portListIndex. A ueId of 0x7FFF is not scheduled and is left
+// out. se10 and ports are NULL for a section without SE 10 (one UE layer). Returns the number of layers, or an
+// xran_dmrs_bf_map_err_t.
+int xran_dmrs_bf_map_layers(const xran_dmrs_bf_cfg_t *cfg,
+                            uint16_t eaxc,
+                            uint16_t section_ue_id,
+                            const xran_se10_hdr_t *se10,
+                            const xran_se10_port_t *ports,
+                            int max_layers,
+                            xran_dmrs_bf_layer_t *layers_out);
 
 #ifdef __cplusplus
 }
