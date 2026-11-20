@@ -21,6 +21,7 @@
 /* IF */
 #include "NR_UE_PHY_INTERFACE/NR_IF_Module.h"
 #include "fapi_nr_ue_interface.h"
+#include "nr_ue_prs_config.h"
 
 /* MAC */
 #include "LAYER2/NR_MAC_COMMON/nr_mac.h"
@@ -739,7 +740,8 @@ typedef struct {
 
 typedef enum {
   NR_SI_INFO,
-  NR_SI_INFO_v1700
+  NR_SI_INFO_v1700,
+  NR_POS_SI_INFO_r16
 } nr_si_info_type;
 
 typedef struct {
@@ -775,9 +777,6 @@ typedef struct {
 } nr_ue_paging_cfg_t;
 
 /*!\brief Top level UE MAC structure */
-#define NR_UE_MAX_PRS_GNBS 12
-#define NR_UE_MAX_PRS_RESOURCES 64
-
 typedef struct {
   uint16_t sequence_id;
   uint8_t comb_offset;
