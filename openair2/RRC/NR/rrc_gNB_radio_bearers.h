@@ -17,7 +17,7 @@ drb_t *get_drb(seq_arr_t *seq, int id);
 rrc_pdu_session_param_t *find_pduSession(seq_arr_t *seq, int id);
 
 /// @brief Add a new PDU session for UE @param ue and configuration @param in
-rrc_pdu_session_param_t *add_pduSession(seq_arr_t *sessions_ptr, const pdusession_t *in);
+rrc_pdu_session_param_t *add_pduSession(seq_arr_t *sessions_ptr, pdusession_t *in);
 
 /// @brief get PDU session of UE ue through the DRB drb_id
 rrc_pdu_session_param_t *find_pduSession_from_drbId(gNB_RRC_UE_t *ue, int drb_id);
@@ -32,6 +32,9 @@ bearer_context_pdcp_config_t set_bearer_context_pdcp_config(const nr_pdcp_config
                                                             const nr_redcap_ue_cap_t *redcap_cap);
 
 void free_pdusession(void *ptr);
+
+/// @brief Free the PDU sessions stored for Initial Context Setup, with the buffers not taken over by add_pduSession()
+void free_initial_pdus(gNB_RRC_UE_t *UE);
 
 /// @brief Add DRB to RRC list
 drb_t *nr_rrc_add_drb(seq_arr_t *drb_ptr, int pdusession_id, nr_pdcp_configuration_t *pdcp);

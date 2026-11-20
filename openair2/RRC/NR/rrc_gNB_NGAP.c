@@ -539,7 +539,7 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
       psessions[ps_count++].nas_seq = UE->nas_seq++;
     }
 
-    UE->n_initial_pdu = 0;
+    free_initial_pdus(UE);
     if (ps_count > 0) {
       UE->initial_pdus = calloc_or_fail(ps_count, sizeof(*UE->initial_pdus));
       memcpy(UE->initial_pdus, psessions, ps_count * sizeof(*UE->initial_pdus));

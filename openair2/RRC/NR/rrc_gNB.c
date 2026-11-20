@@ -2419,9 +2419,7 @@ static void handle_rrcReconfigurationComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *U
       if (UE->n_initial_pdu > 0) {
         /* PDU sessions through initial UE context setup */
         rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
-        UE->n_initial_pdu = 0;
-        free(UE->initial_pdus);
-        UE->initial_pdus = NULL;
+        free_initial_pdus(UE);
       } else if (seq_arr_size(&UE->pduSessions) > 0)
         rrc_gNB_send_NGAP_PDUSESSION_SETUP_RESP(rrc, UE);
       else
@@ -3081,6 +3079,7 @@ static void rrc_delete_ue_data(gNB_RRC_UE_t *UE)
   free(UE->redcap_cap);
   UE->redcap_cap = NULL;
   seq_arr_free(&UE->pduSessions, free_pdusession);
+  free_initial_pdus(UE);
   seq_arr_free(&UE->drbs, free_drb);
   seq_arr_free(&UE->serving_cells, NULL);
   if (UE->nrdc)
