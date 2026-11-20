@@ -1573,7 +1573,7 @@ static bool is_prach_frame(frame_t frame, prach_occasion_info_t *prach_occasion_
 // PRACH formats 9, 10, 11 are corresponding to dual PRACH format configurations A1/B1, A2/B2, A3/B3.
 // - todo:
 // - Partial configuration is actually already stored in (fapi_nr_prach_config_t) &mac->phy_config.config_req->prach_config
-static void nr_ue_prach_scheduler(NR_UE_MAC_INST_t *mac, frame_t frameP, slot_t slotP)
+static void nr_ue_prach_scheduler(NR_UE_MAC_INST_t *mac, frame_t frameP, slot_t slotP, bool empty_tx_slot)
 {
   RA_config_t *ra = &mac->ra;
 
@@ -1585,6 +1585,10 @@ static void nr_ue_prach_scheduler(NR_UE_MAC_INST_t *mac, frame_t frameP, slot_t 
 
   if (is_ul_slot(slotP, &mac->frame_structure)) {
     if (slotP == prach_occasion_info->slot) {
+      // Keep the preamble pending if no samples can be sent in its starting slot.
+      if (empty_tx_slot)
+        return;
+
       fapi_nr_ul_config_request_pdu_t *pdu = lockGet_ul_config(mac, frameP, slotP, FAPI_NR_UL_CONFIG_TYPE_PRACH);
       if (!pdu) {
         LOG_E(NR_MAC, "Error in PRACH allocation\n");
@@ -2634,7 +2638,7 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
   }
 
   if (mac->state == UE_PERFORMING_RA && ra->ra_state == nrRA_GENERATE_PREAMBLE)
-    nr_ue_prach_scheduler(mac, frame_tx, slot_tx);
+    nr_ue_prach_scheduler(mac, frame_tx, slot_tx, ul_info->empty_tx_slot);
 
   bool BSRsent = false;
   if (mac->state == UE_CONNECTED) {
