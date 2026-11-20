@@ -187,6 +187,7 @@ void *F1AP_CU_task(void *arg)
       case F1AP_UE_CONTEXT_MODIFICATION_REFUSE:
         CU_send_UE_CONTEXT_MODIFICATION_REFUSE(assoc_id,
                                                &F1AP_UE_CONTEXT_MODIFICATION_REFUSE(received_msg));
+        free_ue_context_modif_refuse(&F1AP_UE_CONTEXT_MODIFICATION_REFUSE(received_msg));
         break;
 
       case F1AP_TRP_INFORMATION_REQ:
