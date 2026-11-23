@@ -12,6 +12,7 @@
 #include "common/utils/threadPool/thread-pool.h"
 #include "common/utils/ds/work_q.h"
 #include <stdatomic.h>
+#include <errno.h>
 #include <time.h>
 #include <unistd.h>
 #include "openair1/PHY/MODULATION/nr_modulation.h"
@@ -177,6 +178,141 @@
   {CONFIG_STRING_EAXC_SRS,                   HLP_EAXC_SRS,          0,                      .iptr=NULL,       .defintarrayval=NULL,         TYPE_INTARRAY,     0}  \
 }
 // clang-format on
+
+#define CONFIG_SECTION_ORU_UE "ORUs.[0].ue_south"
+
+#define HLP_UE_FD_CHANNEL \
+  "Simulate FD-UEs instead of driving a radio: shared memory name of their FD channel (nr-uesoftmodem --ue-fd-attach). Unset: radio."
+#define HLP_UE_CHANNEL_MODEL "FD-UE channel model: flat or CDL-A..E. The options below are the defaults of ue.[u]"
+#define HLP_UE_DL_PUBLISH "FD-UE DL: asap (as soon as the DU's symbol is complete) or air (at its air time)"
+
+#define UE_CHANNEL_MODEL_CHECK                                                                                              \
+  &(checkedparam_t)                                                                                                         \
+  {                                                                                                                         \
+    .s3a = { config_checkstr_assign_integer, {"flat", "CDL-A", "CDL-B", "CDL-C", "CDL-D", "CDL-E"}, {0, 1, 2, 3, 4, 5}, 6 } \
+  }
+
+#define UE_DL_PUBLISH_CHECK                                               \
+  &(checkedparam_t)                                                       \
+  {                                                                       \
+    .s3a = { config_checkstr_assign_integer, {"asap", "air"}, {0, 1}, 2 } \
+  }
+
+// clang-format off
+#define CMDLINE_PARAMS_DESC_ORU_UE \
+{ \
+  {"fd_channel",      HLP_UE_FD_CHANNEL,                          0, .strptr=NULL, .defstrval=NULL,   TYPE_STRING, 0}, \
+  {"num_ues",         "FD-UEs, as many as nr-uesoftmodem --num-ues", 0, .iptr=NULL, .defintval=4,   TYPE_INT,    0}, \
+  {"ue_nb_rx",        "RX antennas of each FD-UE",                0, .iptr=NULL,   .defintval=1,      TYPE_INT,    0}, \
+  {"ue_nb_tx",        "TX antennas of each FD-UE",                0, .iptr=NULL,   .defintval=1,      TYPE_INT,    0}, \
+  {"dl_publish",      HLP_UE_DL_PUBLISH,                          0, .strptr=NULL, .defstrval="asap", TYPE_STRING, 0, UE_DL_PUBLISH_CHECK}, \
+  {"channel_model",   HLP_UE_CHANNEL_MODEL,                       0, .strptr=NULL, .defstrval="flat", TYPE_STRING, 0, UE_CHANNEL_MODEL_CHECK}, \
+  {"gain_db",         "mean channel gain (dB)",                   0, .dblptr=NULL, .defdblval=0,      TYPE_DOUBLE, 0}, \
+  {"delay_spread_ns", "CDL RMS delay spread (ns)",                0, .dblptr=NULL, .defdblval=100,    TYPE_DOUBLE, 0}, \
+  {"ue_speed_mps",    "CDL UE speed (m/s)",                       0, .dblptr=NULL, .defdblval=1,      TYPE_DOUBLE, 0}, \
+  {"seed",            "channel model seed, combined with the UE index", 0, .u64ptr=NULL, .defint64val=1, TYPE_UINT64, 0}, \
+  {"txru_rows",       "CDL TXRU array rows",                      0, .iptr=NULL,   .defintval=1,      TYPE_INT,    0}, \
+  {"txru_cols",       "CDL TXRU array columns (rows x columns = O-RU antennas), 0: O-RU antennas / rows", 0, .iptr=NULL, .defintval=0, TYPE_INT, 0}, \
+  {"txru_spacing_v",  "CDL TXRU vertical spacing (wavelengths)",  0, .dblptr=NULL, .defdblval=0.5,    TYPE_DOUBLE, 0}, \
+  {"txru_spacing_h",  "CDL TXRU horizontal spacing (wavelengths)", 0, .dblptr=NULL, .defdblval=0.5,   TYPE_DOUBLE, 0}, \
+  {"txru_cross_pol",  "CDL cross-polarized TXRUs: upper half of the rows +45 deg, lower half -45 deg, same positions; UE antennas 0/90 deg", 0, .iptr=NULL, .defintval=0, TYPE_INT, 0}, \
+}
+// Channel model of UE u (ue.[u]), what is left out from the defaults above
+#define CMDLINE_PARAMS_DESC_ORU_UE_MODEL \
+{ \
+  {"channel_model",   HLP_UE_CHANNEL_MODEL,                       0, .strptr=NULL, .defstrval="flat", TYPE_STRING, 0, UE_CHANNEL_MODEL_CHECK}, \
+  {"gain_db",         "mean channel gain (dB)",                   0, .dblptr=NULL, .defdblval=0,      TYPE_DOUBLE, 0}, \
+  {"delay_spread_ns", "CDL RMS delay spread (ns)",                0, .dblptr=NULL, .defdblval=0,      TYPE_DOUBLE, 0}, \
+  {"ue_speed_mps",    "CDL UE speed (m/s)",                       0, .dblptr=NULL, .defdblval=0,      TYPE_DOUBLE, 0}, \
+  {"seed",            "channel model seed",                       0, .u64ptr=NULL, .defint64val=0,    TYPE_UINT64, 0}, \
+}
+// clang-format on
+
+static void get_oru_ue_options(ORU_t *oru)
+{
+  paramdef_t param[] = CMDLINE_PARAMS_DESC_ORU_UE;
+  const int nump = sizeofArray(param);
+  config_get(config_get_if(), param, nump, CONFIG_SECTION_ORU_UE);
+  oru_ue_config_t *c = &oru->ue_config;
+  // Without the section (radio), the string has no storage
+  char **name = gpd(param, nump, "fd_channel")->strptr;
+  c->channel_name = name ? *name : NULL;
+  if (!c->channel_name)
+    return;
+  c->num_ues = *gpd(param, nump, "num_ues")->iptr;
+  c->ue_nb_rx = *gpd(param, nump, "ue_nb_rx")->iptr;
+  c->ue_nb_tx = *gpd(param, nump, "ue_nb_tx")->iptr;
+  c->dl_publish_air = config_get_processedint(config_get_if(), &param[config_paramidx_fromname(param, nump, "dl_publish")]) == 1;
+  c->txru_rows = *gpd(param, nump, "txru_rows")->iptr;
+  c->txru_cols = *gpd(param, nump, "txru_cols")->iptr;
+  c->txru_dv = *gpd(param, nump, "txru_spacing_v")->dblptr;
+  c->txru_dh = *gpd(param, nump, "txru_spacing_h")->dblptr;
+  c->cross_pol = *gpd(param, nump, "txru_cross_pol")->iptr != 0;
+
+  const oru_ue_channel_model_t dflt = {
+      .type = config_get_processedint(config_get_if(), &param[config_paramidx_fromname(param, nump, "channel_model")]),
+      .delay_spread_ns = *gpd(param, nump, "delay_spread_ns")->dblptr,
+      .speed_mps = *gpd(param, nump, "ue_speed_mps")->dblptr,
+      .gain_db = *gpd(param, nump, "gain_db")->dblptr,
+  };
+  const uint64_t seed = *gpd(param, nump, "seed")->u64ptr;
+  oru_ue_channel_model_t *models = calloc_or_fail(c->num_ues, sizeof(*models));
+  for (int u = 0; u < c->num_ues; u++) {
+    models[u] = dflt;
+    models[u].seed = seed * 1000003 + u;
+  }
+  paramdef_t mp[] = CMDLINE_PARAMS_DESC_ORU_UE_MODEL;
+  const int n = sizeofArray(mp);
+  paramlist_def_t list = {"ue", NULL, 0};
+  config_getlist(config_get_if(), &list, mp, n, CONFIG_SECTION_ORU_UE);
+  AssertFatal(list.numelt <= c->num_ues, "%d ue entries for %d UEs\n", list.numelt, c->num_ues);
+  for (int u = 0; u < list.numelt; u++) {
+    paramdef_t *p = list.paramarray[u];
+    const int type = config_paramidx_fromname(p, n, "channel_model"), gain = config_paramidx_fromname(p, n, "gain_db");
+    const int ds = config_paramidx_fromname(p, n, "delay_spread_ns"), speed = config_paramidx_fromname(p, n, "ue_speed_mps");
+    const int sd = config_paramidx_fromname(p, n, "seed");
+    if (config_isparamset(p, type))
+      models[u].type = config_get_processedint(config_get_if(), &p[type]);
+    if (config_isparamset(p, gain))
+      models[u].gain_db = *p[gain].dblptr;
+    if (config_isparamset(p, ds))
+      models[u].delay_spread_ns = *p[ds].dblptr;
+    if (config_isparamset(p, speed))
+      models[u].speed_mps = *p[speed].dblptr;
+    if (config_isparamset(p, sd))
+      models[u].seed = *p[sd].u64ptr;
+  }
+  c->models = models;
+}
+
+// The codebook's (beam, stream) pairs as FD-UE ports, port beam * nb_fh_streams + stream (ue_port())
+static c16_t *codebook_ports(const oru_codebook_t *cb, int nb_txru)
+{
+  const int S = cb->nb_fh_streams;
+  c16_t *w = calloc_or_fail((size_t)cb->nb_beams * S * nb_txru, sizeof(*w));
+  for (int b = 0; b < cb->nb_beams; b++)
+    for (int st = 0; st < S; st++)
+      for (int t = 0; t < nb_txru; t++)
+        w[((size_t)b * S + st) * nb_txru + t] = cb->w[b][t][st];
+  return w;
+}
+
+oru_ue_t *oru_create_ues(ORU_t *oru)
+{
+  RU_t *ru = oru->ru;
+  AssertFatal(ru->nb_tx == ru->nb_rx, "O-RU with UEs: %d TX / %d RX antennas, the channel is reciprocal\n", ru->nb_tx, ru->nb_rx);
+  oru_ue_config_t cfg = oru->ue_config;
+  c16_t *dl = NULL, *ul = NULL;
+  if (oru->codebook.nb_fh_streams > 0) {
+    dl = codebook_ports(&oru->codebook, ru->nb_tx);
+    ul = codebook_ports(&oru->ul_codebook, ru->nb_tx);
+    cfg.ports = (oru_ue_ports_t){.nb_ports = oru->codebook.nb_beams * oru->codebook.nb_fh_streams, .dl = dl, .ul = ul};
+  }
+  oru_ue_t *ues = oru_ue_create(&cfg, ru->nr_frame_parms, ru->nb_tx);
+  free(dl);
+  free(ul);
+  return ues;
+}
 
 #define UL_SYMBOL_MISS_LOG_RATELIMIT 10000
 #define UL_CAL_ERR_LOG_RATELIMIT 10000
@@ -529,6 +665,7 @@ int get_oru_options(ORU_t *oru)
   }
 
   oru->tx_write.core = *gpd(param, nump, CONFIG_STRING_ORU_TX_CORE)->iptr;
+  get_oru_ue_options(oru);
 
   paramdef_t fh_param[] = CMDLINE_PARAMS_DESC_ORU_FH;
   nump = sizeofArray(fh_param);
@@ -784,9 +921,11 @@ static void dl_symbol_completed(ORU_t *oru, uint64_t abs_symbol)
   symbol_reorder_advance(oru->dl_reorder, abs_symbol, 1);
 }
 
+static void record_dl_symbol(ORU_t *oru, const struct timespec *start, uint64_t abs_symbol);
+
 static void dl_symbol_process(ORU_t *oru, int frame, int slot, int symbol, c16_t **txDataF, int64_t timestamp, uint64_t abs_symbol)
 {
-  struct timespec start, end;
+  struct timespec start;
   clock_gettime(CLOCK_MONOTONIC, &start);
 
   RU_t *ru = oru->ru;
@@ -804,8 +943,15 @@ static void dl_symbol_process(ORU_t *oru, int frame, int slot, int symbol, c16_t
                          symbol);
   }
 
+  record_dl_symbol(oru, &start, abs_symbol);
+}
+
+// DL processing time statistics, then the symbol is complete
+static void record_dl_symbol(ORU_t *oru, const struct timespec *start, uint64_t abs_symbol)
+{
+  struct timespec end;
   clock_gettime(CLOCK_MONOTONIC, &end);
-  uint64_t elapsed_ns = (end.tv_sec - start.tv_sec) * 1000000000UL + (end.tv_nsec - start.tv_nsec);
+  uint64_t elapsed_ns = (end.tv_sec - start->tv_sec) * 1000000000UL + (end.tv_nsec - start->tv_nsec);
   uint64_t elapsed_sq4 = (elapsed_ns * 16ULL) / 1000;
   uint64_t add_val = ((uint64_t)1 << 32) | (elapsed_sq4 & 0xFFFFFFFFULL);
   __atomic_fetch_add(&oru->dl_packed_stats, add_val, __ATOMIC_RELAXED);
@@ -818,6 +964,41 @@ static void dl_symbol_process(ORU_t *oru, int frame, int slot, int symbol, c16_t
   }
 
   dl_symbol_completed(oru, abs_symbol);
+}
+
+// The FD-UE port of a fronthaul stream: (beam, stream) with a codebook (an unknown beam falls back
+// to beam 0, as in combine_dl_streams()), else the antenna; -1 if there is none.
+static int ue_port(const oru_codebook_t *cb, int nb_ant, int beam_id, int stream)
+{
+  if (cb->nb_fh_streams <= 0)
+    return stream >= 0 && stream < nb_ant ? stream : -1;
+  if (stream < 0 || stream >= cb->nb_fh_streams)
+    return -1;
+  return (beam_id >= 0 && beam_id < cb->nb_beams ? beam_id : 0) * cb->nb_fh_streams + stream;
+}
+
+// FD-UEs: the DU's PRB runs go to the UEs through their channels, beamforming included, with no
+// rotation and no per-TXRU signal.
+static void ue_dl_symbol(ORU_t *oru, const dl_iq_stream_t *streams, int num_streams, uint64_t abs_symbol)
+{
+  struct timespec start;
+  clock_gettime(CLOCK_MONOTONIC, &start);
+  const NR_DL_FRAME_PARMS *fp = oru->ru->nr_frame_parms;
+  const int n_sc = fp->N_RB_DL * NR_NB_SC_PER_RB;
+  oru_ue_run_t runs[max(num_streams, 1)];
+  int nb_runs = 0;
+  for (int i = 0; i < num_streams; i++) {
+    const dl_iq_stream_t *st = &streams[i];
+    const int port = ue_port(&oru->codebook, oru->ru->nb_tx, st->beam_id, st->ant_id);
+    const int re = st->start_prb * NR_NB_SC_PER_RB;
+    const int len = min(st->num_prb * NR_NB_SC_PER_RB, n_sc - re);
+    if (port < 0 || len <= 0)
+      continue;
+    runs[nb_runs++] = (oru_ue_run_t){.port = port, .re = re, .len = len, .iq = (const c16_t *)st->iq};
+  }
+  const uint64_t symbols_per_hfn = (uint64_t)1024 * fp->slots_per_frame * fp->symbols_per_slot;
+  oru_ue_dl_symbol(oru->ues, oru->tx_write.start_hyper_frame * symbols_per_hfn + abs_symbol, runs, nb_runs);
+  record_dl_symbol(oru, &start, abs_symbol);
 }
 
 // Computes this symbol's phase rotation and hands off to combine_dl_streams() (oru_beamforming.c).
@@ -960,9 +1141,13 @@ anchor_ready:
     if (timestamp < 0) {
       continue;
     }
-    assemble_dl_symbol(oru, slot, symbol, txDataF_ptr, fp->N_RB_DL, dl_streams, num_streams);
     uint64_t abs_symbol = num_frames * (fp->slots_per_frame * fp->symbols_per_slot) + slot * fp->symbols_per_slot + symbol;
-    dl_symbol_process(oru, frame, slot, symbol, txDataF_ptr, timestamp, abs_symbol);
+    if (oru->ues) {
+      ue_dl_symbol(oru, dl_streams, num_streams, abs_symbol);
+    } else {
+      assemble_dl_symbol(oru, slot, symbol, txDataF_ptr, fp->N_RB_DL, dl_streams, num_streams);
+      dl_symbol_process(oru, frame, slot, symbol, txDataF_ptr, timestamp, abs_symbol);
+    }
     if (frame % 256 == 0 && slot == 0 && symbol == 0) {
       LOG_I(PHY, "[RU_thread] read data: frame %d, slot %d, symbol %d\n", frame, slot, symbol);
     }
@@ -1000,6 +1185,24 @@ void receive_prach(ORU_t *oru, int frame, int slot, int symbol, int prach_symbol
   c16_t rxdataF[ru->nb_rx][NR_PRACH_SEQ_LEN_L];
   memset(rxdataF, 0, sizeof(rxdataF));
 
+  const oru_codebook_t *cb = &oru->ul_codebook;
+  if (oru->ues) {
+    // The UEs' sequences sit where rx_nr_prach_ru_rep() takes them from the DFT; with a codebook,
+    // straight in beam space on the beam the DU declared for each stream
+    const prach_ru_params_t p = get_prach_ru_params(&oru->prach_item, oru->prach_item.pdu.prach_start_symbol, fp);
+    const int nb_out = cb->nb_fh_streams > 0 ? cb->nb_fh_streams : ru->nb_rx;
+    int ports[nb_out];
+    for (int o = 0; o < nb_out; o++) {
+      const int beam_id = cb->nb_fh_streams > 0 ? oru_fh_get_prach_beam_id(oru->fronthaul, slot, o, symbol) : 0;
+      ports[o] = beam_id < 0 ? -1 : ue_port(cb, ru->nb_rx, beam_id, o);
+    }
+    oru_ue_prach(oru->ues, frame, slot, p.k, p.dftlen, p.N_ZC, nb_out, ports, rxdataF);
+    c16_t *out[nb_out];
+    for (int o = 0; o < nb_out; o++)
+      out[o] = rxdataF[o];
+    oru_fh_rx_send_prach(oru->fronthaul, (uint32_t **)out, nb_out, frame, slot, symbol);
+    return;
+  }
   rx_nr_prach_ru_rep(&oru->prach_item,
                      ru->common.rxdata,
                      fp,
@@ -1012,7 +1215,6 @@ void receive_prach(ORU_t *oru, int frame, int slot, int symbol, int prach_symbol
   for (int aarx = 0; aarx < ru->nb_rx; aarx++) {
     rxdataF_ptr[aarx] = rxdataF[aarx];
   }
-  const oru_codebook_t *cb = &oru->ul_codebook;
   if (cb->nb_fh_streams <= 0) {
     oru_fh_rx_send_prach(oru->fronthaul, (uint32_t **)rxdataF_ptr, ru->nb_rx, frame, slot, symbol);
     return;
@@ -1057,7 +1259,17 @@ static void receive_pusch(ORU_t *oru, int frame, int slot, int symbol, ul_job_t 
   const int re1 = min((job->start_prb + job->num_prb) * NR_NB_SC_PER_RB, nbins);
 
   c16_t rxdataF[nbins] __attribute__((aligned(32)));
-  if (beamforming) {
+  if (oru->ues) {
+    // FD-UEs: ant_fft[0] is their UL symbol (oru_ue_ul_read()), the port's channel does the combining. SRS per
+    // RX antenna behind a codebook would need the TXRU-domain channel, which is not kept.
+    const int port = job->srs && cb->nb_fh_streams > 0 ? -1 : ue_port(cb, ru->nb_rx, job->beam_id, aarx);
+    if (port < 0) {
+      memset(&rxdataF[re0], 0, (re1 - re0) * sizeof(c16_t));
+      RATELIMIT(UL_SYMBOL_MISS_LOG_RATELIMIT, { LOG_W(PHY, "[ORU south] FD-UEs: no SRS per RX antenna behind a codebook, sent empty\n"); });
+    } else if (re1 > re0) {
+      oru_ue_ul_port(oru->ues, ant_fft[0], port, re0, re1 - re0, &rxdataF[re0]);
+    }
+  } else if (beamforming) {
     // UL Rx beamforming: combine the per-antenna FFTs via the codebook over this job's PRBs only
     combine_ul_beam_prbs(ant_fft, ru->nb_rx, nbins, job->start_prb, job->num_prb, cb, job->beam_id, aarx, rxdataF);
   } else if (re1 > re0) {
@@ -1067,7 +1279,7 @@ static void receive_pusch(ORU_t *oru, int frame, int slot, int symbol, ul_job_t 
   }
 
   // Phase decompensation (conjugate rotation for UL); PRB offsets keep the 16-byte alignment it needs
-  if (re1 > re0) {
+  if (re1 > re0 && !oru->ues) {
     apply_nr_rotation_symbol_fftshifted_RX(fp->symbols_per_slot,
                                            fp->slots_per_subframe,
                                            fp->timeshift_symbol_rotation + re0,
@@ -1192,15 +1404,21 @@ static void ul_fft_pool_task(void *args)
   RU_t *ru = item->oru->ru;
   NR_DL_FRAME_PARMS *fp = ru->nr_frame_parms;
   for (int i; (i = atomic_fetch_add(&item->next_fft, 1)) < item->nb_ffts;) {
-    const int a = item->ant[i];
-    // Window offset, N_TA and frame-boundary wrap all inside nr_symbol_fep_ul_shifted(); its output is the band in
-    // PRB order at [0, N_RB_UL * 12) of each window.
-    nr_symbol_fep_ul_shifted(fp,
-                             (c16_t *)ru->common.rxdata[a],
-                             &item->ant_fft[a * fp->ofdm_symbol_size],
-                             item->symbol,
-                             item->slot,
-                             ru->N_TA_offset);
+    if (item->oru->ues) {
+      // The UEs' UL streams instead of per-antenna FFTs: receive_pusch() combines them per port
+      if (!oru_ue_ul_read(item->oru->ues, item->frame, item->slot, item->symbol, item->ant_fft))
+        memset(item->ant_fft, 0, oru_ue_ul_samples(item->oru->ues) * sizeof(c16_t));
+    } else {
+      const int a = item->ant[i];
+      // Window offset, N_TA and frame-boundary wrap all inside nr_symbol_fep_ul_shifted(); its output is the band in
+      // PRB order at [0, N_RB_UL * 12) of each window.
+      nr_symbol_fep_ul_shifted(fp,
+                               (c16_t *)ru->common.rxdata[a],
+                               &item->ant_fft[a * fp->ofdm_symbol_size],
+                               item->symbol,
+                               item->slot,
+                               ru->N_TA_offset);
+    }
     // seq_cst: the task that finishes the last FFT sees every other FFT output
     if (atomic_fetch_sub(&item->ffts_left, 1) == 1)
       ul_dispatch_beams(item);
@@ -1241,8 +1459,7 @@ static void dispatch_ul_fft(work_q_t *fft_q,
                             int nb_jobs)
 {
   DevAssert(nb_jobs > 0);
-  const size_t payload = (size_t)oru->ru->nb_rx * oru->ru->nr_frame_parms->ofdm_symbol_size * sizeof(c16_t);
-  const size_t item_size = ul_fft_item_size(payload);
+  const size_t item_size = fft_q->elsiz; // the payload is bigger than the antennas' windows with FD-UEs
   uint8_t src[item_size]; // VLA: work_q_push copies a full element into its own slot
   memset(src, 0, item_size);
   ul_fft_item_t *item = (ul_fft_item_t *)src;
@@ -1254,7 +1471,8 @@ static void dispatch_ul_fft(work_q_t *fft_q,
   item->beam_queue = beam_q;
   item->nb_jobs = nb_jobs;
   memcpy(item->jobs, jobs, nb_jobs * sizeof(ul_job_t));
-  item->nb_ffts = ul_fft_antennas(oru, jobs, nb_jobs, item->ant);
+  // FD-UEs: one task reads the UEs' UL symbol instead of the antennas' FFTs
+  item->nb_ffts = oru->ues ? 1 : ul_fft_antennas(oru, jobs, nb_jobs, item->ant);
   DevAssert(item->nb_ffts > 0);
   item->ffts_left = item->nb_ffts;
   // At most one FFT task per pool thread; one task if the pool runs tasks inline (no thread).
@@ -1444,7 +1662,8 @@ void *oru_south_read_thread(void *arg)
   // slot (refcounted).
   AssertFatal(ru->nb_rx <= ORU_CODEBOOK_MAX_NB_TX, "nb_rx %d exceeds maximum %d\n", ru->nb_rx, ORU_CODEBOOK_MAX_NB_TX);
   work_q_t fft_queue;
-  const size_t fft_payload = (size_t)ru->nb_rx * fp->ofdm_symbol_size * sizeof(c16_t);
+  // The UEs' UL streams, at least as big as the per-antenna windows the jobs point into
+  const size_t fft_payload = max((size_t)ru->nb_rx * fp->ofdm_symbol_size, oru_ue_ul_samples(oru->ues)) * sizeof(c16_t);
   AssertFatal(work_q_alloc(&fft_queue, UL_FFT_QUEUE_DEPTH, ul_fft_item_size(fft_payload)),
               "[ORU south] failed to allocate UL FFT queue\n");
 
@@ -1505,6 +1724,96 @@ void *oru_south_read_thread(void *arg)
   }
 
   free(ul_cal);
+  return NULL;
+}
+
+// CLOCK_REALTIME start of 3GPP symbol (UE south side), at the FH timer's uniform symbol rate
+static int64_t ue_air_time_ns(const ORU_t *oru, uint64_t symbol)
+{
+  const int64_t symbols_per_sec = (int64_t)(NR_SYMBOLS_PER_SLOT * 1000) << oru->numerology;
+  const int64_t d = (int64_t)(symbol - oru->ue_anchor_symbol);
+  return oru->ue_anchor_ns + d / symbols_per_sec * 1000000000LL + d % symbols_per_sec * 1000000000LL / symbols_per_sec;
+}
+
+static void ue_sleep_until(int64_t ns)
+{
+  const struct timespec ts = {.tv_sec = ns / 1000000000LL, .tv_nsec = ns % 1000000000LL};
+  while (clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &ts, NULL) == EINTR)
+    ;
+}
+
+// FD-UE south side: publish each symbol at the end of its air time, then run the UL calendar
+// and PRACH as oru_south_read_thread() does.
+void *oru_ue_south_thread(void *arg)
+{
+  ORU_t *oru = arg;
+  RU_t *ru = oru->ru;
+  NR_DL_FRAME_PARMS *fp = ru->nr_frame_parms;
+  const int sps = fp->symbols_per_slot;
+
+  uint64_t hyper_frame;
+  uint32_t start_frame, start_slot;
+  struct timespec anchor;
+  oru_fh_get_utc_anchor_point(oru->fronthaul, &hyper_frame, &start_frame, &start_slot, &anchor);
+  oru->ue_anchor_symbol = ((hyper_frame * 1024 + start_frame) * fp->slots_per_frame + start_slot) * sps;
+  oru->ue_anchor_ns = (int64_t)anchor.tv_sec * 1000000000LL + anchor.tv_nsec;
+  oru_ue_start(oru->ues, oru->ue_anchor_symbol);
+  // The DL readers anchor on this slot; no radio, so its sample count stands for the timestamp
+  notify_north_read(hyper_frame,
+                    start_frame,
+                    start_slot,
+                    (int64_t)start_frame * fp->samples_per_frame + get_samples_slot_timestamp(fp, start_slot));
+
+  work_q_t beam_queue;
+  AssertFatal(work_q_alloc(&beam_queue, UL_WORK_QUEUE_DEPTH, sizeof(ul_work_item_t)),
+              "[ORU south] failed to allocate UL work queue\n");
+  AssertFatal(ru->nb_rx <= ORU_CODEBOOK_MAX_NB_TX, "nb_rx %d exceeds maximum %d\n", ru->nb_rx, ORU_CODEBOOK_MAX_NB_TX);
+  work_q_t fft_queue;
+  // The UEs' UL streams, at least as big as the per-antenna windows the jobs point into
+  const size_t fft_payload = max((size_t)ru->nb_rx * fp->ofdm_symbol_size, oru_ue_ul_samples(oru->ues)) * sizeof(c16_t);
+  AssertFatal(work_q_alloc(&fft_queue, UL_FFT_QUEUE_DEPTH, ul_fft_item_size(fft_payload)),
+              "[ORU south] failed to allocate UL FFT queue\n");
+  ul_calendar_t ul_cal = {0};
+
+  for (uint64_t s = oru->ue_anchor_symbol; !oai_exit; s++) {
+    ue_sleep_until(ue_air_time_ns(oru, s + 1));
+    oru_ue_dl_publish(oru->ues, s + 1);
+    const uint64_t abs_slot = s / sps;
+    const int symbol = s % sps;
+    const int slot = abs_slot % fp->slots_per_frame;
+    const int frame = (abs_slot / fp->slots_per_frame) % 1024;
+
+    const uint64_t reader_abs = ((uint64_t)frame * fp->slots_per_frame + slot) * NR_SYMBOLS_PER_SLOT + symbol;
+    ul_job_t new_job;
+    while (oru_fh_poll_ul_job(oru->fronthaul, &new_job) == 0)
+      ul_calendar_add(&ul_cal, &beam_queue, &fft_queue, oru, reader_abs, &new_job);
+    const int rx_slot_type = nr_slot_select(&ru->config, frame, slot);
+    if (rx_slot_type == NR_UPLINK_SLOT || rx_slot_type == NR_MIXED_SLOT)
+      ul_calendar_tick(&ul_cal, &beam_queue, &fft_queue, oru, reader_abs);
+    const int prach_symbol = get_prach_symbol(oru, frame, slot, symbol, ru->numerology);
+    if (prach_symbol != -1)
+      receive_prach(oru, frame, slot, symbol, prach_symbol);
+  }
+  return NULL;
+}
+
+// FD-UE DL published as soon as the DU's symbols are complete in order, ahead of air time.
+void *oru_ue_dl_thread(void *arg)
+{
+  ORU_t *oru = arg;
+  const NR_DL_FRAME_PARMS *fp = oru->ru->nr_frame_parms;
+  pthread_mutex_lock(&oru->tx_write.mutex);
+  while (!oru->tx_write.initialized && !oai_exit)
+    pthread_cond_wait(&oru->tx_write.cond, &oru->tx_write.mutex);
+  pthread_mutex_unlock(&oru->tx_write.mutex);
+  const uint64_t base = oru->tx_write.start_hyper_frame * 1024 * fp->slots_per_frame * fp->symbols_per_slot;
+  for (uint64_t next = oru->tx_write.start_symbol_index; !oai_exit;) {
+    const uint64_t latest = symbol_reorder_wait_at_least(oru->dl_reorder, next, &oai_exit);
+    if (oai_exit)
+      break;
+    oru_ue_dl_publish(oru->ues, base + latest + 1);
+    next = latest + 1;
+  }
   return NULL;
 }
 
