@@ -3218,7 +3218,18 @@ static void rrc_CU_process_ue_modification_required(MessageDef *msg_p, instance_
     LOG_W(NR_RRC, "UE %d: handling of requestedP_MaxFR1 not implemented, ignoring it\n", UE->rrc_ue_id);
 
   if (required->du_to_cu_rrc_information && required->du_to_cu_rrc_information->cell_group_config.len > 0) {
-    gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
+    /* TS 38.473 clause 8.3.5.2A: refuse if none of the requested mods can run */
+    if (UE->ongoing_reconfiguration) {
+      LOG_W(NR_RRC, "UE %d UE Context Modification Required: ongoing reconfiguration, refusing\n", UE->rrc_ue_id);
+      f1ap_ue_context_modif_refuse_t refuse = {
+          .gNB_CU_ue_id = required->gNB_CU_ue_id,
+          .gNB_DU_ue_id = required->gNB_DU_ue_id,
+          .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_INTERACTION_WITH_OTHER_PROCEDURE},
+      };
+      rrc->mac_rrc.ue_context_modification_refuse(msg_p->ittiMsgHeader.originInstance, &refuse);
+      return;
+    }
+
     LOG_I(RRC,
           "UE Context Modification Required: new CellGroupConfig for UE ID %d/RNTI %04x, triggering reconfiguration\n",
           UE->rrc_ue_id,
@@ -3226,15 +3237,7 @@ static void rrc_CU_process_ue_modification_required(MessageDef *msg_p, instance_
 
     // Store the encoded CellGroupConfig for transparent forwarding
     store_cgc(UE, &required->du_to_cu_rrc_information->cell_group_config);
-
-    /* trigger reconfiguration */
-    if (!UE->ongoing_reconfiguration) {
-      nr_rrc_reconfiguration_req(rrc, UE);
-    } else {
-      LOG_W(NR_RRC, "UE %d UE Context Modification Request: has ongoing reconfiguration\n", UE->rrc_ue_id);
-      /* TODO send reject? */
-    }
-
+    nr_rrc_reconfiguration_req(rrc, UE);
     return;
   }
   LOG_W(RRC,
