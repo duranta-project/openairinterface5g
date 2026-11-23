@@ -2573,6 +2573,16 @@ static int8_t nr_rrc_ue_decode_ccch(NR_UE_RRC_INST_t *rrc, const NRRrcMacCcchDat
     return -1;
    }
 
+   /* RRCSetup and RRCReject only answer a request of the UE (TS 38.331 5.3.3, 5.3.7, 5.3.13). Outside of these
+      procedures a CCCH SDU comes from a transport block decoded by error: an all-zero SDU reads as an RRCReject
+      without waitTime, and processing it resets the MAC of a connected UE, which then stays silent for good. */
+   const NR_UE_Timers_Constants_t *tac = &rrc->timers_and_constants;
+   if (!nr_timer_is_active(&tac->T300) && !nr_timer_is_active(&tac->T301) && !nr_timer_is_active(&tac->T319)) {
+     RRCLOG_W("Ignoring a DL-CCCH message (%d bytes) received while no RRC request is pending\n", ind->sdu_size);
+     ASN_STRUCT_FREE(asn_DEF_NR_DL_CCCH_Message, dl_ccch_msg);
+     return 0;
+   }
+
    if (dl_ccch_msg->message.present == NR_DL_CCCH_MessageType_PR_c1) {
      switch (dl_ccch_msg->message.choice.c1->present) {
        case NR_DL_CCCH_MessageType__c1_PR_NOTHING:
@@ -2581,6 +2591,11 @@ static int8_t nr_rrc_ue_decode_ccch(NR_UE_RRC_INST_t *rrc, const NRRrcMacCcchDat
          break;
 
        case NR_DL_CCCH_MessageType__c1_PR_rrcReject:
+         // a re-establishment request is answered by RRCReestablishment or RRCSetup only (TS 38.331 5.3.7)
+         if (!nr_timer_is_active(&tac->T300) && !nr_timer_is_active(&tac->T319)) {
+           RRCLOG_W("Ignoring an RRCReject received while no setup or resume request is pending\n");
+           break;
+         }
          RRCLOG_W("Logical Channel DL-CCCH (SRB0), Received RRCReject \n");
          nr_rrc_process_rrcreject(rrc, dl_ccch_msg->message.choice.c1->choice.rrcReject);
          rval = 0;
