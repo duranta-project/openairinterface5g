@@ -209,6 +209,30 @@ static void test_service_request(void)
   AssertFatal(contents->length == sizeof(container_data) && memcmp(contents->value, container_data, sizeof(container_data)) == 0,
               "Service Request: NAS message container mismatch\n");
   free_fgs_service_request(&dec_duplicate);
+
+  // Without optional IEs, in a buffer of the exact size: the 5G-S-TMSI is the last IE (TS 24.501 8.2.16)
+  const fgs_service_request_msg_t no_opt = {
+      .naskeysetidentifier = {.tsc = NAS_KEY_SET_IDENTIFIER_NATIVE, .naskeysetidentifier = 2},
+      .serviceType = SERVICE_TYPE_DATA,
+      .fiveg_s_tmsi = {.digit1 = DIGIT1,
+                       .typeofidentity = FGS_MOBILE_IDENTITY_5GS_TMSI,
+                       .amfsetid = amf_set_id,
+                       .amfpointer = amf_pointer,
+                       .tmsi = tmsi},
+  };
+  const uint8_t no_opt_enc[] = {0x12, 0x00, 0x07, 0xF4, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC};
+  uint8_t no_opt_buf[sizeof(no_opt_enc)] = {0};
+  encoded_length = encode_fgs_service_request(no_opt_buf, &no_opt, sizeof(no_opt_buf));
+  AssertFatal(encoded_length == sizeof(no_opt_enc),
+              "Service Request without optional IEs: length %d != %zu\n",
+              encoded_length,
+              sizeof(no_opt_enc));
+  AssertFatal(memcmp(no_opt_buf, no_opt_enc, encoded_length) == 0, "Service Request without optional IEs: encoding mismatch\n");
+  fgs_service_request_msg_t dec_no_opt = {0};
+  AssertFatal(decode_fgs_service_request(&dec_no_opt, no_opt_buf, sizeof(no_opt_buf)) == sizeof(no_opt_buf),
+              "Service Request without optional IEs: decoding failed\n");
+  AssertFatal(eq_fgs_service_request(&no_opt, &dec_no_opt), "Service Request without optional IEs: decoded message mismatch\n");
+  free_fgs_service_request(&dec_no_opt);
 }
 
 /**
