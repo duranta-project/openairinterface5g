@@ -38,6 +38,20 @@ static void fill_iq(uint32_t *buf, int n_re, int16_t base)
   }
 }
 
+// The full DL combine of one symbol: resolve once, apply to all antennas
+static void combine_dl_streams(c16_t **txDataF,
+                               int nb_tx,
+                               int n_sc,
+                               const dl_iq_stream_t *streams,
+                               int num_streams,
+                               const oru_codebook_t *cb,
+                               c16_t rotation)
+{
+  static dl_resolved_t r;
+  dl_resolve(&r, nb_tx, streams, num_streams, cb, rotation);
+  dl_apply(txDataF, 0, nb_tx, n_sc, &r);
+}
+
 static void assert_zero(const c16_t *buf, int n_re)
 {
   for (int i = 0; i < n_re; i++) {
@@ -484,6 +498,138 @@ TEST(oru_beamforming, ul_combine_prbs_matches_full_window)
       const c16_t expected = in_range[k] ? full[k] : sentinel;
       ASSERT_EQ(out[k].r, expected.r) << "fft " << c.fft_size << " rb " << c.n_rb << " start " << c.start << " bin " << k;
       ASSERT_EQ(out[k].i, expected.i) << "fft " << c.fft_size << " rb " << c.n_rb << " start " << c.start << " bin " << k;
+    }
+  }
+}
+
+// Antenna ranges that cover nb_tx give the full combine bit for bit, and leave the antennas outside the range untouched.
+// Codebook (two streams, two beams) and passthrough.
+TEST(oru_beamforming, dl_antenna_ranges_match_full_combine)
+{
+  enum { NB_TX = 8, NRB = 4, NSC = NRB * NR_NB_SC_PER_RB };
+  static oru_codebook_t cb;
+  memset(&cb, 0, sizeof(cb));
+  cb.nb_fh_streams = 2;
+  cb.nb_beams = 2;
+  for (int b = 0; b < 2; b++)
+    for (int a = 0; a < NB_TX; a++)
+      for (int s = 0; s < 2; s++)
+        cb.w[b][a][s] = (c16_t){.r = (int16_t)(3000 * b + 1000 * a - 500 * s), .i = (int16_t)(-700 * a + 2000 * s + 100 * b)};
+  const c16_t rotation = {.r = 23170, .i = -23170};
+
+  uint32_t iq0[NSC], iq1[NSC];
+  fill_iq(iq0, NSC, 150);
+  fill_iq(iq1, NSC, -90);
+  const dl_iq_stream_t streams[2] = {{.ant_id = 0, .beam_id = 0, .start_prb = 0, .num_prb = NRB, .iq = iq0},
+                                     {.ant_id = 1, .beam_id = 1, .start_prb = 1, .num_prb = 2, .iq = iq1}};
+
+  oru_codebook_t passthrough = {.nb_fh_streams = 0};
+  const dl_iq_stream_t pt_streams[2] = {{.ant_id = 2, .beam_id = 0, .start_prb = 0, .num_prb = NRB, .iq = iq0},
+                                        {.ant_id = 6, .beam_id = 0, .start_prb = 1, .num_prb = 2, .iq = iq1}};
+
+  const struct {
+    const oru_codebook_t *cb;
+    const dl_iq_stream_t *streams;
+  } cases[] = {{&cb, streams}, {&passthrough, pt_streams}};
+  const std::vector<std::vector<int>> splits = {{0, 3, NB_TX}, {0, 1, 2, 3, 4, 5, 6, 7, NB_TX}, {0, 4, NB_TX}};
+  for (const auto &c : cases) {
+    static uint32_t full_buf[NB_TX][NSC];
+    c16_t *full[NB_TX];
+    for (int a = 0; a < NB_TX; a++)
+      full[a] = (c16_t *)full_buf[a];
+    combine_dl_streams(full, NB_TX, NSC, c.streams, 2, c.cb, rotation);
+    for (const auto &split : splits) {
+      static uint32_t part_buf[NB_TX][NSC];
+      c16_t *part[NB_TX];
+      for (int a = 0; a < NB_TX; a++)
+        part[a] = (c16_t *)part_buf[a];
+      for (size_t r = 0; r + 1 < split.size(); r++) {
+        memset(part_buf, 0x5a, sizeof(part_buf));
+        static dl_resolved_t res;
+        dl_resolve(&res, NB_TX, c.streams, 2, c.cb, rotation);
+        dl_apply(part, split[r], split[r + 1], NSC, &res);
+        for (int a = 0; a < NB_TX; a++) {
+          const bool in = a >= split[r] && a < split[r + 1];
+          for (int re = 0; re < NSC; re++) {
+            if (in)
+              ASSERT_EQ(part_buf[a][re], full_buf[a][re]) << "antenna " << a << " re " << re;
+            else
+              ASSERT_EQ(part_buf[a][re], 0x5a5a5a5au) << "antenna " << a << " touched by range " << split[r];
+          }
+        }
+      }
+    }
+  }
+}
+
+// The chunk ranges of the DL split tile [0, nb_tx) in order, with sizes that differ by at most one.
+TEST(oru_beamforming, dl_chunk_antennas_tile_all_antennas)
+{
+  for (int nb_tx = 1; nb_tx <= ORU_CODEBOOK_MAX_NB_TX; nb_tx++) {
+    for (int chunks = 1; chunks <= 16; chunks++) {
+      int next = 0, smallest = nb_tx, largest = 0;
+      for (int c = 0; c < chunks; c++) {
+        int a0, a1;
+        dl_chunk_antennas(nb_tx, c, chunks, &a0, &a1);
+        ASSERT_EQ(a0, next) << nb_tx << " antennas, chunk " << c << " of " << chunks;
+        ASSERT_GE(a1, a0);
+        smallest = std::min(smallest, a1 - a0);
+        largest = std::max(largest, a1 - a0);
+        next = a1;
+      }
+      ASSERT_EQ(next, nb_tx);
+      ASSERT_LE(largest - smallest, 1);
+    }
+  }
+}
+
+// dl_apply() over the chunk ranges of the DL split gives the full-range output bit for bit: antennas not divisible by
+// the chunks, more chunks than antennas (empty ranges), 1 helper (2 chunks). Several PRB runs on different beams, one
+// stream with an unknown beam (fallback to beam 0) and one with an invalid stream index (dropped).
+TEST(oru_beamforming, dl_apply_split_ranges_match_full_range)
+{
+  enum { NRB = 6, NSC = NRB * NR_NB_SC_PER_RB };
+  static oru_codebook_t cb;
+  memset(&cb, 0, sizeof(cb));
+  cb.nb_fh_streams = 2;
+  cb.nb_beams = 3;
+  for (int b = 0; b < cb.nb_beams; b++)
+    for (int a = 0; a < ORU_CODEBOOK_MAX_NB_TX; a++)
+      for (int s = 0; s < 2; s++)
+        cb.w[b][a][s] = (c16_t){.r = (int16_t)(2500 * b - 300 * a + 700 * s), .i = (int16_t)(400 * a - 1500 * s - 900 * b)};
+  const c16_t rotation = {.r = 30274, .i = 12540};
+  static uint32_t iq[4][NSC];
+  for (int i = 0; i < 4; i++)
+    fill_iq(iq[i], NSC, (int16_t)(200 * i - 300));
+  const dl_iq_stream_t streams[] = {{.ant_id = 0, .beam_id = 0, .start_prb = 0, .num_prb = 2, .iq = iq[0]},
+                                    {.ant_id = 0, .beam_id = 2, .start_prb = 2, .num_prb = 4, .iq = iq[1]},
+                                    {.ant_id = 1, .beam_id = 1, .start_prb = 1, .num_prb = 3, .iq = iq[2]},
+                                    {.ant_id = 1, .beam_id = 7, .start_prb = 4, .num_prb = 2, .iq = iq[3]},
+                                    {.ant_id = 5, .beam_id = 0, .start_prb = 0, .num_prb = 6, .iq = iq[0]}};
+  const int num_streams = sizeof(streams) / sizeof(streams[0]);
+  static dl_resolved_t r;
+  for (int nb_tx : {1, 3, 5, 7, 13, 64}) {
+    dl_resolve(&r, nb_tx, streams, num_streams, &cb, rotation);
+    ASSERT_EQ(r.num_streams, num_streams - 1); // the invalid stream index is dropped
+    std::vector<std::vector<c16_t>> full(nb_tx, std::vector<c16_t>(NSC));
+    std::vector<c16_t *> full_p(nb_tx);
+    for (int a = 0; a < nb_tx; a++)
+      full_p[a] = full[a].data();
+    dl_apply(full_p.data(), 0, nb_tx, NSC, &r);
+    for (int chunks : {2, 3, 4, 8, 16}) {
+      std::vector<std::vector<c16_t>> part(nb_tx, std::vector<c16_t>(NSC, c16_t{0x5a5, 0x5a5}));
+      std::vector<c16_t *> part_p(nb_tx);
+      for (int a = 0; a < nb_tx; a++)
+        part_p[a] = part[a].data();
+      for (int c = 0; c < chunks; c++) {
+        int a0, a1;
+        dl_chunk_antennas(nb_tx, c, chunks, &a0, &a1);
+        dl_apply(part_p.data(), a0, a1, NSC, &r);
+      }
+      for (int a = 0; a < nb_tx; a++)
+        for (int re = 0; re < NSC; re++)
+          ASSERT_TRUE(part[a][re].r == full[a][re].r && part[a][re].i == full[a][re].i)
+              << nb_tx << " antennas, " << chunks << " chunks, antenna " << a << " re " << re;
     }
   }
 }
