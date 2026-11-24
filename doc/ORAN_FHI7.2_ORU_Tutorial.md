@@ -75,6 +75,7 @@ An example configuration file can be found at
 | `dpdk_devices` | String List | PCIe address list of DPDK interfaces | **Mandatory** |
 | `rx_core` | Integer | CPU core for the DPDK RX worker thread | **Mandatory** |
 | `north_cores` | Integer Array | CPU affinity per DL north reader (`-1` = unpinned). **List length is the number of DL readers** (max `8`) | `[-1]` (one unpinned reader) |
+| `north_helper_cores` | Integer Array | CPU cores for the DL helper threads, the same count `n` for each DL reader (reader `i`: entries `[i * n, (i + 1) * n)`, `n` up to `7`). A reader and its helpers split the antennas of each DL symbol. Each helper busy-waits on its own core: every entry must be `>= 0` | `[]` (the reader does the whole symbol) |
 | `south_core` | Integer | CPU core for the south (UL) reader thread (`-1` = unpinned) | `-1` |
 | `ul_worker_cores` | Integer Array | CPU cores for UL Tpool workers; empty falls back to `RUs.tp_cores` | `[]` |
 | `du_mac_addr` | String List | Destination MAC addresses of the DU | **Mandatory** |
@@ -187,6 +188,12 @@ South (Split 8) write thread.
   the full read/process/publish loop for a symbol (e.g. `north_cores =
   [-1, -1, -1, -1]` starts four unpinned readers; `north_cores = [21, 22]`
   starts two pinned ones).
+* With `north_helper_cores`, each reader splits the antennas of a symbol
+  with its helpers: the reader resolves the streams and beam weights once,
+  then the reader and each helper combine and modulate a contiguous range of
+  antennas. With many antennas, this cuts the time of one DL symbol by about
+  the number of threads; more readers only add throughput, not a shorter
+  symbol.
 * Because several threads complete symbols concurrently, completions can
   arrive out of order. A generic reorder buffer
   (`common/utils/symbol_reorder`) tracks completions by absolute symbol
