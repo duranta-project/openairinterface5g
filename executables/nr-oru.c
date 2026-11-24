@@ -1118,24 +1118,10 @@ int get_prach_symbol(ORU_t *oru, int frame, int slot, int symbol, int numerology
   return -1;
 }
 
-void receive_prach(ORU_t *oru, int frame, int slot, int symbol, int prach_symbol)
+// Combines the PRACH DFT outputs of all RX antennas (codebook mode) and sends the symbol's PRACH U-Plane.
+static void receive_prach(ORU_t *oru, int frame, int slot, int symbol, c16_t (*rxdataF)[NR_PRACH_SEQ_LEN_L])
 {
   RU_t *ru = oru->ru;
-  NR_DL_FRAME_PARMS *fp = ru->nr_frame_parms;
-  oru->prach_item.frame = frame;
-  oru->prach_item.slot = slot;
-
-  c16_t rxdataF[ru->nb_rx][NR_PRACH_SEQ_LEN_L];
-  memset(rxdataF, 0, sizeof(rxdataF));
-
-  rx_nr_prach_ru_rep(&oru->prach_item,
-                     ru->common.rxdata,
-                     fp,
-                     ru->N_TA_offset,
-                     prach_symbol,
-                     0, // prachOccasion
-                     rxdataF);
-
   c16_t *rxdataF_ptr[ru->nb_rx];
   for (int aarx = 0; aarx < ru->nb_rx; aarx++) {
     rxdataF_ptr[aarx] = rxdataF[aarx];
@@ -1161,6 +1147,124 @@ void receive_prach(ORU_t *oru, int frame, int slot, int symbol, int prach_symbol
     combine_ul_beam_fd((const c16_t *const *)rxdataF_ptr, ru->nb_rx, 0, NR_PRACH_SEQ_LEN_L, cb, beam_id, s, beamF[s]);
   }
   oru_fh_rx_send_prach(oru->fronthaul, (uint32_t **)beamF_ptr, nb_streams, frame, slot, symbol);
+}
+
+// Antenna fan-out of one queue item over the UL pool: up to one task per pool thread takes indices [0, count) one by
+// one; the task that finishes the last index runs the item's last step. Each task holds a ref on the item's queue
+// slot, and the last ref returns the slot.
+typedef struct {
+  work_q_t *queue; // the queue the item lives in (for work_q_done)
+  int count;
+  _Atomic(int) refs; // tasks that still read the item's slot
+  _Atomic(int) next; // next index to take
+  _Atomic(int) left; // indices not finished yet
+} ul_fanout_t;
+
+// Number of tasks to push: at most one per pool thread; one if the pool runs tasks inline (no thread)
+static int ul_fanout_init(ul_fanout_t *f, work_q_t *queue, int count, const tpool_t *pool)
+{
+  const int nb_tasks = pool->len_thr == 0 ? 1 : min(count, (int)pool->len_thr);
+  f->queue = queue;
+  f->count = count;
+  f->refs = nb_tasks;
+  f->next = 0;
+  f->left = count;
+  return nb_tasks;
+}
+
+// Release one ref on item, whose fan-out is f. Read the queue before the decrement: the item is alive while refs >= 1,
+// and the last reader frees it right after.
+static void ul_fanout_release(ul_fanout_t *f, void *item)
+{
+  work_q_t *q = f->queue;
+  if (atomic_fetch_sub(&f->refs, 1) == 1)
+    work_q_done(q, item);
+}
+
+// One task's share: each(item, i) for the indices it takes, last(item) after the last index of all tasks, then the
+// task's own ref is released.
+static void ul_fanout_run(ul_fanout_t *f, void *item, void (*each)(void *item, int i), void (*last)(void *item))
+{
+  for (int i; (i = atomic_fetch_add(&f->next, 1)) < f->count;) {
+    each(item, i);
+    // seq_cst: the task that finishes the last index sees every other output
+    if (atomic_fetch_sub(&f->left, 1) == 1)
+      last(item);
+  }
+  ul_fanout_release(f, item);
+}
+
+#define PRACH_QUEUE_DEPTH 32 // one item per PRACH symbol: more than a slot of margin
+
+typedef struct {
+  ORU_t *oru;
+  int frame;
+  int slot;
+  int symbol;
+  int prach_symbol;
+  ul_fanout_t fan; // over the RX antennas; the last DFT combines and sends
+  c16_t rxdataF[][NR_PRACH_SEQ_LEN_L]; // nb_rx DFT outputs
+} prach_work_item_t;
+
+static size_t prach_item_size(int nb_rx)
+{
+  return sizeof(prach_work_item_t) + (size_t)nb_rx * sizeof(c16_t[NR_PRACH_SEQ_LEN_L]);
+}
+
+static void prach_dft_antenna(void *arg, int a)
+{
+  prach_work_item_t *item = arg;
+  ORU_t *oru = item->oru;
+  RU_t *ru = oru->ru;
+  memset(item->rxdataF[a], 0, sizeof(item->rxdataF[a])); // rx_nr_prach_ru_rep() adds into its output
+  rx_nr_prach_ru_rep(&oru->prach_item,
+                     item->slot,
+                     a,
+                     ru->common.rxdata,
+                     ru->nr_frame_parms,
+                     ru->N_TA_offset,
+                     item->prach_symbol,
+                     0, // prachOccasion
+                     item->rxdataF[a]);
+}
+
+static void prach_send(void *arg)
+{
+  prach_work_item_t *item = arg;
+  receive_prach(item->oru, item->frame, item->slot, item->symbol, item->rxdataF);
+}
+
+// Does the PRACH DFT of the RX antennas it takes; the task that finishes the last DFT combines and sends the symbol.
+static void prach_pool_task(void *args)
+{
+  prach_work_item_t *item = args;
+  ul_fanout_run(&item->fan, item, prach_dft_antenna, prach_send);
+}
+
+// One DFT per RX antenna per PRACH symbol is too slow for the south read thread with many antennas: it falls behind
+// the air interface and the PRACH U-Plane misses the O-DU receive window. Run each symbol on the UL pool instead,
+// with the antenna DFTs shared by at most one task per pool thread.
+static void dispatch_prach(work_q_t *q, ORU_t *oru, int frame, int slot, int symbol, int prach_symbol)
+{
+  tpool_t *pool = oru->ru->threadPool;
+
+  // The header is written in the slot; each task clears the DFT outputs of its antennas.
+  prach_work_item_t *item = work_q_reserve(q);
+  if (item == NULL) {
+    __atomic_fetch_add(&oru->prach_dropped, 1, __ATOMIC_RELAXED);
+    RATELIMIT(UL_CAL_ERR_LOG_RATELIMIT,
+              { LOG_W(PHY, "[ORU south] PRACH queue full at symbol %d.%d.%d, dropping it\n", frame, slot, symbol); });
+    return;
+  }
+  memset(item, 0, sizeof(*item));
+  item->oru = oru;
+  item->frame = frame;
+  item->slot = slot;
+  item->symbol = symbol;
+  item->prach_symbol = prach_symbol;
+  const int nb_tasks = ul_fanout_init(&item->fan, q, oru->ru->nb_rx, pool);
+  for (int t = 0; t < nb_tasks; t++)
+    pushTpool(pool, (task_t){.args = item, .func = prach_pool_task});
 }
 
 // Sends one UL job (C-Plane section) for a symbol from the symbol's shared per-antenna FFTs. Only the job's PRB range
@@ -1243,13 +1347,9 @@ struct ul_fft_item_s {
   int frame;
   int slot;
   int symbol;
-  work_q_t *queue;      // the FFT queue this item lives in (for work_q_done)
   work_q_t *beam_queue; // where the beam jobs go
   int nb_jobs;
-  int nb_ffts; // number of RX antennas in ant[]
-  _Atomic(int) refs; // tasks (FFT and beam) that still read this slot; the last one returns it
-  _Atomic(int) next_fft; // next index in ant[] to take
-  _Atomic(int) ffts_left; // FFTs not finished yet; the task that finishes the last one dispatches the beam jobs
+  ul_fanout_t fan; // over ant[] (FFT tasks); the beam jobs add their own refs. The last FFT dispatches the beam jobs.
   uint8_t ant[ORU_CODEBOOK_MAX_NB_TX]; // RX antennas to FFT
   ul_job_t jobs[UL_CAL_JOBS_PER_SYMBOL];
   c16_t ant_fft[] __attribute__((aligned(32))); // nb_rx * ofdm_symbol_size samples
@@ -1265,10 +1365,7 @@ static size_t ul_fft_item_size(size_t payload_bytes)
 // refs >= 1, and the last reader frees it right after.
 static void ul_fft_release(ul_fft_item_t *fft)
 {
-  work_q_t *q = fft->queue;
-  if (atomic_fetch_sub(&fft->refs, 1) == 1) {
-    work_q_done(q, fft);
-  }
+  ul_fanout_release(&fft->fan, fft);
 }
 
 // Run one of the symbol's UL jobs on the symbol's per-antenna FFT windows.
@@ -1296,7 +1393,7 @@ static void ul_worker_pool_task(void *args)
 static void ul_dispatch_beams(ul_fft_item_t *item)
 {
   ORU_t *oru = item->oru;
-  atomic_fetch_add(&item->refs, item->nb_jobs); // the calling FFT task's own ref keeps the item alive
+  atomic_fetch_add(&item->fan.refs, item->nb_jobs); // the calling FFT task's own ref keeps the item alive
   const int last = item->nb_jobs - 1;
   for (int i = 0; i < last; i++) {
     void *slot = work_q_push(item->beam_queue, &(ul_work_item_t){.fft = item, .job = item->jobs[i]});
@@ -1312,28 +1409,33 @@ static void ul_dispatch_beams(ul_fft_item_t *item)
   ul_fft_release(item);
 }
 
-// Take the symbol's RX antennas one by one and FFT them until none is left. The task that finishes the last FFT
+static void ul_fft_antenna(void *arg, int i)
+{
+  ul_fft_item_t *item = arg;
+  RU_t *ru = item->oru->ru;
+  NR_DL_FRAME_PARMS *fp = ru->nr_frame_parms;
+  const int a = item->ant[i];
+  // Window offset, N_TA and frame-boundary wrap all inside nr_symbol_fep_ul_shifted(); its output is the band in PRB
+  // order at [0, N_RB_UL * 12) of each window.
+  nr_symbol_fep_ul_shifted(fp,
+                           (c16_t *)ru->common.rxdata[a],
+                           &item->ant_fft[a * fp->ofdm_symbol_size],
+                           item->symbol,
+                           item->slot,
+                           ru->N_TA_offset);
+}
+
+static void ul_fft_done(void *arg)
+{
+  ul_dispatch_beams(arg);
+}
+
+// Takes the symbol's RX antennas one by one and FFTs them until none is left. The task that finishes the last FFT
 // dispatches the beam jobs.
 static void ul_fft_pool_task(void *args)
 {
   ul_fft_item_t *item = args;
-  RU_t *ru = item->oru->ru;
-  NR_DL_FRAME_PARMS *fp = ru->nr_frame_parms;
-  for (int i; (i = atomic_fetch_add(&item->next_fft, 1)) < item->nb_ffts;) {
-    const int a = item->ant[i];
-    // Window offset, N_TA and frame-boundary wrap all inside nr_symbol_fep_ul_shifted(); its output is the band in
-    // PRB order at [0, N_RB_UL * 12) of each window.
-    nr_symbol_fep_ul_shifted(fp,
-                             (c16_t *)ru->common.rxdata[a],
-                             &item->ant_fft[a * fp->ofdm_symbol_size],
-                             item->symbol,
-                             item->slot,
-                             ru->N_TA_offset);
-    // seq_cst: the task that finishes the last FFT sees every other FFT output
-    if (atomic_fetch_sub(&item->ffts_left, 1) == 1)
-      ul_dispatch_beams(item);
-  }
-  ul_fft_release(item); // this task's own ref
+  ul_fanout_run(&item->fan, item, ul_fft_antenna, ul_fft_done);
 }
 
 // RX antennas whose FFT the symbol's jobs read: all of them in codebook mode (the combine reads every antenna), else
@@ -1369,29 +1471,10 @@ static void dispatch_ul_fft(work_q_t *fft_q,
                             int nb_jobs)
 {
   DevAssert(nb_jobs > 0);
-  const size_t payload = (size_t)oru->ru->nb_rx * oru->ru->nr_frame_parms->ofdm_symbol_size * sizeof(c16_t);
-  const size_t item_size = ul_fft_item_size(payload);
-  uint8_t src[item_size]; // VLA: work_q_push copies a full element into its own slot
-  memset(src, 0, item_size);
-  ul_fft_item_t *item = (ul_fft_item_t *)src;
-  item->oru = oru;
-  item->frame = frame;
-  item->slot = slot;
-  item->symbol = symbol;
-  item->queue = fft_q;
-  item->beam_queue = beam_q;
-  item->nb_jobs = nb_jobs;
-  memcpy(item->jobs, jobs, nb_jobs * sizeof(ul_job_t));
-  item->nb_ffts = ul_fft_antennas(oru, jobs, nb_jobs, item->ant);
-  DevAssert(item->nb_ffts > 0);
-  item->ffts_left = item->nb_ffts;
-  // At most one FFT task per pool thread; one task if the pool runs tasks inline (no thread).
-  tpool_t *pool = oru->ru->threadPool;
-  const int nb_tasks = pool->len_thr == 0 ? 1 : min(item->nb_ffts, (int)pool->len_thr);
-  item->refs = nb_tasks;
-
-  void *slot_ptr = work_q_push(fft_q, src);
-  if (slot_ptr == NULL) {
+  // The header is written in the slot. The FFT windows are not cleared: each FFT writes the band of its antenna, and
+  // the jobs read only that band of the antennas in ant[].
+  ul_fft_item_t *item = work_q_reserve(fft_q);
+  if (item == NULL) {
     // FFT queue is a few symbols behind: dropping the whole symbol is equivalent to dropping
     // its jobs individually at this point.
     __atomic_fetch_add(&oru->ul_dropped_jobs, nb_jobs, __ATOMIC_RELAXED);
@@ -1401,8 +1484,20 @@ static void dispatch_ul_fft(work_q_t *fft_q,
     });
     return;
   }
+  memset(item, 0, sizeof(*item));
+  item->oru = oru;
+  item->frame = frame;
+  item->slot = slot;
+  item->symbol = symbol;
+  item->beam_queue = beam_q;
+  item->nb_jobs = nb_jobs;
+  memcpy(item->jobs, jobs, nb_jobs * sizeof(ul_job_t));
+  const int nb_ffts = ul_fft_antennas(oru, jobs, nb_jobs, item->ant);
+  DevAssert(nb_ffts > 0);
+  tpool_t *pool = oru->ru->threadPool;
+  const int nb_tasks = ul_fanout_init(&item->fan, fft_q, nb_ffts, pool);
   for (int t = 0; t < nb_tasks; t++)
-    pushTpool(pool, (task_t){.args = slot_ptr, .func = ul_fft_pool_task});
+    pushTpool(pool, (task_t){.args = item, .func = ul_fft_pool_task});
 }
 
 // O-RU-specific TX thread: TDD-aware (skips writes in UL slots) and uses a simpler
@@ -1511,12 +1606,16 @@ void oru_alloc_ul_queues(ORU_t *oru)
   const size_t fft_payload = (size_t)ru->nb_rx * fp->ofdm_symbol_size * sizeof(c16_t);
   AssertFatal(work_q_alloc(&oru->ul_fft_queue, UL_FFT_QUEUE_DEPTH, ul_fft_item_size(fft_payload)),
               "[ORU south] failed to allocate UL FFT queue\n");
+
+  AssertFatal(work_q_alloc(&oru->prach_queue, PRACH_QUEUE_DEPTH, prach_item_size(ru->nb_rx)),
+              "[ORU south] failed to allocate PRACH queue\n");
 }
 
 void oru_free_ul_queues(ORU_t *oru)
 {
   work_q_free(&oru->ul_beam_queue);
   work_q_free(&oru->ul_fft_queue);
+  work_q_free(&oru->prach_queue);
 }
 
 void *oru_south_read_thread(void *arg)
@@ -1631,7 +1730,7 @@ void *oru_south_read_thread(void *arg)
         ul_calendar_tick(ul_cal, &oru->ul_beam_queue, &oru->ul_fft_queue, oru, reader_abs);
       }
       if (prach_symbol != -1)
-        receive_prach(oru, frame, slot, symbol, prach_symbol);
+        dispatch_prach(&oru->prach_queue, oru, frame, slot, symbol, prach_symbol);
     }
     slot++;
     if (slot == fp->slots_per_frame) {
@@ -1665,9 +1764,10 @@ void oru_self_diagnosis(ORU_t *oru)
   uint64_t ul_symbols_missed = __atomic_exchange_n(&oru->ul_symbols_missed, 0, __ATOMIC_RELAXED);
   uint64_t ul_cal_overflow = __atomic_exchange_n(&oru->ul_cal_overflow_dropped, 0, __ATOMIC_RELAXED);
   uint64_t ul_cal_horizon = __atomic_exchange_n(&oru->ul_cal_horizon_dropped, 0, __ATOMIC_RELAXED);
+  uint64_t prach_dropped = __atomic_exchange_n(&oru->prach_dropped, 0, __ATOMIC_RELAXED);
 
-  if (dl_count == 0 && ul_count == 0 && ul_dropped == 0 && ul_symbols_missed == 0 && ul_cal_overflow == 0
-      && ul_cal_horizon == 0) {
+  if (dl_count == 0 && ul_count == 0 && ul_dropped == 0 && ul_symbols_missed == 0 && ul_cal_overflow == 0 && ul_cal_horizon == 0
+      && prach_dropped == 0) {
     return;
   }
 
@@ -1723,7 +1823,7 @@ void oru_self_diagnosis(ORU_t *oru)
 
   LOG_I(PHY, "----------------------------------------------------------------------------\n");
 
-  if (ul_count > 0 || ul_dropped > 0 || ul_symbols_missed > 0 || ul_cal_overflow > 0 || ul_cal_horizon > 0) {
+  if (ul_count > 0 || ul_dropped > 0 || ul_symbols_missed > 0 || ul_cal_overflow > 0 || ul_cal_horizon > 0 || prach_dropped > 0) {
     double ul_ant_avg_us = ul_count > 0 ? (double)ul_time_total / (ul_count * 16.0) : 0.0;
     double ul_ant_max_us = ul_count > 0 ? (double)ul_time_max / 16.0 : 0.0;
 
@@ -1738,6 +1838,8 @@ void oru_self_diagnosis(ORU_t *oru)
     LOG_I(PHY, "UL (Parallel FFT + phase de-rotation for %d antennas):\n", fp->nb_antennas_rx);
     LOG_I(PHY, "  Processed: %lu antenna-symbols\n", ul_count);
     LOG_I(PHY, "  Dropped: %lu jobs due to threadpool queue full\n", ul_dropped);
+    if (prach_dropped > 0)
+      LOG_E(PHY, "  PRACH: dropped %lu symbols because the PRACH queue was full\n", prach_dropped);
     if (ul_count > 0) {
       LOG_I(PHY, "  Per-Antenna Time: Avg = %.2f us, Max = %.2f us\n", ul_ant_avg_us, ul_ant_max_us);
       LOG_I(PHY, "  Effective Symbol Processing Time (with %d threads on %ld cores): Avg = %.2f us, Max = %.2f us\n",

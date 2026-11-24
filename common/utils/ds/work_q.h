@@ -48,6 +48,10 @@ void work_q_free(work_q_t *q);
 // previous consumer has not called work_q_done() yet).
 void *work_q_push(work_q_t *q, const void *src);
 
+// work_q_push() without the copy: claims the next free slot and returns it (or NULL if the queue is full) for the
+// producer to fill in place before it hands the slot to a consumer. The slot holds what its previous user left.
+void *work_q_reserve(work_q_t *q);
+
 // Consumer-side: release a slot previously returned by work_q_push(). Must be called exactly once
 // per slot, after the consumer has finished reading it. The release store makes everything the
 // consumer read from the slot visible to the producer's acquire load before it reuses the slot.
