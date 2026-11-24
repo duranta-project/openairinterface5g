@@ -1092,24 +1092,10 @@ int get_prach_symbol(ORU_t *oru, int frame, int slot, int symbol, int numerology
   return -1;
 }
 
-void receive_prach(ORU_t *oru, int frame, int slot, int symbol, int prach_symbol)
+// Combines the PRACH DFT outputs of all RX antennas (codebook mode) and sends the symbol's PRACH U-Plane.
+static void receive_prach(ORU_t *oru, int frame, int slot, int symbol, c16_t (*rxdataF)[NR_PRACH_SEQ_LEN_L])
 {
   RU_t *ru = oru->ru;
-  NR_DL_FRAME_PARMS *fp = ru->nr_frame_parms;
-  oru->prach_item.frame = frame;
-  oru->prach_item.slot = slot;
-
-  c16_t rxdataF[ru->nb_rx][NR_PRACH_SEQ_LEN_L];
-  memset(rxdataF, 0, sizeof(rxdataF));
-
-  rx_nr_prach_ru_rep(&oru->prach_item,
-                     ru->common.rxdata,
-                     fp,
-                     ru->N_TA_offset,
-                     prach_symbol,
-                     0, // prachOccasion
-                     rxdataF);
-
   c16_t *rxdataF_ptr[ru->nb_rx];
   for (int aarx = 0; aarx < ru->nb_rx; aarx++) {
     rxdataF_ptr[aarx] = rxdataF[aarx];
@@ -1135,6 +1121,89 @@ void receive_prach(ORU_t *oru, int frame, int slot, int symbol, int prach_symbol
     combine_ul_beam_fd((const c16_t *const *)rxdataF_ptr, ru->nb_rx, 0, NR_PRACH_SEQ_LEN_L, cb, beam_id, s, beamF[s]);
   }
   oru_fh_rx_send_prach(oru->fronthaul, (uint32_t **)beamF_ptr, nb_streams, frame, slot, symbol);
+}
+
+#define PRACH_QUEUE_DEPTH 32 // one item per PRACH symbol: more than a slot of margin
+
+typedef struct {
+  ORU_t *oru;
+  int frame;
+  int slot;
+  int symbol;
+  int prach_symbol;
+  work_q_t *queue;
+  _Atomic(int) refs; // tasks that still read this slot; the last one returns it
+  _Atomic(int) next_ant; // next RX antenna to take
+  _Atomic(int) ants_left; // DFTs not finished yet; the task that finishes the last one combines and sends
+  c16_t rxdataF[][NR_PRACH_SEQ_LEN_L]; // nb_rx DFT outputs
+} prach_work_item_t;
+
+static size_t prach_item_size(int nb_rx)
+{
+  return sizeof(prach_work_item_t) + (size_t)nb_rx * sizeof(c16_t[NR_PRACH_SEQ_LEN_L]);
+}
+
+// Takes RX antennas from the shared counter and does their PRACH DFT. The task that finishes the last DFT combines and
+// sends the symbol.
+static void prach_pool_task(void *args)
+{
+  prach_work_item_t *item = args;
+  ORU_t *oru = item->oru;
+  RU_t *ru = oru->ru;
+  prach_item_t p = oru->prach_item; // one copy for each task: the tasks run in parallel
+  p.frame = item->frame;
+  p.slot = item->slot;
+  p.nb_rx = 1; // rx_nr_prach_ru_rep() does the DFT of p.nb_rx antennas from rxdata[0]
+  for (int a; (a = atomic_fetch_add(&item->next_ant, 1)) < ru->nb_rx;) {
+    memset(item->rxdataF[a], 0, sizeof(item->rxdataF[a])); // rx_nr_prach_ru_rep() adds into its output
+    rx_nr_prach_ru_rep(&p,
+                       &ru->common.rxdata[a],
+                       ru->nr_frame_parms,
+                       ru->N_TA_offset,
+                       item->prach_symbol,
+                       0, // prachOccasion
+                       &item->rxdataF[a]);
+    // seq_cst: the task that finishes the last DFT sees every other DFT output
+    if (atomic_fetch_sub(&item->ants_left, 1) == 1)
+      receive_prach(oru, item->frame, item->slot, item->symbol, item->rxdataF);
+  }
+  // Read the queue before the decrement: the last reader frees the slot right after.
+  work_q_t *q = item->queue;
+  if (atomic_fetch_sub(&item->refs, 1) == 1)
+    work_q_done(q, item);
+}
+
+// One DFT per RX antenna per PRACH symbol is too slow for the south read thread with many antennas: it falls behind
+// the air interface and the PRACH U-Plane misses the O-DU receive window. Run each symbol on the UL pool instead,
+// with the antenna DFTs shared by at most one task per pool thread.
+static void dispatch_prach(work_q_t *q, ORU_t *oru, int frame, int slot, int symbol, int prach_symbol)
+{
+  const int nb_rx = oru->ru->nb_rx;
+  // At most one task per pool thread; one task if the pool runs tasks inline (no thread).
+  tpool_t *pool = oru->ru->threadPool;
+  const int nb_tasks = pool->len_thr == 0 ? 1 : min(nb_rx, (int)pool->len_thr);
+
+  // VLA: work_q_push copies a full element into its own slot. Only the header is set: each task clears its antennas.
+  uint8_t src[prach_item_size(nb_rx)];
+  prach_work_item_t *item = (prach_work_item_t *)src;
+  memset(item, 0, sizeof(*item));
+  item->oru = oru;
+  item->queue = q;
+  item->frame = frame;
+  item->slot = slot;
+  item->symbol = symbol;
+  item->prach_symbol = prach_symbol;
+  item->refs = nb_tasks;
+  item->ants_left = nb_rx;
+
+  void *slot_ptr = work_q_push(q, src);
+  if (slot_ptr == NULL) {
+    RATELIMIT(UL_CAL_ERR_LOG_RATELIMIT,
+              { LOG_W(PHY, "[ORU south] PRACH queue full at symbol %d.%d.%d, dropping it\n", frame, slot, symbol); });
+    return;
+  }
+  for (int t = 0; t < nb_tasks; t++)
+    pushTpool(pool, (task_t){.args = slot_ptr, .func = prach_pool_task});
 }
 
 // Sends one UL job (C-Plane section) for a symbol from the symbol's shared per-antenna FFTs. Only the job's PRB range
@@ -1550,6 +1619,10 @@ void *oru_south_read_thread(void *arg)
   AssertFatal(work_q_alloc(&fft_queue, UL_FFT_QUEUE_DEPTH, ul_fft_item_size(fft_payload)),
               "[ORU south] failed to allocate UL FFT queue\n");
 
+  work_q_t prach_queue;
+  AssertFatal(work_q_alloc(&prach_queue, PRACH_QUEUE_DEPTH, prach_item_size(ru->nb_rx)),
+              "[ORU south] failed to allocate PRACH queue\n");
+
   ul_calendar_t *ul_cal = calloc_or_fail(1, sizeof(*ul_cal)); // about 1.4 MB: too big for the thread stack
 
   while (!oai_exit) {
@@ -1594,7 +1667,7 @@ void *oru_south_read_thread(void *arg)
         ul_calendar_tick(ul_cal, &beam_queue, &fft_queue, oru, reader_abs);
       }
       if (prach_symbol != -1)
-        receive_prach(oru, frame, slot, symbol, prach_symbol);
+        dispatch_prach(&prach_queue, oru, frame, slot, symbol, prach_symbol);
     }
     slot++;
     if (slot == fp->slots_per_frame) {
