@@ -722,6 +722,7 @@ typedef struct {
   uint32_t dl_cce_fail, ul_cce_fail;
   uint32_t dl_pucch_fail; // DL allocations without PUCCH resource for the HARQ feedback
   uint32_t dl_harq_fail; // slots with DL data to send but no free HARQ process
+  uint32_t dl_retx_tda_skip; // slots where the pending DL retransmission did not fit the slot's TDA with its TBS
 
   /// Array of PUCCH scheduling information
   /// Its size depends on TDD configuration and max feedback time

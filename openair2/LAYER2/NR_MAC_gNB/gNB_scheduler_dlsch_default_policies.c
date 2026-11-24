@@ -76,14 +76,22 @@ int nr_dl_tda_select_default(const gNB_MAC_INST *mac, const nr_cell_sched_t *cel
       continue;
     }
 
-    /* For retransmissions with a changed TDA, refit rbSize to preserve TBS */
+    /* A retransmission keeps the TDA of its first transmission when its symbols are inside those of this slot's TDA (the
+     * same TBS on the same RBs); otherwise rbSize is refit to the TBS with this slot's TDA */
+    int cand_tda = tda;
     if (cand->is_retx) {
       const NR_sched_pdsch_t *orig = &sched_ctrl->harq_processes[cand->retx_harq_pid].sched_pdsch;
-      bool tda_changed =
-          tda_info.startSymbolIndex != orig->tda_info.startSymbolIndex || tda_info.nrOfSymbols != orig->tda_info.nrOfSymbols;
-      if (tda_changed) {
+      const NR_tda_info_t *o = &orig->tda_info;
+      bool tda_changed = tda_info.startSymbolIndex != o->startSymbolIndex || tda_info.nrOfSymbols != o->nrOfSymbols;
+      if (tda_changed && o->startSymbolIndex >= tda_info.startSymbolIndex
+          && o->startSymbolIndex + o->nrOfSymbols <= tda_info.startSymbolIndex + tda_info.nrOfSymbols) {
+        cand_tda = orig->time_domain_allocation;
+        tda_info = *o;
+        cand->retx_rbSize = orig->rbSize;
+      } else if (tda_changed) {
         uint16_t new_rbSize = check_dl_retx_feasibility(cand, tda, &tda_info, scc, dl_bwp->BWPSize);
         if (!new_rbSize) {
+          sched_ctrl->dl_retx_tda_skip++;
           cand->skipped = true;
           continue;
         }
@@ -91,7 +99,7 @@ int nr_dl_tda_select_default(const gNB_MAC_INST *mac, const nr_cell_sched_t *cel
       }
     }
 
-    cand->sched_pdsch.time_domain_allocation = tda;
+    cand->sched_pdsch.time_domain_allocation = cand_tda;
     cand->sched_pdsch.tda_info = tda_info;
     cand->alloc_slbitmap = SL_to_bitmap(tda_info.startSymbolIndex, tda_info.nrOfSymbols);
     n_valid++;
