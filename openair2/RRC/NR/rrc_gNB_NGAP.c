@@ -1939,6 +1939,10 @@ int rrc_gNB_process_NGAP_PDUSESSION_RELEASE_COMMAND(ngap_pdusession_release_comm
         cmd->amf_ue_ngap_id,
         gNB_ue_ngap_id,
         cmd->nb_pdusessions_torelease);
+
+  /* Passed to the UE even if there is nothing to release (TS 38.413 §8.2.2.2) */
+  rrc_gNB_enqueue_nas(UE, cmd->nas_pdu);
+
   e1ap_bearer_mod_req_t req = {0};
   if (cmd->nb_pdusessions_torelease > 0) {
     req.pduSessionRem = calloc_or_fail(cmd->nb_pdusessions_torelease, sizeof(*req.pduSessionRem));
@@ -1965,13 +1969,13 @@ int rrc_gNB_process_NGAP_PDUSESSION_RELEASE_COMMAND(ngap_pdusession_release_comm
   if (req.numPDUSessionsRem == 0) {
     LOG_E(NR_RRC, "Received NG PDU Session Release Command but no PDU Sessions to release\n");
     free_e1ap_context_mod_request(&req);
+    rrc_forward_ue_nas_message(rrc, UE);
     return -1;
   } else if (!ue_associated_to_cuup(UE)) {
     LOG_E(NR_RRC, "UE %d is not associated to CU-UP\n", UE->rrc_ue_id);
     // TODO handle, e.g., only trigger F1 release
+    rrc_forward_ue_nas_message(rrc, UE);
   } else {
-    /* If present, queue the NAS-PDU for later inclusion in RRCReconfiguration */
-    rrc_gNB_enqueue_nas(UE, cmd->nas_pdu);
     LOG_I(NR_RRC, "Send F1 Bearer Context Modification Request with PDU Session release \n");
     req.gNB_cu_cp_ue_id = UE->rrc_ue_id;
     req.gNB_cu_up_ue_id = UE->rrc_ue_id;
