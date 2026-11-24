@@ -179,6 +179,10 @@ rotation), and contiguous format packing.
 * All RX antennas for a symbol are processed in parallel across the
   threadpool's worker threads, ensuring the data is processed and sent
   back to the O-DU within the timing budget.
+* PRACH symbols go to the same threadpool: the tasks of a PRACH symbol share
+  its RX antennas (one PRACH DFT each), and the task that finishes the last
+  DFT combines the beams and sends the PRACH U-plane. If the PRACH queue is
+  full, the symbol is dropped and counted in the self-diagnostic report.
 
 ### III. Parallel Downlink Processing
 For transmitted DL symbols, the O-RU must perform phase rotation, an
@@ -233,6 +237,7 @@ The report includes, per direction (DL/UL):
   diagnosis.
 * For UL, the number of jobs dropped because the threadpool queue was
   full — any nonzero count is reported as `CRITICAL`.
+* For PRACH, the number of symbols dropped because the PRACH queue was full.
 
 The report ends with an `OVERALL STATUS: PASS` or `OVERALL STATUS: FAIL`
 line, letting a deployment be validated for real-time operation just by

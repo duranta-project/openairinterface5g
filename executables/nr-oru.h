@@ -62,6 +62,7 @@ typedef struct {
   // UL work queues: their items are in flight on the UL pool, so they live until the pool is stopped
   work_q_t ul_beam_queue;
   work_q_t ul_fft_queue;
+  work_q_t prach_queue;
   pthread_t south_read_thread;
   pthread_t south_write_thread;
 
@@ -98,6 +99,7 @@ typedef struct {
   uint64_t ul_packed_stats; // upper 32 bits: count, lower 32 bits: total_time_us in SQ4
   uint64_t ul_ant_time_max_us; // in SQ4
   uint64_t ul_dropped_jobs;
+  uint64_t prach_dropped; ///< PRACH symbols dropped because the PRACH queue was full
   uint64_t ul_symbols_missed;
   uint64_t ul_cal_overflow_dropped; // calendar symbol entry full (UL_CAL_JOBS_PER_SYMBOL)
   uint64_t ul_cal_horizon_dropped;  // job declared > UL_CAL_SLOTS slots ahead (beyond calendar ring)
