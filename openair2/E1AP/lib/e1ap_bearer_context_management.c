@@ -1819,64 +1819,66 @@ static bool e1_decode_pdu_session_to_mod_item(const E1AP_PDU_Session_Resource_To
 {
   // PDU Session ID
   out->sessionId = in->pDU_Session_ID;
-  // DRB to modify list
-  E1AP_DRB_To_Modify_List_NG_RAN_t *drb2ModList = in->dRB_To_Modify_List_NG_RAN;
-  out->numDRB2Modify = drb2ModList->list.count;
-  CHECK_E1AP_DEC(out->numDRB2Modify > 0 && out->numDRB2Modify <= E1AP_MAX_NUM_DRBS);
-  for (int j = 0; j < drb2ModList->list.count; j++) {
-    DRB_nGRAN_to_mod_t *drb = out->DRBnGRanModList + j;
-    // DRB to modify item
-    E1AP_DRB_To_Modify_Item_NG_RAN_t *drb2Mod = drb2ModList->list.array[j];
-    drb->id = drb2Mod->dRB_ID;
-    // PDCP Config (O)
-    if (drb2Mod->pDCP_Configuration) {
-      drb->pdcp_config = calloc_or_fail(1, sizeof(*drb->pdcp_config));
-      CHECK_E1AP_DEC(e1_decode_pdcp_config(drb2Mod->pDCP_Configuration, drb->pdcp_config));
-    }
-    // SDAP Config (O)
-    if (drb2Mod->sDAP_Configuration) {
-      drb->sdap_config = malloc_or_fail(sizeof(*drb->sdap_config));
-      CHECK_E1AP_DEC(e1_decode_sdap_config(drb2Mod->sDAP_Configuration, drb->sdap_config));
-    }
-    // PDCP SN Status Request (O)
-    if (drb2Mod->pDCP_SN_Status_Request && *drb2Mod->pDCP_SN_Status_Request == E1AP_PDCP_SN_Status_Request_requested) {
-      drb->pdcp_sn_status_requested = true;
-    }
-    // PDCP SN Status Information (O)
-    if (drb2Mod->pdcp_SN_Status_Information) {
-      drb->pdcp_status = malloc_or_fail(sizeof(*drb->pdcp_status));
-      CHECK_E1AP_DEC(decode_pdcp_status_info(drb2Mod->pdcp_SN_Status_Information, drb->pdcp_status));
-    }
-    // DL UP TNL parameters (O)
-    if (drb2Mod->dL_UP_Parameters) {
-      CHECK_E1AP_DEC(decode_up_parameters(drb2Mod->dL_UP_Parameters, drb->DlUpParamList));
-      drb->numDlUpParam = drb2Mod->dL_UP_Parameters->list.count;
-    }
-    // QoS Flows Information To Be Setup (O)
-    if (drb2Mod->flow_Mapping_Information) {
-      E1AP_QoS_Flow_QoS_Parameter_List_t *qos2SetupList = drb2Mod->flow_Mapping_Information;
-      drb->numQosFlowsMod = qos2SetupList->list.count;
-      CHECK_E1AP_DEC(drb->numQosFlowsMod > 0 && drb->numQosFlowsMod <= E1AP_MAX_NUM_QOS_FLOWS);
-      for (int k = 0; k < qos2SetupList->list.count; k++) {
-        CHECK_E1AP_DEC(e1_decode_qos_flow_to_setup(qos2SetupList->list.array[k], drb->qosFlows + k));
+  // DRB To Modify List (O)
+  if (in->dRB_To_Modify_List_NG_RAN) {
+    E1AP_DRB_To_Modify_List_NG_RAN_t *drb2ModList = in->dRB_To_Modify_List_NG_RAN;
+    out->numDRB2Modify = drb2ModList->list.count;
+    CHECK_E1AP_DEC(out->numDRB2Modify > 0 && out->numDRB2Modify <= E1AP_MAX_NUM_DRBS);
+    for (int j = 0; j < out->numDRB2Modify; j++) {
+      DRB_nGRAN_to_mod_t *drb = out->DRBnGRanModList + j;
+      // DRB to modify item
+      E1AP_DRB_To_Modify_Item_NG_RAN_t *drb2Mod = drb2ModList->list.array[j];
+      drb->id = drb2Mod->dRB_ID;
+      // PDCP Config (O)
+      if (drb2Mod->pDCP_Configuration) {
+        drb->pdcp_config = calloc_or_fail(1, sizeof(*drb->pdcp_config));
+        CHECK_E1AP_DEC(e1_decode_pdcp_config(drb2Mod->pDCP_Configuration, drb->pdcp_config));
       }
-    }
-    if (drb2Mod->iE_Extensions) {
-      E1AP_ProtocolExtensionContainer_6857P49_t *ext = (E1AP_ProtocolExtensionContainer_6857P49_t *)drb2Mod->iE_Extensions;
-      for (int i = 0; i < ext->list.count; i++) {
-        E1AP_DRB_To_Modify_Item_NG_RAN_ExtIEs_t *elt = ext->list.array[i];
-        switch (elt->id) {
-          case E1AP_ProtocolIE_ID_id_PDCP_COUNT_Reset:
-            /* PDCP COUNT reset (O) */
-            /* sanity checks */
-            if (elt->extensionValue.present != E1AP_DRB_To_Modify_Item_NG_RAN_ExtIEs__extensionValue_PR_PDCP_COUNT_Reset
-                || elt->extensionValue.choice.PDCP_COUNT_Reset != E1AP_PDCP_COUNT_Reset_true)
+      // SDAP Config (O)
+      if (drb2Mod->sDAP_Configuration) {
+        drb->sdap_config = malloc_or_fail(sizeof(*drb->sdap_config));
+        CHECK_E1AP_DEC(e1_decode_sdap_config(drb2Mod->sDAP_Configuration, drb->sdap_config));
+      }
+      // PDCP SN Status Request (O)
+      if (drb2Mod->pDCP_SN_Status_Request && *drb2Mod->pDCP_SN_Status_Request == E1AP_PDCP_SN_Status_Request_requested) {
+        drb->pdcp_sn_status_requested = true;
+      }
+      // PDCP SN Status Information (O)
+      if (drb2Mod->pdcp_SN_Status_Information) {
+        drb->pdcp_status = malloc_or_fail(sizeof(*drb->pdcp_status));
+        CHECK_E1AP_DEC(decode_pdcp_status_info(drb2Mod->pdcp_SN_Status_Information, drb->pdcp_status));
+      }
+      // DL UP TNL parameters (O)
+      if (drb2Mod->dL_UP_Parameters) {
+        CHECK_E1AP_DEC(decode_up_parameters(drb2Mod->dL_UP_Parameters, drb->DlUpParamList));
+        drb->numDlUpParam = drb2Mod->dL_UP_Parameters->list.count;
+      }
+      // QoS Flows Information To Be Setup (O)
+      if (drb2Mod->flow_Mapping_Information) {
+        E1AP_QoS_Flow_QoS_Parameter_List_t *qos2SetupList = drb2Mod->flow_Mapping_Information;
+        drb->numQosFlowsMod = qos2SetupList->list.count;
+        CHECK_E1AP_DEC(drb->numQosFlowsMod > 0 && drb->numQosFlowsMod <= E1AP_MAX_NUM_QOS_FLOWS);
+        for (int k = 0; k < qos2SetupList->list.count; k++) {
+          CHECK_E1AP_DEC(e1_decode_qos_flow_to_setup(qos2SetupList->list.array[k], drb->qosFlows + k));
+        }
+      }
+      if (drb2Mod->iE_Extensions) {
+        E1AP_ProtocolExtensionContainer_6857P49_t *ext = (E1AP_ProtocolExtensionContainer_6857P49_t *)drb2Mod->iE_Extensions;
+        for (int i = 0; i < ext->list.count; i++) {
+          E1AP_DRB_To_Modify_Item_NG_RAN_ExtIEs_t *elt = ext->list.array[i];
+          switch (elt->id) {
+            case E1AP_ProtocolIE_ID_id_PDCP_COUNT_Reset:
+              /* PDCP COUNT reset (O) */
+              /* sanity checks */
+              if (elt->extensionValue.present != E1AP_DRB_To_Modify_Item_NG_RAN_ExtIEs__extensionValue_PR_PDCP_COUNT_Reset
+                  || elt->extensionValue.choice.PDCP_COUNT_Reset != E1AP_PDCP_COUNT_Reset_true)
+                break;
+              drb->pdcp_count_reset = true;
               break;
-            drb->pdcp_count_reset = true;
-            break;
-          default:
-            /* other unsupported extensions silently ignored */
-            break;
+            default:
+              /* other unsupported extensions silently ignored */
+              break;
+          }
         }
       }
     }
