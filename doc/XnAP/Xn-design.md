@@ -42,8 +42,8 @@ Not supported:
   Paging, Retrieve UE Context, Early Status Transfer and Conditional Handover
   Cancel, but the gNB does not use them yet.
 * XnAP timers TXnRELOCprep and TXnRELOCoverall.
-* NGAP Path Switch Request Failure, and E1 Bearer Context Setup Failure or F1
-  UE Context Setup Failure at the target.
+* E1 Bearer Context Setup Failure or F1 UE Context Setup Failure at the
+  target.
 
 ## 3. Architecture
 

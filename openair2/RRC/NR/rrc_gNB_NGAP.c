@@ -2290,3 +2290,54 @@ int rrc_gNB_process_NGAP_PATH_SWITCH_REQUEST_ACKNOWLEDGE(gNB_RRC_INST *rrc,
 
   return 0;
 }
+
+/** @brief The 5GC failed to switch the downlink termination point for all PDU sessions
+ *  (TS 38.413 §8.4.4.3, TS 23.502 §4.9.1.2.2 step 7): the PDU sessions are released and the
+ *  target cannot serve the UE. Release it locally, without AMF signalling, as the Xn HO
+ *  source does once the target takes over (rrc_gNB_process_XNAP_UE_CONTEXT_RELEASE). */
+int rrc_gNB_process_NGAP_PATH_SWITCH_REQUEST_FAILURE(gNB_RRC_INST *rrc, const ngap_path_switch_req_failure_t *msg)
+{
+  rrc_gNB_ue_context_t *ue_ctx = rrc_gNB_get_ue_context(rrc, msg->gNB_ue_ngap_id);
+  if (ue_ctx == NULL) {
+    LOG_E(NR_RRC, "Path Switch Request Failure: no UE context for gNB_ue_ngap_id %u\n", msg->gNB_ue_ngap_id);
+    return -1;
+  }
+  gNB_RRC_UE_t *UE = &ue_ctx->ue_context;
+  LOG_E(NR_RRC, "UE %u: NGAP Path Switch Request Failure, releasing UE\n", UE->rrc_ue_id);
+  for (int i = 0; i < msg->nb_of_pdusessions_released; i++) {
+    const path_switch_request_failure_pdusession_t *rel = &msg->pdusessions_released[i];
+    LOG_W(NR_RRC,
+          "UE %u: PDU session %d released by the core (cause type=%d value=%d)\n",
+          UE->rrc_ue_id,
+          rel->pdusession_id,
+          rel->cause.type,
+          rel->cause.value);
+  }
+
+  if (ue_associated_to_cuup(UE)) {
+    sctp_assoc_t assoc_id = get_existing_cuup_for_ue(UE);
+    e1ap_cause_t cause = {.type = E1AP_CAUSE_RADIO_NETWORK, .value = E1AP_RADIO_CAUSE_NORMAL_RELEASE};
+    e1ap_bearer_release_cmd_t cmd = {
+        .gNB_cu_cp_ue_id = UE->rrc_ue_id,
+        .gNB_cu_up_ue_id = UE->rrc_ue_id,
+        .cause = cause,
+    };
+    rrc->cucp_cuup.bearer_context_release(assoc_id, &cmd);
+  }
+
+  /* TODO: UE Context Release tells the source the handover succeeded (TS 38.423 §8.2.7); remove it
+   * once the source releases the UE on TXnRELOCoverall expiry (TS 38.423 §8.2.1.2) */
+  rrc_gNB_send_XNAP_UE_CONTEXT_RELEASE(rrc, UE);
+
+  /* special case: the DU might be offline, in which case the f1_ue_data exists
+   * but is set to 0 */
+  if (cu_exists_f1_ue_data(UE->rrc_ue_id) && cu_get_f1_ue_data(UE->rrc_ue_id).du_assoc_id != 0) {
+    /* detached locally, without AMF signalling, on the F1 UE Context Release Complete */
+    UE->xn_released = true;
+    rrc_gNB_generate_RRCRelease(rrc, UE);
+  } else {
+    rrc_gNB_send_NGAP_UE_CONTEXT_LOCAL_RELEASE(UE->rrc_ue_id);
+    rrc_remove_ue(rrc, ue_ctx);
+  }
+  return 0;
+}
