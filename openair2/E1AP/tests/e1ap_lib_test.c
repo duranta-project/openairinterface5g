@@ -595,10 +595,12 @@ static void test_bearer_context_modification_request(void)
       .drbs_to_remove[0].id = 4,
   };
 
-  // no DRB To Modify List (optional, TS 38.463 §9.3.3.11)
+  // no DRB To Modify List, new NG UL UP Transport Layer Information (both optional, TS 38.463 §9.3.3.11)
   pdu_session_to_mod_t pdusession_mod_item_3 = {
       .sessionId = 3,
+      .UP_TL_information = malloc_or_fail(sizeof(*pdusession_mod_item_3.UP_TL_information)),
   };
+  *pdusession_mod_item_3.UP_TL_information = create_up_tl_info(0xabcdef);
 
   DRB_nGRAN_to_setup_t drb_to_setup = drb_to_setup_template(1);
   drb_to_setup.pdcp_config = dummy_pdcp_config;
