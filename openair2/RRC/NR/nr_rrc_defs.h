@@ -266,7 +266,9 @@ typedef struct gNB_RRC_UE_s {
   uint32_t                           ue_reconfiguration_counter;
   bool ongoing_reconfiguration;
   bool an_release; // flag if core requested UE release
-  bool xn_released; // flag if the Xn handover target released the UE (UE Context Release)
+  /* release the NGAP UE context locally, without AMF signalling, on F1 UE Context Release Complete:
+   * at the Xn HO source on Xn UE Context Release, at the target on NGAP Path Switch Request Failure */
+  bool xn_released;
 
   /* NGUEContextSetup might come with PDU sessions, but setup needs to be
    * delayed after security (and capability); PDU sessions are stored here */
