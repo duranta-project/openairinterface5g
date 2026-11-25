@@ -712,7 +712,11 @@ sequenceDiagram
   Note over tcucp: nr_rrc_xn_ho_path_switch() ("on target CU")
   tcucp->>amf: PATH SWITCH REQUEST
   amf->>tcucp: PATH SWITCH REQUEST ACKNOWLEDGE
-  Note over tcucp: store NH/NCC and N3 UL tunnel (RRC only)
+  Note over tcucp: store NH/NCC
+  opt UL NG-U tunnel changed by the core
+    tcucp->>tcuup: E1 Bearer Context Modification Req (NG UL UP TNL Information)
+    tcuup->>tcucp: E1 Bearer Context Modification Resp
+  end
   Note over tcucp: rrc_gNB_send_XNAP_UE_CONTEXT_RELEASE()
   tcucp->>scucp: XnAP UE CONTEXT RELEASE
   Note over scucp: rrc_gNB_process_XNAP_UE_CONTEXT_RELEASE()
