@@ -1698,42 +1698,44 @@ void update_dmrs_config(NR_BWP_Downlink_t *bwp, int8_t* dmrs_arg)
   AssertFatal((bwp->bwp_Dedicated->pdsch_Config != NULL && bwp->bwp_Dedicated->pdsch_Config->choice.setup != NULL), "Base RRC reconfig structures are not allocated.\n");
 
   NR_PDSCH_Config_t *pdsch_config = bwp->bwp_Dedicated->pdsch_Config->choice.setup;
-  NR_SetupRelease_DMRS_DownlinkConfig_t **dmrs =
-      mapping_type == typeA ? &pdsch_config->dmrs_DownlinkForPDSCH_MappingTypeA : &pdsch_config->dmrs_DownlinkForPDSCH_MappingTypeB;
-  if (*dmrs == NULL) {
-    *dmrs = calloc_or_fail(1, sizeof(**dmrs));
-    (*dmrs)->present = NR_SetupRelease_DMRS_DownlinkConfig_PR_setup;
-    (*dmrs)->choice.setup = calloc_or_fail(1, sizeof(*(*dmrs)->choice.setup));
-  }
-  NR_DMRS_DownlinkConfig_t *dmrs_config = (*dmrs)->choice.setup;
-  if (dmrs_config_type == NFAPI_NR_DMRS_TYPE2) {
-    if (dmrs_config->dmrs_Type == NULL)
-      dmrs_config->dmrs_Type = calloc_or_fail(1, sizeof(*dmrs_config->dmrs_Type));
+  NR_DMRS_DownlinkConfig_t *dmrs_config = NULL;
+  long *dmrs_addpos_config = NULL;
+
+  // get_default_secondaryCellGroup() configures mapping type A as default.
+  if (mapping_type == typeA) {
+    DevAssert(pdsch_config->dmrs_DownlinkForPDSCH_MappingTypeA != NULL);
+    dmrs_config = pdsch_config->dmrs_DownlinkForPDSCH_MappingTypeA->choice.setup;
+    dmrs_addpos_config = dmrs_config->dmrs_AdditionalPosition;
   } else {
-    free(dmrs_config->dmrs_Type);
-    dmrs_config->dmrs_Type = NULL;
+    pdsch_config->dmrs_DownlinkForPDSCH_MappingTypeB = calloc_or_fail(1, sizeof(*pdsch_config->dmrs_DownlinkForPDSCH_MappingTypeB));
+    pdsch_config->dmrs_DownlinkForPDSCH_MappingTypeB->present = NR_SetupRelease_DMRS_DownlinkConfig_PR_setup;
+    pdsch_config->dmrs_DownlinkForPDSCH_MappingTypeB->choice.setup =
+        calloc_or_fail(1, sizeof(*pdsch_config->dmrs_DownlinkForPDSCH_MappingTypeB->choice.setup));
+    dmrs_config = pdsch_config->dmrs_DownlinkForPDSCH_MappingTypeB->choice.setup;
+    dmrs_config->dmrs_AdditionalPosition = calloc_or_fail(1, sizeof(*dmrs_config->dmrs_AdditionalPosition));
+    dmrs_addpos_config = dmrs_config->dmrs_AdditionalPosition;
   }
 
+  if (dmrs_config_type == NFAPI_NR_DMRS_TYPE2)
+    dmrs_config->dmrs_Type = calloc_or_fail(1, sizeof(*dmrs_config->dmrs_Type));
+
   if (add_pos != 2) { // pos0,pos1,pos3
-    if (dmrs_config->dmrs_AdditionalPosition == NULL) {
-      dmrs_config->dmrs_AdditionalPosition = calloc_or_fail(1, sizeof(*dmrs_config->dmrs_AdditionalPosition));
-    }
     switch (add_pos) {
       case 0:
-        *dmrs_config->dmrs_AdditionalPosition = NR_DMRS_DownlinkConfig__dmrs_AdditionalPosition_pos0;
+        *dmrs_addpos_config = NR_DMRS_DownlinkConfig__dmrs_AdditionalPosition_pos0;
         break;
       case 1:
-        *dmrs_config->dmrs_AdditionalPosition = NR_DMRS_DownlinkConfig__dmrs_AdditionalPosition_pos1;
+        *dmrs_addpos_config = NR_DMRS_DownlinkConfig__dmrs_AdditionalPosition_pos1;
         break;
       case 3:
-        *dmrs_config->dmrs_AdditionalPosition = NR_DMRS_DownlinkConfig__dmrs_AdditionalPosition_pos3;
+        *dmrs_addpos_config = NR_DMRS_DownlinkConfig__dmrs_AdditionalPosition_pos3;
         break;
       default:
         AssertFatal(false, "DMRS additional position %d not valid\n", add_pos);
     }
   } else { // if NULL, Value pos2
-    free(dmrs_config->dmrs_AdditionalPosition);
-    dmrs_config->dmrs_AdditionalPosition = NULL;
+    free(dmrs_addpos_config);
+    dmrs_addpos_config = NULL;
   }
 
   for (int i=0;i<bwp->bwp_Common->pdsch_ConfigCommon->choice.setup->pdsch_TimeDomainAllocationList->list.count;i++) {
