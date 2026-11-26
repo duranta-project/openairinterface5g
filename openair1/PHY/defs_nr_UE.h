@@ -622,6 +622,7 @@ typedef struct {
 } nr_ssb_search_params_t;
 
 typedef struct nr_phy_data_tx_s {
+  bool prach_active;
   NR_UE_ULSCH_t ulsch;
   NR_UE_PUCCH pucch_vars;
   NR_UE_SRS srs_vars;

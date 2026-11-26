@@ -488,9 +488,13 @@ void processSlotTX(void *arg)
         UE->if_inst->ul_indication(&ul_indication);
         stop_meas(&UE->ue_ul_indication_stats);
       }
-      dynamic_barrier_join(rxtxD->next_barrier);
-
+      // A later UL worker can schedule a new preamble as soon as we release this slot.
+      phy_data.prach_active = UE->prach_vars[proc->gNB_id]->active;
+      if (!phy_data.prach_active)
+        dynamic_barrier_join(rxtxD->next_barrier);
       transmit = phy_procedures_nrUE_TX(UE, proc, &phy_data, txp);
+      if (phy_data.prach_active)
+        dynamic_barrier_join(rxtxD->next_barrier);
     }
   } else {
     dynamic_barrier_join(rxtxD->next_barrier);
