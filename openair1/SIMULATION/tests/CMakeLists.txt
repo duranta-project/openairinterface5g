@@ -124,6 +124,8 @@ add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test9 "4x4 MIMO, 4 Layers" nr_dlsim 
 add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test10 "4x4 MIMO, 3 Layers" nr_dlsim -P -n30 -s20 -U 3 0 0 2 -x3 -y4 -z4)
 add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test11 "2x2 MIMO, 2 Layers 64 QAM, ML receiver" nr_dlsim -P -n100 -e27 -s30 -x2 -y2 -z2 -E ml)
 add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test12 "4x4 MIMO, 2 Layers 256 QAM, L-best receiver" nr_dlsim -P -n30 -s25 -e22 -q1 -U 3 0 0 2 -gA -x2 -y4 -z4 -E lbest)
+add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test13 "4 Layers, double-symbol DMRS type 1" nr_dlsim -P -n30 -s20 -U 4 0 0 1 2 -x4 -y4 -z4)
+add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test14 "4 Layers, double-symbol DMRS type 2" nr_dlsim -P -n30 -s20 -U 4 0 0 2 2 -x4 -y4 -z4)
 add_physim_test(physim.5g.nr_dlsim.dmrs.ptrs.csirs.test1 "3 PTRS, 8 Interpolated Symbols" nr_dlsim -P -n300 -s5 -T 2 2 2)
 add_physim_test(physim.5g.nr_dlsim.dmrs.ptrs.csirs.test2 "6 PTRS, 5 Interpolated Symbols" nr_dlsim -P -n300 -s5 -T 2 1 2)
 add_physim_test(physim.5g.nr_dlsim.dmrs.ptrs.csirs.test3 "11 PTRS, 0 Interpolated Symbols" nr_dlsim -P -n300 -s5 -T 2 0 4)
