@@ -1690,6 +1690,10 @@ int nr_acknack_scheduling(nr_cell_sched_t *cell,
    dci_format = UE->current_DL_BWP.dci_format;
   uint8_t pdsch_to_harq_feedback[8];
   int fb_size = get_pdsch_to_harq_feedback(pucch_Config, dci_format, pdsch_to_harq_feedback);
+  const int common_pucch_start =
+      r_pucch >= 0
+          ? nr_get_pucch_common_resource(*ul_bwp->pucch_ConfigCommon->pucch_ResourceCommon, r_pucch, bwp_size).start_symbol_index
+          : 0;
   for (int f = 0; f < fb_size; f++) {
     // can't schedule ACKNACK before minimum feedback time
     if((pdsch_to_harq_feedback[f] + NTN_gNB_Koffset) < minfbtime)
@@ -1700,8 +1704,10 @@ int nr_acknack_scheduling(nr_cell_sched_t *cell,
       int mod_slot = get_slot_idx_in_period(frame_slot.s, fs);
       if (!is_ul_slot(mod_slot, fs))
         continue;
+      // the common PUCCH resource has to fit in the UL symbols at the end of a mixed slot
       const tdd_period_config_t *pc = &fs->period_cfg;
-      if (r_pucch >= 0 && is_mixed_slot(mod_slot, fs) && pc->tdd_slot_bitmap[mod_slot].num_ul_symbols < 2)
+      if (r_pucch >= 0 && is_mixed_slot(mod_slot, fs)
+          && common_pucch_start < NR_SYMBOLS_PER_SLOT - pc->tdd_slot_bitmap[mod_slot].num_ul_symbols)
         continue;
     }
     // we store PUCCH resources according to slot, TDD configuration and size of the vector containing PUCCH structures
