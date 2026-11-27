@@ -546,8 +546,11 @@ void fix_scc(NR_ServingCellConfigCommon_t *scc, uint64_t ssbmap)
   }
 
   // check pucch_ResourceConfig
-  AssertFatal(*scc->uplinkConfigCommon->initialUplinkBWP->pucch_ConfigCommon->choice.setup->pucch_ResourceCommon < 2,
-	      "pucch_ResourceConfig should be 0 or 1 for now\n");
+  const long pucch_ResourceCommon =
+      *scc->uplinkConfigCommon->initialUplinkBWP->pucch_ConfigCommon->choice.setup->pucch_ResourceCommon;
+  AssertFatal(pucch_ResourceCommon >= 0 && pucch_ResourceCommon < NR_NB_PUCCH_RESOURCE_COMMON,
+              "pucch_ResourceCommon %ld should be in 0..15\n",
+              pucch_ResourceCommon);
 
   if (*scc->ext2->ntn_Config_r17->ntn_UlSyncValidityDuration_r17 == 0) {
     free(scc->ext2->ntn_Config_r17->ntn_UlSyncValidityDuration_r17);

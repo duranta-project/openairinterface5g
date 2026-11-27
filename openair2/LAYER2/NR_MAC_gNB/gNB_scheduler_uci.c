@@ -1550,6 +1550,21 @@ static void set_pucch_allocation(const NR_PUCCH_Resource_t *resource, NR_sched_p
   pucch->resource_id = id;
 }
 
+// PRB of PUCCH symbol l: with intra-slot hopping, the first hop has floor(N/2) symbols (TS 38.211 6.3.2.1)
+static int get_pucch_symbol_prb(const NR_sched_pucch_t *pucch, int l)
+{
+  return pucch->nr_of_symb > 1 && l >= pucch->nr_of_symb / 2 ? pucch->second_hop_prb : pucch->prb_start;
+}
+
+static bool test_pucch1_vrb_occupation(const NR_sched_pucch_t *pucch, const uint16_t *vrb_map_UL, const int bwp_start)
+{
+  for (int l = 0; l < pucch->nr_of_symb; l++) {
+    if (vrb_map_UL[bwp_start + get_pucch_symbol_prb(pucch, l)] & SL_to_bitmap(pucch->start_symb + l, 1))
+      return false;
+  }
+  return true;
+}
+
 static bool find_pucch_allocation(const NR_UE_UL_BWP_t *ul_bwp,
                                   uint16_t *vrb_map_UL,
                                   const int r_pucch,
@@ -1585,14 +1600,9 @@ static bool find_pucch_allocation(const NR_UE_UL_BWP_t *ul_bwp,
     pucch->second_hop_prb = res.second_hop_prb;
     pucch->nr_of_symb = res.nr_of_symbols;
     pucch->start_symb = res.start_symbol_index;
-    return true;
+    // format 1 has 4 to 14 symbols and can overlap a PUSCH that is already scheduled
+    return res.format == 0 || test_pucch1_vrb_occupation(pucch, vrb_map_UL, bwp_start);
   }
-}
-
-// PRB of PUCCH symbol l: with intra-slot hopping, the first hop has floor(N/2) symbols (TS 38.211 6.3.2.1)
-static int get_pucch_symbol_prb(const NR_sched_pucch_t *pucch, int l)
-{
-  return pucch->nr_of_symb > 1 && l >= pucch->nr_of_symb / 2 ? pucch->second_hop_prb : pucch->prb_start;
 }
 
 static void set_pucch01_vrb_occupation(const NR_sched_pucch_t *pucch, uint16_t *vrb_map_UL, const int bwp_start)
