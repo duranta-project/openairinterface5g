@@ -4314,6 +4314,55 @@ void find_period_offset_SR(const NR_SchedulingRequestResourceConfig_t *Schedulin
   }
 }
 
+nr_pucch_common_resource_t nr_get_pucch_common_resource(int pucch_ResourceCommon, int r_pucch, int bwp_size)
+{
+  // TS 38.213 Table 9.2.1-1: PUCCH resource sets before dedicated PUCCH resource configuration
+  // PRB offset -1 stands for floor(N_BWP / 4)
+  typedef struct {
+    int format;
+    int first_symbol;
+    int nr_of_symbols;
+    int prb_offset;
+    int nb_cs;
+    int initial_cs[4];
+  } pucch_common_row_t;
+  static const pucch_common_row_t table[NR_NB_PUCCH_RESOURCE_COMMON] = {
+      {0, 12, 2, 0, 2, {0, 3}},
+      {0, 12, 2, 0, 3, {0, 4, 8}},
+      {0, 12, 2, 3, 3, {0, 4, 8}},
+      {1, 10, 4, 0, 2, {0, 6}},
+      {1, 10, 4, 0, 4, {0, 3, 6, 9}},
+      {1, 10, 4, 2, 4, {0, 3, 6, 9}},
+      {1, 10, 4, 4, 4, {0, 3, 6, 9}},
+      {1, 4, 10, 0, 2, {0, 6}},
+      {1, 4, 10, 0, 4, {0, 3, 6, 9}},
+      {1, 4, 10, 2, 4, {0, 3, 6, 9}},
+      {1, 4, 10, 4, 4, {0, 3, 6, 9}},
+      {1, 0, 14, 0, 2, {0, 6}},
+      {1, 0, 14, 0, 4, {0, 3, 6, 9}},
+      {1, 0, 14, 2, 4, {0, 3, 6, 9}},
+      {1, 0, 14, 4, 4, {0, 3, 6, 9}},
+      {1, 0, 14, -1, 4, {0, 3, 6, 9}},
+  };
+  AssertFatal(pucch_ResourceCommon >= 0 && pucch_ResourceCommon < NR_NB_PUCCH_RESOURCE_COMMON,
+              "invalid pucch_ResourceCommon %d\n",
+              pucch_ResourceCommon);
+  AssertFatal(r_pucch >= 0 && r_pucch < 16, "invalid r_PUCCH %d\n", r_pucch);
+  const pucch_common_row_t *row = &table[pucch_ResourceCommon];
+  const int offset = row->prb_offset < 0 ? bwp_size / 4 : row->prb_offset;
+  const int r = r_pucch % 8;
+  const int low = offset + r / row->nb_cs;
+  const int high = bwp_size - 1 - offset - r / row->nb_cs;
+  return (nr_pucch_common_resource_t){
+      .format = row->format,
+      .start_symbol_index = row->first_symbol,
+      .nr_of_symbols = row->nr_of_symbols,
+      .prb_start = r_pucch < 8 ? low : high,
+      .second_hop_prb = r_pucch < 8 ? high : low,
+      .initial_cyclic_shift = row->initial_cs[r % row->nb_cs],
+  };
+}
+
 int compute_pucch_crc_size(int O_uci)
 {
   if (O_uci < 12)

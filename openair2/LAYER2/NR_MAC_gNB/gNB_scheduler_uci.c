@@ -14,12 +14,6 @@
 #include "common/utils/nr/nr_common.h"
 #include "nfapi/oai_integration/vendor_ext.h"
 
-const int default_pucch_fmt[]       = {0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1};
-const int default_pucch_firstsymb[] = {12,12,12,10,10,10,10,4,4,4,4,0,0,0,0,0};
-const int default_pucch_numbsymb[]  = {2,2,2,2,4,4,4,4,10,10,10,10,14,14,14,14,14};
-const int default_pucch_prboffset[] = {0,0,3,0,0,2,4,0,0,2,4,0,0,2,4,-1};
-const int default_pucch_csset[]     = {2,3,3,2,4,4,4,2,4,4,4,2,4,4,4,4};
-
 int nr_get_pucch_resource(NR_ControlResourceSet_t *coreset, NR_PUCCH_Config_t *pucch_Config, int CCEIndex)
 {
   int r_pucch = -1;
@@ -31,24 +25,6 @@ int nr_get_pucch_resource(NR_ControlResourceSet_t *coreset, NR_PUCCH_Config_t *p
     r_pucch = ((CCEIndex << 1) / N_cce) + (delta_PRI << 1);
   }
   return r_pucch;
-}
-
-static void set_r_pucch_parms(int rsetindex,
-                              int r_pucch,
-                              int bwp_size,
-                              int *prb_start,
-                              int *second_hop_prb,
-                              int *nr_of_symbols,
-                              int *start_symbol_index)
-{
-  // procedure described in 38.213 section 9.2.1
-  int prboffset = (r_pucch % 8) / default_pucch_csset[rsetindex];
-  int offset1 = default_pucch_prboffset[rsetindex] + prboffset;
-  int offset2 = bwp_size - 1 - default_pucch_prboffset[rsetindex] - prboffset;
-  *prb_start = (r_pucch >> 3) == 0 ? offset1 : offset2;
-  *second_hop_prb = (r_pucch >> 3) == 0 ? offset2 : offset1;
-  *nr_of_symbols = default_pucch_numbsymb[rsetindex];
-  *start_symbol_index = default_pucch_firstsymb[rsetindex];
 }
 
 // This function configures pucch pdu fapi structure
@@ -227,32 +203,17 @@ static void nr_configure_pucch(nfapi_nr_pucch_pdu_t *pucch_pdu,
           "pucch_acknak: Filling default PUCCH configuration from Tables (r_pucch %d, pucch_Config %p)\n",
           r_pucch,
           pucch_Config);
-    int rsetindex = *pucch_ConfigCommon->pucch_ResourceCommon;
-    int prb_start, second_hop_prb, nr_of_symb, start_symb;
-    set_r_pucch_parms(rsetindex,
-                      r_pucch,
-                      pucch_pdu->bwp_size,
-                      &prb_start,
-                      &second_hop_prb,
-                      &nr_of_symb,
-                      &start_symb);
-
-    pucch_pdu->prb_start = prb_start;
+    const nr_pucch_common_resource_t res =
+        nr_get_pucch_common_resource(*pucch_ConfigCommon->pucch_ResourceCommon, r_pucch, pucch_pdu->bwp_size);
+    pucch_pdu->prb_start = res.prb_start;
     pucch_pdu->rnti = UE->rnti;
     pucch_pdu->freq_hop_flag = 1;
-    pucch_pdu->second_hop_prb = second_hop_prb;
-    pucch_pdu->format_type = default_pucch_fmt[rsetindex];
-    int initial_cyclic_shift_idx = (r_pucch % 8) % default_pucch_csset[rsetindex];
-    if (rsetindex == 3 || rsetindex == 7 || rsetindex == 11)
-      pucch_pdu->initial_cyclic_shift = initial_cyclic_shift_idx * 6;
-    else if (rsetindex == 1 || rsetindex == 2)
-      pucch_pdu->initial_cyclic_shift = initial_cyclic_shift_idx * 4;
-    else
-      pucch_pdu->initial_cyclic_shift = initial_cyclic_shift_idx * 3;
-    pucch_pdu->nr_of_symbols = nr_of_symb;
-    pucch_pdu->start_symbol_index = start_symb;
-    if (pucch_pdu->format_type == 1)
-      pucch_pdu->time_domain_occ_idx = 0; // check this!!
+    pucch_pdu->second_hop_prb = res.second_hop_prb;
+    pucch_pdu->format_type = res.format;
+    pucch_pdu->initial_cyclic_shift = res.initial_cyclic_shift;
+    pucch_pdu->nr_of_symbols = res.nr_of_symbols;
+    pucch_pdu->start_symbol_index = res.start_symbol_index;
+    pucch_pdu->time_domain_occ_idx = 0; // TS 38.213 9.2.1: orthogonal cover code index 0 for format 1
     pucch_pdu->sr_flag = O_sr;
     pucch_pdu->prb_size=1;
   }
@@ -1618,14 +1579,12 @@ static bool find_pucch_allocation(const NR_UE_UL_BWP_t *ul_bwp,
     }
     return false; // we couldn't find any valid occasion
   } else {
-    int rsetindex = *ul_bwp->pucch_ConfigCommon->pucch_ResourceCommon;
-    set_r_pucch_parms(rsetindex,
-                      r_pucch,
-                      bwp_size,
-                      &pucch->prb_start,
-                      &pucch->second_hop_prb,
-                      &pucch->nr_of_symb,
-                      &pucch->start_symb);
+    const nr_pucch_common_resource_t res =
+        nr_get_pucch_common_resource(*ul_bwp->pucch_ConfigCommon->pucch_ResourceCommon, r_pucch, bwp_size);
+    pucch->prb_start = res.prb_start;
+    pucch->second_hop_prb = res.second_hop_prb;
+    pucch->nr_of_symb = res.nr_of_symbols;
+    pucch->start_symb = res.start_symbol_index;
     return true;
   }
 }

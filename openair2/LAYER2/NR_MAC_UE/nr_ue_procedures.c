@@ -104,27 +104,6 @@ static int get_pucch0_mcs(const int O_ACK, const int O_SR, const int ack_payload
   return mcs;
 }
 
-/* TS 36.213 Table 9.2.1-1: PUCCH resource sets before dedicated PUCCH resource configuration */
-const initial_pucch_resource_t initial_pucch_resource[16] = {
-/*              format           first symbol     Number of symbols        PRB offset    nb index for       set of initial CS */
-/*  0  */ {  0,      12,                  2,                   0,            2,       {    0,   3,    0,    0  }   },
-/*  1  */ {  0,      12,                  2,                   0,            3,       {    0,   4,    8,    0  }   },
-/*  2  */ {  0,      12,                  2,                   3,            3,       {    0,   4,    8,    0  }   },
-/*  3  */ {  1,      10,                  4,                   0,            2,       {    0,   6,    0,    0  }   },
-/*  4  */ {  1,      10,                  4,                   0,            4,       {    0,   3,    6,    9  }   },
-/*  5  */ {  1,      10,                  4,                   2,            4,       {    0,   3,    6,    9  }   },
-/*  6  */ {  1,      10,                  4,                   4,            4,       {    0,   3,    6,    9  }   },
-/*  7  */ {  1,       4,                 10,                   0,            2,       {    0,   6,    0,    0  }   },
-/*  8  */ {  1,       4,                 10,                   0,            4,       {    0,   3,    6,    9  }   },
-/*  9  */ {  1,       4,                 10,                   2,            4,       {    0,   3,    6,    9  }   },
-/* 10  */ {  1,       4,                 10,                   4,            4,       {    0,   3,    6,    9  }   },
-/* 11  */ {  1,       0,                 14,                   0,            2,       {    0,   6,    0,    0  }   },
-/* 12  */ {  1,       0,                 14,                   0,            4,       {    0,   3,    6,    9  }   },
-/* 13  */ {  1,       0,                 14,                   2,            4,       {    0,   3,    6,    9  }   },
-/* 14  */ {  1,       0,                 14,                   4,            4,       {    0,   3,    6,    9  }   },
-/* 15  */ {  1,       0,                 14,                   0,            4,       {    0,   3,    6,    9  }   },
-};
-
 int get_rnti_type(const NR_UE_MAC_INST_t *mac, const uint16_t rnti)
 {
   const RA_config_t *ra = &mac->ra;
@@ -1742,11 +1721,6 @@ void nr_ue_process_l1_measurements(NR_UE_MAC_INST_t *mac, frame_t frame, int slo
                          l1_measurements->rsrp_dBm);
 }
 
-initial_pucch_resource_t get_initial_pucch_resource(const int idx)
-{
-  return initial_pucch_resource[idx];
-}
-
 int nr_ue_configure_pucch(NR_UE_MAC_INST_t *mac,
                            int slot,
                            frame_t frame,
@@ -1767,34 +1741,17 @@ int nr_ue_configure_pucch(NR_UE_MAC_INST_t *mac,
   // configure pucch from Table 9.2.1-1
   // only for ack/nack
   if (pucch->initial_pucch_id > -1 && pucch->pucch_resource == NULL) {
-    const initial_pucch_resource_t pucch_resourcecommon = get_initial_pucch_resource(pucch->pucch_ResourceCommon);
-    pucch_pdu->format_type = pucch_resourcecommon.format;
-    pucch_pdu->start_symbol_index = pucch_resourcecommon.startingSymbolIndex;
-    pucch_pdu->nr_of_symbols = pucch_resourcecommon.nrofSymbols;
-
     pucch_pdu->bwp_size = current_UL_BWP->BWPSize;
     pucch_pdu->bwp_start = current_UL_BWP->BWPStart;
-
+    const nr_pucch_common_resource_t res =
+        nr_get_pucch_common_resource(pucch->pucch_ResourceCommon, pucch->initial_pucch_id, pucch_pdu->bwp_size);
+    pucch_pdu->format_type = res.format;
+    pucch_pdu->start_symbol_index = res.start_symbol_index;
+    pucch_pdu->nr_of_symbols = res.nr_of_symbols;
     pucch_pdu->prb_size = 1; // format 0 or 1
-    int RB_BWP_offset;
-    if (pucch->pucch_ResourceCommon == 15)
-      RB_BWP_offset = pucch_pdu->bwp_size >> 2;
-    else
-      RB_BWP_offset = pucch_resourcecommon.PRB_offset;
-
-    int N_CS = pucch_resourcecommon.nb_CS_indexes;
-
-    if (pucch->initial_pucch_id >> 3 == 0) {
-      const int tmp = pucch->initial_pucch_id / N_CS;
-      pucch_pdu->prb_start = RB_BWP_offset + tmp;
-      pucch_pdu->second_hop_prb = pucch_pdu->bwp_size - 1 - RB_BWP_offset - tmp;
-      pucch_pdu->initial_cyclic_shift = pucch_resourcecommon.initial_CS_indexes[pucch->initial_pucch_id % N_CS];
-    } else {
-      const int tmp = (pucch->initial_pucch_id - 8) / N_CS;
-      pucch_pdu->prb_start = pucch_pdu->bwp_size - 1 - RB_BWP_offset - tmp;
-      pucch_pdu->second_hop_prb = RB_BWP_offset + tmp;
-      pucch_pdu->initial_cyclic_shift = pucch_resourcecommon.initial_CS_indexes[(pucch->initial_pucch_id - 8) % N_CS];
-    }
+    pucch_pdu->prb_start = res.prb_start;
+    pucch_pdu->second_hop_prb = res.second_hop_prb;
+    pucch_pdu->initial_cyclic_shift = res.initial_cyclic_shift;
     pucch_pdu->freq_hop_flag = 1;
     pucch_pdu->time_domain_occ_idx = 0;
     // Only HARQ transmitted in default PUCCH
@@ -2432,7 +2389,7 @@ void configure_initial_pucch(PUCCH_sched_t *pucch, int res_ind, int pucch_Resour
   int r_PUCCH = ((2 * n_CCE_0) / N_CCE_0) + (2 * delta_PRI);
   pucch->initial_pucch_id = r_PUCCH;
   pucch->pucch_resource = NULL; // not a dedicated PUCCH-Resource
-  AssertFatal(pucch_ResourceCommon >= 0 && pucch_ResourceCommon < sizeofArray(initial_pucch_resource),
+  AssertFatal(pucch_ResourceCommon >= 0 && pucch_ResourceCommon < NR_NB_PUCCH_RESOURCE_COMMON,
               "invalid pucch_ResourceCommon %d\n",
               pucch_ResourceCommon);
   pucch->pucch_ResourceCommon = pucch_ResourceCommon; // Table 9.2.1-1 row index
