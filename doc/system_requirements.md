@@ -26,7 +26,7 @@ This document describes the minimal and performant system requirements for OpenA
 |Ubuntu 22/24/26  |
 |RHEL 9           |
 |CentOS Stream 9/10 |
-|Fedora 43/44     |
+|Fedora 44/45     |
 |Debian 11/12/13  |
 |Rocky 9          |
 
