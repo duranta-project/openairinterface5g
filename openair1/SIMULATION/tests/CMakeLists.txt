@@ -230,6 +230,8 @@ add_physim_test(physim.5g.nr_pucchsim.test55 "Format 3 3-bit number of symbols =
 add_physim_test(physim.5g.nr_pucchsim.test56 "Format 3 3-bit number of symbols = 4, starting symbol = 8, no frequency hopping, 1/106 PRB, 4RX" nr_pucchsim -R 106 -z4 -i 4 -P 3 -q1 -b 3 -B 3 -I 8 -e -s-7 -n3000 -C)
 add_physim_test(physim.5g.nr_pucchsim.test57 "Format 3 7-bit number of symbols = 14, no frequency hopping, 1/106 PRB, 4RX" nr_pucchsim -R 106 -z4 -i 14 -P 3 -q1 -b 7 -B 3 -e -s-11 -n3000 -C)
 add_physim_test(physim.5g.nr_pucchsim.test58 "Format 3 3-bit number of symbols = 4, frequency hopping, 1/106 PRB, 4RX" nr_pucchsim -R 106 -z4 -i 4 -P 3 -q1 -b 3 -B 3 -I 0 -s-7 -n3000 -C)
+add_physim_test(physim.5g.nr_pucchsim.test59 "Format 1 ACK 10 symbols from symbol 4, OCC 1, 106PRB"
+  nr_pucchsim -R 106 -z4 -i 10 -I 4 -P 1 -b 1 -B 1 -w 1 -s-14 -S-14 -n3000)
 
 ####################################################################################
 ######                           nr_ulsim unit test                           ######

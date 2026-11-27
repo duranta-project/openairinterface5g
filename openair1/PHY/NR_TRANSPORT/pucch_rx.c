@@ -426,17 +426,14 @@ void nr_decode_pucch0(PHY_VARS_gNB *gNB,
   }
 }
 
-static void addIt(const c16_t *in1, cd_t *out1, const c16_t *in2, cd_t *out2)
+static void addIt(const c16_t *in, cd_t *out)
 {
-  cd_t tmp1 = {0}, tmp2 = {0};
+  cd_t tmp = {0};
   for (int n = 0; n < NR_NB_SC_PER_RB; n++) {
-    csum(tmp1, tmp1, in1[n]);
-    csum(tmp2, tmp2, in2[n]);
+    csum(tmp, tmp, in[n]);
   }
-  out1->r += tmp1.r / NR_NB_SC_PER_RB;
-  out1->i += tmp1.i / NR_NB_SC_PER_RB;
-  out2->r += tmp2.r / NR_NB_SC_PER_RB;
-  out2->i += tmp2.i / NR_NB_SC_PER_RB;
+  out->r += tmp.r / NR_NB_SC_PER_RB;
+  out->i += tmp.i / NR_NB_SC_PER_RB;
 }
 
 //*****************************************************************//
@@ -763,8 +760,8 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
 
         else {
           for (int m = 0; m < N_SF_mprime_PUCCH_DMRS_1; m++) {
-            c16_t table = {table_6_3_2_4_1_2_Wi_Re[N_SF_mprime_PUCCH_1][w_index][m],
-                           table_6_3_2_4_1_2_Wi_Im[N_SF_mprime_PUCCH_1][w_index][m]};
+            c16_t table = {table_6_3_2_4_1_2_Wi_Re[N_SF_mprime_PUCCH_DMRS_1][w_index][m],
+                           table_6_3_2_4_1_2_Wi_Im[N_SF_mprime_PUCCH_DMRS_1][w_index][m]};
             if (floor(l / 2) * 12 == (mprime * 12 * N_SF_mprime0_PUCCH_DMRS_1) + (m * 12)) {
               for (int r = 0; r < n_rx; r++) {
                 for (int n = 0; n < 12; n++) {
@@ -790,19 +787,16 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
   cd_t H[16] = {0}, H1[16] = {0};
   cd_t y[16] = {0}, y1[16] = {0};
   const int half_nb_symbols = nb_symbols / 2;
+  // DMRS on even symbols, data on odd symbols; the first hop has floor(nb_symbols / 2) symbols
+  const int nb_dmrs = (nb_symbols + 1) / 2;
+  const int nb_data = nb_symbols / 2;
+  const int nb_dmrs_hop0 = intraSlotFrequencyHopping ? (half_nb_symbols + 1) / 2 : nb_dmrs;
+  const int nb_data_hop0 = intraSlotFrequencyHopping ? half_nb_symbols / 2 : nb_data;
   for (int r = 0; r < n_rx; r++) {
-    for (int l = 0; l <= half_nb_symbols; l++) {
-      const c16_t *dmrs = z_dmrs_rx[r] + l * NR_NB_SC_PER_RB;
-      const c16_t *z = z_rx[r] + l * NR_NB_SC_PER_RB;
-      if (intraSlotFrequencyHopping) { // with Frequency-hopping
-        if (l < nb_symbols / 4)
-          addIt(dmrs, H + r, z, y + r);
-        else
-          addIt(dmrs, H1 + r, z, y1 + r);
-      } else {
-        addIt(dmrs, H + r, z, y + r);
-      }
-    }
+    for (int i = 0; i < nb_dmrs; i++)
+      addIt(z_dmrs_rx[r] + i * NR_NB_SC_PER_RB, i < nb_dmrs_hop0 ? H + r : H1 + r);
+    for (int i = 0; i < nb_data; i++)
+      addIt(z_rx[r] + i * NR_NB_SC_PER_RB, i < nb_data_hop0 ? y + r : y1 + r);
     H[r].r /= half_nb_symbols;
     H[r].i /= half_nb_symbols;
     H1[r].r /= half_nb_symbols;

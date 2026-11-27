@@ -120,7 +120,7 @@ int main(int argc, char **argv)
 
   int c;
   int nrofSymbols_set = 0;
-  while ((c = getopt(argc, argv, "--:O:f:hA:f:g:i:I:P:B:b:t:T:m:n:r:o:s:S:x:y:z:N:F:GR:IL:q:cd:CeH")) != -1) {
+  while ((c = getopt(argc, argv, "--:O:f:hA:f:g:i:I:P:B:b:t:T:m:n:r:o:s:S:x:y:z:N:F:GR:IL:q:cd:CeHw:")) != -1) {
     /* ignore long options starting with '--', option '-O' and their arguments that are handled by configmodule */
     /* with this opstring getopt returns 1 for non-option arguments, refer to 'man 3 getopt' */
     if (c == 1 || c == '-' || c == 'O')
@@ -260,6 +260,10 @@ int main(int argc, char **argv)
       case 'L':
         loglvl = atoi(optarg);
         break;
+      case 'w':
+        timeDomainOCC = atoi(optarg);
+        break;
+
       case 'H':
         format0_freq_hop = true;
         break;
@@ -344,6 +348,7 @@ int main(int argc, char **argv)
         printf("-S Ending SNR, runs from SNR0 to SNR1\n");
         printf("-t Delay spread for multipath channel\n");
         printf("-T to check nacktoack miss for format 1\n");
+        printf("-w Index of the orthogonal sequence of format 1 (timeDomainOCC)\n");
         printf("-x Transmission mode (1,2,6 for the moment)\n");
         printf("-y Number of TX antennas used in eNB\n");
         printf("-z Number of RX antennas used in UE\n");
@@ -587,11 +592,13 @@ int main(int argc, char **argv)
       allocCast3D(chF, struct complexd, UE2gNB->chF, UE2gNB->nb_tx, UE2gNB->nb_rx, UE2gNB->channelF_len, false);
       for (int symb = 0; symb < nrofSymbols; symb++) {
         int i0 = (startingSymbolIndex + symb) * gNB->frame_parms.ofdm_symbol_size;
+        // The hops are on different PRBs: give them opposite phases, so that they cannot be combined coherently
+        const double hop_phase = pucch_tx_pdu.freq_hop_flag && symb >= nrofSymbols / 2 ? 0.5 : 0;
         for (int re = 0; re < N_RB_DL * 12; re++) {
           i = i0 + re;
           struct complexd phasor;
-          phasor.r = cos(2 * M_PI * phase * re);
-          phasor.i = sin(2 * M_PI * phase * re);
+          phasor.r = cos(2 * M_PI * (phase * re + hop_phase));
+          phasor.i = sin(2 * M_PI * (phase * re + hop_phase));
           for (int aarx = 0; aarx < n_rx; aarx++) {
             double txr = txdataF[0][i].r;
             double txi = txdataF[0][i].i;
