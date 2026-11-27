@@ -3405,6 +3405,24 @@ static void nr_rrc_handle_meas_indication(NR_UE_RRC_INST_t *rrc, NRRrcMacMeasDat
   }
 }
 
+static void nr_rrc_ue_process_raw_pdcp(NR_UE_RRC_INST_t *rrc, NRRrcRawPdcp *msg)
+{
+  uint8_t pdcp_processed[9000];
+  nr_pdcp_integrity_data_t integrity;
+  uint32_t rcvd_count = 0;
+  bool ret = pdcp_srb_process_pdu(msg->ue_id, msg->rb_id, msg->buffer, msg->buffer_size, &rcvd_count);
+  if (!ret)
+    return;
+  while (ret) {
+    int out_size = 9000;
+    ret = pdcp_srb_retrieve_sdu(msg->ue_id, msg->rb_id, pdcp_processed, &out_size, &integrity, &rcvd_count);
+    if (ret && out_size != 0) {
+      nr_rrc_ue_decode_dcch(rrc, msg->rb_id, pdcp_processed, out_size, 0 /* unused */, &integrity);
+    }
+  }
+  pdcp_srb_finalize(msg->ue_id, msg->rb_id);
+}
+
 void *rrc_nrue_task(void *args_p)
 {
   UNUSED(args_p);
@@ -3538,6 +3556,10 @@ void *rrc_nrue(void *notUsed)
     /* this is allocated by itti_malloc in PDCP task (deliver_sdu_srb)
        then passed to the RRC task and freed after use */
     free(NR_RRC_DCCH_DATA_IND(msg_p).sdu_p);
+    break;
+
+  case NR_RRC_RAW_PDCP:
+    nr_rrc_ue_process_raw_pdcp(rrc, &NR_RRC_RAW_PDCP(msg_p));
     break;
 
   case NAS_KENB_REFRESH_REQ:

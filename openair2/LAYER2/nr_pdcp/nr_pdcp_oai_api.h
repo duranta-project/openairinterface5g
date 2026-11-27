@@ -116,4 +116,8 @@ void nr_pdcp_get_drb_count_values(ue_id_t ue_id, rb_id_t rb_id, nr_pdcp_count_t 
 
 void add_drb_sl(ue_id_t srcid, NR_SL_RadioBearerConfig_r16_t *sl_rb_config, const nr_pdcp_entity_security_keys_and_algos_t *security_parameters);
 
+bool pdcp_srb_process_pdu(uint32_t ue_id, int rb_id, uint8_t *buffer, int size, uint32_t *rcvd_count_ret);
+bool pdcp_srb_retrieve_sdu(uint32_t ue_id, int rb_id, uint8_t *out_buffer, int *out_size, nr_pdcp_integrity_data_t *out_msg_integrity, uint32_t *rcvd_count);
+void pdcp_srb_finalize(uint32_t ue_id, int rb_id);
+
 #endif /* NR_PDCP_OAI_API_H */

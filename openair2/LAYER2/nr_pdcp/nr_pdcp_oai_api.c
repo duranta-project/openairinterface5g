@@ -349,6 +349,24 @@ bool nr_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
                       const sdu_size_t sdu_buffer_size,
                       uint8_t *const sdu_buffer)
 {
+  /* for SRB, send the raw data to RRC so that the content of the packet
+   * is fully processed (PDCP treatment + RRC treatment) before processing
+   * the next packet (PDCP treatment of the next packet could start before
+   * RRC treatment of the current packet finishes; RRC treatment may change
+   * settings of the PDCP entity - think: security keys - thay may influence
+   * PDCP treatment of the next packet)
+   */
+  if (srb_flagP) {
+    MessageDef *msg = itti_alloc_new_message(TASK_RLC_ENB, 0, NR_RRC_RAW_PDCP);
+    AssertFatal(msg != NULL, "OUT OF MEMORY\n");
+    NR_RRC_RAW_PDCP(msg).ue_id = ctxt_pP->rntiMaybeUEid;
+    NR_RRC_RAW_PDCP(msg).rb_id = rb_id;
+    NR_RRC_RAW_PDCP(msg).buffer_size = sdu_buffer_size;
+    NR_RRC_RAW_PDCP(msg).buffer = sdu_buffer;
+    itti_send_msg_to_task(ctxt_pP->enb_flag ? TASK_RRC_GNB : TASK_RRC_NRUE, 0, msg);
+    return true;
+  }
+
   enqueue_pdcp_data_ind(ctxt_pP, srb_flagP, rb_id, sdu_buffer_size, sdu_buffer);
   return true;
 }
@@ -467,6 +485,7 @@ static void deliver_sdu_srb(void *_ue, nr_pdcp_entity_t *entity,
                             char *buf, int size,
                             const nr_pdcp_integrity_data_t *msg_integrity)
 {
+  AssertFatal(0, "deliver_sdu_srb() should not be called\n");
   nr_pdcp_ue_t *ue = _ue;
   int srb_id;
   int i;
@@ -1131,4 +1150,49 @@ void nr_pdcp_get_drb_count_values(ue_id_t ue_id, rb_id_t rb_id, nr_pdcp_count_t 
   *ul_count = entity->get_pdcp_count_ul(entity);
 
   nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+}
+
+bool pdcp_srb_process_pdu(uint32_t ue_id, int rb_id, uint8_t *buffer, int size, uint32_t *rcvd_count_ret)
+{
+  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_entity_t *rb = nr_pdcp_get_rb(ue, rb_id, 1);
+  if (rb == NULL) {
+    LOG_E(PDCP, "srb %d not found for ue %d\n", rb_id, ue_id);
+    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    return false;
+  }
+  bool ret = nr_pdcp_entity_process_pdu_decode(rb, buffer, size, rcvd_count_ret);
+  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  return ret;
+}
+
+bool pdcp_srb_retrieve_sdu(uint32_t ue_id, int rb_id, uint8_t *out_buffer, int *out_size, nr_pdcp_integrity_data_t *out_msg_integrity, uint32_t *rcvd_count)
+{
+  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_entity_t *rb = nr_pdcp_get_rb(ue, rb_id, 1);
+  if (rb == NULL) {
+    LOG_E(PDCP, "srb %d not found for ue %d\n", rb_id, ue_id);
+    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    return false;
+  }
+  bool ret = nr_pdcp_entity_process_pdu_retrieve(rb, out_buffer, out_size, out_msg_integrity, rcvd_count);
+  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  return ret;
+}
+
+void pdcp_srb_finalize(uint32_t ue_id, int rb_id)
+{
+  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_entity_t *rb = nr_pdcp_get_rb(ue, rb_id, 1);
+  if (rb == NULL) {
+    LOG_E(PDCP, "srb %d not found for ue %d\n", rb_id, ue_id);
+    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    return;
+  }
+  nr_pdcp_entity_process_pdu_finalize(rb);
+  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  return;
 }
