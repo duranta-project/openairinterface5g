@@ -1203,6 +1203,8 @@ void *UE_thread(void *arg)
     curMsg.proc.frame_tx    = ((absolute_slot + duration_rx_to_tx) / nb_slot_frame) % MAX_FRAME_NUMBER;
     curMsg.proc.hfn_rx      = (absolute_slot / nb_slot_frame) / MAX_FRAME_NUMBER;
     curMsg.proc.hfn_tx      = ((absolute_slot + duration_rx_to_tx) / nb_slot_frame) / MAX_FRAME_NUMBER;
+    // the rfsim can get its TX calibration while running
+    mac->phy_applies_ul_power = UE->tx_power->calibrated;
     if (UE->received_config_request) {
       if (UE->sl_mode == SL_MODE2_SUPPORTED) {
         NR_UE_MAC_INST_t *mac = get_mac_inst(UE->Mod_id);
