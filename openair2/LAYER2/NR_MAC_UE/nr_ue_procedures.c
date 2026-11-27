@@ -1925,15 +1925,16 @@ int nr_ue_configure_pucch(NR_UE_MAC_INST_t *mac,
         pucch_pdu->format_type = 4;
         pucch_pdu->nr_of_symbols = pucchres->format.choice.format4->nrofSymbols;
         pucch_pdu->start_symbol_index = pucchres->format.choice.format4->startingSymbolIndex;
-        pucch_pdu->pre_dft_occ_len = pucchres->format.choice.format4->occ_Length;
+        pucch_pdu->n_bit = n_uci;
+        pucch_pdu->pre_dft_occ_len = pucchres->format.choice.format4->occ_Length == NR_PUCCH_format4__occ_Length_n2 ? 2 : 4;
         pucch_pdu->pre_dft_occ_idx = pucchres->format.choice.format4->occ_Index;
         pucch_pdu->data_scrambling_id = pusch_id!= NULL ? *pusch_id : mac->physCellId;
-        if (pucch_Config->format3 == NULL) {
+        if (pucch_Config->format4 == NULL) {
           pucch_pdu->pi_2bpsk = 0;
           pucch_pdu->add_dmrs_flag = 0;
         }
         else {
-          pucchfmt = pucch_Config->format3->choice.setup;
+          pucchfmt = pucch_Config->format4->choice.setup;
           pucch_pdu->pi_2bpsk = pucchfmt->pi2BPSK!= NULL ?  1 : 0;
           pucch_pdu->add_dmrs_flag = pucchfmt->additionalDMRS!= NULL ?  1 : 0;
         }
