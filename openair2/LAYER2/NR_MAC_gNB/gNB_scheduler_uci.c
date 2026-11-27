@@ -1536,7 +1536,7 @@ static bool test_pucch0_vrb_occupation(const NR_PUCCH_Resource_t *resource,
 
 static void set_pucch_allocation(const NR_PUCCH_Resource_t *resource, NR_sched_pucch_t *pucch, int resource_ind, int id)
 {
-  pucch->second_hop_prb = resource->secondHopPRB != NULL ?  *resource->secondHopPRB : 0;
+  pucch->second_hop_prb = resource->secondHopPRB != NULL ? *resource->secondHopPRB : resource->startingPRB;
   if (resource->format.present == NR_PUCCH_Resource__format_PR_format0) {
     pucch->nr_of_symb = resource->format.choice.format0->nrofSymbols;
     pucch->start_symb = resource->format.choice.format0->startingSymbolIndex;
@@ -1589,16 +1589,17 @@ static bool find_pucch_allocation(const NR_UE_UL_BWP_t *ul_bwp,
   }
 }
 
-static void set_pucch0_vrb_occupation(const NR_sched_pucch_t *pucch, uint16_t *vrb_map_UL, const int bwp_start)
+// PRB of PUCCH symbol l: with intra-slot hopping, the first hop has floor(N/2) symbols (TS 38.211 6.3.2.1)
+static int get_pucch_symbol_prb(const NR_sched_pucch_t *pucch, int l)
+{
+  return pucch->nr_of_symb > 1 && l >= pucch->nr_of_symb / 2 ? pucch->second_hop_prb : pucch->prb_start;
+}
+
+static void set_pucch01_vrb_occupation(const NR_sched_pucch_t *pucch, uint16_t *vrb_map_UL, const int bwp_start)
 {
   for (int l = 0; l < pucch->nr_of_symb; l++) {
     uint16_t symb = SL_to_bitmap(pucch->start_symb + l, 1);
-    int prb;
-    if (l == 1 && pucch->second_hop_prb != 0)
-      prb = pucch->second_hop_prb;
-    else
-      prb = pucch->prb_start;
-    vrb_map_UL[bwp_start + prb] |= symb;
+    vrb_map_UL[bwp_start + get_pucch_symbol_prb(pucch, l)] |= symb;
   }
 }
 
@@ -1757,7 +1758,7 @@ int nr_acknack_scheduling(nr_cell_sched_t *cell,
       if (switch_resource) {
         *curr_pucch = new_pucch;
         if (is_short_pucch) {
-          set_pucch0_vrb_occupation(curr_pucch, vrb_map_UL, bwp_start);
+          set_pucch01_vrb_occupation(curr_pucch, vrb_map_UL, bwp_start);
         } else {
           const NR_PUCCH_ResourceId_t res_id = curr_pucch->resource_id;
           NR_PUCCH_Resource_t *resource = get_pucch_resource(pucch_Config, &res_id);
@@ -1841,7 +1842,7 @@ int nr_acknack_scheduling(nr_cell_sched_t *cell,
             f,
             curr_pucch->dai_c);
       // blocking resources for current PUCCH in VRB map
-      set_pucch0_vrb_occupation(curr_pucch, vrb_map_UL, bwp_start);
+      set_pucch01_vrb_occupation(curr_pucch, vrb_map_UL, bwp_start);
       return pucch_index; // index of current PUCCH structure
     }
   }
@@ -1920,7 +1921,7 @@ void nr_sr_reporting(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, frame_t SFN, sl
         curr_pucch->sr_flag = true;
         curr_pucch->r_pucch = -1;
         curr_pucch->active = true;
-        set_pucch0_vrb_occupation(curr_pucch, vrb_map_UL, bwp_start);
+        set_pucch01_vrb_occupation(curr_pucch, vrb_map_UL, bwp_start);
       }
     }
   }
