@@ -20,6 +20,8 @@
 #define NR_RRC_DCCH_DATA_REQ(mSGpTR)            (mSGpTR)->ittiMsg.nr_rrc_dcch_data_req
 #define NR_RRC_DCCH_DATA_IND(mSGpTR)            (mSGpTR)->ittiMsg.nr_rrc_dcch_data_ind
 
+#define NR_RRC_RAW_PDCP(mSGpTR)                 (mSGpTR)->ittiMsg.nr_rrc_raw_pdcp
+
 //-------------------------------------------------------------------------------------------//
 // Messages between RRC and PDCP layers
 typedef struct RrcDcchDataReq_s {
@@ -45,6 +47,13 @@ typedef struct RrcDcchDataInd_s {
   uint8_t      module_id;
   uint8_t      eNB_index; // LG: needed in UE
 } RrcDcchDataInd;
+
+typedef struct NRRrcRawPdcp_s {
+  uint32_t ue_id;
+  int rb_id;
+  int buffer_size;
+  uint8_t *buffer;
+} NRRrcRawPdcp;
 
 typedef struct RrcDcchDataCopyInd_s {
   uint8_t dcch_index;
