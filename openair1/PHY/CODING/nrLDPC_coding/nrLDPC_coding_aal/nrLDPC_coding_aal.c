@@ -1175,13 +1175,20 @@ int32_t nrLDPC_coding_shutdown()
   return 0;
 }
 
-/* Fixed-point input of the bbdev LDPC decoder (non-T2: ACC100, VRB1). Unlike the CPU decoder's min-sum, the card is
-   sensitive to the absolute LLR magnitude, so each code block is scaled so that its median |LLR| lands at a target
-   chosen per modulation, rounded after scaling and saturated at +-127.
-   The median ignores the outliers that set the scale with max normalisation (up to ~20x the mean with the 2-layer
-   L-best receivers), which squeezed the rest of the block into a few levels. Targets tuned on VRB1 (nr_ulsim, AWGN,
-   1 and 2 layers, ML / L-best / L=1, 2 and 4 Rx): 14 up to 64QAM, 44 for 256QAM. */
-static void llr_scaling(const int16_t *llr, int llr_len, uint8_t *llr_scaled, int Qm)
+/* Fixed-point input of the bbdev LDPC decoder. Unlike the CPU decoder's min-sum, the cards are sensitive to the
+   absolute LLR magnitude, so each code block is scaled so that its median |LLR| lands at a target chosen per card and
+   modulation, rounded after scaling and saturated at +-127. The median ignores the outliers that set the scale with
+   max normalisation (up to ~20x the mean with the 2-layer L-best receivers), which squeezed the rest of the block into
+   a few levels; plain saturation (the former T2 input) clips most 16QAM-256QAM LLRs. Targets tuned with nr_ulsim (AWGN,
+   QPSK-256QAM, 1 and 2 layers, ML / L-best / L=1, 2 and 4 Rx) on VRB1 (also used for ACC100, not tuned) and T2. */
+static float llr_target(bool is_t2, int Qm)
+{
+  if (is_t2)
+    return Qm <= 4 ? 24.0f : Qm == 6 ? 16.0f : 40.0f;
+  return Qm == 8 ? 44.0f : 14.0f;
+}
+
+static void llr_scaling(const int16_t *llr, int llr_len, uint8_t *llr_scaled, float target)
 {
   uint16_t hist[4096] = {0};
   for (int i = 0; i < llr_len; i++) {
@@ -1191,7 +1198,6 @@ static void llr_scaling(const int16_t *llr, int llr_len, uint8_t *llr_scaled, in
   int median = 0;
   for (int c = 0; c + hist[median] < (llr_len + 1) / 2; median++)
     c += hist[median];
-  const float target = Qm == 8 ? 44.0f : 14.0f;
   const simde__m128 scale = simde_mm_set1_ps(target / (median > 0 ? median : 1));
   for (int i = 0; i < llr_len; i += 8) {
     const simde__m128i v = simde_mm_loadu_si128((const simde__m128i *)&llr[i]);
@@ -1232,18 +1238,7 @@ int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *nrLDPC_slot_dec
     size_t data_off = 0;
     for (int r = 0; r < p->C; r++) {
       uint32_t E = r < p->first_rE2 ? p->E : p->E2;
-      if (active_dev.is_t2) {
-        // For the T2, we simply saturate the LLRs.
-        uint16_t z_ol[LDPC_MAX_CB_SIZE] __attribute__((aligned(16)));
-        memcpy(z_ol, p->llr + data_off, E * sizeof(uint16_t));
-        simde__m128i *pv_ol128 = (simde__m128i *)z_ol;
-        simde__m128i *pl_ol128 = (simde__m128i *)&l_ol[offset];
-        for (int i = 0, j = 0; j < ((E + 15) >> 4); i += 2, j++) {
-          pl_ol128[j] = simde_mm_packs_epi16(pv_ol128[i], pv_ol128[i + 1]);
-        }
-      } else {
-        llr_scaling(p->llr + data_off, E, &l_ol[offset], p->Qm);
-      }
+      llr_scaling(p->llr + data_off, E, &l_ol[offset], llr_target(active_dev.is_t2, p->Qm));
       offset += LDPC_MAX_CB_SIZE;
       data_off += E;
     }
