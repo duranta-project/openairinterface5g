@@ -987,9 +987,6 @@ struct nr_dl_sched_params {
   int max_num_ue; ///< max UEs to schedule
   uint16_t *vrb_map[MAX_NUM_BEAM_PERIODS]; ///< per-beam VRB maps [275], mutable
   int n_rb_avail[MAX_NUM_BEAM_PERIODS]; ///< available RBs per beam
-  int min_mcs; ///< minimum MCS from BLER config
-  float bler_lower; ///< BLER lower threshold (increase MCS if below)
-  float bler_upper; ///< BLER upper threshold (decrease MCS if above)
 };
 
 /// Per-UE scheduling candidate — read-only inputs for the policy function.
@@ -1005,7 +1002,6 @@ struct nr_dl_candidate {
   float avg_throughput; ///< EWMA goodput in bps (dl_thr_ue)
   float delta_olla;
   int snrx10;
-  float bler; ///< current BLER estimate
   int current_mcs; ///< current MCS state (retx: from HARQ, new tx: from BLER tracker)
   int max_mcs; ///< max allowed MCS (config + UE capability)
   int mcs_table; ///< MCS table index (from BWP config)
@@ -1104,11 +1100,7 @@ typedef struct nr_ul_sched_params {
   uint16_t *vrb_map_UL[MAX_NUM_BEAM_PERIODS]; ///< per-beam VRB maps, mutable
   int n_rb_avail[MAX_NUM_BEAM_PERIODS]; ///< available RBs per beam
   int min_rb;
-  int min_mcs;
-  float bler_lower;
-  float bler_upper;
   const NR_ServingCellConfigCommon_t *scc;
-  const NR_bler_options_t *bler_opts; ///< UL BLER options (for adapt_ul_mcs)
 } nr_ul_sched_params_t;
 
 struct nr_ul_candidate {
@@ -1124,7 +1116,6 @@ struct nr_ul_candidate {
   float avg_throughput;
   float delta_olla;
   int snrx10;
-  float bler;
   int current_mcs;
   int max_mcs;
   int mcs_table;
