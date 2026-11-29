@@ -503,7 +503,6 @@ static int collect_dl_candidates(nr_cell_sched_t *cell,
           .retx_harq_pid = harq_pid,
           .retx_rbSize = harq->sched_pdsch.rbSize,
           .avg_throughput = UE->dl_thr_ue,
-          .bler = olla_get_current_bler(&sched_ctrl->dl_bler_stats), // TODO necessary?
           .delta_olla = sched_ctrl->dl_bler_stats.delta_olla,
           .snrx10 = sched_ctrl->dl_bler_stats.snrx10_equiv,
           .current_mcs = harq->sched_pdsch.mcs,
@@ -547,7 +546,6 @@ static int collect_dl_candidates(nr_cell_sched_t *cell,
           .retx_harq_pid = -1,
           .pending_bytes = sched_ctrl->num_total_bytes,
           .avg_throughput = UE->dl_thr_ue,
-          .bler = olla_get_current_bler(&sched_ctrl->dl_bler_stats), // TODO necessary?
           .delta_olla = sched_ctrl->dl_bler_stats.delta_olla,
           .snrx10 = sched_ctrl->dl_bler_stats.snrx10_equiv,
           .current_mcs = sched_ctrl->dl_bler_stats.mcs,
@@ -767,9 +765,6 @@ static void nr_dl_schedule(gNB_MAC_INST *mac,
       .slot = slot,
       .num_beams = num_beams,
       .max_num_ue = max_num_ue,
-      .min_mcs = cell->dl_bler.min_mcs,
-      .bler_lower = cell->dl_bler.lower,
-      .bler_upper = cell->dl_bler.upper,
   };
   for (int b = 0; b < num_beams; b++) {
     params.vrb_map[b] = cell->common_channels.vrb_map[b];
