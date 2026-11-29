@@ -2283,10 +2283,6 @@ static int nr_ul_schedule(gNB_MAC_INST *nrmac,
       .num_beams = num_beams,
       .max_num_ue = max_num_ue,
       .min_rb = min_rb,
-      .min_mcs = cell->ul_bler.min_mcs,
-      .bler_lower = cell->ul_bler.lower,
-      .bler_upper = cell->ul_bler.upper,
-      .bler_opts = &cell->ul_bler,
       .scc = scc,
   };
   const int index = ul_buffer_index(sched_frame, sched_slot, slots_per_frame, cell->vrb_map_UL_size);
@@ -2819,7 +2815,6 @@ static int collect_ul_candidates(gNB_MAC_INST *mac,
       cand.retx_harq_pid = ul_harq_pid;
       cand.retx_rbSize = retInfo->rbSize;
       cand.current_mcs = retInfo->mcs;
-      cand.bler = olla_get_current_bler(&sched_ctrl->ul_bler_stats);
       candidates[numUE++] = cand;
       continue;
     }
@@ -2858,7 +2853,6 @@ static int collect_ul_candidates(gNB_MAC_INST *mac,
     cand.retx_harq_pid = -1;
     cand.sched_long_inactivity = long_inactivity;
     cand.pending_bytes = B;
-    cand.bler = olla_get_current_bler(&sched_ctrl->ul_bler_stats);
     cand.current_mcs = sched_ctrl->ul_bler_stats.mcs;
     cand.max_mcs = max_mcs;
     cand.delta_olla = sched_ctrl->ul_bler_stats.delta_olla;
