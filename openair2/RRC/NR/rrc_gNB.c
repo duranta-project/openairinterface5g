@@ -3178,7 +3178,14 @@ static void rrc_CU_process_ue_modification_required(MessageDef *msg_p, instance_
   bool on_source_du = UE->ho_context && UE->ho_context->source && UE->ho_context->source->cell
                       && UE->ho_context->source->cell->assoc_id == assoc_id;
   if (on_source_du) {
-    LOG_W(NR_RRC, "UE %d: UE Context Modification Required during handover, ignoring message\n", UE->rrc_ue_id);
+    /* TS 38.473 clause 8.3.5.2A: refuse if none of the requested mods can run */
+    LOG_W(NR_RRC, "UE %d: UE Context Modification Required during handover, refusing\n", UE->rrc_ue_id);
+    f1ap_ue_context_modif_refuse_t refuse = {
+        .gNB_CU_ue_id = required->gNB_CU_ue_id,
+        .gNB_DU_ue_id = required->gNB_DU_ue_id,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_INTERACTION_WITH_OTHER_PROCEDURE},
+    };
+    rrc->mac_rrc.ue_context_modification_refuse(msg_p->ittiMsgHeader.originInstance, &refuse);
     return;
   }
 
