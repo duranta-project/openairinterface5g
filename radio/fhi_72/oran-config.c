@@ -834,8 +834,9 @@ static bool set_fh_srs_config(__attribute__((unused))void *mplane_api,
                               int nsrs,
                               struct xran_srs_config *srs_config)
 {
-  /* deprecated */
-  srs_config->symbMask = 0;
+  /**< SRS symbol mask, for O-RU emulation (CAT B) in xran;
+   * but also needed for the SRS C-plane -> see oran_allocate_buffers() */
+  srs_config->symbMask = s7cfg->srs_symb_mask;
   /**< SRS slot within TDD period (special slot), for O-RU emulation */
   srs_config->slot = 0;
   /**< tti offset to delay the transmission of NDM SRS UP, for O-RU emulation */
