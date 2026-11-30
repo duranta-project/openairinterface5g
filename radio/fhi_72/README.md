@@ -42,7 +42,7 @@ It calls various helper function in the same file to set up DPDK memory buffer
 More detailed information about the xran callbacks can be taken from the xran
 documentation.
 
-During normal operation, `split7_thread()` reads PUSCH and PRACH through
+During normal operation, `split7_thread()` reads PUSCH, SRS and PRACH through
 `process_ul_data()`, and OAI calls into the driver through `fhi72_transport_t`:
 `oran_prec_bf()` for precoding, `oran_dl_up()` for PDSCH
 and `oran_cp()` for CP UL/DL.

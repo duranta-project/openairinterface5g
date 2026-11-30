@@ -286,8 +286,13 @@ static void oran_allocate_buffers(void *handle,
   struct xran_prb_map dlPm = get_xran_prb_map(fh_config, XRAN_DIR_DL, 0, 14);
   struct xran_prb_map ulPm = get_xran_prb_map(fh_config, XRAN_DIR_UL, 0, 14);
   struct xran_prb_map prachPm = get_xran_prb_map_prach(fh_config);
+  const uint16_t srs_symb_mask = fh_config->srs_conf.symbMask;
+  struct xran_prb_map srsPm = get_xran_prb_map(fh_config, XRAN_DIR_UL, __builtin_ctz(srs_symb_mask), __builtin_popcount(srs_symb_mask));
   struct xran_prb_map dlPmMixed = {0};
   struct xran_prb_map ulPmMixed = {0};
+  /* no SRS in the mixed slot: the MAC schedules SRS in full UL slots only (see nr_schedule_periodic_srs()
+     and verify_aperiodic_srs()); TODO: pass per-slot L1 info (once multi-sections per symbol is implemented) */
+  struct xran_prb_map srsPmMixed = {0};
   uint32_t idx = 0;
 
   if (fh_config->frame_conf.nFrameDuplexType == XRAN_TDD) {
@@ -361,6 +366,26 @@ static void oran_allocate_buffers(void *handle,
                                fh_config,
                                size_of_prb_map_prach,
                                &prachConf);
+
+  // SRS
+  if (fh_config->srsEnable) {
+    oran_cplane_prb_config srsConf = {
+        .nTddPeriod = fh_config->frame_conf.nTddPeriod,
+        .mixed_slot_index = idx,
+        .slotMap = srsPm,
+        .mixedSlotMap = srsPmMixed,
+    };
+    oran_allocate_uplane_buffers(pi->instanceHandle, bl->srsdst, bl->bufs.srs, fh_config->nAntElmTRx, rxBufSize);
+    oran_allocate_cplane_buffers(pi->instanceHandle,
+                                 bl->srsdstdecomp,
+                                 bl->bufs.srsdecomp,
+                                 fh_config->nAntElmTRx,
+                                 xran_max_sections_per_slot,
+                                 mtu,
+                                 fh_config,
+                                 size_of_prb_map,
+                                 &srsConf);
+  }
 
   struct xran_buffer_list *src[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN];
   struct xran_buffer_list *srccp[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN];
