@@ -26,7 +26,7 @@ typedef struct {
 } oru_fh_tdd_pattern_t;
 
 typedef struct {
-  fh_comp_method_t comp_type;
+  fh_comp_method_t comp_method;
   int numerology;
   uint16_t num_prbs;
   // MTU configuration

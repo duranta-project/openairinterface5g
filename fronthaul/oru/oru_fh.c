@@ -81,8 +81,10 @@ static void timer_cb(uint64_t s_abs, void *user_data)
 
 void *oru_fh_init(oru_fh_config_t *cfg)
 {
-  AssertFatal(cfg->comp_type < FH_COMP_NUM_METHODS,
-              "comp_type %d out of range [0..%d]\n", cfg->comp_type, FH_COMP_NUM_METHODS - 1);
+  AssertFatal(cfg->comp_method < FH_COMP_NUM_METHODS,
+              "comp_method %d out of range [0..%d]\n",
+              cfg->comp_method,
+              FH_COMP_NUM_METHODS - 1);
 
   char *argv[64];
   int argc = 0;
@@ -238,7 +240,7 @@ void *oru_fh_init(oru_fh_config_t *cfg)
                                                &fh->io,
                                                cfg->mtu,
                                                &cfg->eaxc_lists,
-                                               cfg->comp_type,
+                                               cfg->comp_method,
                                                cfg->prach_kbar);
 
   return fh;
