@@ -9,6 +9,7 @@
 
 #include "LAYER2/NR_MAC_gNB/mac_proto.h"
 #include "gNB_scheduler_ulsch_mu_mimo_policies.h"
+#include "mu_grouping_utils.h"
 #include "executables/softmodem-common.h"
 #include "common/utils/nr/nr_common.h"
 #include "utils.h"
@@ -1754,24 +1755,16 @@ void handle_nr_srs_measurements(gNB_MAC_INST *nrmac,
       if (!cell->radio_config.ul_mu_mimo)
         break;
 
-      const uint8_t ul_ri = sched_ctrl->srs_feedback.ul_ri;
-      const uint16_t num_rx = nr_srs_channel_iq_matrix.num_gnb_antenna_elements;
-      const uint16_t num_prgs = nr_srs_channel_iq_matrix.num_prgs;
-      nr_srs_sig_t *sig = nr_srs_sig_create((const c16_t *)nr_srs_channel_iq_matrix.channel_matrix,
-                                            num_prgs,
-                                            num_rx,
-                                            nr_srs_channel_iq_matrix.num_ue_srs_ports,
-                                            ul_ri,
-                                            current_BWP->transform_precoding,
-                                            sched_ctrl->srs_feedback.tpmi);
-      nr_srs_eff_channel_info_t *srs_eff = &sched_ctrl->srs_eff_channel_info;
-      nr_srs_sig_free(srs_eff->sig);
-      *srs_eff = (nr_srs_eff_channel_info_t){.valid = sig != NULL,
-                                             .time = {.f = frame, .s = slot, .mu = current_BWP->scs},
-                                             .num_layers = ul_ri + 1,
-                                             .num_rx = num_rx,
-                                             .num_prg = num_prgs,
-                                             .sig = sig};
+      nr_srs_channel_update(&UE->srs_channel,
+                            (const c16_t *)nr_srs_channel_iq_matrix.channel_matrix,
+                            nr_srs_channel_iq_matrix.num_ue_srs_ports,
+                            nr_srs_channel_iq_matrix.num_gnb_antenna_elements,
+                            nr_srs_channel_iq_matrix.num_prgs,
+                            sched_ctrl->srs_feedback.ul_ri,
+                            current_BWP->transform_precoding,
+                            sched_ctrl->srs_feedback.tpmi,
+                            frame,
+                            slot);
       nr_mu_update_pair_cache(nrmac, cell, UE);
       break;
     }
