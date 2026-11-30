@@ -25,8 +25,19 @@ typedef struct {
   uint32_t tdd_pattern_length_slots;
 } oru_fh_tdd_pattern_t;
 
+// Presence of the udCompHdr in the U-Plane sections
+typedef enum {
+  FH_COMP_HDR_DYNAMIC = 0,
+  FH_COMP_HDR_STATIC = 1,
+} fh_comp_hdr_type_t;
+
 typedef struct {
   fh_comp_method_t comp_method;
+  fh_comp_hdr_type_t comp_hdr_type;
+  // static only: IQ width of comp_method in both directions
+  uint8_t iq_width;
+  // static only: PRACH IQ width; 0 = iq_width
+  uint8_t iq_width_prach;
   int numerology;
   uint16_t num_prbs;
   // MTU configuration
