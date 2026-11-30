@@ -66,6 +66,16 @@ void nr_fill_rx_indication(fapi_nr_rx_indication_t *rx_ind,
 {
 }
 
+// pbchsim does not search for the sidelink SS/PSBCH block
+void nr_fill_sl_rx_indication(sl_nr_rx_indication_t *rx_ind,
+                              uint8_t pdu_type,
+                              PHY_VARS_NR_UE *ue,
+                              uint16_t n_pdus,
+                              void *typeSpecific,
+                              uint16_t rx_slss_id)
+{
+}
+
 configmodule_interface_t *uniqCfg = NULL;
 int main(int argc, char **argv)
 {

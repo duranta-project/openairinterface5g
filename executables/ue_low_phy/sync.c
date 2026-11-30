@@ -72,7 +72,7 @@ static int cell_search(ue_low_phy_device_t *dev, void *ctx_v, int expected_pci, 
   }
 
   nr_ssb_search_params_t sp = {
-      .dl_CarrierFreq = fp->dl_CarrierFreq,
+      .carrier_freq = fp->dl_CarrierFreq,
       .sampling_rate = fp->samples_per_subframe * 1000,
       .slots_per_frame = fp->slots_per_frame,
       .slots_per_subframe = fp->slots_per_subframe,
@@ -81,7 +81,8 @@ static int cell_search(ue_low_phy_device_t *dev, void *ctx_v, int expected_pci, 
       .ofdm_offset_divisor = fp->ofdm_offset_divisor,
       .nb_antennas_rx = num_rx,
       .symbols_per_slot = fp->symbols_per_slot,
-      .N_RB_DL = fp->N_RB_DL,
+      .N_RB = fp->N_RB_DL,
+      .ssb_num_symbols = NR_N_SYMBOLS_SSB,
       .nb_prefix_samples = fp->nb_prefix_samples,
       .nb_prefix_samples0 = fp->nb_prefix_samples0,
       .subcarrier_spacing = fp->subcarrier_spacing,
@@ -119,7 +120,7 @@ static int cell_search(ue_low_phy_device_t *dev, void *ctx_v, int expected_pci, 
     for (int g = 0; g < num_gscn && !found; g++) {
       ssb_start_subcarrier = gscn_list[g].ssbFirstSC;
       for (int nid2 = 0; nid2 < 3; nid2++)
-        generate_pss_nr_time(fft_size, fp->first_carrier_offset, nid2, ssb_start_subcarrier, pssTime[nid2]);
+        generate_pss_nr_time(fft_size, fp->first_carrier_offset, nid2, ssb_start_subcarrier, false, pssTime[nid2]);
       memset(rxdataF_buf, 0, 4 * num_rx * fft_size * sizeof(c16_t));
       sp.ssb_start_subcarrier = ssb_start_subcarrier;
       found = nr_search_ssb_common(&sp);
