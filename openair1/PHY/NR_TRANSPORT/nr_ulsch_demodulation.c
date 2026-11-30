@@ -308,6 +308,54 @@ typedef struct {
 } nr_uci_mapping_t;
 
 /*
+ * UL-SCH offsets: cumulative data bits per symbol, given the REs available
+ * to UL-SCH in each symbol after UCI placement.
+ */
+static void nr_ulsch_offsets(int ulsch_offset[NR_SYMBOLS_PER_SLOT],
+                             const uint32_t re_ulsch[NR_SYMBOLS_PER_SLOT],
+                             uint32_t bits_per_re,
+                             int nb_symb)
+{
+  ulsch_offset[0] = 0;
+  for (int s = 0; s < nb_symb - 1; s++)
+    ulsch_offset[s + 1] = ulsch_offset[s] + re_ulsch[s] * bits_per_re;
+}
+
+/*
+ * CSI2 placement in the REs left after ACK (O_ack > 2) and CSI1 (M_ul on input), TS 38.212 6.2.7.
+ * The REs taken by CSI2 are removed from M_ul. CSI2 can overlap reserved ACK REs (O_ack <= 2),
+ * which ACK later punctures.
+ */
+static void nr_uci_map_csi2(nr_uci_mapping_t *map,
+                            uint32_t Q_dash_CSI2,
+                            uint32_t bits_per_re,
+                            int nb_symb,
+                            uint32_t csi_symb_mask,
+                            uint32_t M_ul[NR_SYMBOLS_PER_SLOT])
+{
+  DevAssert(Q_dash_CSI2 > 0);
+  uint32_t re_assigned_csi2 = 0;
+  for (int s = 0; s < nb_symb; s++) {
+    map->csi2_offset[s] = re_assigned_csi2 * bits_per_re;
+    map->d_csi2[s] = 0;
+    map->q_csi2[s] = 0;
+    if (IS_BIT_SET(csi_symb_mask, s) && re_assigned_csi2 < Q_dash_CSI2 && M_ul[s] > 0) {
+      const uint32_t re_rem_csi2 = Q_dash_CSI2 - re_assigned_csi2;
+      // if the remaining CSI2 resources to be placed are less than the ones available in the symbol
+      if (re_rem_csi2 < M_ul[s]) {
+        map->d_csi2[s] = M_ul[s] / re_rem_csi2;
+        map->q_csi2[s] = re_rem_csi2;
+      } else { // all the available REs are used, d = 1
+        map->d_csi2[s] = 1;
+        map->q_csi2[s] = M_ul[s];
+      }
+      M_ul[s] -= map->q_csi2[s];
+      re_assigned_csi2 += map->q_csi2[s];
+    }
+  }
+}
+
+/*
  * Builds, per OFDM symbol, the mapping information the gNB needs to demultiplex
  * UCI (HARQ-ACK, CSI part 1, CSI part 2) from UL-SCH data on PUSCH.
  * It mirrors the UE-side multiplexing procedure of TS 38.212 Section 6.2.7.
@@ -321,10 +369,11 @@ typedef struct {
  *    are spread with spacing d = floor(available / remaining); otherwise all available REs
  *    are used (d = 1).
  */
-nr_uci_mapping_t init_nr_uci_pusch_demux(const nfapi_nr_pusch_pdu_t *pusch_pdu,
-                                         rate_match_info_uci_t *uci_info,
-                                         NR_DL_FRAME_PARMS *frame_parms,
-                                         NR_gNB_PUSCH *pusch_vars)
+static nr_uci_mapping_t init_nr_uci_pusch_demux(const nfapi_nr_pusch_pdu_t *pusch_pdu,
+                                                rate_match_info_uci_t *uci_info,
+                                                NR_DL_FRAME_PARMS *frame_parms,
+                                                const int16_t *ul_valid_re_per_slot,
+                                                nr_csip2_dynamic_t *csip2_info)
 {
   nr_uci_mapping_t map = {0};
   int first_non_dmrs_sym = 0;
@@ -341,21 +390,18 @@ nr_uci_mapping_t init_nr_uci_pusch_demux(const nfapi_nr_pusch_pdu_t *pusch_pdu,
   // Track how many REs we have successfully "assigned" across symbols
   uint32_t re_assigned_ack = 0;
   uint32_t re_actual_ack = 0;
-  uint32_t M_ul[14] = {0};
   uint32_t curr_ack_offset = 0;
-  map.ulsch_offset[0] = 0;
+  uint32_t M_ul[NR_SYMBOLS_PER_SLOT];
+  // resources available for transmission of data in PUSCH symbol
+  for (int s = 0; s < frame_parms->symbols_per_slot; s++)
+    M_ul[s] = ul_valid_re_per_slot[s];
   if (!(pusch_pdu->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_UCI)) {
-    for (int s = 0; s < frame_parms->symbols_per_slot; s++) {
-      if (s < frame_parms->symbols_per_slot - 1)
-        map.ulsch_offset[s + 1] = map.ulsch_offset[s] + (pusch_vars->ul_valid_re_per_slot[s] * bits_per_re);
-    }
+    nr_ulsch_offsets(map.ulsch_offset, M_ul, bits_per_re, frame_parms->symbols_per_slot);
     return map;
   }
 
   int Q_ack = uci_info->E_uci_ACK / bits_per_re; // includes reserved resources if O_ack <= 2
   for (int s = 0; s < frame_parms->symbols_per_slot; s++) {
-    // resources available for transmission of data in PUSCH symbol
-    M_ul[s] = pusch_vars->ul_valid_re_per_slot[s];
     map.d_ack[s] = 0;
     map.d_ack_rvd[s] = 0;
     map.ack_offset[s] = curr_ack_offset;
@@ -366,7 +412,7 @@ nr_uci_mapping_t init_nr_uci_pusch_demux(const nfapi_nr_pusch_pdu_t *pusch_pdu,
       uint32_t re_remaining = Q_ack - re_assigned_ack; // includes reserved resources if O_ack <= 2
       uint32_t re_remaining_actual = uci_info->Q_dash_ACK - re_actual_ack;
       // if the remaining ACK resources to be placed are less than the ones available in the symbol
-      if (re_remaining < pusch_vars->ul_valid_re_per_slot[s]) {
+      if (re_remaining < ul_valid_re_per_slot[s]) {
         if (uci_info->O_ack <= 2)
           map.q_ack_rvd[s] += re_remaining;
         // For O_ack <= 2 the actual ACK REs are a subset of the reserved ones: if fewer actual REs than
@@ -395,7 +441,7 @@ nr_uci_mapping_t init_nr_uci_pusch_demux(const nfapi_nr_pusch_pdu_t *pusch_pdu,
         if (uci_info->O_ack > 2)
           M_ul[s] = 0;
         else
-          map.q_ack_rvd[s] += pusch_vars->ul_valid_re_per_slot[s];
+          map.q_ack_rvd[s] += ul_valid_re_per_slot[s];
         uint32_t d_scaling = 1;
         if (uci_info->O_ack <= 2 && re_remaining_actual < map.q_ack_rvd[s])
           d_scaling = re_remaining_actual ? map.q_ack_rvd[s] / re_remaining_actual : 0;
@@ -404,10 +450,10 @@ nr_uci_mapping_t init_nr_uci_pusch_demux(const nfapi_nr_pusch_pdu_t *pusch_pdu,
         map.d_ack[s] = d_scaling;
         if (uci_info->O_ack <= 2)
           map.d_ack_rvd[s] = 1;
-        uint32_t n_actual = (uci_info->O_ack <= 2) ? re_remaining_actual : pusch_vars->ul_valid_re_per_slot[s];
+        uint32_t n_actual = (uci_info->O_ack <= 2) ? re_remaining_actual : ul_valid_re_per_slot[s];
         map.q_ack[s] = n_actual;
         curr_ack_offset += bits_per_re * n_actual;
-        re_assigned_ack += pusch_vars->ul_valid_re_per_slot[s];
+        re_assigned_ack += ul_valid_re_per_slot[s];
         re_actual_ack += n_actual;
       }
     } else
@@ -415,23 +461,20 @@ nr_uci_mapping_t init_nr_uci_pusch_demux(const nfapi_nr_pusch_pdu_t *pusch_pdu,
   }
   // if there are no CSI resources to be assigned we conclude the procedure
   if (uci_info->Q_dash_CSI1 == 0) {
-    // UL-SCH offsets: cumulative data bits per symbol, given the REs left after ACK
-    for (int s = 0; s < frame_parms->symbols_per_slot; s++) {
-      if (s < frame_parms->symbols_per_slot - 1)
-        map.ulsch_offset[s + 1] = map.ulsch_offset[s] + (M_ul[s] * bits_per_re);
-    }
+    nr_ulsch_offsets(map.ulsch_offset, M_ul, bits_per_re, frame_parms->symbols_per_slot);
     return map;
   }
 
   uint32_t re_assigned_csi1 = 0;
-  uint32_t re_assigned_csi2 = 0;
+  csip2_info->csi_symb_mask = 0;
   for (int s = 0; s < frame_parms->symbols_per_slot; s++) {
     // CSI starts from the first non-DMRS symbol
     bool is_csi_sym = (s >= first_non_dmrs_sym) && !IS_BIT_SET(pusch_pdu->ul_dmrs_symb_pos, s);
+    if (is_csi_sym)
+      csip2_info->csi_symb_mask |= 1 << s;
     // CSI1 cannot be mapped on reserved ACK REs
     uint32_t re_avail_for_csi1 = M_ul[s] - map.q_ack_rvd[s];
     map.csi1_offset[s] = re_assigned_csi1 * bits_per_re;
-    map.csi2_offset[s] = re_assigned_csi2 * bits_per_re;
     if (is_csi_sym && re_assigned_csi1 < uci_info->Q_dash_CSI1 && re_avail_for_csi1 > 0) {
       uint32_t re_rem_csi1 = uci_info->Q_dash_CSI1 - re_assigned_csi1;
       // if the remaining CSI1 resources to be placed are less than the ones available in the symbol
@@ -450,31 +493,13 @@ nr_uci_mapping_t init_nr_uci_pusch_demux(const nfapi_nr_pusch_pdu_t *pusch_pdu,
       map.d_csi1[s] = 0;
       map.q_csi1[s] = 0;
     }
-    // CSI2 uses whatever is left in the symbol after ACK (O_ack > 2) and CSI1. For O_ack <= 2 this
-    // still includes the reserved ACK REs, which CSI2 may overlap (and which ACK later punctures).
-    uint32_t re_avail_for_csi2 = M_ul[s];
-    if (is_csi_sym && re_assigned_csi2 < uci_info->Q_dash_CSI2 && re_avail_for_csi2 > 0) {
-      uint32_t re_rem_csi2 = uci_info->Q_dash_CSI2 - re_assigned_csi2;
-      // if the remaining CSI2 resources to be placed are less than the ones available in the symbol
-      if (re_rem_csi2 < re_avail_for_csi2) {
-        map.d_csi2[s] = re_avail_for_csi2 / re_rem_csi2;
-        map.q_csi2[s] = re_rem_csi2;
-        M_ul[s] -= re_rem_csi2;
-        re_assigned_csi2 += re_rem_csi2;
-      } else { // if the remaining CSI2 resources to be placed are equal or more than the ones available in the symbol
-        map.d_csi2[s] = 1;
-        map.q_csi2[s] = re_avail_for_csi2;
-        M_ul[s] = 0;
-        re_assigned_csi2 += re_avail_for_csi2;
-      }
-    } else {
-      map.d_csi2[s] = 0;
-      map.q_csi2[s] = 0;
-    }
-    // UL-SCH gets the REs left in M_ul[s]; accumulate the offset for the next symbol
-    if (s < frame_parms->symbols_per_slot - 1)
-      map.ulsch_offset[s + 1] = map.ulsch_offset[s] + (M_ul[s] * bits_per_re);
+    // REs left after ACK (O_ack > 2) and CSI1, shared by CSI2 (if any) and UL-SCH.
+    // For O_ack <= 2 this still includes the reserved ACK REs.
+    csip2_info->re_csi2_ulsch[s] = M_ul[s];
   }
+  if (uci_info->Q_dash_CSI2 > 0)
+    nr_uci_map_csi2(&map, uci_info->Q_dash_CSI2, bits_per_re, frame_parms->symbols_per_slot, csip2_info->csi_symb_mask, M_ul);
+  nr_ulsch_offsets(map.ulsch_offset, M_ul, bits_per_re, frame_parms->symbols_per_slot);
   return map;
 }
 
@@ -693,7 +718,10 @@ static uint32_t average_u32(const uint32_t *x, uint16_t size)
   return (uint32_t)(sum_x / size);
 }
 
-static rate_match_info_uci_t get_uci_on_pusch_info(const nfapi_nr_pusch_pdu_t *pusch_pdu, const nr_ptrs_info_t *ptrs_info, int G)
+static rate_match_info_uci_t get_uci_on_pusch_info(const nfapi_nr_pusch_pdu_t *pusch_pdu,
+                                                   nr_csip2_dynamic_t *csip2_info,
+                                                   const nr_ptrs_info_t *ptrs_info,
+                                                   int G)
 {
   rate_match_info_uci_t uci_info = {0};
   if (!(pusch_pdu->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_UCI)) {
@@ -714,6 +742,7 @@ static rate_match_info_uci_t get_uci_on_pusch_info(const nfapi_nr_pusch_pdu_t *p
             pusch_pdu->ul_dmrs_symb_pos,
             ptrs_info->ptrs_symbols,
             ptrs_info->n_ptrs);
+  csip2_info->s1 = s1;
 
   // if the number of HARQ-ACK information bits to be transmitted on PUSCH is 0, 1 or 2 bits
   // the number of reserved resource elements for potential HARQ-ACK transmission is calculated using oack = 2
@@ -737,6 +766,7 @@ static rate_match_info_uci_t get_uci_on_pusch_info(const nfapi_nr_pusch_pdu_t *p
   int Kprime = Bprime / C;
   int Zout = get_Zout(get_Kb(pusch_pdu->maintenance_parms_v3.ldpcBaseGraph, B), Kprime);
   uint32_t sumKr = get_K(Zout, pusch_pdu->maintenance_parms_v3.ldpcBaseGraph) * C;
+  csip2_info->sumKr = sumKr;
 
   // get the number of coded HARQ-ACK symbols and bits, TS 38.212 section 6.3.2.4.1.1
   double beta = get_beta_offset_harq_ack(pusch_uci->beta_offset_harq_ack);
@@ -756,7 +786,6 @@ static rate_match_info_uci_t get_uci_on_pusch_info(const nfapi_nr_pusch_pdu_t *p
   sub = uci_info.Q_dash_CSI1 + (uci_info.O_ack > 2 ? uci_info.Q_dash_ACK : 0);
   uci_info.Q_dash_CSI2 = get_Qd(pusch_uci->csi_part2_bit_length, beta_csi2, alpha, sumKr, s1, s1, sub);
   uci_info.E_uci_CSI2 = uci_info.Q_dash_CSI2 * pusch_pdu->nrOfLayers * pusch_pdu->qam_mod_order;
-
   uci_info.G_ulsch = G - uci_info.E_uci_CSI1 - uci_info.E_uci_CSI2 - (uci_info.O_ack > 2 ? uci_info.E_uci_ACK : 0);
   return uci_info;
 }
@@ -1108,8 +1137,12 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
 
   nr_uci_mapping_t map_uci[group_size];
   for (int u = 0; u < group_size; u++) {
-    pusch_vars_group[u]->uci_info = get_uci_on_pusch_info(rel15_ul_group[u], &ptrs_info, G[u]);
-    map_uci[u] = init_nr_uci_pusch_demux(rel15_ul_group[u], &pusch_vars_group[u]->uci_info, frame_parms, joint_pv);
+    pusch_vars_group[u]->uci_info = get_uci_on_pusch_info(rel15_ul_group[u], &pusch_vars_group[u]->csip2_info, &ptrs_info, G[u]);
+    map_uci[u] = init_nr_uci_pusch_demux(rel15_ul_group[u],
+                                         &pusch_vars_group[u]->uci_info,
+                                         frame_parms,
+                                         joint_pv->ul_valid_re_per_slot,
+                                         &pusch_vars_group[u]->csip2_info);
   }
   stop_meas(&gNB->rx_pusch_init_stats);
 
