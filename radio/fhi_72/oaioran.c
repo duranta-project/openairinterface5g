@@ -219,6 +219,34 @@ void oai_xran_fh_rx_prach_callback(void *pCallbackTag, xran_status_t status, uin
   }
 }
 
+/** @details Called by xran once all SRS symbols of a slot are received on port `port_id`.
+ * Clears the SRS packet counters of the previous slot. */
+void oai_xran_fh_rx_srs_callback(void *pCallbackTag, xran_status_t status, uint8_t mu)
+{
+  struct xran_cb_tag *callback_tag = (struct xran_cb_tag *)pCallbackTag;
+
+  uint32_t tti = callback_tag->slotiId;
+  uint32_t cb_sym = callback_tag->symbol & 0xFF;
+  uint32_t port_id = callback_tag->oXuId;
+
+  LOG_D(HW, "srs_rx_callback: tti[%d] cb_sym[%d] port_id[%d]\n", tti, cb_sym, port_id);
+
+  uint32_t prev_tti = tti + XRAN_N_FE_BUF_LEN - 1;
+  if (cb_sym == XRAN_FULL_CB_SYM) {
+    oran_buf_list_t *bufs = get_xran_buffers(port_id);
+    struct xran_fh_config *fh_config = get_xran_fh_config(port_id);
+    for (uint16_t cc_id = 0; cc_id < 1 /*nSectorNum*/; cc_id++) {
+      for(uint32_t ant_id = 0; ant_id < fh_config->nAntElmTRx; ant_id++) {
+        struct xran_prb_map *pRbMap = (struct xran_prb_map *)bufs->srsdstdecomp[ant_id][prev_tti % XRAN_N_FE_BUF_LEN].pBuffers->pData;
+        AssertFatal(pRbMap != NULL, "(%d:%d:%d)pRbMapSrs == NULL. Aborting.\n", cc_id, prev_tti % XRAN_N_FE_BUF_LEN, ant_id);
+        for (uint32_t sym_id = 0; sym_id < XRAN_NUM_OF_SYMBOL_PER_SLOT; sym_id++) {
+          pRbMap->sFrontHaulRxPacketCtrl[sym_id].nRxPkt = 0;
+        }
+      }
+    }
+  }
+}
+
 /** @details Read PRACH data from xran buffers.
  * If I/Q compression (bitwidth < 16 bits) is configured, decompresses the data
  * before writing.

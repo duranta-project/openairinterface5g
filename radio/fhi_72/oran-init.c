@@ -368,6 +368,8 @@ static void oran_allocate_buffers(void *handle,
   struct xran_buffer_list *dstcp[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN];
   struct xran_buffer_list *prachdst[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN];
   struct xran_buffer_list *prachdstdecomp[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN];
+  struct xran_buffer_list *srsdst[XRAN_MAX_ANT_ARRAY_ELM_NR][XRAN_N_FE_BUF_LEN];
+  struct xran_buffer_list *srsdstdecomp[XRAN_MAX_ANT_ARRAY_ELM_NR][XRAN_N_FE_BUF_LEN];
   for (uint32_t a = 0; a < XRAN_MAX_ANTENNA_NR; ++a) {
     for (uint32_t j = 0; j < XRAN_N_FE_BUF_LEN; ++j) {
       src[a][j] = &bl->src[a][j];
@@ -379,8 +381,22 @@ static void oran_allocate_buffers(void *handle,
     }
   }
 
+  for (uint32_t a = 0; a < XRAN_MAX_ANT_ARRAY_ELM_NR; ++a) {
+    for (uint32_t j = 0; j < XRAN_N_FE_BUF_LEN; ++j) {
+      srsdst[a][j] = &bl->srsdst[a][j];
+      srsdstdecomp[a][j] = &bl->srsdstdecomp[a][j];
+    }
+  }
+
   xran_5g_fronthault_config(pi->instanceHandle, src, srccp, dst, dstcp, oai_xran_fh_rx_callback, &portInstances->pusch_tag, fh_config->nNumerology[0]);
   xran_5g_prach_req(pi->instanceHandle, prachdst, prachdstdecomp, oai_xran_fh_rx_prach_callback, &portInstances->prach_tag, fh_config->nNumerology[0]);
+  if (fh_config->srsEnable)
+    xran_5g_srs_req(pi->instanceHandle,
+                    srsdst,
+                    srsdstdecomp,
+                    oai_xran_fh_rx_srs_callback,
+                    &portInstances->srs_tag,
+                    fh_config->nNumerology[0]);
 }
 
 void *oai_oran_initialize(struct xran_fh_init *xran_fh_init, struct xran_fh_config *xran_fh_config)
@@ -420,6 +436,7 @@ void *oai_oran_initialize(struct xran_fh_init *xran_fh_init, struct xran_fh_conf
     struct xran_cb_tag tag = {.cellId = sector, .oXuId = o_xu_id};
     pi->prach_tag = tag;
     pi->pusch_tag = tag;
+    pi->srs_tag = tag;
 
     oran_allocate_buffers(gxran_handle[0], o_xu_id, 1, pi, xran_fh_init->mtu, &xran_fh_config[o_xu_id]);
     if ((xret = xran_timingsource_reg_tticb(NULL, oai_physide_dl_tti_call_back, NULL, 0, XRAN_CB_TTI)) != XRAN_STATUS_SUCCESS) {
