@@ -21,6 +21,7 @@
 #include "executables/softmodem-common.h"
 #include "oai_asn1.h"
 #include "openair2/LAYER2/NR_MAC_gNB/mac_proto.h"
+#include "openair2/LAYER2/NR_MAC_COMMON/nr_srs_config.h"
 #include "openair3/UTILS/conversions.h"
 #include "LAYER2/nr_rlc/nr_rlc_asn1_utils.h"
 #include "bits.h"
@@ -857,8 +858,11 @@ static NR_SRS_Resource_t *get_srs_resource(const NR_UE_NR_Capability_t *uecap,
     default:
       AssertFatal(1 == 0, "Invalid transmission comb %d\n", tx_comb);
   }
-  srs_res->resourceMapping.startPosition = 1;
-  srs_res->resourceMapping.nrofSymbols = NR_SRS_Resource__resourceMapping__nrofSymbols_n1;
+  const nr_srs_resource_mapping_t srs_map = get_nr_srs_resource_mapping();
+  srs_res->resourceMapping.startPosition = srs_map.start_position;
+  srs_res->resourceMapping.nrofSymbols = srs_map.num_symbols == 4   ? NR_SRS_Resource__resourceMapping__nrofSymbols_n4
+                                         : srs_map.num_symbols == 2 ? NR_SRS_Resource__resourceMapping__nrofSymbols_n2
+                                                                    : NR_SRS_Resource__resourceMapping__nrofSymbols_n1;
   srs_res->resourceMapping.repetitionFactor = NR_SRS_Resource__resourceMapping__repetitionFactor_n1;
   srs_res->freqDomainPosition = 0;
   srs_res->freqDomainShift = 0;
