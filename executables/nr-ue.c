@@ -211,15 +211,10 @@ static void UE_synch(void *arg) {
   uint64_t dl_carrier, ul_carrier;
   nrue_ru_get_freq(UE, &ul_carrier, &dl_carrier, 0);
 
-  const NR_DL_FRAME_PARMS *fp = &UE->frame_parms;
-  nr_initial_sync_t ret = {0};
-  if (UE->sl_mode == SL_MODE2_SUPPORTED) {
-    fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
-    ret = sl_nr_slss_search(UE, &syncD->proc, SL_NR_SSB_REPETITION_IN_FRAMES, syncD->input_sz, syncD->input);
-  } else {
-    ret = nr_initial_sync(&syncD->proc, UE, syncD->input_sz, syncD->input, syncD->gscnInfo, syncD->numGscn);
-  }
+  // Run initial sync.
+  nr_initial_sync_t ret = nr_initial_sync(&syncD->proc, UE, syncD->input_sz, syncD->input, syncD->gscnInfo, syncD->numGscn);
 
+  const NR_DL_FRAME_PARMS *fp = nrue_frame_parms(UE);
   if (ret.cell_detected) {
     syncD->rx_offset = ret.rx_offset;
     const int freq_offset = UE->sl_mode == SL_MODE2_SUPPORTED ? UE->SL_UE_PHY_PARAMS.sync_params.freq_offset
@@ -1011,24 +1006,10 @@ void *UE_thread(void *arg)
             }
             decoded_frame_rx = mac->mib_frame;
           }
-          int decoded_frame_offset = 0;
-          if (UE->sl_mode == SL_MODE2_SUPPORTED) {
-            const int samples_per_frame = UE->SL_UE_PHY_PARAMS.sl_frame_params.samples_per_frame;
-            const int ssb_offset = UE->SL_UE_PHY_PARAMS.sync_params.ssb_offset;
-            decoded_frame_offset = ssb_offset / samples_per_frame;
-            AssertFatal(decoded_frame_offset >= 0 && decoded_frame_offset < SL_NR_PSBCH_REPETITION_IN_FRAMES,
-                        "Invalid sidelink synchronization frame offset %d (SSB sample offset %d)\n",
-                        decoded_frame_offset,
-                        ssb_offset);
-          }
-          LOG_A(PHY,
-                "UE synchronized! decoded_frame_rx=%d skipped_frames=%d decoded_frame_offset=%d\n",
-                decoded_frame_rx,
-                skipped_frames,
-                decoded_frame_offset);
+          LOG_A(PHY, "UE synchronized! decoded_frame_rx=%d skipped_frames=%d\n", decoded_frame_rx, skipped_frames);
           // shift the frame index with all the frames we trashed meanwhile we perform the synch search
           syncData_t *syncMsg = (syncData_t *)NotifiedFifoData(res);
-          decoded_frame_rx = sync_frame_start(decoded_frame_rx + skipped_frames - decoded_frame_offset,
+          decoded_frame_rx = sync_frame_start(decoded_frame_rx + skipped_frames,
                                               fp->samples_per_frame,
                                               &syncMsg->rx_offset);
           intialSyncOffset = syncMsg->rx_offset;
@@ -1141,10 +1122,6 @@ void *UE_thread(void *arg)
         decoded_hfn_rx++;
       // we do ++ first in the regular processing, so it will be begin of frame;
       absolute_slot = (decoded_hfn_rx * MAX_FRAME_NUMBER + decoded_frame_rx) * nb_slot_frame - 1;
-      if (UE->sl_mode == SL_MODE2_SUPPORTED) {
-        // Set to the slot where the SL-SSB was decoded
-        absolute_slot += UE->SL_UE_PHY_PARAMS.sync_params.slot_offset;
-      }
       // With the correct frame and slot numbers, we can now fix the UL timing
       fix_ntn_epoch_hfn(UE, decoded_hfn_rx, decoded_frame_rx);
       if (UE->nrUE_config.ntn_config.params_changed) {
