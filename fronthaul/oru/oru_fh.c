@@ -85,6 +85,7 @@ void *oru_fh_init(oru_fh_config_t *cfg)
               "comp_method %d out of range [0..%d]\n",
               cfg->comp_method,
               FH_COMP_NUM_METHODS - 1);
+  AssertFatal(cfg->comp_hdr_type == FH_COMP_HDR_DYNAMIC || cfg->iq_width > 0, "comp_hdr_type static needs iq_width\n");
 
   char *argv[64];
   int argc = 0;
@@ -242,6 +243,8 @@ void *oru_fh_init(oru_fh_config_t *cfg)
                                                &cfg->eaxc_lists,
                                                cfg->comp_method,
                                                cfg->prach_kbar);
+  if (cfg->comp_hdr_type == FH_COMP_HDR_STATIC)
+    set_static_compression(fh->packet_processor, cfg->iq_width, cfg->iq_width_prach);
 
   return fh;
 }
