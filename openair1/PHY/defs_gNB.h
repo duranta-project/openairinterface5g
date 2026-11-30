@@ -261,6 +261,16 @@ typedef struct {
   uint32_t csi2;
 } nr_pusch_llr_max_t;
 
+typedef struct {
+  /// REs per symbol left for CSI part 2 and UL-SCH after HARQ-ACK and CSI part 1,
+  /// kept for the late CSI part 2 split
+  uint32_t re_csi2_ulsch[NR_SYMBOLS_PER_SLOT];
+  /// symbols where CSI can be mapped
+  uint32_t csi_symb_mask;
+  uint32_t s1;
+  uint32_t sumKr;
+} nr_csip2_dynamic_t;
+
 typedef struct NR_gNB_PUSCH_s {
   /// The channel estimates, the compensated signal, log2_maxh and ul_valid_re_per_slot are only used by the sidelink receiver
   /// of the UE, where the PSSCH reuses this structure: the gNB keeps them local to nr_rx_pusch_group_tp() and never allocates them
@@ -304,6 +314,8 @@ typedef struct NR_gNB_PUSCH_s {
   delay_t delay;
   /// information for UCI on PUSCH
   rate_match_info_uci_t uci_info;
+  /// information for dynamic CSIp2 size
+  nr_csip2_dynamic_t csip2_info;
 } NR_gNB_PUSCH;
 
 /// Context data structure for RX/TX portion of slot processing
