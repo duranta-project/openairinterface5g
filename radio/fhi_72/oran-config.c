@@ -827,6 +827,41 @@ static bool set_fh_prach_config(void *mplane_api,
   return true;
 }
 
+static bool set_fh_srs_config(__attribute__((unused))void *mplane_api,
+                              const split7_config_t *s7cfg,
+                              const uint32_t srs_offset,
+                              const paramdef_t *srsp,
+                              int nsrs,
+                              struct xran_srs_config *srs_config)
+{
+  /* deprecated */
+  srs_config->symbMask = 0;
+  /**< SRS slot within TDD period (special slot), for O-RU emulation */
+  srs_config->slot = 0;
+  /**< tti offset to delay the transmission of NDM SRS UP, for O-RU emulation */
+  srs_config->ndm_offset = 0;
+  /**< symbol duration for NDM SRS UP transmisson, for O-RU emulation */
+  srs_config->ndm_txduration = 0;
+
+  /**< starting value of eAxC for SRS packets for this numerology (Absolute value). Should be unique across all numerologies for the RU */
+#ifdef OAI_MPLANE
+  // TODO: use mplane_api for static SRS configuration
+  AssertFatal(false, "[MPLANE] Static SRS configuration not implemented.\n");
+#else
+  const paramdef_t *pd = gpd(srsp, nsrs, ORAN_SRS_CONFIG_EAXC_OFFSET);
+  srs_config->srsEaxcOffset = pd->paramflags & PARAMFLAG_PARAMSET ? *pd->u8ptr : srs_offset;
+#endif
+
+  /* xran eAxC ID order: PUSCH -> PRACH -> SRS
+   * note: PRACH IDs can start at (thanks to `is_prach`) or after the PUSCH ones */
+  if (srs_config->srsEaxcOffset < srs_offset) {
+    printf("SRS eAxC offset %u must be >= %u (after the PUSCH and PRACH eAxC IDs)\n", srs_config->srsEaxcOffset, srs_offset);
+    return false;
+  }
+
+  return true;
+}
+
 static bool set_fh_frame_config(const split7_config_t *s7cfg, struct xran_frame_config *frame_config)
 {
   frame_config->nFrameDuplexType = s7cfg->duplex_mode == duplex_mode_TDD ? XRAN_TDD : XRAN_FDD; // Frame Duplex type:  0 -> FDD, 1 -> TDD
@@ -1005,6 +1040,15 @@ static bool set_fh_config(void *mplane_api, int ru_idx, int num_rus, enum xran_c
     return false;
   }
 
+  paramdef_t srsp[] = ORAN_SRS_DESC;
+  int nsrs = sizeofArray(srsp);
+  sprintf(aprefix, "%s.%s.[%d].%s", CONFIG_STRING_ORAN, CONFIG_STRING_ORAN_FH, ru_idx, CONFIG_STRING_ORAN_SRS);
+  ret = config_get(config_get_if(), srsp, nsrs, aprefix);
+  if (ret < 0) {
+    printf("No configuration section \"%s\": cannot initialize fhi_lib!\n", aprefix);
+    return false;
+  }
+
   memset(fh_config, 0, sizeof(*fh_config));
 
   fh_config->dpdk_port = ru_idx; // DPDK port number used for FH
@@ -1012,7 +1056,12 @@ static bool set_fh_config(void *mplane_api, int ru_idx, int num_rus, enum xran_c
   fh_config->nCC = 1; // number of Component carriers supported on FH; M-plane info
   fh_config->neAxc = RTE_MAX(s7cfg->tx_num_channels / num_rus, s7cfg->rx_num_channels / num_rus); // number of eAxc supported on one CC = max(PDSCH, PUSCH)
   fh_config->neAxcUl = s7cfg->rx_num_channels / num_rus; // number of eAxc supported on one CC for UL direction = PUSCH
-  fh_config->nAntElmTRx = 0; // number of antenna elements for TX and RX = SRS; used only if XRAN_CATEGORY_B
+  fh_config->nAntElmTRx = *gpd(srsp, nsrs, ORAN_SRS_CONFIG_NUM_ANT_ELEM)->uptr; // number of antenna elements for TX and RX = SRS; one tx/rx-array can have one or more antenna elements; XRAN_MAX_ANT_ARRAY_ELM_NR
+  // SRS is read into rxdataF next to PUSCH (see ul_up_task()), so one SRS eAxC per PUSCH eAxC is required
+  if (fh_config->nAntElmTRx != 0 && fh_config->nAntElmTRx != fh_config->neAxcUl) {
+    printf("SRS eAxC: %s = %u must equal the number of PUSCH eAxC IDs per RU (%u)\n", ORAN_SRS_CONFIG_NUM_ANT_ELEM, fh_config->nAntElmTRx, fh_config->neAxcUl);
+    return false;
+  }
   fh_config->nDLAbsFrePointA = 0; // Abs Freq Point A of the Carrier Center Frequency for in KHz Value; not used in xran
   fh_config->nULAbsFrePointA = 0; // Abs Freq Point A of the Carrier Center Frequency for in KHz Value; not used in xran
   fh_config->nDLCenterFreqARFCN = 0; // center frequency for DL in NR-ARFCN; not used in xran
@@ -1025,7 +1074,9 @@ static bool set_fh_config(void *mplane_api, int ru_idx, int num_rus, enum xran_c
     return false;
 
   fh_config->enableCP = 1; // enable C-plane
-  fh_config->srsEnable = 0; // enable SRS; used only if XRAN_CATEGORY_B
+  fh_config->srsEnable = fh_config->nAntElmTRx > 0; // enable SRS; can be used for XRAN_CATEGORY_A and XRAN_CATEGORY_B
+  fh_config->srsEnableCp = fh_config->srsEnable; // enable SRS C-plane
+  fh_config->SrsDelaySym = 0; // enable static SRS configuration (when srsEnableCp = 0)
   fh_config->puschMaskEnable = 0; // enable PUSCH mask; only used if id = O_RU
   fh_config->puschMaskSlot = 0; // specific which slot PUSCH channel masked; only used if id = O_RU
   fh_config->csirsEnable = 0; // enable CSI-RS (Cat B specific)
@@ -1038,9 +1089,10 @@ static bool set_fh_config(void *mplane_api, int ru_idx, int num_rus, enum xran_c
   fh_config->mu_number[0] = mu_number; /* 0 -> 15kHz,  1 -> 30kHz,  2 -> 60kHz, 3 -> 120kHz, 4 -> 240kHz */
   fh_config->nNumerology[0] = mu_number; /* 0 -> 15kHz,  1 -> 30kHz,  2 -> 60kHz, 3 -> 120kHz, 4 -> 240kHz */
 
-  /* SRS only used if XRAN_CATEGORY_B
-    Note: srs_config->eAxC_offset >= prach_config->eAxC_offset + PRACH */
-  // fh_config->srs_conf = {0};
+  // default SRS eAxC IDs: right after the PRACH eAxC IDs
+  const uint32_t srs_default_offset = fh_config->perMu[mu_number].prach_conf.prachEaxcOffset + fh_config->neAxcUl;
+  if (!set_fh_srs_config(mplane_api, s7cfg, srs_default_offset, srsp, nsrs, &fh_config->srs_conf))
+    return false;
   if (!set_fh_frame_config(s7cfg, &fh_config->frame_conf))
     return false;
   if (!set_fh_ru_config(mplane_api, rup, s7cfg->prach_fftSize, nru, xran_cat, mu_number, &fh_config->ru_conf))
