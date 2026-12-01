@@ -42,6 +42,10 @@
 #define SD      "nrcelldu3gpp:sd"
 #define SST     "nrcelldu3gpp:sst"
 #define CELLLOCALID "nrcelldu3gpp:cellLocalId"
+#define SSBSCS      "nrcelldu3gpp:ssbSubCarrierSpacing"
+#define SSBPERIOD   "nrcelldu3gpp:ssbPeriodicity"
+#define SSBOFFSET   "nrcelldu3gpp:ssbOffset"
+#define SSBDURATION "nrcelldu3gpp:ssbDuration"
 
 typedef struct b {
   long int dl;
@@ -91,6 +95,17 @@ static int get_stats(char *buf, int debug, telnet_printfunc_t prnt)
   int bw_mhz = get_supported_bw_mhz(fr, bw_index);
   // NCI (36 bits) = gNB ID (28 bits in OAI, see MACRO_GNB_ID_TO_BIT_STRING) + cell local ID (8 bits)
   int cell_local_id = cell_info->nr_cellid & 0xFF;
+  // SSB subcarrier spacing: enum kHz15=0, kHz30=1, ... -> 15 * 2^n kHz (TS 38.331)
+  int ssb_scs_khz = 15 << *scc->ssbSubcarrierSpacing;
+  // ssb-periodicityServingCell: enum ms5=0 .. ms160=5 -> 5 * 2^n ms (TS 38.331)
+  int ssb_period_ms = 5 << *scc->ssb_periodicityServingCell;
+  // SSB-MTC as sent in F1 Setup (TS 38.331 §6.3.2), reused so O1 matches what the DU sends
+  NR_MeasurementTimingConfiguration_t *mtc = get_new_MeasurementTimingConfiguration(scc);
+  const NR_MeasTiming_t *meas_timing = mtc->criticalExtensions.choice.c1->choice.measTimingConf->measTiming->list.array[0];
+  const NR_SSB_MTC_t *ssb_mtc = &meas_timing->frequencyAndTiming->ssb_MeasurementTimingConfiguration;
+  int ssb_duration = ssb_mtc->duration + 1; // enum sf1=0 .. sf5=4 -> 1..5 ms
+  int ssb_offset = ssb_mtc->periodicityAndOffset.choice.sf5; // offset; sf5..sf160 are one union, so any member works
+  free_MeasurementTimingConfiguration(mtc);
 
   const dlul_mac_stats_t *stat = &mac->mac_stats;
   static dlul_mac_stats_t last = {0};
@@ -160,6 +175,10 @@ static int get_stats(char *buf, int debug, telnet_printfunc_t prnt)
     prnt("      \"" MCC "\": \"%03d\",\n", cell_info->plmn.mcc);
     prnt("      \"" MNC "\": \"%0*d\",\n", cell_info->plmn.mnc_digit_length, cell_info->plmn.mnc);
     prnt("      \"" CELLLOCALID "\": \"%d\",\n", cell_local_id);
+    prnt("      \"" SSBSCS "\": %d,\n", ssb_scs_khz);
+    prnt("      \"" SSBPERIOD "\": %d,\n", ssb_period_ms);
+    prnt("      \"" SSBOFFSET "\": %d,\n", ssb_offset);
+    prnt("      \"" SSBDURATION "\": %d,\n", ssb_duration);
     prnt("      \"" SD  "\": %d,\n", cell_info->nssai[0].sd);
     prnt("      \"" SST "\": %d\n", cell_info->nssai[0].sst);
     prnt("    },\n");
