@@ -25,6 +25,7 @@
 #include "ngap_gNB_decoder.h"
 #include "ngap_gNB_defs.h"
 #include "ngap_gNB_encoder.h"
+#include "ngap_gNB_itti_messaging.h"
 #include "ngap_gNB_nnsf.h"
 #include "ngap_gNB_management_procedures.h"
 #include "ngap_gNB_mobility_management.h"
@@ -862,9 +863,43 @@ static int ngap_gNB_handle_initial_context_request(sctp_assoc_t assoc_id, uint32
   return 0;
 }
 
+/* Send an Error Indication for a UE-associated message received with an unknown AMF UE NGAP ID */
+static void ngap_gNB_send_error_indication(const ngap_gNB_amf_data_t *amf, uint32_t stream, uint64_t amf_ue_ngap_id)
+{
+  NGAP_NGAP_PDU_t pdu = {0};
+  pdu.present = NGAP_NGAP_PDU_PR_initiatingMessage;
+  asn1cCalloc(pdu.choice.initiatingMessage, head);
+  head->procedureCode = NGAP_ProcedureCode_id_ErrorIndication;
+  head->criticality = NGAP_Criticality_ignore;
+  head->value.present = NGAP_InitiatingMessage__value_PR_ErrorIndication;
+  NGAP_ErrorIndication_t *out = &head->value.choice.ErrorIndication;
+  {
+    asn1cSequenceAdd(out->protocolIEs.list, NGAP_ErrorIndicationIEs_t, ie);
+    ie->id = NGAP_ProtocolIE_ID_id_AMF_UE_NGAP_ID;
+    ie->criticality = NGAP_Criticality_ignore;
+    ie->value.present = NGAP_ErrorIndicationIEs__value_PR_AMF_UE_NGAP_ID;
+    asn_uint642INTEGER(&ie->value.choice.AMF_UE_NGAP_ID, amf_ue_ngap_id);
+  }
+  {
+    asn1cSequenceAdd(out->protocolIEs.list, NGAP_ErrorIndicationIEs_t, ie);
+    ie->id = NGAP_ProtocolIE_ID_id_Cause;
+    ie->criticality = NGAP_Criticality_ignore;
+    ie->value.present = NGAP_ErrorIndicationIEs__value_PR_Cause;
+    ie->value.choice.Cause.present = NGAP_Cause_PR_radioNetwork;
+    ie->value.choice.Cause.choice.radioNetwork = NGAP_CauseRadioNetwork_inconsistent_remote_UE_NGAP_ID;
+  }
+  uint8_t *buffer;
+  uint32_t length;
+  if (ngap_gNB_encode_pdu(&pdu, &buffer, &length) < 0) {
+    NGAP_ERROR("Failed to encode Error Indication\n");
+  } else {
+    ngap_gNB_itti_send_sctp_data_req(amf->ngap_gNB_instance->instance, amf->assoc_id, buffer, length, stream);
+  }
+  ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_NGAP_NGAP_PDU, &pdu);
+}
+
 static int ngap_gNB_handle_ue_context_release_command(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
 {
-  UNUSED(stream);
   ngap_gNB_amf_data_t *amf_desc_p = NULL;
   MessageDef            *message_p        = NULL;
   uint64_t                            amf_ue_ngap_id;
@@ -921,12 +956,23 @@ static int ngap_gNB_handle_ue_context_release_command(sctp_assoc_t assoc_id, uin
 
       break;
 
-      //#warning "TODO mapping amf_ue_ngap_id  gnb_ue_ngap_id?"
-
-    case NGAP_UE_NGAP_IDs_PR_aMF_UE_NGAP_ID:
+    case NGAP_UE_NGAP_IDs_PR_aMF_UE_NGAP_ID: {
+      /* TS 38.413 8.3.3.2: the AMF sends only its ID if it has no RAN UE NGAP ID */
       asn_INTEGER2ulong(&(ie->value.choice.UE_NGAP_IDs.choice.aMF_UE_NGAP_ID), &amf_ue_ngap_id);
-      NGAP_ERROR("TO DO mapping amf_ue_ngap_id  gnb_ue_ngap_id");
-      (void)amf_ue_ngap_id; /* TODO: remove - it's to remove gcc warning about unused var */
+      ngap_gNB_ue_context_t *ue_desc_p = ngap_get_ue_context_from_amf_ue_ngap_id(amf_desc_p, amf_ue_ngap_id);
+      if (!ue_desc_p) {
+        /* TS 38.413 10.6: unknown AP ID in a message that is not the last one */
+        NGAP_WARN("[SCTP %u] UE context release command for unknown AMF UE NGAP ID %lu, sending Error Indication\n",
+                  assoc_id,
+                  amf_ue_ngap_id);
+        ngap_gNB_send_error_indication(amf_desc_p, stream, amf_ue_ngap_id);
+        return -1;
+      }
+      message_p = itti_alloc_new_message(TASK_NGAP, 0, NGAP_UE_CONTEXT_RELEASE_COMMAND);
+      NGAP_UE_CONTEXT_RELEASE_COMMAND(message_p).gNB_ue_ngap_id = ue_desc_p->gNB_ue_ngap_id;
+      itti_send_msg_to_task(TASK_RRC_GNB, ue_desc_p->gNB_instance->instance, message_p);
+      return 0;
+    }
 
     case NGAP_UE_NGAP_IDs_PR_NOTHING:
     default:

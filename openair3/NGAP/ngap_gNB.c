@@ -410,7 +410,7 @@ static int ngap_gNB_handover_failure(instance_t instance, const ngap_handover_fa
   }
 
   ngap_gNB_amf_data_t *amf = ngap_gNB_get_AMF_from_instance(ngap_gNB_instance_p);
-  if ((ue_context_p = ngap_get_ue_context_from_amf_ue_ngap_id(msg->amf_ue_ngap_id)) == NULL) {
+  if ((ue_context_p = ngap_get_ue_context_from_amf_ue_ngap_id(amf, msg->amf_ue_ngap_id)) == NULL) {
     //The context for this gNB ue ngap id doesn't exist in the map of gNB UEs
     NGAP_WARN("Failed to find UE context associated with amf_ue_ngap_id=%ld\n", msg->amf_ue_ngap_id);
     /*In this case there is no ue context since HO REQ might be failed at preprocessing stage itself.
