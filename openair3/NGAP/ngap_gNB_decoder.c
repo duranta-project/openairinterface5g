@@ -162,6 +162,10 @@ static int ngap_gNB_decode_unsuccessful_outcome(NGAP_NGAP_PDU_t *pdu) {
       free(res.buffer);
       break;
 
+    case NGAP_ProcedureCode_id_HandoverPreparation:
+      NGAP_INFO("Handover Preparation unsuccessful outcome message\n");
+      break;
+
     default:
       NGAP_ERROR("Unknown procedure ID (%d) for unsuccessfull outcome message\n",
                  (int)pdu->choice.unsuccessfulOutcome->procedureCode);

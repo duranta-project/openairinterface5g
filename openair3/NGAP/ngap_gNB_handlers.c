@@ -1024,6 +1024,40 @@ static int ngap_gNB_handle_pdusession_setup_request(sctp_assoc_t assoc_id, uint3
 
 /** @brief Handler for the NG Handover Command
  *         AMF -> source NG-RAN */
+/** @brief Handle Handover Preparation Failure (8.4.1.3 3GPP TS 38.413) */
+static int ngap_gNB_handle_handover_preparation_failure(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+{
+  DevAssert(pdu != NULL);
+  ngap_gNB_amf_data_t *amf_desc_p = ngap_gNB_get_AMF(NULL, assoc_id, 0);
+  if (amf_desc_p == NULL) {
+    NGAP_ERROR("[SCTP %u] Received Handover Preparation Failure for non existing AMF context\n", assoc_id);
+    return -1;
+  }
+
+  MessageDef *message_p = itti_alloc_new_message(TASK_NGAP, 0, NGAP_HANDOVER_PREPARATION_FAILURE);
+  ngap_handover_preparation_failure_t *msg = &NGAP_HANDOVER_PREPARATION_FAILURE(message_p);
+  if (decode_ng_handover_preparation_failure(msg, pdu) < 0) {
+    NGAP_ERROR("Failed to decode NG Handover Preparation Failure\n");
+    itti_free(TASK_NGAP, message_p);
+    return -1;
+  }
+
+  ngap_gNB_ue_context_t *ue_desc_p = ngap_get_ue_context(msg->gNB_ue_ngap_id);
+  if (!ue_desc_p || ue_desc_p->amf_ref != amf_desc_p || ue_desc_p->amf_ue_ngap_id != msg->amf_ue_ngap_id) {
+    NGAP_ERROR("[SCTP %u] Received Handover Preparation Failure for unknown UE (gNB_ue_ngap_id %u, amf_ue_ngap_id %lu)\n",
+               assoc_id,
+               msg->gNB_ue_ngap_id,
+               msg->amf_ue_ngap_id);
+    itti_free(TASK_NGAP, message_p);
+    return -1;
+  }
+  ue_desc_p->rx_stream = stream;
+
+  NGAP_WARN("Handover Preparation Failure for UE %u (cause %d/%d)\n", msg->gNB_ue_ngap_id, msg->cause.type, msg->cause.value);
+  itti_send_msg_to_task(TASK_RRC_GNB, amf_desc_p->ngap_gNB_instance->instance, message_p);
+  return 0;
+}
+
 static int ngap_gNB_handle_handover_command(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
 {
   NGAP_INFO("Received NG Handover Command\n");
@@ -1602,7 +1636,7 @@ const ngap_message_decoded_callback ngap_messages_callback[][3] = {
     {ngap_gNB_handle_error_indication, 0, 0}, /* ErrorIndication */
     {0, ngap_gNB_handle_handover_cancel_ack, 0}, /* HandoverCancel */
     {0, 0, 0}, /* HandoverNotification */
-    {0, ngap_gNB_handle_handover_command, 0}, /* HandoverPreparation */
+    {0, ngap_gNB_handle_handover_command, ngap_gNB_handle_handover_preparation_failure}, /* HandoverPreparation */
     {ngap_gNB_handle_handover_request, 0, 0}, /* HandoverResourceAllocation */
     {ngap_gNB_handle_initial_context_request, 0, 0}, /* InitialContextSetup */
     {0, 0, 0}, /* InitialUEMessage */
