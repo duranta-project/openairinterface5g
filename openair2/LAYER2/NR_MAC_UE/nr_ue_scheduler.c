@@ -840,6 +840,10 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
       delta_pusch = table_38_213_7_1_1_1[0][dci->tpc];
     }
   }
+  /* a PHY that sends at a fixed amplitude does not follow the TPC commands: do not accumulate them, the power
+   * headroom would be wrong and the gNB would limit the UL allocation */
+  if (!mac->phy_applies_ul_power)
+    delta_pusch = 0;
 
   bool is_rar_tx_retx = rnti_type == TYPE_TC_RNTI_;
   bool tp_enabled = pusch_config_pdu->transform_precoding == NR_PUSCH_Config__transformPrecoder_enabled;
