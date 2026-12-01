@@ -919,6 +919,8 @@ typedef struct NR_UE_MAC_INST_s {
   bool pucch_power_control_initialized;
   int f_b_f_c;
   bool pusch_power_control_initialized;
+  /// the PHY applies the UL transmit powers of the MAC (radio with a known TX power); if not it sends at a fixed amplitude
+  bool phy_applies_ul_power;
   int delta_msg2;
   bool msg3_C_RNTI;
   bool sr_fallback_ra_triggered; // SR-fallback RA triggered; block re-trigger until PUCCH SR resource is restored
