@@ -51,6 +51,10 @@ typedef struct nr_ho_source_cu {
   ho_status_transfer_t ho_status_transfer;
   /// old (source) downlink tunnel
   gtpu_tunnel_t old_du_tunnel_config;
+  /// TNGRELOCprep (TS 38.413 8.4.1), running from Handover Required to Handover Command
+  void *prep_timer;
+  /// identifies the N2 handover preparation guarded by prep_timer
+  uint32_t prep_id;
 } nr_ho_source_cu_t;
 
 /* acknowledgement of handover request. buf+len is the RRC Reconfiguration */
@@ -97,6 +101,8 @@ void nr_rrc_finalize_ho(gNB_RRC_UE_t *ue);
 void nr_rrc_n2_ho_failure(gNB_RRC_INST *rrc, uint32_t gnb_ue_id, nr_ho_cause_t cause);
 
 void nr_rrc_trigger_n2_ho(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, const nr_neighbour_cell_t *neighbour_config);
+void nr_rrc_n2_ho_stop_prep_timer(gNB_RRC_UE_t *ue);
+void nr_rrc_n2_ho_prep_timeout(gNB_RRC_INST *rrc, const nr_rrc_n2_ho_prep_timeout_t *timeout);
 void nr_rrc_trigger_xn_ho(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, const nr_neighbour_cell_t *neighbour_config);
 
 void rrc_gNB_trigger_reconfiguration_for_handover(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, uint8_t *rrc_reconf, int rrc_reconf_len);

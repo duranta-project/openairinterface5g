@@ -84,6 +84,7 @@
 #define RRC_SUBFRAME_PROCESS(mSGpTR)    (mSGpTR)->ittiMsg.rrc_subframe_process
 #define NRRRC_FRAME_PROCESS(mSGpTR)     (mSGpTR)->ittiMsg.nr_rrc_frame_process
 #define NR_RRC_NRDC_TIMEOUT(mSGpTR)     (mSGpTR)->ittiMsg.nr_rrc_nrdc_timeout
+#define NR_RRC_N2_HO_PREP_TIMEOUT(mSGpTR) (mSGpTR)->ittiMsg.nr_rrc_n2_ho_prep_timeout
 
 #define RLC_SDU_INDICATION(mSGpTR)      (mSGpTR)->ittiMsg.rlc_sdu_indication
 #define NRDuDlReq(mSGpTR)      (mSGpTR)->ittiMsg.nr_du_dl_req
@@ -500,5 +501,10 @@ typedef struct {
   int xid;
   int state;
 } nr_rrc_nrdc_timeout_t;
+
+typedef struct {
+  uint32_t ue_id;
+  uint32_t prep_id;
+} nr_rrc_n2_ho_prep_timeout_t;
 
 #endif /* RRC_MESSAGES_TYPES_H_ */
