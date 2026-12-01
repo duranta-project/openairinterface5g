@@ -1036,3 +1036,17 @@ byte_array_t *get_meas_timing_config(const NR_MeasurementTimingConfiguration_t *
 
   return meas_timing_config;
 }
+
+/** @brief Check if the UE is the source of an N2 or Xn handover. If so, give the cause to terminate an
+ *         AMF initiated PDU session procedure with (TS 38.413 8.4.1.2) */
+bool nr_rrc_ho_source_cause(const gNB_RRC_UE_t *ue, ngap_cause_t *cause)
+{
+  const nr_handover_context_t *ho = ue->ho_context;
+  /* intra-CU (F1) handovers have both a source and a target context */
+  if (!ho || !ho->source || ho->target)
+    return false;
+  cause->type = NGAP_CAUSE_RADIO_NETWORK;
+  cause->value = ho->source->ho_cancel == nr_rrc_xn_ho_cancel ? NGAP_CAUSE_RADIO_NETWORK_XN_HANDOVER_TRIGGERED
+                                                              : NGAP_CAUSE_RADIO_NETWORK_NG_INTRA_SYSTEM_HANDOVER_TRIGGERED;
+  return true;
+}
