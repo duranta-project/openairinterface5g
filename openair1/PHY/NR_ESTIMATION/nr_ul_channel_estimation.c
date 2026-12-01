@@ -121,6 +121,8 @@ static void nr_pusch_antenna_processing(void *arg)
       int ch_est_cnt = 0; // To trace channel coefficients
 #endif
 
+      // max kept in a register: max_ch points into an array the other antennas' jobs write too (cache-line sharing)
+      int max_ls = *max_ch;
       for (int n = 0; n < 3 * nb_rb_pusch; n++) {
         // LS estimation
         c32_t ch = {0};
@@ -132,7 +134,7 @@ static void nr_pusch_antenna_processing(void *arg)
         }
 
         c16_t ch16 = {.r = (int16_t)ch.r, .i = (int16_t)ch.i};
-        *max_ch = max(*max_ch, max(abs(ch.r), abs(ch.i)));
+        max_ls = max(max_ls, max(abs(ch.r), abs(ch.i)));
         for (int k = pilot_cnt << 1; k < (pilot_cnt << 1) + 4; k++) {
           ul_ls_est[k] = ch16;
         }
@@ -149,6 +151,7 @@ static void nr_pusch_antenna_processing(void *arg)
 #endif
         pilot_cnt += 2;
       }
+      *max_ch = max_ls;
       c16_t ch_estimates_time[frame_parms->ofdm_symbol_size] __attribute__((aligned(32)));
       nr_est_delay(frame_parms->ofdm_symbol_size, ul_ls_est, ch_estimates_time, delay);
       if (rdata->scope && antenna == 0) {
