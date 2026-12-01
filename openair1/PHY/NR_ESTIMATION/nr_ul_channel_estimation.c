@@ -113,45 +113,17 @@ static void nr_pusch_antenna_processing(void *arg)
 #endif
 
     if (pusch_pdu->dmrs_config_type == pusch_dmrs_type1 && chest_freq == 0) {
-      c16_t *pil = pilot;
-      int re_offset = k0;
       LOG_D(PHY, "PUSCH estimation DMRS type 1, Freq-domain interpolation");
-      int pilot_cnt = 0;
+      // max_ch points into an array the other antennas' jobs write too: updated once
+      *max_ch = nr_pusch_dmrs_type1_ls(pilot, rxdataF + k0 + delta, nb_rb_pusch, ul_ls_est, *max_ch);
 #if T_TRACER
-      int ch_est_cnt = 0; // To trace channel coefficients
-#endif
-
-      // max kept in a register: max_ch points into an array the other antennas' jobs write too (cache-line sharing)
-      int max_ls = *max_ch;
-      for (int n = 0; n < 3 * nb_rb_pusch; n++) {
-        // LS estimation
-        c32_t ch = {0};
-
-        for (int k_line = 0; k_line <= 1; k_line++) {
-          re_offset = (k0 + (n << 2) + (k_line << 1) + delta);
-          ch = c32x16maddShift(*pil, rxdataF[re_offset], ch, 16);
-          pil++;
-        }
-
-        c16_t ch16 = {.r = (int16_t)ch.r, .i = (int16_t)ch.i};
-        max_ls = max(max_ls, max(abs(ch.r), abs(ch.i)));
-        for (int k = pilot_cnt << 1; k < (pilot_cnt << 1) + 4; k++) {
-          ul_ls_est[k] = ch16;
-        }
-//------------------Write channel parameters to Memory  for data recording ------------------//
-#if T_TRACER
-        if (T_ACTIVE(T_GNB_PHY_UL_FD_CHAN_EST_DMRS_POS) && nl == 0) {
-          // Trace channel coefficients
-          c16_t *pusch_ch_est_dmrs_pos_slot_mem = rdata->pusch_ch_est_dmrs_pos_slot_mem;
-          int dmrs_symbol_start_idx = rdata->dmrs_symbol_start_idx;
-          pusch_ch_est_dmrs_pos_slot_mem[dmrs_symbol_start_idx + delta + ch_est_cnt] = ch16; // 0, 2, 4, 6, 8, location of REs
-          pusch_ch_est_dmrs_pos_slot_mem[dmrs_symbol_start_idx + delta + ch_est_cnt + 2] = ch16; // 0, 2, 4, 6, 8, location of REs
-        }
-        ch_est_cnt += 4;
-#endif
-        pilot_cnt += 2;
+      if (T_ACTIVE(T_GNB_PHY_UL_FD_CHAN_EST_DMRS_POS) && nl == 0) {
+        // Trace channel coefficients: the LS estimate of pilot pair n at REs 4n and 4n + 2
+        c16_t *dst = rdata->pusch_ch_est_dmrs_pos_slot_mem + rdata->dmrs_symbol_start_idx + delta;
+        for (int n = 0; n < 3 * nb_rb_pusch; n++)
+          dst[4 * n] = dst[4 * n + 2] = ul_ls_est[4 * n];
       }
-      *max_ch = max_ls;
+#endif
       c16_t ch_estimates_time[frame_parms->ofdm_symbol_size] __attribute__((aligned(32)));
       nr_est_delay(frame_parms->ofdm_symbol_size, ul_ls_est, ch_estimates_time, delay);
       if (rdata->scope && antenna == 0) {
@@ -169,26 +141,10 @@ static void nr_pusch_antenna_processing(void *arg)
       nr_pusch_dmrs_type1_interp(ul_ls_est, ul_delay_table, nb_rb_pusch, ul_ch);
 
       // Revert delay
-      pilot_cnt = 0;
       ul_ch = ul_ch_estimates[nl * num_sp_streams + antenna];
       int inv_delay_idx = get_delay_idx(-delay->est_delay, MAX_DELAY_COMP);
-      c16_t *ul_inv_delay_table = frame_parms->delay_table[inv_delay_idx];
-      for (int n = 0; n < 3 * nb_rb_pusch; n++) {
-        for (int k_line = 0; k_line <= 1; k_line++) {
-          int k = pilot_cnt << 1;
-          ul_ch[k] = c16mulShift(ul_ch[k], ul_inv_delay_table[k], 8);
-          ul_ch[k + 1] = c16mulShift(ul_ch[k + 1], ul_inv_delay_table[k + 1], 8);
-          noise_amp2 += c16amp2(c16sub(ul_ls_est[k], ul_ch[k]));
-          noise_amp2 += c16amp2(c16sub(ul_ls_est[k + 1], ul_ch[k + 1]));
-
-#ifdef DEBUG_PUSCH
-          re_offset = (k0 + (n << 2) + (k_line << 1)) % symbolSize;
-          printf("ch -> (%4d,%4d), ch_inter -> (%4d,%4d)\n", ul_ls_est[k].r, ul_ls_est[k].i, ul_ch[k].r, ul_ch[k].i);
-#endif
-          pilot_cnt++;
-          nest_count += 2;
-        }
-      }
+      noise_amp2 += nr_pusch_chest_revert(ul_ch, frame_parms->delay_table[inv_delay_idx], ul_ls_est, 12 * nb_rb_pusch);
+      nest_count += 12 * nb_rb_pusch;
 
       // Align the channel estimates for the delta shift
       if (delta != 0) {
