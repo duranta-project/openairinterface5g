@@ -918,6 +918,14 @@ void olla_update(const NR_bler_options_t *o, int *est_snrx10, olla_stats_t *s, f
     if (*est_snrx10 >= snr_threshold && good_channel) {
       s->snrx10_equiv = *est_snrx10;
       s->last_frame = frame; /* resets base SNR => not stale */
+    } else if (*est_snrx10 + OLLA_MAX_DIV_SNR * 10.f < s->snrx10_equiv + s->delta_olla * 10.f
+               && olla_get_current_bler(s) > o->target_bler * 2) {
+      /* the estimate is far below the SNR in use and the BLER is bad: follow it at once. The base can come from the
+         other link direction (Msg3 SNR for DL) and the two can differ by more than 10 dB; OLLA alone needs one NACK
+         per step to go down, with a BLER above 50 % in the meantime, and the first RRC messages do not get through */
+      s->snrx10_equiv = *est_snrx10;
+      s->delta_olla = 0.0f;
+      s->last_frame = frame;
     }
   }
   // reset snrx10_equiv every 5s (if no CQI) or when beyond max, so that base
