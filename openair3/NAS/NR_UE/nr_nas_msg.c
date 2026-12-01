@@ -136,8 +136,9 @@ static bool unprotected_allowed(byte_array_t buffer, fgs_nas_msg_t msg_type)
       return buffer.len >= sizeof(fgmm_msg_header_t) + 1
              && buffer.buf[3] != Not_authorized_for_this_CAG_or_authorized_for_CAG_cells_only;
     case FGS_SERVICE_REJECT:
-      // unprotected if the 5GMM cause is not #76
-      return buffer.buf[4] != Not_authorized_for_this_CAG_or_authorized_for_CAG_cells_only;
+      // unprotected if the 5GMM cause is not #76 (8.2.18)
+      return buffer.len >= sizeof(fgmm_msg_header_t) + 1
+             && buffer.buf[3] != Not_authorized_for_this_CAG_or_authorized_for_CAG_cells_only;
     default:
       return false;
   }
