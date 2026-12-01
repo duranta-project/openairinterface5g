@@ -179,7 +179,7 @@ void init_nr_prach(PHY_VARS_gNB *gNB);
 void reset_nr_prach(PHY_VARS_gNB *gNB);
 void free_nr_prach_entry(prach_item_t *);
 bool get_next_nr_prach(spsc_q_t *q, const fsn_t *now, prach_item_t *p);
-
+void nr_pusch_csi2_late_demux(NR_gNB_PUSCH *pusch_vars, const nfapi_nr_pusch_pdu_t *pusch_pdu, uint32_t O_csi2, int nb_symb);
 void nr_decode_pucch1(PHY_VARS_gNB *gNB,
                       c16_t **rxdataF,
                       int frame,

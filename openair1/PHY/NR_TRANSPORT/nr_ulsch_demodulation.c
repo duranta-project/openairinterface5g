@@ -356,6 +356,62 @@ static void nr_uci_map_csi2(nr_uci_mapping_t *map,
 }
 
 /*
+ * CSI part 2 demultiplexing once its size is known from decoded CSI part 1.
+ * Symbol processing ran with Q'_CSI2 = 0, so ulsch_llrs holds the CSI2 + UL-SCH REs of each
+ * symbol in mapping order, already unscrambled. Places CSI2 (TS 38.212 6.2.7), moves its LLRs
+ * to csi2_llrs, compacts the UL-SCH LLRs in place and updates the UCI rate matching info.
+ */
+void nr_pusch_csi2_late_demux(NR_gNB_PUSCH *pusch_vars, const nfapi_nr_pusch_pdu_t *pusch_pdu, uint32_t O_csi2, int nb_symb)
+{
+  rate_match_info_uci_t *uci_info = &pusch_vars->uci_info;
+  const nr_csip2_dynamic_t *csip2_info = &pusch_vars->csip2_info;
+  const nfapi_nr_pusch_uci_t *pusch_uci = &pusch_pdu->pusch_uci;
+  const uint32_t bits_per_re = pusch_pdu->nrOfLayers * pusch_pdu->qam_mod_order;
+
+  // TS 38.212 section 6.3.2.4.1.3, as in get_uci_on_pusch_info()
+  const double beta_csi2 = get_beta_offset_csi(pusch_uci->beta_offset_csi2);
+  const double alpha = get_alpha_scaling_value(pusch_uci->alpha_scaling);
+  const uint32_t sub = uci_info->Q_dash_CSI1 + (uci_info->O_ack > 2 ? uci_info->Q_dash_ACK : 0);
+  uci_info->Q_dash_CSI2 = get_Qd(O_csi2, beta_csi2, alpha, csip2_info->sumKr, csip2_info->s1, csip2_info->s1, sub);
+  uci_info->E_uci_CSI2 = uci_info->Q_dash_CSI2 * bits_per_re;
+  if (uci_info->Q_dash_CSI2 == 0)
+    return;
+
+  // UL-SCH offsets used by symbol processing (no CSI2 placed)
+  uint32_t M_ul[NR_SYMBOLS_PER_SLOT];
+  memcpy(M_ul, csip2_info->re_csi2_ulsch, sizeof(M_ul));
+  int old_ulsch_offset[NR_SYMBOLS_PER_SLOT] = {0};
+  nr_ulsch_offsets(old_ulsch_offset, M_ul, bits_per_re, nb_symb);
+
+  // CSI2 placement and new UL-SCH offsets
+  nr_uci_mapping_t map = {0};
+  nr_uci_map_csi2(&map, uci_info->Q_dash_CSI2, bits_per_re, nb_symb, csip2_info->csi_symb_mask, M_ul);
+  nr_ulsch_offsets(map.ulsch_offset, M_ul, bits_per_re, nb_symb);
+
+  for (int s = 0; s < nb_symb; s++) {
+    // nothing to move before the first symbol carrying CSI2
+    if (map.q_csi2[s] == 0 && old_ulsch_offset[s] == map.ulsch_offset[s])
+      continue;
+    const int16_t *src = pusch_vars->ulsch_llrs + old_ulsch_offset[s];
+    int16_t *dst = pusch_vars->ulsch_llrs + map.ulsch_offset[s]; // dst <= src: forward compaction is safe
+    int16_t *csi2 = pusch_vars->csi2_llrs + map.csi2_offset[s];
+    uint32_t rem_csi2 = map.q_csi2[s];
+    // same selection as in symbol_unscrambling_demux(), j being the index in the CSI2 + UL-SCH stream
+    for (uint32_t j = 0; j < csip2_info->re_csi2_ulsch[s]; j++, src += bits_per_re) {
+      if (rem_csi2 > 0 && map.d_csi2[s] > 0 && j % map.d_csi2[s] == 0) {
+        memcpy(csi2, src, bits_per_re * sizeof(*csi2));
+        csi2 += bits_per_re;
+        rem_csi2--;
+      } else {
+        memmove(dst, src, bits_per_re * sizeof(*dst));
+        dst += bits_per_re;
+      }
+    }
+  }
+  uci_info->G_ulsch -= uci_info->E_uci_CSI2;
+}
+
+/*
  * Builds, per OFDM symbol, the mapping information the gNB needs to demultiplex
  * UCI (HARQ-ACK, CSI part 1, CSI part 2) from UL-SCH data on PUSCH.
  * It mirrors the UE-side multiplexing procedure of TS 38.212 Section 6.2.7.
