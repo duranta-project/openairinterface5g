@@ -210,6 +210,231 @@
     <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.180 9090 | grep "1234"</command>
   </testCase>
 
+  <!-- HO 4-10: ping-only, to run the NCC past its 7 -> 0 wrap -->
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HO 4 - Trigger N2 Handover</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_n2_ho 0,1 | ncat 192.168.71.180 9090</command>
+    <command_fail>yes</command_fail>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HO 4 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HO 4 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 3 -i 0.25 -w10</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HO 4 - UE (1) connected to DU-PCI 0?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.150 9090 | grep "3584"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HO 5 - Trigger N2 Handover</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_n2_ho 1,1 | ncat 192.168.71.150 9090</command>
+    <command_fail>yes</command_fail>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HO 5 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HO 5 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 3 -i 0.25 -w10</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HO 5 - UE (1) connected to DU-PCI 1?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.180 9090 | grep "1234"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HO 6 - Trigger N2 Handover</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_n2_ho 0,1 | ncat 192.168.71.180 9090</command>
+    <command_fail>yes</command_fail>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HO 6 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HO 6 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 3 -i 0.25 -w10</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HO 6 - UE (1) connected to DU-PCI 0?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.150 9090 | grep "3584"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HO 7 - Trigger N2 Handover</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_n2_ho 1,1 | ncat 192.168.71.150 9090</command>
+    <command_fail>yes</command_fail>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HO 7 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HO 7 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 3 -i 0.25 -w10</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HO 7 - UE (1) connected to DU-PCI 1?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.180 9090 | grep "1234"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HO 8 - Trigger N2 Handover</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_n2_ho 0,1 | ncat 192.168.71.180 9090</command>
+    <command_fail>yes</command_fail>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HO 8 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HO 8 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 3 -i 0.25 -w10</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HO 8 - UE (1) connected to DU-PCI 0?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.150 9090 | grep "3584"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HO 9 - Trigger N2 Handover</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_n2_ho 1,1 | ncat 192.168.71.150 9090</command>
+    <command_fail>yes</command_fail>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HO 9 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HO 9 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 3 -i 0.25 -w10</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HO 9 - UE (1) connected to DU-PCI 1?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.180 9090 | grep "1234"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HO 10 - Trigger N2 Handover</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_n2_ho 0,1 | ncat 192.168.71.180 9090</command>
+    <command_fail>yes</command_fail>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HO 10 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HO 10 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 3 -i 0.25 -w10</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HO 10 - UE (1) connected to DU-PCI 0?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.150 9090 | grep "3584"</command>
+  </testCase>
+
   <testCase>
     <class>Undeploy_Object</class>
     <always_exec>true</always_exec>
