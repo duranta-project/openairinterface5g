@@ -125,7 +125,9 @@ int nr_mac_handle_rx_data_indication(const nfapi_nr_rx_data_indication_t *rx_ind
   // RLC has its own lock: deliver outside sched_lock, one call per UE
   for (int i = 0; i < rx_ind->number_of_pdus; ++i) {
     struct rlc_ind *rlci = &rlc_ind[i];
-    nr_mac_rlc_data_ind(nrmac->Mod_id, rlci->rnti, true, rlci->data, rlci->num_data);
+    // nothing to deliver: failed CRC, Msg3 without a UE, or a PDU with only MAC CEs/padding
+    if (rlci->num_data > 0)
+      nr_mac_rlc_data_ind(nrmac->Mod_id, rlci->rnti, true, rlci->data, rlci->num_data);
   }
   return 0;
 }
