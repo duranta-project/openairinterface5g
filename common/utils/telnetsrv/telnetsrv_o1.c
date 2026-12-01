@@ -210,7 +210,8 @@ static int get_stats(char *buf, int debug, telnet_printfunc_t prnt)
     prnt("    \"ues\": ["); PRINTLIST_i(num_ues, "%d", ue_stat[i].rnti); prnt("],\n");
     prnt("    \"load\": %d,\n", load);
     prnt("    \"ues-thp\": [");
-      PRINTLIST_i(num_ues, "\n      {\"rnti\": %d, \"dl\": %ld, \"ul\": %ld}", ue_stat[i].rnti, ue_stat[i].thr.dl, ue_stat[i].thr.ul);
+      // unres_dl/unres_ul (TS 28.552 DRB.UEUnresVolDl/Ul) are not measured by the MAC yet: report 0
+      PRINTLIST_i(num_ues, "\n      {\"rnti\": %d, \"dl\": %ld, \"ul\": %ld, \"unres_dl\": 0, \"unres_ul\": 0}", ue_stat[i].rnti, ue_stat[i].thr.dl, ue_stat[i].thr.ul);
     prnt("\n    ],\n");
     prnt("    \"RlcPacketDropRateDl\": %d\n", drop_rate);
     prnt("  }\n");
