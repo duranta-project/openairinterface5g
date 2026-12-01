@@ -4284,6 +4284,10 @@ void *rrc_gnb_task(void *args_p)
         srb_max_count_reached(RC.nrrrc[instance], &NR_RRC_PDCP_SRB_MAX_COUNT_REACHED(msg_p));
         break;
 
+      case XNAP_RELOC_OVERALL_EXPIRY:
+        rrc_gNB_process_XNAP_RELOC_OVERALL_EXPIRY(RC.nrrrc[instance], &XNAP_RELOC_OVERALL_EXPIRY(msg_p));
+        break;
+
       default:
         LOG_E(NR_RRC, "[gNB %ld] Received unexpected message %s\n", instance, msg_name_p);
         break;

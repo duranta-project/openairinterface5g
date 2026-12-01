@@ -42,4 +42,6 @@ void rrc_gNB_send_XNAP_UE_CONTEXT_RELEASE(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE);
 
 int rrc_gNB_process_XNAP_UE_CONTEXT_RELEASE(gNB_RRC_INST *rrc, instance_t instance, xnap_ue_context_release_t *msg);
 
+void rrc_gNB_process_XNAP_RELOC_OVERALL_EXPIRY(gNB_RRC_INST *rrc, const xnap_reloc_overall_expiry_t *msg);
+
 #endif /* RRC_GNB_XNAP_H_ */

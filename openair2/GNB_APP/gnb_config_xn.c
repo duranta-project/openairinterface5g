@@ -38,7 +38,9 @@ xnap_net_config_t read_ip_config_xn(uint32_t gnb_idx)
   nc.gnb_xn_interface_ip_address = strdup(*gnb_xn_ip_strptr);
   nc.t_reloc_prep_ms = *gpd(XnParams, nb_xn_params, GNB_CONFIG_STRING_XN_T_RELOC_PREP_MS)->uptr;
   AssertFatal(nc.t_reloc_prep_ms > 0, "%s must be > 0\n", GNB_CONFIG_STRING_XN_T_RELOC_PREP_MS);
-  LOG_I(XNAP, "Xn handover timers: TXnRELOCprep %u ms\n", nc.t_reloc_prep_ms);
+  nc.t_reloc_overall_ms = *gpd(XnParams, nb_xn_params, GNB_CONFIG_STRING_XN_T_RELOC_OVERALL_MS)->uptr;
+  AssertFatal(nc.t_reloc_overall_ms > 0, "%s must be > 0\n", GNB_CONFIG_STRING_XN_T_RELOC_OVERALL_MS);
+  LOG_I(XNAP, "Xn handover timers: TXnRELOCprep %u ms, TXnRELOCoverall %u ms\n", nc.t_reloc_prep_ms, nc.t_reloc_overall_ms);
 
   nc.sctp_streams.sctp_out_streams = SCTP_OUT_STREAMS;
   nc.sctp_streams.sctp_in_streams = SCTP_IN_STREAMS;

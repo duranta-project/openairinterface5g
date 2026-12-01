@@ -26,3 +26,6 @@ MESSAGE_DEF(XNAP_UE_CONTEXT_RELEASE,   MESSAGE_PRIORITY_MED, xnap_ue_context_rel
 
 /* Handover Cancel: XNAP -> RRC (target receives; also sent by XNAP when the source peer is lost) */
 MESSAGE_DEF(XNAP_HANDOVER_CANCEL,      MESSAGE_PRIORITY_MED, xnap_handover_cancel_t,      xnap_handover_cancel)
+
+/* TXnRELOCoverall expired at the source: XNAP -> RRC */
+MESSAGE_DEF(XNAP_RELOC_OVERALL_EXPIRY, MESSAGE_PRIORITY_MED, xnap_reloc_overall_expiry_t, xnap_reloc_overall_expiry)

@@ -346,7 +346,6 @@ static int xnap_gNB_handle_handover_request_acknowledge(instance_t instance,
 {
   UNUSED(stream);
   UNUSED(peer);
-  UNUSED(inst);
   LOG_I(XNAP, "[gNB %ld] Received HandoverRequestAck from assoc_id %d\n", instance, assoc_id);
 
   xnap_handover_req_ack_t ack = {0};
@@ -377,8 +376,8 @@ static int xnap_gNB_handle_handover_request_acknowledge(instance_t instance,
     return -1;
   }
   xn_set_ue_peer_id(ack.s_ng_node_ue_xnap_id, ack.t_ng_node_ue_xnap_id);
-  /* TS 38.423 §8.2.1.2: the handover preparation is over */
-  xn_stop_ue_timer(ack.s_ng_node_ue_xnap_id);
+  /* TS 38.423 §8.2.1.2: TXnRELOCprep replaced by TXnRELOCoverall (immediate handover) */
+  xn_start_ue_timer(instance, ack.s_ng_node_ue_xnap_id, XN_TIMER_RELOC_OVERALL, inst->net_config.t_reloc_overall_ms);
 
   /* Populate routing fields for RRC */
   ack.rrc_ue_id = ue_data.rrc_ue_id;

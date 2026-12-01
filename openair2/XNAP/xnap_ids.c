@@ -79,6 +79,8 @@ static const char *timer2str(xn_ue_timer_t timer)
   switch (timer) {
     case XN_TIMER_RELOC_PREP:
       return "TXnRELOCprep";
+    case XN_TIMER_RELOC_OVERALL:
+      return "TXnRELOCoverall";
     default:
       return "no timer";
   }
@@ -236,15 +238,6 @@ bool xn_start_ue_timer(instance_t instance, uint32_t xnap_id, xn_ue_timer_t time
   }
   mutexunlock(xn_ues.mutex);
   return e != NULL;
-}
-
-void xn_stop_ue_timer(uint32_t xnap_id)
-{
-  mutexlock(xn_ues.mutex);
-  xn_ue_data_t *e = table_get(xnap_id);
-  if (e != NULL)
-    stop_timer(e);
-  mutexunlock(xn_ues.mutex);
 }
 
 bool xn_ue_timer_expired(uint32_t xnap_id, long timer_id, xn_ue_data_t *out)

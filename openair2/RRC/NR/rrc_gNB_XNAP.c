@@ -751,3 +751,25 @@ int rrc_gNB_process_XNAP_UE_CONTEXT_RELEASE(gNB_RRC_INST *rrc, instance_t instan
 
   return 0;
 }
+
+/* Source: TXnRELOCoverall expired without UE Context Release from the target: request the AMF to
+ * release the UE context (TS 38.423 §8.2.7.4) */
+void rrc_gNB_process_XNAP_RELOC_OVERALL_EXPIRY(gNB_RRC_INST *rrc, const xnap_reloc_overall_expiry_t *msg)
+{
+  rrc_gNB_ue_context_t *ue_ctx = rrc_gNB_get_ue_context(rrc, msg->rrc_ue_id);
+  if (ue_ctx == NULL) {
+    LOG_W(NR_RRC, "TXnRELOCoverall expiry: unknown rrc_ue_id %u\n", msg->rrc_ue_id);
+    return;
+  }
+  gNB_RRC_UE_t *UE = &ue_ctx->ue_context;
+  LOG_E(NR_RRC,
+        "Xn HO source: UE %u/RNTI %04x: TXnRELOCoverall expired without UE Context Release, requesting the AMF "
+        "to release the UE\n",
+        UE->rrc_ue_id,
+        UE->rnti);
+
+  if (UE->ho_context)
+    nr_rrc_finalize_ho(UE);
+  const ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_TXNRELOCOVERALL_EXPIRY};
+  rrc_gNB_send_NGAP_UE_CONTEXT_RELEASE_REQ(rrc->module_id, ue_ctx, cause);
+}

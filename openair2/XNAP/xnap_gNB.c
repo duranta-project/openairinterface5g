@@ -350,22 +350,36 @@ static void xnap_gNB_generate_handover_cancel(instance_t instance, xnap_handover
   xnap_gNB_itti_send_sctp_data(instance, msg->assoc_id, buffer, length, XNAP_NON_UE_STREAM_ID);
 }
 
-/* Source gNB: TXnRELOCprep expired without HandoverRequestAcknowledge or HandoverPreparationFailure:
- * cancel the handover towards the target (TS 38.423 §8.2.1.3). Removing the entry makes the
- * handlers ignore a late answer of the target */
+/* Source gNB: a handover guard timer expired, the handover is over at the source.
+ * TXnRELOCprep, without HandoverRequestAcknowledge or HandoverPreparationFailure: cancel the handover
+ * towards the target (TS 38.423 §8.2.1.3); removing the entry makes the handlers ignore a late answer.
+ * TXnRELOCoverall, without UE Context Release: RRC requests the AMF to release the UE (§8.2.7.4) */
 static void xnap_gNB_handle_ho_timer_expiry(instance_t instance, const timer_has_expired_t *expired)
 {
   const uint32_t xnap_id = (uintptr_t)expired->arg;
   xn_ue_data_t ue;
   if (!xn_ue_timer_expired(xnap_id, expired->timer_id, &ue))
     return;
+  xn_remove_ue_by_xnap_id(xnap_id);
+
+  if (ue.t_ng_node_ue_xnap_id != 0) {
+    LOG_W(XNAP,
+          "[gNB %ld] UE %u: TXnRELOCoverall expired (s_xnap_ue_id %u t_xnap_ue_id %u)\n",
+          instance,
+          ue.rrc_ue_id,
+          ue.s_ng_node_ue_xnap_id,
+          ue.t_ng_node_ue_xnap_id);
+    MessageDef *msg = itti_alloc_new_message(TASK_XNAP, instance, XNAP_RELOC_OVERALL_EXPIRY);
+    XNAP_RELOC_OVERALL_EXPIRY(msg) = (xnap_reloc_overall_expiry_t){.rrc_ue_id = ue.rrc_ue_id};
+    itti_send_msg_to_task(TASK_RRC_GNB, instance, msg);
+    return;
+  }
 
   LOG_W(XNAP,
         "[gNB %ld] UE %u: TXnRELOCprep expired, cancelling the handover (s_xnap_ue_id %u)\n",
         instance,
         ue.rrc_ue_id,
         ue.s_ng_node_ue_xnap_id);
-  xn_remove_ue_by_xnap_id(xnap_id);
   const xnap_cause_t cause = {.type = XNAP_CAUSE_RADIO_NETWORK, .value = XNAP_CAUSE_RADIO_NETWORK_LAYER_TXN_RELOCPREP_EXPIRY};
   xnap_handover_cancel_t cancel = {
       .s_ng_node_ue_xnap_id = ue.s_ng_node_ue_xnap_id,

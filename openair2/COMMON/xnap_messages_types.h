@@ -24,6 +24,7 @@
 #define XNAP_SN_STATUS_TRANSFER(mSGpTR)   (mSGpTR)->ittiMsg.xnap_sn_status_transfer
 #define XNAP_UE_CONTEXT_RELEASE(mSGpTR)   (mSGpTR)->ittiMsg.xnap_ue_context_release
 #define XNAP_HANDOVER_CANCEL(mSGpTR)      (mSGpTR)->ittiMsg.xnap_handover_cancel
+#define XNAP_RELOC_OVERALL_EXPIRY(mSGpTR) (mSGpTR)->ittiMsg.xnap_reloc_overall_expiry
 
 typedef struct {
   // PLMN Identity (M)
@@ -85,8 +86,9 @@ typedef struct xnap_net_config_t {
   uint8_t nb_of_candidate_gNBs;
   char *candidate_gnb_address_for_xnc[XNAP_MAX_NB_CANDIDATES];
   xnap_sctp_t sctp_streams;
-  // TXnRELOCprep (TS 38.423 §8.2.1.2), in ms
+  // TXnRELOCprep and TXnRELOCoverall (TS 38.423 §8.2.1.2), in ms
   uint32_t t_reloc_prep_ms;
+  uint32_t t_reloc_overall_ms;
 } xnap_net_config_t;
 
 typedef struct xnap_register_gnb_req_s {
@@ -466,6 +468,11 @@ typedef struct {
   // source RRC->XNAP: SCTP association to the target gNB
   sctp_assoc_t assoc_id;
 } xnap_handover_cancel_t;
+
+/* Source: TXnRELOCoverall expired without UE Context Release (TS 38.423 §8.2.7.4) */
+typedef struct {
+  uint32_t rrc_ue_id;
+} xnap_reloc_overall_expiry_t;
 
 /* 3GPP TS 38.423 9.1.1.12 – Handover Success */
 typedef struct {

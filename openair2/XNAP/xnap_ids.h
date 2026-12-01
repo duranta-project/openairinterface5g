@@ -23,7 +23,7 @@
 typedef enum { XN_ROLE_SOURCE, XN_ROLE_TARGET } xn_role_t;
 
 /* source: handover guard timers, TS 38.423 §9.5 */
-typedef enum { XN_TIMER_NONE, XN_TIMER_RELOC_PREP } xn_ue_timer_t;
+typedef enum { XN_TIMER_NONE, XN_TIMER_RELOC_PREP, XN_TIMER_RELOC_OVERALL } xn_ue_timer_t;
 
 typedef struct {
   // role of this gNB in the handover
@@ -36,7 +36,7 @@ typedef struct {
   uint32_t t_ng_node_ue_xnap_id;
   // SCTP association to the peer gNB
   sctp_assoc_t assoc_id;
-  // source: ITTI timer of the handover guard timer (TXnRELOCprep), 0 if none
+  // source: ITTI timer of the handover guard timer (TXnRELOCprep, then TXnRELOCoverall), 0 if none
   long timer_id;
   // the guard timer timer_id runs, XN_TIMER_NONE if none
   xn_ue_timer_t timer;
@@ -60,8 +60,6 @@ bool xn_bind_ue(uint32_t xnap_id, uint32_t rrc_ue_id);
 /* Source: (re)start the handover guard timer of entry xnap_id for duration_ms, replacing a running one.
  * It expires as TIMER_HAS_EXPIRED to TASK_XNAP of instance, with arg xnap_id. Removing the entry stops it */
 bool xn_start_ue_timer(instance_t instance, uint32_t xnap_id, xn_ue_timer_t timer, uint32_t duration_ms);
-/* Stop the handover guard timer of entry xnap_id, if running */
-void xn_stop_ue_timer(uint32_t xnap_id);
 /* On TIMER_HAS_EXPIRED: true if timer_id is the running timer of entry xnap_id, copying the entry to out;
  * false if the entry is gone or the timer was stopped or replaced meanwhile */
 bool xn_ue_timer_expired(uint32_t xnap_id, long timer_id, xn_ue_data_t *out);
