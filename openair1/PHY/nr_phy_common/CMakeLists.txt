@@ -114,6 +114,22 @@ if (ENABLE_PHY_GPU)
   endforeach()
 endif()
 
+# CPU inner-RX offload module (nr_inner_rx_offload.h, --loader.inner_rx.shlibversion _tcm): the CPU receivers on pinned
+# workers that each own a fixed RE range, their working set in core-local memory (K3 A100 TCM, core_mem.h). The
+# receivers and core_mem come from the executable.
+add_boolean_option(ENABLE_PHY_IRX_TCM OFF "Build the core-local-memory CPU NR inner-RX offload module" OFF)
+if (ENABLE_PHY_IRX_TCM)
+  add_library(inner_rx_tcm MODULE cpu/nr_irx_tcm.c)
+  target_include_directories(inner_rx_tcm PRIVATE inc/ ${OPENAIR_DIR}/common)
+  target_link_libraries(inner_rx_tcm PRIVATE pthread)
+  set_target_properties(inner_rx_tcm PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+  foreach(t nr-softmodem nr_ulsim)
+    if (TARGET ${t})
+      add_dependencies(${t} inner_rx_tcm)
+    endif()
+  endforeach()
+endif()
+
 # OpenCL inner-RX offload module (nr_inner_rx_offload.h, --loader.inner_rx.shlibversion _cl): the FP16 2-layer
 # receiver of nr_lbest_f16.c and the integer ones (single layer, 2-layer QPSK / 16QAM) on integrated GPUs (Mali, Adreno), the program sources
 # embedded
