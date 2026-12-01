@@ -136,6 +136,7 @@ services:
                                     --telnetsrv --telnetsrv.listenaddr 192.168.71.171
                                     --telnetsrv.shrmod ci
                                     --rfsimulator.[0].serveraddr 192.168.71.181
+                                    --gNBs.[0].TIMERS.t311 30000
             ASAN_OPTIONS: detect_leaks=0:detect_odr_violation=0
         depends_on:
             - oai-cu
@@ -171,6 +172,7 @@ services:
                                     --gNBs.[0].servingCellConfigCommon.[0].ssb_PositionsInBurst_Bitmap 2
                                     --MACRLCs.[0].local_n_address 192.168.71.172
                                     --rfsimulator.[0].serveraddr 192.168.71.181
+                                    --gNBs.[0].TIMERS.t311 30000
             ASAN_OPTIONS: detect_leaks=0:detect_odr_violation=0
         depends_on:
             - oai-cu
