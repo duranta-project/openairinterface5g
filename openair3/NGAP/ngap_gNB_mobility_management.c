@@ -646,6 +646,30 @@ NGAP_NGAP_PDU_t *encode_ng_handover_cancel(const ngap_handover_cancel_t *msg)
 }
 
 /** @brief Decode NGAP Handover Cancel Acknowledge (9.2.3.12 3GPP TS 38.413) */
+/** @brief Decode Handover Preparation Failure (9.2.3.3 3GPP TS 38.413) */
+int decode_ng_handover_preparation_failure(ngap_handover_preparation_failure_t *out, const NGAP_NGAP_PDU_t *pdu)
+{
+  DevAssert(out != NULL);
+  DevAssert(pdu != NULL);
+
+  NGAP_HandoverPreparationFailure_t *container = &pdu->choice.unsuccessfulOutcome->value.choice.HandoverPreparationFailure;
+  NGAP_HandoverPreparationFailureIEs_t *ie;
+
+  /* AMF UE NGAP ID (M) */
+  NGAP_FIND_PROTOCOLIE_BY_ID(NGAP_HandoverPreparationFailureIEs_t, ie, container, NGAP_ProtocolIE_ID_id_AMF_UE_NGAP_ID, true);
+  asn_INTEGER2ulong(&ie->value.choice.AMF_UE_NGAP_ID, &out->amf_ue_ngap_id);
+
+  /* RAN UE NGAP ID (M) */
+  NGAP_FIND_PROTOCOLIE_BY_ID(NGAP_HandoverPreparationFailureIEs_t, ie, container, NGAP_ProtocolIE_ID_id_RAN_UE_NGAP_ID, true);
+  out->gNB_ue_ngap_id = ie->value.choice.RAN_UE_NGAP_ID;
+
+  /* Cause (M) */
+  NGAP_FIND_PROTOCOLIE_BY_ID(NGAP_HandoverPreparationFailureIEs_t, ie, container, NGAP_ProtocolIE_ID_id_Cause, true);
+  out->cause = decode_ngap_cause(&ie->value.choice.Cause);
+
+  return 0;
+}
+
 int decode_ng_handover_cancel_ack(ngap_handover_cancel_ack_t *out, const NGAP_NGAP_PDU_t *pdu)
 {
   DevAssert(out != NULL);
