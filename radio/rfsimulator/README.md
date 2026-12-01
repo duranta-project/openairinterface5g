@@ -83,7 +83,7 @@ The RF simulator is using the configuration module, and its parameters are defin
 |`--rfsimulator.[0].prop_delay`        | simulated receive-path (gNB: UL, UE: DL) propagation delay in ms               | 0                      |
 |`--rfsimulator.[0].wait_timeout`      | wait timeout when no UE is connected                                           | 1                      |
 |`--rfsimulator.[0].tx_cal_dBm`        | RF chain: power in dBm at the antenna of a full-scale TX sample; when given, reported to the PHY as a calibrated TX power | 30 (not reported) |
-|`--rfsimulator.[0].pathloss`          | RF chain: path loss in dB to the other side; set on the UE, it applies to DL and UL | 0                  |
+|`--rfsimulator.[0].pathloss`          | RF chain: path loss in dB between this instance and its peers, for what it sends and what it receives | 0 |
 |`--rfsimulator.[0].rx_gain`           | RF chain: RX gain in dB, reported to the PHY (measurements in dBm)             | 0                      |
 |`--rfsimulator.[0].noise_figure`      | RF chain: receiver noise figure in dB, adds the thermal noise kTB + NF; negative: no thermal noise | -1     |
 
@@ -277,8 +277,10 @@ and the UL power control are meaningful. The PHY convention is `P_dBm = dBFS + 3
 `tx_cal_dBm` at the transmitting antenna; the receiver gets it `pathloss` dB lower and reports `rx_gain`, so the
 samples are scaled by `tx_cal_dBm - 30 - pathloss + rx_gain` dB. The sender folds `tx_cal_dBm - 30 - pathloss` into the
 per-antenna gain it sends with its samples (the same field as the beam gains) and the receiver adds
-`rx_gain - pathloss`: a path loss configured on the UE side applies in both directions, and per UE process. With the
-defaults (30 dBm, 0 dB, 0 dB) nothing changes.
+`rx_gain - pathloss`. The samples are only scaled by the receiver, as with a channel model. The `pathloss` of an
+instance, client or server, therefore applies to what it sends and to what it receives, and the values of the two ends add
+up: set it on one end only. With several clients at different distances from one server, set it on each client. With
+the defaults (30 dBm, 0 dB, 0 dB) nothing changes.
 
 An RE of amplitude `A` (frequency domain) is `tx_cal_dBm + 20 log10(A / 32768) - 10 log10(ofdm_symbol_size)` dBm. For
 the gNB to send its SSB at `ss-PBCH-BlockPower` (the power of an SSS RE, sent at `AMP`/sqrt(2)), with `AMP` = 512 and a

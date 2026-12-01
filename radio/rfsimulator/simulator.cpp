@@ -111,7 +111,7 @@ typedef enum { SIMU_ROLE_SERVER = 1, SIMU_ROLE_CLIENT } simuRole;
   BOOLPARAM(RFSIMU_ENABLE_BEAMS,        "<enable simplified beam simulation>\n",    simBool,NULL,                             0),                     \
   STRINGPARAM(RFSIMU_BEAM_GAINS,        "<per-beam gain in dB, one value per gNB beam id>\n", simOpt, NULL,                   NULL),                  \
   DOUBLEPARAM(RFSIMU_TX_CAL,            "<RF chain: power in dBm at the antenna of a full-scale sample>\n", simOpt, NULL,       30.0),                  \
-  DOUBLEPARAM(RFSIMU_PATHLOSS,          "<RF chain: path loss in dB to the other side, both directions (UE side)>\n", simOpt, NULL, 0.0),            \
+  DOUBLEPARAM(RFSIMU_PATHLOSS,          "<RF chain: path loss in dB between this instance and its peers, both directions>\n", simOpt, NULL, 0.0),            \
   DOUBLEPARAM(RFSIMU_RX_GAIN,           "<RF chain: RX gain in dB, reported to the PHY>\n", simOpt, NULL,                       0.0),                   \
   DOUBLEPARAM(RFSIMU_NOISE_FIGURE,      "<RF chain: receiver noise figure in dB, adds thermal noise; <0: none>\n", simOpt, NULL, -1.0),             \
 };
@@ -229,8 +229,8 @@ typedef struct {
   /* RF chain emulation (dB, dBm): a full-scale sample is tx_cal_dBm at the antenna; the receiver reports rx_gain to
      the PHY, whose convention is P_dBm = dBFS + 30 - rx_gain, so a received sample is scaled by
      tx_cal(sender) - 30 - pathloss + rx_gain. The sender puts tx_cal - 30 - pathloss in the per-antenna gain it
-     sends with its samples, the receiver adds rx_gain - pathloss: the path loss set on the UE side applies in both
-     directions. Defaults (30, 0, 0) give 0 dB: no change. Set at run time with the telnet command "rfchain". */
+     sends with its samples, the receiver adds rx_gain - pathloss: the path loss of an instance applies to what it
+     sends and receives, and the values of the two ends add up. Defaults (30, 0, 0) give 0 dB: no change. Set at run time with the telnet command "rfchain". */
   std::atomic<float> tx_cal_dBm;
   std::atomic<float> pathloss_dB;
   std::atomic<float> rx_gain_dB;
