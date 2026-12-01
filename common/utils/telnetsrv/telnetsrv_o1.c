@@ -121,7 +121,6 @@ static int get_stats(char *buf, int debug, telnet_printfunc_t prnt)
   tp_last = tp_now;
 
   const int srb_flag = 0;
-  const int rb_id = 1;
   static b_t last_total[MAX_MOBILES_PER_GNB] = {0}; // TODO: hash table?
   static uint64_t last_rx_sdu = 0, last_drop_sdu = 0;
   uint64_t rx_sdu = 0, drop_sdu = 0;
@@ -129,7 +128,17 @@ static int get_stats(char *buf, int debug, telnet_printfunc_t prnt)
   int num_ues = 0;
   FOR_EACH_CONNECTED_UE(&mac->UE_info, it) {
     nr_rlc_statistics_t rlc = {0};
-    nr_rlc_get_statistics(it->rnti, srb_flag, rb_id, &rlc);
+    // a UE has one DRB per PDU session (or QoS flow mapping): sum them all, not only DRB 1
+    for (int drb_id = 1; drb_id <= MAX_DRBS_PER_UE; drb_id++) {
+      nr_rlc_statistics_t drb = {0};
+      if (!nr_rlc_get_statistics(it->rnti, srb_flag, drb_id, &drb))
+        continue; // this DRB does not exist for the UE
+      rlc.txpdu_bytes += drb.txpdu_bytes;
+      rlc.rxpdu_bytes += drb.rxpdu_bytes;
+      rlc.rxsdu_pkts += drb.rxsdu_pkts;
+      rlc.rxsdu_dd_pkts += drb.rxsdu_dd_pkts;
+      rlc.txpdu_dd_pkts += drb.txpdu_dd_pkts;
+    }
     rx_sdu += rlc.rxsdu_pkts;
     drop_sdu += rlc.rxsdu_dd_pkts + rlc.txpdu_dd_pkts; // dropped DL SDUs: UM/TM count in rxsdu_dd, AM in txpdu_dd
     b_t *lt = &last_total[num_ues];
