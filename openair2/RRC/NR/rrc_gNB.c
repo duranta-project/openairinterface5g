@@ -2853,9 +2853,6 @@ static void rrc_CU_process_ue_context_setup_response(MessageDef *msg_p, instance
     return;
   }
 
-  /* RRC re-establishment: the DU re-establishes the RLC bearers (reestablishRLC in the CellGroupConfig) */
-  const bool is_reestablishment = rrc_detect_reestablishment(cgc);
-
   if (resp->drbs_len > 0) {
     int num_drb = seq_arr_size(&UE->drbs);
     DevAssert(num_drb == 0 || num_drb == resp->drbs_len);
@@ -2864,13 +2861,15 @@ static void rrc_CU_process_ue_context_setup_response(MessageDef *msg_p, instance
      * seems buggy and does not ack, so simply check that locally we activated */
     AssertFatal(UE->Srb[1].Active && UE->Srb[2].Active, "SRBs 1 and 2 must be active during DRB Establishment");
     store_du_f1u_tunnel(resp->drbs, resp->drbs_len, UE);
-    if (!is_reestablishment && UE->ho_context == NULL)
+    if (UE->ho_context == NULL)
       e1_send_bearer_updates(rrc, UE, resp->drbs_len, resp->drbs);
     else
       cuup_notify_reestablishment(rrc, UE);
   }
 
   if (UE->ho_context == NULL) {
+    // Check if this is a re-establishment scenario by examining the CellGroupConfig
+    bool is_reestablishment = rrc_detect_reestablishment(cgc);
     rrc_gNB_generate_dedicatedRRCReconfiguration(rrc, UE, is_reestablishment);
   } else {
     // case of handover
