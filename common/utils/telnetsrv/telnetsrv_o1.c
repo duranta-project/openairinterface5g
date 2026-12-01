@@ -123,11 +123,15 @@ static int get_stats(char *buf, int debug, telnet_printfunc_t prnt)
   const int srb_flag = 0;
   const int rb_id = 1;
   static b_t last_total[MAX_MOBILES_PER_GNB] = {0}; // TODO: hash table?
+  static uint64_t last_rx_sdu = 0, last_drop_sdu = 0;
+  uint64_t rx_sdu = 0, drop_sdu = 0;
   ue_stat_t ue_stat[MAX_MOBILES_PER_GNB] = {0};
   int num_ues = 0;
   FOR_EACH_CONNECTED_UE(&mac->UE_info, it) {
     nr_rlc_statistics_t rlc = {0};
     nr_rlc_get_statistics(it->rnti, srb_flag, rb_id, &rlc);
+    rx_sdu += rlc.rxsdu_pkts;
+    drop_sdu += rlc.rxsdu_dd_pkts + rlc.txpdu_dd_pkts; // dropped DL SDUs: UM/TM count in rxsdu_dd, AM in txpdu_dd
     b_t *lt = &last_total[num_ues];
     ue_stat_t *ue_s = &ue_stat[num_ues];
     ue_s->rnti = it->rnti;
@@ -143,6 +147,16 @@ static int get_stats(char *buf, int debug, telnet_printfunc_t prnt)
     lt->ul = rlc.rxpdu_bytes;
     num_ues++;
   }
+  // counters are cumulative and shrink when a UE leaves: restart from current values then
+  if (last_rx_sdu > rx_sdu || last_drop_sdu > drop_sdu) {
+    last_rx_sdu = rx_sdu;
+    last_drop_sdu = drop_sdu;
+  }
+  uint64_t rx = rx_sdu - last_rx_sdu;
+  uint64_t drop = drop_sdu - last_drop_sdu;
+  int drop_rate = rx > 0 ? drop * 1000000 / rx : 0; // TS 28.552 DRB.RlcPacketDropRateDl, rate x 1E6
+  last_rx_sdu = rx_sdu;
+  last_drop_sdu = drop_sdu;
 
   prnt("{\n");
     prnt("  \"o1-config\": {\n");
@@ -197,7 +211,8 @@ static int get_stats(char *buf, int debug, telnet_printfunc_t prnt)
     prnt("    \"load\": %d,\n", load);
     prnt("    \"ues-thp\": [");
       PRINTLIST_i(num_ues, "\n      {\"rnti\": %d, \"dl\": %ld, \"ul\": %ld}", ue_stat[i].rnti, ue_stat[i].thr.dl, ue_stat[i].thr.ul);
-    prnt("\n    ]\n");
+    prnt("\n    ],\n");
+    prnt("    \"RlcPacketDropRateDl\": %d\n", drop_rate);
     prnt("  }\n");
   prnt("}\n");
   prnt("OK\n");
