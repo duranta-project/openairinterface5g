@@ -41,6 +41,7 @@
 #define MNC     "nrcelldu3gpp:mnc"
 #define SD      "nrcelldu3gpp:sd"
 #define SST     "nrcelldu3gpp:sst"
+#define CELLLOCALID "nrcelldu3gpp:cellLocalId"
 
 typedef struct b {
   long int dl;
@@ -88,6 +89,8 @@ static int get_stats(char *buf, int debug, telnet_printfunc_t prnt)
   frequency_range_t fr = band > 256 ? FR2 : FR1;
   int bw_index = get_supported_band_index(scs, fr, nrb);
   int bw_mhz = get_supported_bw_mhz(fr, bw_index);
+  // NCI (36 bits) = gNB ID (28 bits in OAI, see MACRO_GNB_ID_TO_BIT_STRING) + cell local ID (8 bits)
+  int cell_local_id = cell_info->nr_cellid & 0xFF;
 
   const dlul_mac_stats_t *stat = &mac->mac_stats;
   static dlul_mac_stats_t last = {0};
@@ -156,6 +159,7 @@ static int get_stats(char *buf, int debug, telnet_printfunc_t prnt)
     prnt("      \"" TAC "\": %ld,\n", *cell_info->tac);
     prnt("      \"" MCC "\": \"%03d\",\n", cell_info->plmn.mcc);
     prnt("      \"" MNC "\": \"%0*d\",\n", cell_info->plmn.mnc_digit_length, cell_info->plmn.mnc);
+    prnt("      \"" CELLLOCALID "\": \"%d\",\n", cell_local_id);
     prnt("      \"" SD  "\": %d,\n", cell_info->nssai[0].sd);
     prnt("      \"" SST "\": %d\n", cell_info->nssai[0].sst);
     prnt("    },\n");
