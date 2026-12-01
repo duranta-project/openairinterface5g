@@ -48,12 +48,12 @@ static void xnap_gNB_generate_xn_setup_request(instance_t instance, xnap_gnb_ins
   xnap_gNB_itti_send_sctp_data(instance, peer->assoc_id, buffer, length, XNAP_NON_UE_STREAM_ID);
 }
 
-/* Source gNB: the HandoverRequest was not sent: the source RRC ends the handover
- * as for a Handover Preparation Failure, the UE stays on the source */
-static void xnap_gNB_handover_request_not_sent(instance_t instance, uint32_t rrc_ue_id, xnap_cause_t cause)
+/* Source gNB: the HandoverRequest was not sent, or TXnRELOCprep expired: the source RRC ends the
+ * handover as for a Handover Preparation Failure, the UE stays on the source */
+static void xnap_gNB_handover_not_prepared(instance_t instance, uint32_t rrc_ue_id, xnap_cause_t cause)
 {
   MessageDef *fail = itti_alloc_new_message(TASK_XNAP, instance, XNAP_HANDOVER_PREP_FAILURE);
-  XNAP_HANDOVER_PREP_FAILURE(fail) = (xnap_handover_preparation_failure_t){.cause = cause, .rrc_ue_id = rrc_ue_id};
+  XNAP_HANDOVER_PREP_FAILURE(fail) = (xnap_handover_preparation_failure_t){.cause = cause, .rrc_ue_id = rrc_ue_id, .local = true};
   itti_send_msg_to_task(TASK_RRC_GNB, instance, fail);
 }
 
@@ -68,13 +68,13 @@ static void xnap_gNB_generate_handover_request(instance_t instance, xnap_handove
   if (peer == NULL) {
     LOG_E(XNAP, "[gNB %ld] HandoverRequest: no peer for assoc_id %d\n",
           instance, req->target_assoc_id);
-    xnap_gNB_handover_request_not_sent(instance, req->rrc_ue_id, no_peer);
+    xnap_gNB_handover_not_prepared(instance, req->rrc_ue_id, no_peer);
     return;
   }
   if (peer->state != XNAP_PEER_STATE_CONNECTED) {
     LOG_E(XNAP, "[gNB %ld] HandoverRequest: peer assoc_id %d not connected\n",
           instance, req->target_assoc_id);
-    xnap_gNB_handover_request_not_sent(instance, req->rrc_ue_id, no_peer);
+    xnap_gNB_handover_not_prepared(instance, req->rrc_ue_id, no_peer);
     return;
   }
 
@@ -92,7 +92,7 @@ static void xnap_gNB_generate_handover_request(instance_t instance, xnap_handove
     ASN_STRUCT_FREE(asn_DEF_XNAP_XnAP_PDU, pdu);
     xn_remove_ue_by_xnap_id(req->s_ng_node_ue_xnap_id);
     const xnap_cause_t cause = {.type = XNAP_CAUSE_PROTOCOL, .value = XNAP_CAUSE_PROTOCOL_UNSPECIFIED};
-    xnap_gNB_handover_request_not_sent(instance, req->rrc_ue_id, cause);
+    xnap_gNB_handover_not_prepared(instance, req->rrc_ue_id, cause);
     return;
   }
   ASN_STRUCT_FREE(asn_DEF_XNAP_XnAP_PDU, pdu);
@@ -101,6 +101,8 @@ static void xnap_gNB_generate_handover_request(instance_t instance, xnap_handove
         instance, req->target_assoc_id, req->s_ng_node_ue_xnap_id, req->rrc_ue_id, length);
 
   xnap_gNB_itti_send_sctp_data(instance, peer->assoc_id, buffer, length, XNAP_NON_UE_STREAM_ID);
+  /* TS 38.423 §8.2.1.2: start TXnRELOCprep when the Handover Request is sent */
+  xn_start_ue_timer(instance, req->s_ng_node_ue_xnap_id, XN_TIMER_RELOC_PREP, inst->net_config.t_reloc_prep_ms);
 }
 
 /* Target gNB: RRC rejects a HandoverRequest — encode and send HandoverPreparationFailure to source.
@@ -348,6 +350,33 @@ static void xnap_gNB_generate_handover_cancel(instance_t instance, xnap_handover
   xnap_gNB_itti_send_sctp_data(instance, msg->assoc_id, buffer, length, XNAP_NON_UE_STREAM_ID);
 }
 
+/* Source gNB: TXnRELOCprep expired without HandoverRequestAcknowledge or HandoverPreparationFailure:
+ * cancel the handover towards the target (TS 38.423 §8.2.1.3). Removing the entry makes the
+ * handlers ignore a late answer of the target */
+static void xnap_gNB_handle_ho_timer_expiry(instance_t instance, const timer_has_expired_t *expired)
+{
+  const uint32_t xnap_id = (uintptr_t)expired->arg;
+  xn_ue_data_t ue;
+  if (!xn_ue_timer_expired(xnap_id, expired->timer_id, &ue))
+    return;
+
+  LOG_W(XNAP,
+        "[gNB %ld] UE %u: TXnRELOCprep expired, cancelling the handover (s_xnap_ue_id %u)\n",
+        instance,
+        ue.rrc_ue_id,
+        ue.s_ng_node_ue_xnap_id);
+  xn_remove_ue_by_xnap_id(xnap_id);
+  const xnap_cause_t cause = {.type = XNAP_CAUSE_RADIO_NETWORK, .value = XNAP_CAUSE_RADIO_NETWORK_LAYER_TXN_RELOCPREP_EXPIRY};
+  xnap_handover_cancel_t cancel = {
+      .s_ng_node_ue_xnap_id = ue.s_ng_node_ue_xnap_id,
+      .cause = cause,
+      .rrc_ue_id = ue.rrc_ue_id,
+      .assoc_id = ue.assoc_id,
+  };
+  xnap_gNB_generate_handover_cancel(instance, &cancel);
+  xnap_gNB_handover_not_prepared(instance, ue.rrc_ue_id, cause);
+}
+
 /* Create the Xn instance, bind a local SCTP listener (for incoming Xn
  * connections), and dial every configured candidate gNB */
 static void xnap_gNB_handle_register_gnb(instance_t instance, xnap_register_gnb_req_t *req)
@@ -550,6 +579,10 @@ void *xnap_task(void *args)
 
       case XNAP_HANDOVER_CANCEL:
         xnap_gNB_generate_handover_cancel(instance, &XNAP_HANDOVER_CANCEL(msg));
+        break;
+
+      case TIMER_HAS_EXPIRED:
+        xnap_gNB_handle_ho_timer_expiry(instance, &TIMER_HAS_EXPIRED(msg));
         break;
 
       default:

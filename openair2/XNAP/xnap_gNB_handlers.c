@@ -377,6 +377,8 @@ static int xnap_gNB_handle_handover_request_acknowledge(instance_t instance,
     return -1;
   }
   xn_set_ue_peer_id(ack.s_ng_node_ue_xnap_id, ack.t_ng_node_ue_xnap_id);
+  /* TS 38.423 §8.2.1.2: the handover preparation is over */
+  xn_stop_ue_timer(ack.s_ng_node_ue_xnap_id);
 
   /* Populate routing fields for RRC */
   ack.rrc_ue_id = ue_data.rrc_ue_id;

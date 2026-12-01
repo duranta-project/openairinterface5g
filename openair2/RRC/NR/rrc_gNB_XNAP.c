@@ -488,13 +488,20 @@ int rrc_gNB_process_XNAP_HANDOVER_PREP_FAILURE(gNB_RRC_INST *rrc, const xnap_han
     return -1;
   }
 
-  LOG_E(NR_RRC,
-        "Xn HO source: UE %u: Handover Preparation Failure from target (s_xnap_ue_id %u, cause %d/%d), "
-        "handover aborted, UE stays on source\n",
-        UE->rrc_ue_id,
-        msg->s_ng_node_ue_xnap_id,
-        msg->cause.type,
-        msg->cause.value);
+  if (msg->local)
+    LOG_E(NR_RRC,
+          "Xn HO source: UE %u: handover not prepared (local cause %d/%d), handover aborted, UE stays on source\n",
+          UE->rrc_ue_id,
+          msg->cause.type,
+          msg->cause.value);
+  else
+    LOG_E(NR_RRC,
+          "Xn HO source: UE %u: Handover Preparation Failure from target (s_xnap_ue_id %u, cause %d/%d), "
+          "handover aborted, UE stays on source\n",
+          UE->rrc_ue_id,
+          msg->s_ng_node_ue_xnap_id,
+          msg->cause.type,
+          msg->cause.value);
 
   nr_rrc_finalize_ho(UE);
   return 0;

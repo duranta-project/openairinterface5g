@@ -32,6 +32,9 @@ Supported:
 * Handover trigger by A3 measurement event or telnet, for a UE with an
   established PDU session, no handover ongoing and no target XnAP UE ID left
   (see [XnAP UE IDs](#33-xnap-ue-ids)).
+* TXnRELOCprep at the source: without Handover Request Acknowledge or
+  Preparation Failure before it expires, the source sends Handover Cancel
+  (cause TXnRELOCprep expiry) and the UE stays on the source.
 
 Not supported:
 
@@ -40,7 +43,7 @@ Not supported:
   Paging, Retrieve UE Context, dual connectivity. The XnAP library
   (`openair2/XNAP/lib/`) can encode/decode Handover Success, RAN Paging and
   Retrieve UE Context, but the gNB does not use them yet.
-* XnAP timers TXnRELOCprep and TXnRELOCoverall.
+* XnAP timer TXnRELOCoverall.
 * NGAP Path Switch Request Failure, and E1 Bearer Context Setup Failure or F1
   UE Context Setup Failure at the target.
 
@@ -92,7 +95,9 @@ Request, and RRC binds it to the UE it creates.
 The entry is removed when the handover ends (UE Context Release, Handover
 Preparation Failure or Cancel, loss of the peer), when a message of the
 handover cannot be sent, and when RRC removes the UE, so that a late XnAP
-message does not reach a new UE reusing the RRC UE ID. RRC refuses a new Xn
+message does not reach a new UE reusing the RRC UE ID. At the source, the
+entry also holds the handover's TXnRELOCprep timer, an ITTI timer of the XnAP
+task: removing the entry stops it. RRC refuses a new Xn
 handover of a UE that still has a target entry, i.e. before the Path Switch
 Request Acknowledge, as its UE Context Release to the source is still due.
 
@@ -107,12 +112,14 @@ Xn_INTERFACE :
   gnb_ipv4_address_for_xnc           = "127.0.0.10";
   candidate_gnb_ipv4_address_for_xnc = ({ ip = "127.0.0.20"; },
                                         { ip = "127.0.0.30"; });
+  t_reloc_prep_ms                    = 1000;
 };
 ```
 
 * `gnb_ipv4_address_for_xnc`: local Xn-C address. Without it, Xn is disabled.
 * `candidate_gnb_ipv4_address_for_xnc`: peer gNBs this gNB connects to. It can
   be empty; this gNB then only accepts incoming connections.
+* `t_reloc_prep_ms`: TXnRELOCprep in ms (optional, default 1000).
 
 Both gNBs must have the same PLMN (otherwise Xn Setup fails) and a unique
 `gNB_ID`. For an Xn handover, the source also needs a `neighbour_list` entry

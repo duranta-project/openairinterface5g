@@ -803,9 +803,11 @@ typedef enum {
 #define GNB_CONFIG_STRING_XN_PARAMETERS                              "Xn_INTERFACE"
 
 #define GNB_CONFIG_STRING_GNB_IPV4_ADDRESS_FOR_XNC                   "gnb_ipv4_address_for_xnc"
+#define GNB_CONFIG_STRING_XN_T_RELOC_PREP_MS                         "t_reloc_prep_ms"
 
 #define XNPARAMS_DESC { \
   {GNB_CONFIG_STRING_GNB_IPV4_ADDRESS_FOR_XNC, "interface ip address for xnc",   0,               .strptr=NULL, .defstrval=0,      TYPE_STRING, 0}, \
+  {GNB_CONFIG_STRING_XN_T_RELOC_PREP_MS,       "TXnRELOCprep (ms)",              0,               .uptr=NULL,   .defuintval=1000,  TYPE_UINT,   0}, \
 }
 
 #define GNB_CONFIG_STRING_CANDIDATE_GNB_IPV4_ADDRESS_FOR_XNC         "candidate_gnb_ipv4_address_for_xnc"

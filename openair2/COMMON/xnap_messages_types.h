@@ -85,6 +85,8 @@ typedef struct xnap_net_config_t {
   uint8_t nb_of_candidate_gNBs;
   char *candidate_gnb_address_for_xnc[XNAP_MAX_NB_CANDIDATES];
   xnap_sctp_t sctp_streams;
+  // TXnRELOCprep (TS 38.423 §8.2.1.2), in ms
+  uint32_t t_reloc_prep_ms;
 } xnap_net_config_t;
 
 typedef struct xnap_register_gnb_req_s {
@@ -390,6 +392,8 @@ typedef struct {
   uint32_t rrc_ue_id;
   // target: SCTP association to the source gNB
   sctp_assoc_t assoc_id;
+  // source: raised locally by XnAP (no peer, encoding error, TXnRELOCprep expiry), not received from the target
+  bool local;
 } xnap_handover_preparation_failure_t;
 
 /** 3GPP TS 38.423 – 9.1.1.4 SN Status Transfer 

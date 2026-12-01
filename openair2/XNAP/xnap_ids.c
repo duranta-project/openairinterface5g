@@ -14,6 +14,7 @@
 #include "common/utils/utils.h"
 #include "common/utils/threadPool/pthread_utils.h"
 #include "common/utils/LOG/log.h"
+#include "common/utils/ocp_itti/intertask_interface.h"
 
 /* Entries keyed on the local XnAP UE ID, plus an index rrc_ue_id -> local XnAP UE ID */
 static struct {
@@ -73,11 +74,32 @@ static xn_ue_data_t *table_get_by_peer_id(xn_role_t role, sctp_assoc_t assoc_id,
   return NULL;
 }
 
+static const char *timer2str(xn_ue_timer_t timer)
+{
+  switch (timer) {
+    case XN_TIMER_RELOC_PREP:
+      return "TXnRELOCprep";
+    default:
+      return "no timer";
+  }
+}
+
+static void stop_timer(xn_ue_data_t *e)
+{
+  if (e->timer_id != 0) {
+    timer_remove(e->timer_id);
+    LOG_I(XNAP, "UE %u: %s stopped (s_xnap_ue_id %u)\n", e->rrc_ue_id, timer2str(e->timer), e->s_ng_node_ue_xnap_id);
+    e->timer_id = 0;
+    e->timer = XN_TIMER_NONE;
+  }
+}
+
 static bool table_remove(uint32_t xnap_id)
 {
   xn_ue_data_t *e = table_get(xnap_id);
   if (e == NULL)
     return false;
+  stop_timer(e);
   LOG_D(XNAP,
         "UE %u: remove %s entry s_xnap_ue_id %u t_xnap_ue_id %u assoc_id %d\n",
         e->rrc_ue_id,
@@ -191,6 +213,52 @@ bool xn_bind_ue(uint32_t xnap_id, uint32_t rrc_ue_id)
   }
   mutexunlock(xn_ues.mutex);
   return e != NULL;
+}
+
+bool xn_start_ue_timer(instance_t instance, uint32_t xnap_id, xn_ue_timer_t timer, uint32_t duration_ms)
+{
+  mutexlock(xn_ues.mutex);
+  xn_ue_data_t *e = table_get(xnap_id);
+  if (e != NULL) {
+    stop_timer(e);
+    long timer_id = 0;
+    int rc = timer_setup(duration_ms / 1000,
+                         (duration_ms % 1000) * 1000,
+                         TASK_XNAP,
+                         instance,
+                         TIMER_ONE_SHOT,
+                         (void *)(uintptr_t)xnap_id,
+                         &timer_id);
+    AssertFatal(rc == 0, "UE %u: cannot start %s\n", e->rrc_ue_id, timer2str(timer));
+    e->timer_id = timer_id;
+    e->timer = timer;
+    LOG_I(XNAP, "UE %u: %s started, %u ms (s_xnap_ue_id %u)\n", e->rrc_ue_id, timer2str(timer), duration_ms, xnap_id);
+  }
+  mutexunlock(xn_ues.mutex);
+  return e != NULL;
+}
+
+void xn_stop_ue_timer(uint32_t xnap_id)
+{
+  mutexlock(xn_ues.mutex);
+  xn_ue_data_t *e = table_get(xnap_id);
+  if (e != NULL)
+    stop_timer(e);
+  mutexunlock(xn_ues.mutex);
+}
+
+bool xn_ue_timer_expired(uint32_t xnap_id, long timer_id, xn_ue_data_t *out)
+{
+  mutexlock(xn_ues.mutex);
+  xn_ue_data_t *e = table_get(xnap_id);
+  bool current = e != NULL && e->timer_id == timer_id;
+  if (current) {
+    *out = *e;
+    e->timer_id = 0;
+    e->timer = XN_TIMER_NONE;
+  }
+  mutexunlock(xn_ues.mutex);
+  return current;
 }
 
 bool xn_get_ue(xn_role_t role, uint32_t rrc_ue_id, xn_ue_data_t *out)
