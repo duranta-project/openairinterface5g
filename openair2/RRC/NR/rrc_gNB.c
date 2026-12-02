@@ -1784,6 +1784,7 @@ fallback_rrc_setup:
   activate_srb(&new->ue_context, 1);
   added = rrc_update_ue_pcell(&new->ue_context, current_cell);
   DevAssert(added);
+  new->ue_context.measConfig = nr_rrc_get_measconfig(rrc, msg->nr_cellid, &new->ue_context);
   LOG_UE_EVENT(&new->ue_context,
                "Create UE context: CU UE ID %u DU UE ID %u (rnti: %04x, random ue id %lx)\n",
                new->ue_context.rrc_ue_id,
