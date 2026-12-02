@@ -914,6 +914,8 @@ bool nr_ue_sl_pssch_scheduler(NR_UE_MAC_INST_t *mac,
                         resource);
     sl_nr_tx_config_pscch_pssch_pdu_t *pscch_pssch_pdu = &tx_config->tx_config_list[0].tx_pscch_pssch_config_pdu;
 
+    bool grant_changed = false;
+
     /* TS 38.214 8.1.3.2 / TS 38.321 5.22.1.3.1: for HARQ combining the
      * receiver derives TBS from the SCI grant, so every transmission of the
      * same TB must produce the same TBS.  When psfch_period is 2 or 4, some
@@ -931,19 +933,8 @@ bool nr_ue_sl_pssch_scheduler(NR_UE_MAC_INST_t *mac,
     if (cur_harq->round == 0 && (psfch_period == 2 || psfch_period == 4) && !mac->sci1_pdu.psfch_overhead.val) {
       /* Step 1: compute worst-case TBS (PSFCH overhead present). */
       mac->sci1_pdu.psfch_overhead.val = 1;
-      sl_nr_tx_config_pscch_pssch_pdu_t worst_case_pdu = {0};
-      fill_pssch_pscch_pdu(sl_mac_params,
-                           &worst_case_pdu,
-                           sl_bwp,
-                           sl_res_pool,
-                           &mac->sci1_pdu,
-                           &mac->sci2_pdu,
-                           slsch_pdu_length_max,
-                           NR_SL_SCI_FORMAT_1A,
-                           NR_SL_SCI_FORMAT_2A,
-                           slot,
-                           resource);
-      const uint32_t worst_case_tbs = worst_case_pdu.tb_size;
+      const uint32_t worst_case_tbs =
+          nr_sl_compute_tbs(sl_mac_params, sl_bwp, sl_res_pool, &mac->sci1_pdu, &mac->sci2_pdu, pscch_pssch_pdu);
       mac->sci1_pdu.psfch_overhead.val = 0;
 
       /* Step 2: if the current slot yields a larger TBS, search for an MCS
@@ -953,22 +944,14 @@ bool nr_ue_sl_pssch_scheduler(NR_UE_MAC_INST_t *mac,
         bool found = false;
         for (int mcs = orig_mcs; mcs >= 0; mcs--) {
           mac->sci1_pdu.mcs = mcs;
-          fill_pssch_pscch_pdu(sl_mac_params,
-                               pscch_pssch_pdu,
-                               sl_bwp,
-                               sl_res_pool,
-                               &mac->sci1_pdu,
-                               &mac->sci2_pdu,
-                               slsch_pdu_length_max,
-                               NR_SL_SCI_FORMAT_1A,
-                               NR_SL_SCI_FORMAT_2A,
-                               slot,
-                               resource);
-          if (pscch_pssch_pdu->tb_size == worst_case_tbs) {
+          const uint32_t candidate_tbs =
+              nr_sl_compute_tbs(sl_mac_params, sl_bwp, sl_res_pool, &mac->sci1_pdu, &mac->sci2_pdu, pscch_pssch_pdu);
+          if (candidate_tbs == worst_case_tbs) {
             found = true;
+            grant_changed = true;
             break;
           }
-          if (pscch_pssch_pdu->tb_size < worst_case_tbs)
+          if (candidate_tbs < worst_case_tbs)
             break; /* TBS is monotonic in MCS; no point going lower. */
         }
         if (!found) {
@@ -997,7 +980,7 @@ bool nr_ue_sl_pssch_scheduler(NR_UE_MAC_INST_t *mac,
               frame,
               slot,
               mac->sci1_pdu.mcs,
-              pscch_pssch_pdu->tb_size);
+              worst_case_tbs);
       }
     }
 
@@ -1013,19 +996,11 @@ bool nr_ue_sl_pssch_scheduler(NR_UE_MAC_INST_t *mac,
       bool matching_tbs = false;
       for (int mcs = 0; mcs <= max_mcs; mcs++) {
         mac->sci1_pdu.mcs = mcs;
-        fill_pssch_pscch_pdu(sl_mac_params,
-                             pscch_pssch_pdu,
-                             sl_bwp,
-                             sl_res_pool,
-                             &mac->sci1_pdu,
-                             &mac->sci2_pdu,
-                             slsch_pdu_length_max,
-                             NR_SL_SCI_FORMAT_1A,
-                             NR_SL_SCI_FORMAT_2A,
-                             slot,
-                             resource);
-        if (pscch_pssch_pdu->tb_size == required_tbs) {
+        const uint32_t candidate_tbs =
+            nr_sl_compute_tbs(sl_mac_params, sl_bwp, sl_res_pool, &mac->sci1_pdu, &mac->sci2_pdu, pscch_pssch_pdu);
+        if (candidate_tbs == required_tbs) {
           matching_tbs = true;
+          grant_changed = true;
           break;
         }
       }
@@ -1039,19 +1014,11 @@ bool nr_ue_sl_pssch_scheduler(NR_UE_MAC_INST_t *mac,
         mac->sci1_pdu.psfch_overhead.val = 1;
         for (int mcs = 0; mcs <= max_mcs; mcs++) {
           mac->sci1_pdu.mcs = mcs;
-          fill_pssch_pscch_pdu(sl_mac_params,
-                               pscch_pssch_pdu,
-                               sl_bwp,
-                               sl_res_pool,
-                               &mac->sci1_pdu,
-                               &mac->sci2_pdu,
-                               slsch_pdu_length_max,
-                               NR_SL_SCI_FORMAT_1A,
-                               NR_SL_SCI_FORMAT_2A,
-                               slot,
-                               resource);
-          if (pscch_pssch_pdu->tb_size == required_tbs) {
+          const uint32_t candidate_tbs =
+              nr_sl_compute_tbs(sl_mac_params, sl_bwp, sl_res_pool, &mac->sci1_pdu, &mac->sci2_pdu, pscch_pssch_pdu);
+          if (candidate_tbs == required_tbs) {
             matching_tbs = true;
+            grant_changed = true;
             LOG_D(NR_MAC,
                   "%4d.%2d HARQ PID %d round %u: reserved PSFCH overhead to preserve TBS %u\n",
                   frame,
@@ -1086,6 +1053,19 @@ bool nr_ue_sl_pssch_scheduler(NR_UE_MAC_INST_t *mac,
         continue;
       }
     }
+
+    if (grant_changed)
+      fill_pssch_pscch_pdu(sl_mac_params,
+                          pscch_pssch_pdu,
+                          sl_bwp,
+                          sl_res_pool,
+                          &mac->sci1_pdu,
+                          &mac->sci2_pdu,
+                          slsch_pdu_length_max,
+                          NR_SL_SCI_FORMAT_1A,
+                          NR_SL_SCI_FORMAT_2A,
+                          slot,
+                          resource);
 
     sched_pssch->R = pscch_pssch_pdu->target_coderate;
     sched_pssch->tb_size = pscch_pssch_pdu->tb_size;
