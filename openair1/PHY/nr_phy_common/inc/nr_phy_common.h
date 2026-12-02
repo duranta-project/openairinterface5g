@@ -7,12 +7,29 @@
 
 #include "common/platform_types.h"
 #include "common/utils/nr/nr_common.h"
+#include "PHY/defs_nr_common.h"
 
 typedef struct {
   /// bit mask of PT-RS ofdm symbol indicies
   uint16_t ptrs_symbols;
   int n_ptrs;
 } nr_ptrs_info_t;
+
+void nr_group_sequence_hopping(pucch_GroupHopping_t PUCCH_GroupHopping,
+                               uint32_t n_id,
+                               int n_hop,
+                               int nr_slot_tx,
+                               uint8_t *u,
+                               uint8_t *v);
+
+double nr_cyclic_shift_hopping(uint32_t n_id,
+                               uint8_t m0,
+                               uint8_t mcs,
+                               uint8_t lnormal,
+                               uint8_t lprime,
+                               int nr_slot_tx);
+
+int nr_pucch0_lut_index(NR_PUCCH0_LUT_t *lut, uint16_t hopping_id, uint8_t numerology);
 
 void init_byte2m128i(void);
 void freq2time(uint16_t ofdm_symbol_size, int16_t *freq_signal, int16_t *time_signal);

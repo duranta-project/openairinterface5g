@@ -140,7 +140,7 @@ void rx_nr_prach_ru_rep(prach_item_t *p,
                         int rep,
                         int prachOccasion,
                         c16_t (*rxsigF)[NR_PRACH_SEQ_LEN_L]);
-
+void init_pucch2_luts();
 void nr_fill_pucch(PHY_VARS_gNB *gNB,
                    int frame,
                    int slot,
