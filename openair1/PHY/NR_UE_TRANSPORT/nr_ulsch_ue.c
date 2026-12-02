@@ -30,7 +30,6 @@
 #include <math.h>
 
 #define MAX_RE_PER_SYMBOL_IN_ALLOC (275 * 12)
-#define MAX_NLQM (4 * 8)
 #define MAX_UCI_CODED_BITS 1024
 
 //#define DEBUG_PUSCH_MAPPING
