@@ -68,8 +68,6 @@ static inline const char *rnti_types(nr_rnti_type_t rr)
 #define NR_SYMBOLS_PER_SLOT 14
 #define NR_SYMBOLS_PER_SLOT_EXTENDED_CP 12
 #define NR_MAX_NB_LAYERS 4
-#define MAX_NUM_NR_DLSCH_SEGMENTS (MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * NR_MAX_NB_LAYERS)
-#define MAX_NUM_NR_ULSCH_SEGMENTS (MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * NR_MAX_NB_LAYERS)
 #define NR_MAX_CSI_PORTS 12
 
 // Since the IQ samples are represented by SQ15 R+I (see https://en.wikipedia.org/wiki/Q_(number_format)) we need to compensate when

@@ -364,12 +364,6 @@ void term_nr_ue_signal(PHY_VARS_NR_UE *ue)
 
 void free_nr_ue_dl_harq(NR_DL_UE_HARQ_t harq_list[2][NR_MAX_HARQ_PROCESSES], int number_of_processes, int num_rb)
 {
-  uint16_t a_segments = MAX_NUM_NR_DLSCH_SEGMENTS;
-  if (num_rb != 273) {
-    a_segments = a_segments*num_rb;
-    a_segments = (a_segments/273)+1;
-  }
-
   for (int j=0; j < 2; j++) {
     for (int i = 0; i < number_of_processes; i++) {
 #ifdef LDPC_CUDA

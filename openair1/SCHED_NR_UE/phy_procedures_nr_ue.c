@@ -828,12 +828,6 @@ static void nr_ue_dlsch_procedures(PHY_VARS_NR_UE *ue,
     dynamic_barrier_join(&ue->process_slot_tx_barriers[ack_nack_slot_and_frame % NUM_PROCESS_SLOT_TX_BARRIERS]);
   }
 
-  int a_segments = MAX_NUM_NR_DLSCH_SEGMENTS; // number of segments to be allocated
-  if (freq_alloc->num_rbs != 273) {
-    a_segments = a_segments * freq_alloc->num_rbs;
-    a_segments = (a_segments / 273) + 1;
-  }
-
   if (ue->phy_sim_dlsch_b)
     memcpy(ue->phy_sim_dlsch_b, output, sizeof(output));
 }

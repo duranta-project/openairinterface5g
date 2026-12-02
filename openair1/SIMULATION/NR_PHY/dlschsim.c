@@ -467,13 +467,13 @@ int main(int argc, char **argv)
 			exit(-1);
 #endif
 
-      int a_segments = MAX_NUM_NR_DLSCH_SEGMENTS; // number of segments to be allocated
+      int a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * Nl; // number of segments to be allocated
       int num_rb = dlsch_config.number_rbs;
       if (num_rb != 273) {
-        a_segments = a_segments*num_rb;
-        a_segments = (a_segments/273)+1;
+        a_segments = a_segments * num_rb;
+        a_segments = (a_segments / 273) + 1;
       }
-      uint32_t dlsch_bytes = a_segments*1056;  // allocated bytes per segment
+      uint32_t dlsch_bytes = a_segments * 1056;  // allocated bytes per segment
       __attribute__ ((aligned(32))) uint8_t b[dlsch_bytes];
       nr_dlsch_decoding(UE,
                         &proc,

@@ -1002,12 +1002,12 @@ int main(int argc, char **argv)
   UE->phy_sim_pdsch_dl_ch_estimates = calloc_or_fail(sizeof(int32_t *) * UE->frame_parms.nb_antennas_rx * g_nrOfLayers, rx_size);
   UE->phy_sim_pdsch_dl_ch_estimates_ext =
       calloc_or_fail(sizeof(int32_t *) * UE->frame_parms.nb_antennas_rx * g_nrOfLayers, rx_size);
-  int a_segments = MAX_NUM_NR_DLSCH_SEGMENTS; // number of segments to be allocated
+  int a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * g_nrOfLayers; // number of segments to be allocated
   if (g_rbSize != 273) {
-    a_segments = a_segments*g_rbSize;
-    a_segments = (a_segments/273)+1;
+    a_segments = a_segments * g_rbSize;
+    a_segments = (a_segments / 273) + 1;
   }
-  uint32_t dlsch_bytes = a_segments*1056;  // allocated bytes per segment
+  uint32_t dlsch_bytes = a_segments * 1056;  // allocated bytes per segment
   UE->phy_sim_dlsch_b = calloc_or_fail(1, dlsch_bytes);
 
   // csv file
