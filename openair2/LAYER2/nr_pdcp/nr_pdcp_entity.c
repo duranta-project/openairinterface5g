@@ -590,7 +590,7 @@ static void nr_pdcp_entity_get_stats(nr_pdcp_entity_t *entity,
 }
 
 /** @note: this function applies to the gNB only */
-static nr_pdcp_count_t nr_pdcp_entity_get_count_dl(nr_pdcp_entity_t *entity)
+static nr_pdcp_count_t nr_pdcp_entity_get_count_ul(nr_pdcp_entity_t *entity)
 {
   nr_pdcp_count_t count = {0};
   const int sn_bits = entity->sn_size;
@@ -601,7 +601,7 @@ static nr_pdcp_count_t nr_pdcp_entity_get_count_dl(nr_pdcp_entity_t *entity)
 }
 
 /** @note: this function applies to the gNB only */
-static nr_pdcp_count_t nr_pdcp_entity_get_count_ul(nr_pdcp_entity_t *entity)
+static nr_pdcp_count_t nr_pdcp_entity_get_count_dl(nr_pdcp_entity_t *entity)
 {
   nr_pdcp_count_t count = {0};
   const int sn_bits = entity->sn_size;
@@ -612,12 +612,11 @@ static nr_pdcp_count_t nr_pdcp_entity_get_count_ul(nr_pdcp_entity_t *entity)
 }
 
 /** @note: this function applies to the gNB only */
-static void nr_pdcp_entity_set_count_dl(nr_pdcp_entity_t *entity, nr_pdcp_count_t pdcp_count, int sn_size)
+static void nr_pdcp_entity_set_count_ul(nr_pdcp_entity_t *entity, nr_pdcp_count_t pdcp_count, int sn_size)
 {
   // SN length in bits
   const uint32_t sn_mask = (1 << sn_size) - 1;
 
-  // Compose COUNT values for tx_next (DL) and rx_next (UL)
   uint32_t count = (pdcp_count.hfn << sn_size) | (pdcp_count.sn & sn_mask);
 
   // Apply the COUNT values
@@ -626,7 +625,7 @@ static void nr_pdcp_entity_set_count_dl(nr_pdcp_entity_t *entity, nr_pdcp_count_
 
   LOG_I(PDCP,
         "DRB %d: Applied PDCP Count\n"
-        "  DL COUNT - SN: %d HFN: %d (COUNT=%u)\n"
+        "  UL COUNT - SN: %d HFN: %d (COUNT=%u)\n"
         "  SN length: %s\n"
         "   PDCP entity state after update:\n"
         "     rx_next  = %u\n"
@@ -647,12 +646,11 @@ static void nr_pdcp_entity_set_count_dl(nr_pdcp_entity_t *entity, nr_pdcp_count_
 }
 
 /** @note: this function applies to the gNB only */
-static void nr_pdcp_entity_set_count_ul(nr_pdcp_entity_t *entity, nr_pdcp_count_t pdcp_count, int sn_size)
+static void nr_pdcp_entity_set_count_dl(nr_pdcp_entity_t *entity, nr_pdcp_count_t pdcp_count, int sn_size)
 {
   // SN length in bits
   const uint32_t sn_mask = (1 << sn_size) - 1;
 
-  // Compose COUNT values for tx_next (DL) and rx_next (UL)
   uint32_t count = (pdcp_count.hfn << sn_size) | (pdcp_count.sn & sn_mask);
 
   // Apply the COUNT values
@@ -660,7 +658,7 @@ static void nr_pdcp_entity_set_count_ul(nr_pdcp_entity_t *entity, nr_pdcp_count_
 
   LOG_I(PDCP,
         "DRB %d: Applied PDCP Count\n"
-        "  UL COUNT - SN: %d HFN: %d (COUNT=%u)\n"
+        "  DL COUNT - SN: %d HFN: %d (COUNT=%u)\n"
         "  SN length: %s\n"
         "   PDCP entity state after update:\n"
         "     tx_next  = %u\n"
