@@ -29,6 +29,7 @@
   <a href="https://hub.docker.com/r/oaisoftwarealliance/oai-enb"><img alt="Docker Pulls" src="https://img.shields.io/docker/pulls/oaisoftwarealliance/oai-enb?label=eNB%20docker%20pulls&color=2496ED"></a>
   <a href="https://hub.docker.com/r/oaisoftwarealliance/oai-lte-ue"><img alt="Docker Pulls" src="https://img.shields.io/docker/pulls/oaisoftwarealliance/oai-lte-ue?label=lteUE%20docker%20pulls&color=2496ED"></a>
   <a href="https://hub.docker.com/r/oaisoftwarealliance/oai-nr-cuup"><img alt="Docker Pulls" src="https://img.shields.io/docker/pulls/oaisoftwarealliance/oai-nr-cuup?label=nr-cuup%20docker%20pulls&color=2496ED"></a>
+  <a href="https://hub.docker.com/r/oaisoftwarealliance/oai-gnb-fhi72"><img alt="Docker Pulls" src="https://img.shields.io/docker/pulls/oaisoftwarealliance/oai-gnb-fhi72?label=gnb-fhi72%20docker%20pulls&color=2496ED"></a>
 </p>
 
 # Duranta - OpenAirInterface
