@@ -43,10 +43,6 @@ int nr_get_E(uint32_t G, uint8_t C, uint8_t Qm, uint8_t Nl, uint8_t r);
 
 uint32_t nr_get_G_SL(uint16_t nb_rb, uint16_t nb_symb_sch, uint8_t nb_re_dmrs, uint16_t length_dmrs, uint8_t sci1_dmrs_overlap, uint16_t sci1_re, uint16_t sci1_rb, uint16_t sci2_re, uint16_t csi_rs_re, uint8_t Qm, uint8_t Nl);
 
-void compute_nr_prach_seq(uint8_t short_sequence, uint8_t num_sequences, uint16_t rootSequenceIndex, c16_t X_u[64][839]);
-
-void nr_fill_du(uint16_t N_ZC, const uint16_t *prach_root_sequence_map, uint16_t nr_du[NR_PRACH_SEQ_LEN_L - 1]);
-
 void nr_codeword_scrambling(uint8_t *in,
                             uint32_t size,
                             uint8_t q,
@@ -60,5 +56,4 @@ void nr_codeword_unscrambling_init(int16_t *s, uint32_t size, uint8_t q, uint32_
 /**@}*/
 
 void init_pucch2_luts(void);
-void set_prach_tables(int N_ZC, c16_t** ru, uint32_t** zc_inv);
 #endif
