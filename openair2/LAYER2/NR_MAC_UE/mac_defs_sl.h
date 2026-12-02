@@ -117,6 +117,8 @@ typedef struct SL_ResourcePool_params {
   NR_SL_ResourcePool_r16_t *respool;
 
   BIT_STRING_t phy_sl_bitmap;
+  // sl_slot_counts[i] counts pool slots before byte i; refreshed under mac->if_mutex.
+  uint32_t *sl_slot_counts;
   //NUM Subchannels in this resource pool
   uint16_t num_subch;
 

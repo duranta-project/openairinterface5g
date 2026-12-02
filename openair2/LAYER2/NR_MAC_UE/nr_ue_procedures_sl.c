@@ -507,16 +507,6 @@ uint8_t sl_determine_sci_1a_len(uint16_t *num_subchannels,
   return sci_1a_len;
 }
 
-/* count_bits() in common/utils/bits.h counts whole uint32_t words; an ASN.1
-   BIT_STRING buffer is a byte array of arbitrary length, so popcount per byte. */
-uint16_t count_on_bits(const uint8_t *buf, size_t size)
-{
-  uint16_t count = 0;
-  for (size_t i = 0; i < size; i++)
-    count += __builtin_popcount(buf[i]);
-  return count;
-}
-
 static void compute_params(int module_idP,
                            const NR_SL_ResourcePool_r16_t *resource_pool,
                            psfch_params_t *psfch_params,
@@ -536,7 +526,11 @@ static void compute_params(int module_idP,
   const int sl_num_muxcs_pair[4] = {1, 2, 3, 6};
   uint8_t *rb_buf = sl_psfch_config->sl_PSFCH_RB_Set_r16->buf;
   size_t size = sl_psfch_config->sl_PSFCH_RB_Set_r16->size / sizeof(rb_buf[0]);
-  uint16_t m_psfch_prb_set = count_on_bits(rb_buf, size);
+  uint16_t m_psfch_prb_set = 0;
+  for (size_t byte = 0; byte < size; byte++) {
+    const uint32_t bits = rb_buf[byte];
+    m_psfch_prb_set += count_bits(&bits, 1);
+  }
   long sl_numsubchannel = *resource_pool->sl_NumSubchannel_r16;
   const uint8_t psfch_periods[] = {0,1,2,4};
   long n_psfch_pssch = (sl_psfch_config->sl_PSFCH_Period_r16)
@@ -807,7 +801,7 @@ void fill_psfch_params_tx(NR_UE_MAC_INST_t *mac,
                                      ? psfch_time_gaps[*cfg->sl_MinTimeGapPSFCH_r16]
                                      : 2;
     int prb_row = sl_psfch_pssch_slot_index(
-        &sl_rx_pool->phy_sl_bitmap, rx_map_sz, pssch_abs_tx, min_time_gap, (uint8_t)psfch_period);
+        sl_rx_pool, rx_map_sz, pssch_abs_tx, min_time_gap, (uint8_t)psfch_period);
     const uint16_t rb_ordinal = psfch_params->prb_ordinal_base + prb_row * psfch_params->prbs_per_subchannel_slot;
     DevAssert(prb_row >= 0 && prb_row < psfch_params->num_psfch_slots);
     DevAssert(rb_ordinal < psfch_params->num_rbs);
@@ -981,7 +975,7 @@ void fill_psfch_params_rx(sl_nr_rx_config_request_t *rx_config, sl_nr_tx_rx_conf
                                      ? psfch_time_gaps[*cfg->sl_MinTimeGapPSFCH_r16]
                                      : 2;
     int row = sl_psfch_pssch_slot_index(
-        &sl_tx_pool->phy_sl_bitmap, tx_map_sz, pssch_abs_rx, min_time_gap, (uint8_t)psfch_period);
+        sl_tx_pool, tx_map_sz, pssch_abs_rx, min_time_gap, (uint8_t)psfch_period);
     DevAssert(row >= 0);
     index = row;
   }

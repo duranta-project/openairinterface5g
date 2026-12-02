@@ -6,6 +6,7 @@
 #include "openair2/LAYER2/NR_MAC_UE/nr_ue_sci.h"
 #include "NR_SidelinkPreconfigNR-r16.h"
 #include "mac_proto.h"
+#include "nr_sl_slot_bitmap.h"
 #include "common/config/config_paramdesc.h"
 #include "common/config/config_userapi.h"
 #include <executables/nr-uesoftmodem.h>
@@ -60,12 +61,14 @@ void nr_ue_sl_free_resource_pools(NR_UE_MAC_INST_t *mac)
     for (int i = 0; i < SL_NR_MAC_NUM_RX_RESOURCE_POOLS; i++) {
       if (sl_mac->sl_RxPool[i]) {
         free_and_zero(sl_mac->sl_RxPool[i]->phy_sl_bitmap.buf);
+        free_and_zero(sl_mac->sl_RxPool[i]->sl_slot_counts);
         free_and_zero(sl_mac->sl_RxPool[i]);
       }
     }
     for (int i = 0; i < SL_NR_MAC_NUM_TX_RESOURCE_POOLS; i++) {
       if (sl_mac->sl_TxPool[i]) {
         free_and_zero(sl_mac->sl_TxPool[i]->phy_sl_bitmap.buf);
+        free_and_zero(sl_mac->sl_TxPool[i]->sl_slot_counts);
         free_and_zero(sl_mac->sl_TxPool[i]);
       }
     }
@@ -116,7 +119,13 @@ void sl_set_tdd_config_nr_ue(fapi_nr_tdd_table_t *tdd_table,
   LOG_I(PHY,"UL slots:%d, symbols:%d, slots_per_period:%d\n",
                           nrofUplinkSlots, nrofUplinkSymbols, nb_slots_per_period);
 
-  tdd_table->max_tdd_periodicity_list = (fapi_nr_max_tdd_periodicity_t *) malloc(nb_slots_per_period * sizeof(fapi_nr_max_tdd_periodicity_t));
+  // TX burst selection also reads num_dl; unused symbol counts must remain zero.
+  tdd_table->max_tdd_periodicity_list = calloc_or_fail(nb_slots_per_period, sizeof(*tdd_table->max_tdd_periodicity_list));
+
+  for (int slot = 0; slot < pattern->nrofDownlinkSlots; slot++)
+    tdd_table->max_tdd_periodicity_list[slot].num_dl_ul_symbols_list.num_dl = NR_SYMBOLS_PER_SLOT;
+  if (pattern->nrofDownlinkSymbols > 0)
+    tdd_table->max_tdd_periodicity_list[pattern->nrofDownlinkSlots].num_dl_ul_symbols_list.num_dl = pattern->nrofDownlinkSymbols;
 
   // Fill UL slots.
   uint ul_slot_counter = 0;
@@ -325,8 +334,15 @@ static int sl_configure_physical_pool_bitmap(NR_UE_MAC_INST_t *mac,
     /* The first publication happens before sidelink scheduling starts. A size
      * change is likewise only expected during reconfiguration while stopped. */
     free_and_zero(physical_bitmap->buf);
+    free_and_zero(pool->sl_slot_counts);
     *physical_bitmap = new_bitmap;
   }
+
+  /* Configuration and MAC slot processing share if_mutex, so readers cannot
+   * observe cached pool-slot counts from before an in-place S-SSB bitmap refresh. */
+  if (!pool->sl_slot_counts)
+    pool->sl_slot_counts = malloc16((physical_bitmap->size + 1) * sizeof(*pool->sl_slot_counts));
+  nr_sl_build_slot_counts(physical_bitmap->buf, physical_bitmap->size, pool->sl_slot_counts);
 
   return map_size;
 }
