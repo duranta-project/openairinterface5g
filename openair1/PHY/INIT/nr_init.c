@@ -202,7 +202,7 @@ void phy_init_nr_gNB(PHY_VARS_gNB *gNB)
     for (int i = 0; i < max_ul_mimo_layers; i++) {
       pusch->rxdataF_comp[i] = (c16_t *)malloc16_clear(sizeof(**pusch->rxdataF_comp) * nb_re_pusch2 * fp->symbols_per_slot);
     }
-    int max_size = max_ul_mimo_layers * NR_MAX_QM * fp->symbols_per_slot * nb_re_pusch;
+    int max_size = nr_max_coded_bits(N_RB_UL, fp->symbols_per_slot, max_ul_mimo_layers);
 #ifdef LDPC_CUDA
     pusch->ulsch_llrs = gpuHostAlloc_or_fail(max_size * sizeof(int16_t), gpuHostAllocMapped);
     pusch->llr_dev = gpuHostGetDevicePointer_or_fail(pusch->ulsch_llrs);

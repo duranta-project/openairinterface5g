@@ -14,6 +14,12 @@ typedef struct {
   int n_ptrs;
 } nr_ptrs_info_t;
 
+/* Upper bound on coded bits G of a codeword over nb_rb PRBs (TS 38.212 5.4.2.1): all REs of the slot at max Qm */
+static inline uint32_t nr_max_coded_bits(int nb_rb, int nb_symbols, int nb_layers)
+{
+  return (uint32_t)nb_symbols * nb_rb * NR_NB_SC_PER_RB * NR_MAX_QM * nb_layers;
+}
+
 void init_byte2m128i(void);
 void freq2time(uint16_t ofdm_symbol_size, int16_t *freq_signal, int16_t *time_signal);
 int nr_idft_prescale_shift(const c16_t *x, int n);

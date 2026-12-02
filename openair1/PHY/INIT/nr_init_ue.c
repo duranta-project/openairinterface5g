@@ -526,7 +526,8 @@ void nr_init_ul_harq_processes(NR_UL_UE_HARQ_t harq_list[NR_MAX_HARQ_PROCESSES],
     }
 #endif
 
-    uint32_t f_size = 14 * num_rb * 12 * 16;
+    // coded bits, packed 8 per byte: G_max / 8 bytes
+    int f_size = nr_max_coded_bits(num_rb, NR_SYMBOLS_PER_SLOT, max_layers) / 8 + 8;
     harq_list[i].f = malloc16_clear(f_size);
     harq_list[i].round = 0;
   }
@@ -541,7 +542,7 @@ void nr_init_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors, const NR_DL
    * right-size all per-actor scratch buffers, reducing the PDSCH working
    * set and easing L2 cache pressure. */
   const int max_layers = min(fp->nb_antennas_rx, NR_MAX_NB_LAYERS);
-  const uint32_t llr_buf_max = NR_NB_SC_PER_RB * NR_SYMBOLS_PER_SLOT * fp->N_RB_DL * NR_MAX_QM * max_layers;
+  const uint32_t llr_buf_max = nr_max_coded_bits(fp->N_RB_DL, NR_SYMBOLS_PER_SLOT, max_layers);
   /* Buffers are now 1-symbol-wide: channel compensation writes into them and
    * LLR+demapping consumes them within the same nr_rx_pdsch() call, so there
    * is no need to keep slot-wide storage. */
@@ -704,7 +705,7 @@ void sl_ue_phy_init(PHY_VARS_NR_UE *UE)
       pssch->ul_ch_estimates[i] = malloc16_clear(sizeof(int32_t) * sl_fp->ofdm_symbol_size * sl_fp->symbols_per_slot);
       pssch->rxdataF_comp[i] = malloc16_clear(sizeof(int32_t) * nb_re_pusch2 * sl_fp->symbols_per_slot);
     }
-    pssch->ulsch_llrs = malloc16_clear((8 * ((3 * 8 * 6144) + 12)) * sizeof(int16_t));
+    pssch->ulsch_llrs = malloc16_clear(nr_max_coded_bits(N_RB_UL, sl_fp->symbols_per_slot, NR_MAX_NB_LAYERS) * sizeof(int16_t));
     pssch->ul_valid_re_per_slot = malloc16_clear(sizeof(int16_t) * sl_fp->symbols_per_slot);
   }
 

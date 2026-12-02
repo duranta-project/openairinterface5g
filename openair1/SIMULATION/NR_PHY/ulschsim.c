@@ -475,7 +475,7 @@ int main(int argc, char **argv)
     for (trial = 0; trial < n_trials && !stop; trial++) {
       for (int k = 0; k < nb_tb; k++) {
         int16_t *llr = gNB->pusch_vars[k].ulsch_llrs;
-        memset(llr, 0, (8 * ((3 * 8 * 6144) + 12)) * sizeof(int16_t));
+        memset(llr, 0, available_bits * sizeof(int16_t));
         gNB->ulsch[k].harq_process->harq_to_be_cleared = true;
         for (i = 0; i < available_bits; i++) {
           const int bit = (harq_process_ul_ue->f[i >> 3] >> (i & 7)) & 1;
