@@ -12,22 +12,6 @@
 
 #include "PHY/defs_nr_common.h"
 
-void nr_group_sequence_hopping(pucch_GroupHopping_t PUCCH_GroupHopping,
-                               uint32_t n_id,
-                               int n_hop,
-                               int nr_slot_tx,
-                               uint8_t *u,
-                               uint8_t *v);
-
-double nr_cyclic_shift_hopping(uint32_t n_id,
-                               uint8_t m0,
-                               uint8_t mcs,
-                               uint8_t lnormal,
-                               uint8_t lprime,
-                               int nr_slot_tx);
-
-int nr_pucch0_lut_index(NR_PUCCH0_LUT_t *lut, uint16_t hopping_id, uint8_t numerology);
-
 /** \brief Computes available bits G. */
 uint32_t nr_get_G(uint16_t nb_rb,
                   uint16_t nb_symb_sch,
@@ -52,8 +36,4 @@ void nr_codeword_scrambling(uint8_t *in,
 
 void nr_codeword_unscrambling(int16_t* llr, uint32_t size, uint8_t q, uint32_t Nid, uint32_t n_RNTI);
 void nr_codeword_unscrambling_init(int16_t *s, uint32_t size, uint8_t q, uint32_t Nid, uint32_t n_RNTI);
-
-/**@}*/
-
-void init_pucch2_luts(void);
 #endif
