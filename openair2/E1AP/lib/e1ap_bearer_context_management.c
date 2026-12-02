@@ -539,7 +539,8 @@ static bool eq_pdu_session_item(const pdu_session_to_setup_t *a, const pdu_sessi
 {
   _EQ_CHECK_LONG(a->sessionId, b->sessionId);
   _EQ_CHECK_LONG(a->sessionType, b->sessionType);
-  eq_up_tl_info(&a->UP_TL_information, &b->UP_TL_information);
+  if (!eq_up_tl_info(&a->UP_TL_information, &b->UP_TL_information))
+    return false;
   _EQ_CHECK_INT(a->numDRB2Setup, b->numDRB2Setup);
   for (int i = 0; i < a->numDRB2Setup; i++)
     if (!eq_drb_to_setup(&a->DRBnGRanList[i], &b->DRBnGRanList[i]))
