@@ -996,6 +996,10 @@ int nr_ue_process_sci2_indication_pdu(NR_UE_MAC_INST_t *mac, module_id_t mod_id,
     return -1;
   }
   extract_pssch_sci_pdu((uint64_t *)sci->sci_payloadBits, sci->sci_payloadlen, sl_bwp, sl_res_pool, sci_pdu, sci2_format);
+  // TS 38.321 section 5.22.2.2.1: only interested identities enter the receiving HARQ entity.
+  if (!find_UE(mac, sci_pdu->source_id)
+      || (sci_pdu->cast_type == 2 && sci_pdu->dest_id != (uint16_t)mac->src_id))
+    return -1;
   LOG_D(NR_MAC,
         "SCI2 format %d: harq_pid %d ndi %d RV %d SRC %x DST %x HARQ_FB %d Cast %d CSI_Req %d\n",
         sci2_format,

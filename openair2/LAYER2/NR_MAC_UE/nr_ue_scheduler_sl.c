@@ -1149,8 +1149,9 @@ bool nr_ue_sl_pssch_scheduler(NR_UE_MAC_INST_t *mac,
       NR_SLSCH_MAC_SUBHEADER_FIXED *sl_sch_subheader = (NR_SLSCH_MAC_SUBHEADER_FIXED *) pdu;
       sl_sch_subheader->V = 0;
       sl_sch_subheader->R = 0;
-      sl_sch_subheader->SRC = mac->sci2_pdu.source_id;
-      sl_sch_subheader->DST = mac->sci2_pdu.dest_id;
+      // TS 38.321 section 6.1.6: SCI carries the lower identity bits.
+      sl_sch_subheader->SRC = ((uint32_t)mac->src_id >> 8) & 0xffff;
+      sl_sch_subheader->DST = ((uint32_t)UE->uid >> 16) & 0xff;
       pdu += sizeof(NR_SLSCH_MAC_SUBHEADER_FIXED);
       LOG_D(NR_MAC,
             "%4d.%2d Tx V %d, R %d, SRC %d, DST %d\n",
