@@ -8,6 +8,7 @@
 
 #include "PHY/NR_UE_TRANSPORT/nr_transport_proto_ue.h"
 #include "PHY/CODING/coding_defs.h"
+#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 #include "PHY/CODING/nrLDPC_coding/nrLDPC_coding_interface.h"
 #include "PHY/NR_UE_TRANSPORT/nr_transport_ue.h"
 #include "executables/nr-uesoftmodem.h"
@@ -44,7 +45,8 @@ int nr_slsch_encoding(PHY_VARS_NR_UE *ue,
                                         .Kb = harq_process->Kb,
                                         .segments = segments};
 
-  memset(harq_process->f, 0, 14 * TB.nb_rb * 12 * 16);
+  int f_size = nr_max_coded_bits(TB.nb_rb, NR_SYMBOLS_PER_SLOT, TB.nb_layers) / 8 + 8;
+  memset(harq_process->f, 0, f_size);
   TB.output = harq_process->f;
 
   for (int r = 0; r < TB.C; r++) {

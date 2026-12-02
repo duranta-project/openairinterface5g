@@ -10,6 +10,7 @@
 #include "PHY/CODING/coding_extern.h"
 #include "PHY/CODING/nrLDPC_extern.h"
 #include "PHY/CODING/nrLDPC_coding/nrLDPC_coding_interface.h"
+#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 #include "PHY/NR_UE_TRANSPORT/nr_transport_ue.h"
 #include "T_messages_creator.h"
 #include "executables/nr-uesoftmodem.h"
@@ -117,7 +118,8 @@ int nr_ulsch_encoding(PHY_VARS_NR_UE *ue,
     TB_parameters->A = pusch_pdu->pusch_data.tb_size / 8;
     TB_parameters->segments = segments[pusch_id];
 
-    memset(harq_process->f, 0, 14 * nb_rb * 12 * 16);
+    int f_size = nr_max_coded_bits(nb_rb, NR_SYMBOLS_PER_SLOT, pusch_pdu->nrOfLayers) / 8 + 8;
+    memset(harq_process->f, 0, f_size);
     TB_parameters->output = harq_process->f;
 
     for (int r = 0; r < TB_parameters->C; r++) {

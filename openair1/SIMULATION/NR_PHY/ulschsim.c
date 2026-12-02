@@ -529,7 +529,7 @@ int main(int argc, char **argv)
         gNB->ulsch[k].harq_process->ulsch_pdu = pu->pdu;
         gNB->pusch_vars[k].uci_info.G_ulsch = pu->G;
         int16_t *llr = gNB->pusch_vars[k].ulsch_llrs;
-        memset(llr, 0, (8 * ((3 * 8 * 6144) + 12)) * sizeof(int16_t));
+        memset(llr, 0, available_bits * sizeof(int16_t));
         gNB->ulsch[k].harq_process->harq_to_be_cleared = true;
         for (i = 0; i < pu->G; i++) {
           const int bit = (pu->ue_harq->f[i >> 3] >> (i & 7)) & 1;

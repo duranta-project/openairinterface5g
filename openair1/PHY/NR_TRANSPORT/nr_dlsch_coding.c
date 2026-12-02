@@ -15,6 +15,7 @@
 #include "PHY/NR_TRANSPORT/nr_transport_common_proto.h"
 #include "PHY/NR_TRANSPORT/nr_dlsch.h"
 #include "PHY/nr_phy_common/inc/nr_phy_meas.h"
+#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 #include "SCHED_NR/sched_nr.h"
 #include "common/utils/LOG/log.h"
 #include "common/utils/nr/nr_common.h"
@@ -43,7 +44,7 @@ void free_gNB_dlsch(NR_gNB_DLSCH_t *dlsch, uint16_t N_RB, const NR_DL_FRAME_PARM
     dlsch->b = NULL;
   }
   if (dlsch->f) {
-    free16(dlsch->f, N_RB * frame_parms->symbols_per_slot * NR_NB_SC_PER_RB * NR_MAX_QM * NR_MAX_NB_LAYERS);
+    free16(dlsch->f, nr_max_coded_bits(N_RB, frame_parms->symbols_per_slot, max_layers) / 8 + 8);
     dlsch->f = NULL;
   }
   for (int r = 0; r < a_segments; r++) {
@@ -91,9 +92,11 @@ NR_gNB_DLSCH_t new_gNB_dlsch(NR_DL_FRAME_PARMS *frame_parms, uint16_t N_RB)
     bzero(dlsch.c[r], NR_MAX_BLOCK_LENGTH / 8);
   }
 
-  dlsch.f = malloc16(N_RB * frame_parms->symbols_per_slot * NR_NB_SC_PER_RB * NR_MAX_QM * NR_MAX_NB_LAYERS);
+  // coded bits, packed 8 per byte: G_max / 8 bytes
+  int f_size = nr_max_coded_bits(N_RB, frame_parms->symbols_per_slot, max_layers) / 8 + 8;
+  dlsch.f = malloc16(f_size);
   AssertFatal(dlsch.f, "cannot allocate dlsch->f\n");
-  bzero(dlsch.f, N_RB * frame_parms->symbols_per_slot * NR_NB_SC_PER_RB * NR_MAX_QM * NR_MAX_NB_LAYERS);
+  bzero(dlsch.f, f_size);
 
   return (dlsch);
 }
