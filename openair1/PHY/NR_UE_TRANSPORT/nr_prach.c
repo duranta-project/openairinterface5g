@@ -11,14 +11,11 @@
 #include "PHY/NR_UE_TRANSPORT/nr_transport_proto_ue.h"
 #include "PHY/MODULATION/nr_modulation.h"
 #include "executables/nr-ue-fd.h"
-#include "PHY/NR_TRANSPORT/nr_transport_common_proto.h"
-
+#include "PHY/nr_phy_common/inc/nr_prach.h"
 #include "common/utils/LOG/log.h"
-
 #include "T.h"
 
 //#define NR_PRACH_DEBUG 1
-#include "openair1/PHY/NR_TRANSPORT/nr_prach.h"
 
 // Note:
 // - prach_fmt_id is an ID used to map to the corresponding PRACH format value in prachfmt
