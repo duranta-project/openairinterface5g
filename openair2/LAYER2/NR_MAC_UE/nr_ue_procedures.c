@@ -523,6 +523,17 @@ static void set_harq_status(NR_UE_MAC_INST_t *mac,
         current_harq->dai_cumul);
 }
 
+static void check_crnti_contention_resolution(NR_UE_MAC_INST_t *mac,
+                                              frame_t frame,
+                                              int slot,
+                                              uint16_t rnti,
+                                              bool new_ul_transmission)
+{
+  if (mac->msg3_C_RNTI && mac->ra.ra_state == nrRA_WAIT_CONTENTION_RESOLUTION && rnti == mac->crnti
+      && nr_timer_is_active(&mac->ra.contention_resolution_timer) && (mac->ra.pdcch_order.active || new_ul_transmission))
+    nr_ra_succeeded(mac, frame, slot);
+}
+
 static int nr_ue_process_dci_ul_00(NR_UE_MAC_INST_t *mac,
                                    frame_t frame,
                                    int slot,
@@ -582,9 +593,11 @@ static int nr_ue_process_dci_ul_00(NR_UE_MAC_INST_t *mac,
                                 dci_ind->rnti,
                                 dci_ind->ss_type,
                                 NR_UL_DCI_FORMAT_0_0);
+  const bool new_ul_transmission = ret == 0 && pdu->pusch_config_pdu.pusch_data.new_data_indicator;
   if (ret != 0)
     remove_ul_config_last_item(pdu);
   release_ul_config(pdu, false);
+  check_crnti_contention_resolution(mac, frame, slot, dci_ind->rnti, new_ul_transmission);
   return ret;
 }
 
@@ -679,6 +692,7 @@ static int nr_ue_process_dci_ul_01(NR_UE_MAC_INST_t *mac,
                                 dci_ind->rnti,
                                 dci_ind->ss_type,
                                 NR_UL_DCI_FORMAT_0_1);
+  const bool new_ul_transmission = ret == 0 && dci->ulsch_indicator && pdu->pusch_config_pdu.pusch_data.new_data_indicator;
   LOG_D(NR_MAC_DCI,
       "add ul dci harq %d for %d.%d %d.%d round %d\n",
         pdu->pusch_config_pdu.pusch_data.harq_process_id,
@@ -690,6 +704,7 @@ static int nr_ue_process_dci_ul_01(NR_UE_MAC_INST_t *mac,
   if (ret != 0)
     remove_ul_config_last_item(pdu);
   release_ul_config(pdu, false);
+  check_crnti_contention_resolution(mac, frame, slot, dci_ind->rnti, new_ul_transmission);
   return ret;
 }
 
@@ -1200,7 +1215,11 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
   }
 
   if (rnti_type != TYPE_RA_RNTI_ && rnti_type != TYPE_SI_RNTI_) {
-    if (!get_FeedbackDisabled(mac->sc_info.downlinkHARQ_FeedbackDisabled_r17, dci->harq_pid.val)) {
+    // TS 38.321 clause 5.3.2.2: a TC-RNTI downlink cannot resolve contention when Msg3 carried the C-RNTI.
+    if (rnti_type == TYPE_TC_RNTI_ && mac->msg3_C_RNTI && mac->ra.ra_state == nrRA_WAIT_CONTENTION_RESOLUTION) {
+      current_harq->active = false;
+      current_harq->ack_received = false;
+    } else if (!get_FeedbackDisabled(mac->sc_info.downlinkHARQ_FeedbackDisabled_r17, dci->harq_pid.val)) {
       feedback_ti = 1 + dci->pdsch_to_harq_feedback_timing_indicator.val + ntn_ue_koffset;
       AssertFatal(feedback_ti >= GET_DURATION_RX_TO_TX(mac, dlsch_pdu->SubcarrierSpacing),
                   "PDSCH to HARQ feedback time (%d) needs to be higher than DURATION_RX_TO_TX (%ld).\n",
@@ -4038,6 +4057,9 @@ nr_dci_format_t nr_ue_process_dci_indication_pdu(NR_UE_MAC_INST_t *mac, frame_t 
       nr_extract_dci_info(mac, dci->dci_format, dci->payloadSize, dci->rnti, dci->ss_type, dci->payloadBits, slot);
   if (format == NR_DCI_NONE)
     return NR_DCI_NONE;
+  // For PDCCH-ordered access, receiving the C-RNTI PDCCH resolves contention (TS 38.321 clause 5.1.5).
+  check_crnti_contention_resolution(mac, frame, slot, dci->rnti, false);
+
   int ret = nr_ue_process_dci(mac, frame, slot, mac->def_dci_pdu_rel15[slot] + format, dci, format);
   if (ret < 0) {
     mac->stats.bad_dci++;
