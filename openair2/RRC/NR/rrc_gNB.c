@@ -1403,6 +1403,47 @@ static void store_cgc(gNB_RRC_UE_t *UE, const byte_array_t *cgc)
     dump_cgc(UE->mcg.buf, UE->mcg.len);
 }
 
+/** @brief Complete a new UE context (RRCSetupRequest, or re-establishment that falls back to RRC setup)
+ *         and send the RRCSetup, or reject the UE */
+static void rrc_gNB_setup_new_ue(gNB_RRC_INST *rrc, rrc_gNB_ue_context_t *ue_context_p, const f1ap_initial_ul_rrc_message_t *msg)
+{
+  // If the DU to CU RRC Container IE is not included in the INITIAL UL RRC MESSAGE TRANSFER,
+  // the gNB-CU should reject the UE under the assumption that the gNB-DU is not able to serve such UE
+  if (msg->du2cu_rrc_container == NULL) {
+    // this will remove the UE context
+    rrc_gNB_generate_RRCReject(rrc, ue_context_p);
+    return;
+  }
+
+  gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
+  byte_array_t cgc = {.buf = msg->du2cu_rrc_container, .len = msg->du2cu_rrc_container_length};
+  store_cgc(UE, &cgc);
+  // Add PCell to serving_cells array
+  nr_rrc_cell_container_t *cell = get_cell_by_cell_id(&rrc->cells, msg->nr_cellid);
+  if (!cell) {
+    LOG_E(NR_RRC, "Cell %ld not found, rejecting UE\n", msg->nr_cellid);
+    rrc_gNB_generate_RRCReject(rrc, ue_context_p);
+    return;
+  }
+  /* Update PCell in serving_cells array */
+  ue_serving_cell_t *added = rrc_update_ue_pcell(UE, cell);
+  if (added == NULL) {
+    LOG_E(NR_RRC, "RRCSetup: failed to add PCell (cell %ld)\n", cell->info.cell_id);
+    rrc_gNB_generate_RRCReject(rrc, ue_context_p);
+    return;
+  }
+  LOG_UE_EVENT(UE,
+               "Create UE context: CU UE ID %u DU UE ID %u (rnti: %04x, random ue id %lx)\n",
+               UE->rrc_ue_id,
+               msg->gNB_DU_ue_id,
+               UE->rnti,
+               UE->random_ue_identity);
+  UE->ongoing_reconfiguration = false;
+  UE->measConfig = nr_rrc_get_measconfig(rrc, msg->nr_cellid, UE);
+  activate_srb(UE, 1);
+  rrc_gNB_generate_RRCSetup(0, ue_context_p, msg->du2cu_rrc_container, msg->du2cu_rrc_container_length);
+}
+
 static void rrc_handle_RRCSetupRequest(gNB_RRC_INST *rrc,
                                        sctp_assoc_t assoc_id,
                                        const NR_RRCSetupRequest_IEs_t *rrcSetupRequest,
@@ -1458,42 +1499,8 @@ static void rrc_handle_RRCSetupRequest(gNB_RRC_INST *rrc,
     return;
   }
 
-  // If the DU to CU RRC Container IE is not included in the INITIAL UL RRC MESSAGE TRANSFER,
-  // the gNB-CU should reject the UE under the assumption that the gNB-DU is not able to serve such UE
-  if (msg->du2cu_rrc_container == NULL) {
-    // this will remove the UE context
-    rrc_gNB_generate_RRCReject(rrc, ue_context_p);
-    return;
-  }
-
-  gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
-  byte_array_t cgc = {.buf = msg->du2cu_rrc_container, .len = msg->du2cu_rrc_container_length};
-  store_cgc(UE, &cgc);
-  UE->establishment_cause = rrcSetupRequest->establishmentCause;
-  // Add PCell to serving_cells array
-  nr_rrc_cell_container_t *cell = get_cell_by_cell_id(&rrc->cells, msg->nr_cellid);
-  if (!cell) {
-    LOG_E(NR_RRC, "Cell %ld not found, rejecting UE\n", msg->nr_cellid);
-    rrc_gNB_generate_RRCReject(rrc, ue_context_p);
-    return;
-  }
-  /* Update PCell in serving_cells array */
-  ue_serving_cell_t *added = rrc_update_ue_pcell(UE, cell);
-  if (added == NULL) {
-    LOG_E(NR_RRC, "RRCSetup: failed to add PCell (cell %ld)\n", cell->info.cell_id);
-    rrc_gNB_generate_RRCReject(rrc, ue_context_p);
-    return;
-  }
-  LOG_UE_EVENT(UE,
-               "Create UE context: CU UE ID %u DU UE ID %u (rnti: %04x, random ue id %lx)\n",
-               UE->rrc_ue_id,
-               msg->gNB_DU_ue_id,
-               UE->rnti,
-               UE->random_ue_identity);
-  UE->ongoing_reconfiguration = false;
-  UE->measConfig = nr_rrc_get_measconfig(rrc, msg->nr_cellid, UE);
-  activate_srb(UE, 1);
-  rrc_gNB_generate_RRCSetup(0, ue_context_p, msg->du2cu_rrc_container, msg->du2cu_rrc_container_length);
+  ue_context_p->ue_context.establishment_cause = rrcSetupRequest->establishmentCause;
+  rrc_gNB_setup_new_ue(rrc, ue_context_p, msg);
 }
 
 static const char *get_reestab_cause(NR_ReestablishmentCause_t c)
@@ -1783,23 +1790,7 @@ fallback_rrc_setup:
   rrc_gNB_ue_context_t *new = rrc_gNB_create_ue_context(assoc_id, msg->crnti, rrc, random_value, msg->gNB_DU_ue_id);
   if (!new)
     return;
-  /* TS 38.473 8.4.1.2: without DU to CU RRC Container IE in the INITIAL UL RRC MESSAGE TRANSFER, the gNB-CU should
-     reject the UE, the gNB-DU not being able to serve it (as for an RRC Setup Request) */
-  if (msg->du2cu_rrc_container == NULL) {
-    rrc_gNB_generate_RRCReject(rrc, new);
-    return;
-  }
-  activate_srb(&new->ue_context, 1);
-  added = rrc_update_ue_pcell(&new->ue_context, current_cell);
-  DevAssert(added);
-  LOG_UE_EVENT(&new->ue_context,
-               "Create UE context: CU UE ID %u DU UE ID %u (rnti: %04x, random ue id %lx)\n",
-               new->ue_context.rrc_ue_id,
-               msg->gNB_DU_ue_id,
-               new->ue_context.rnti,
-               new->ue_context.random_ue_identity);
-  rrc_gNB_generate_RRCSetup(0, new, msg->du2cu_rrc_container, msg->du2cu_rrc_container_length);
-  return;
+  rrc_gNB_setup_new_ue(rrc, new, msg);
 }
 
 static void nr_rrc_count_ss_sinr_dist(gNB_RRC_INST *rrc, const NR_MeasResults_t *mr)
