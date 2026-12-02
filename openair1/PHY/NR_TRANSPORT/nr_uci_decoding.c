@@ -5,11 +5,115 @@
 #include "PHY/NR_TRANSPORT/nr_transport_proto.h"
 #include "PHY/CODING/nrSmallBlock/nr_small_block_defs.h"
 #include "PHY/NR_TRANSPORT/nr_ulsch.h"
+#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 
 typedef struct {
   uint64_t payload;
   int crc_result; // 0 = pass 1 = fail 2 = not present
 } nr_uci_decoder_result_t;
+
+// Value of a CSI part 1 field: bit k of the decoded payload is a_k, the first bit of a field is its MSB
+static uint32_t csi_part1_field(uint64_t payload, int offset, int size)
+{
+  uint32_t v = 0;
+  for (int i = 0; i < size; i++)
+    v = (v << 1) | ((payload >> (offset + i)) & 1);
+  return v;
+}
+
+// Size of each CSI part 2 entry from decoded CSI part 1 (SCF 222.10 UCI part 1 to part 2 correspondence)
+static bool csi_part2_size_lookup(uint64_t csi1_payload,
+                                  int csi1_len,
+                                  const nfapi_nr_uci_p1top2_maps_v7 *p1p2_map,
+                                  const nfapi_nr_uci_config_t *uci_cfg,
+                                  uint16_t part2_bits[NFAPI_NR_MAX_NUM_UCI_PART2])
+{
+  if (p1p2_map->num_part2s == 0) {
+    LOG_E(NR_PHY, "Dynamic CSI part 2 size without UCI part 1 to part 2 correspondence\n");
+    return false;
+  }
+  if (p1p2_map->num_part2s > NFAPI_NR_MAX_NUM_UCI_PART2) {
+    LOG_E(NR_PHY, "Number of CSI part 2 entries %d exceeds maximum %d\n", p1p2_map->num_part2s, NFAPI_NR_MAX_NUM_UCI_PART2);
+    return false;
+  }
+  for (int i = 0; i < p1p2_map->num_part2s; i++) {
+    const nfapi_nr_uci_part1_to_part2_t *p = &p1p2_map->p1top2[i];
+    if (p->part2_size_map_index >= uci_cfg->num_uci2_maps) {
+      LOG_E(NR_PHY, "CSI part 2 map index %d out of range (%d maps)\n", p->part2_size_map_index, uci_cfg->num_uci2_maps);
+      return false;
+    }
+    const nfapi_nr_uci_part2_map_t *m = &uci_cfg->uci2_maps[p->part2_size_map_index];
+    // the PDU parameters must describe the same index layout as the map
+    if (p->num_part1_params != m->num_part1_params) {
+      LOG_E(NR_PHY,
+            "CSI part 2 entry %d: %d part 1 parameters, map %d expects %d\n",
+            i,
+            p->num_part1_params,
+            p->part2_size_map_index,
+            m->num_part1_params);
+      return false;
+    }
+    uint32_t idx = 0;
+    for (int j = 0; j < p->num_part1_params; j++) {
+      if (p->param_sizes[j] != m->sizes_part1_params[j]) {
+        LOG_E(NR_PHY,
+              "CSI part 2 entry %d: part 1 parameter %d size %d, map %d expects %d\n",
+              i,
+              j,
+              p->param_sizes[j],
+              p->part2_size_map_index,
+              m->sizes_part1_params[j]);
+        return false;
+      }
+      if (p->param_offsets[j] + p->param_sizes[j] > csi1_len) {
+        LOG_E(NR_PHY,
+              "CSI part 2 entry %d: part 1 parameter %d (offset %d, size %d) exceeds CSI part 1 length %d\n",
+              i,
+              j,
+              p->param_offsets[j],
+              p->param_sizes[j],
+              csi1_len);
+        return false;
+      }
+      idx = (idx << p->param_sizes[j]) | csi_part1_field(csi1_payload, p->param_offsets[j], p->param_sizes[j]);
+    }
+    part2_bits[i] = m->map[idx]; // idx < 2^(sum of sizes) since sizes match the map
+  }
+  return true;
+}
+
+// CSI part 2 size from decoded CSI part 1, or -1 if it can't be determined
+static int nr_get_csi_part2_size(uint64_t csi1_payload,
+                                 const nfapi_nr_pusch_pdu_t *pusch_pdu,
+                                 const nfapi_nr_uci_config_t *uci_cfg,
+                                 const NR_gNB_PUSCH *pusch)
+{
+  const nfapi_nr_uci_p1top2_maps_v7 *p1p2_map = &pusch_pdu->bc_ext_v7.uci_p1top2_map;
+  uint16_t part2_bits[NFAPI_NR_MAX_NUM_UCI_PART2] = {0};
+  if (!csi_part2_size_lookup(csi1_payload, pusch_pdu->pusch_uci.csi_part1_bit_length, p1p2_map, uci_cfg, part2_bits))
+    return -1;
+  uint32_t O = 0;
+  for (int i = 0; i < p1p2_map->num_part2s; i++)
+    O += part2_bits[i];
+
+  // CSI part 2 omission (TS 38.214 5.2.3) is not supported: the UE would omit part of CSI part 2
+  // if its uncapped coded size exceeds the alpha budget (TS 38.212 6.3.2.4.1.3)
+  const rate_match_info_uci_t *uci_info = &pusch->uci_info;
+  const nr_csip2_dynamic_t *csip2_info = &pusch->csip2_info;
+  const double beta = get_beta_offset_csi(pusch_pdu->pusch_uci.beta_offset_csi2);
+  const double alpha = get_alpha_scaling_value(pusch_pdu->pusch_uci.alpha_scaling);
+  const uint32_t sub = uci_info->Q_dash_CSI1 + (uci_info->O_ack > 2 ? uci_info->Q_dash_ACK : 0);
+  const int64_t cap = (int64_t)ceil(alpha * csip2_info->s1) - sub;
+  if (O > 0 && get_Qd_first_term(O, beta, csip2_info->sumKr, csip2_info->s1) > cap) {
+    LOG_E(NR_PHY, "CSI part 2 (%u bits) exceeds the alpha budget: omission not supported\n", O);
+    return -1;
+  }
+  if (O > 64) { // limit of uci_on_pusch_decoded_helper() payload
+    LOG_E(NR_PHY, "CSI part 2 size %u not supported\n", O);
+    return -1;
+  }
+  return O;
+}
 
 /*
  * Unpacks the first n_bits bits of a UCI payload held in a 64-bit integer into a byte array, LSB first:

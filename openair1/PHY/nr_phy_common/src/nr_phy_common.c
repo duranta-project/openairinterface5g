@@ -267,6 +267,11 @@ static int get_crc_uci(const uint32_t ouci)
   return L;
 }
 
+uint32_t get_Qd_first_term(const uint32_t ouci, double beta, const uint32_t eff_bits, const uint32_t s1)
+{
+  return ceil(((double)ouci + get_crc_uci(ouci)) * (double)beta * s1 / eff_bits);
+}
+
 uint32_t get_Qd(const uint32_t ouci,
                 double beta,
                 double alpha,
@@ -278,7 +283,7 @@ uint32_t get_Qd(const uint32_t ouci,
   // as described in section 6.3.2.4.1 of 38.212
   if (ouci == 0)
     return 0;
-  uint32_t first_term = ceil(((double)ouci + get_crc_uci(ouci)) * (double)beta * s1 / eff_bits);
+  uint32_t first_term = get_Qd_first_term(ouci, beta, eff_bits, s1);
   uint32_t second_term = ceil(alpha * s2) - sub;
   return (first_term < second_term) ? first_term : second_term;
 }

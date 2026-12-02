@@ -31,7 +31,7 @@ int nr_get_ssb_start_sc(int scs,
                         int ssb_offset_point_a,
                         int ssb_sco,
                         frequency_range_t freq_range);
-
+uint32_t get_Qd_first_term(const uint32_t ouci, double beta, const uint32_t eff_bits, const uint32_t s1);
 void get_s1_s2(int *s1, int *s2, int rbsize, int nr_symbols, int start_symb, uint16_t dmrs_symb_pos, uint16_t ptrs_symb, int n_ptrs);
 double get_beta_offset_harq_ack(uint8_t beta_offset_index);
 double get_beta_offset_csi(const uint8_t beta_offset_idx);
