@@ -4174,6 +4174,10 @@ void *rrc_gnb_task(void *args_p)
         rrc_gnb_nrdc_timeout(RC.nrrrc[instance], &NR_RRC_NRDC_TIMEOUT(msg_p));
         break;
 
+      case NR_RRC_N2_HO_PREP_TIMEOUT:
+        nr_rrc_n2_ho_prep_timeout(RC.nrrrc[instance], &NR_RRC_N2_HO_PREP_TIMEOUT(msg_p));
+        break;
+
       case NGAP_PATH_SWITCH_REQ_ACK:
         rrc_gNB_process_NGAP_PATH_SWITCH_REQUEST_ACKNOWLEDGE(RC.nrrrc[instance], instance, &NGAP_PATH_SWITCH_REQ_ACK(msg_p));
         free_ng_path_switch_req_ack(&NGAP_PATH_SWITCH_REQ_ACK(msg_p));

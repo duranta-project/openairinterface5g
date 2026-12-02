@@ -1610,6 +1610,13 @@ void rrc_gNB_process_HandoverCommand(gNB_RRC_INST *rrc, const ngap_handover_comm
   }
   gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
 
+  /* TS 38.413 8.4.1.3: ignore a Handover Command after the Handover Cancel */
+  if (!UE->ho_context || !UE->ho_context->source) {
+    LOG_W(NR_RRC, "UE %u: Handover Command without ongoing N2 handover preparation, ignoring\n", UE->rrc_ue_id);
+    return;
+  }
+  nr_rrc_n2_ho_stop_prep_timer(UE);
+
   byte_array_t buffer = doRRCReconfiguration_from_HandoverCommand(msg->handoverCommand);
   if (!buffer.buf || buffer.len == 0) {
     LOG_E(NR_RRC, "Failed to decode/encode RRCReconfiguration from HandoverCommand\n");

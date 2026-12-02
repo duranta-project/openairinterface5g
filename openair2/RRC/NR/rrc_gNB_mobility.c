@@ -25,6 +25,7 @@
 #include "openair2/RRC/NR/rrc_gNB_mobility.h"
 #include "rrc_gNB_XNAP.h"
 #include "openair2/XNAP/xnap_ids.h"
+#include "common/utils/time_manager/time_timer.h"
 
 #ifdef E2_AGENT
 #include "openair2/E2AP/RAN_FUNCTION/O-RAN/ran_func_rc_extern.h"
@@ -106,6 +107,8 @@ nr_handover_context_t *alloc_ho_ctx(ho_ctx_type_t type)
 
 static void free_ho_ctx(nr_handover_context_t *ho_ctx)
 {
+  if (ho_ctx->source && ho_ctx->source->prep_timer)
+    tick_timeout_stop(ho_ctx->source->prep_timer);
   free(ho_ctx->source);
   if (ho_ctx->target)
     FREE_AND_ZERO_BYTE_ARRAY(ho_ctx->target->ue_ho_prep_info);
@@ -704,6 +707,18 @@ void nr_rrc_trigger_n2_ho_target(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue)
 
 }
 
+/* TNGRELOCprep value: TS 38.413 does not specify one */
+#define N2_HO_TNGRELOCPREP_MS 3000
+
+/* called from the timer thread: hand over to the RRC thread */
+static void n2_ho_prep_timer_expired(void **p, uint64_t *v)
+{
+  gNB_RRC_INST *rrc = p[0];
+  MessageDef *msg = itti_alloc_new_message(TASK_RRC_GNB, rrc->module_id, NR_RRC_N2_HO_PREP_TIMEOUT);
+  NR_RRC_N2_HO_PREP_TIMEOUT(msg) = (nr_rrc_n2_ho_prep_timeout_t){.ue_id = v[0], .prep_id = v[1]};
+  itti_send_msg_to_task(TASK_RRC_GNB, rrc->module_id, msg);
+}
+
 /** @brief Trigger N2 handover on source gNB:
  *         1) Prepare RRC Container with HandoverPreparationInformation message
  *         2) send NGAP Handover Required message */
@@ -751,6 +766,50 @@ void nr_rrc_trigger_n2_ho(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, const nr_neighbou
 
   rrc_gNB_send_NGAP_HANDOVER_REQUIRED(rrc, ue, neighbour_config, hoPrepInfo);
   free_byte_array(hoPrepInfo);
+
+  /* TS 38.413 8.4.1.2: start TNGRELOCprep when sending the Handover Required */
+  static uint32_t prep_id = 0;
+  nr_ho_source_cu_t *source = ue->ho_context->source;
+  source->prep_id = ++prep_id;
+  source->prep_timer = tick_timeout_start(N2_HO_TNGRELOCPREP_MS,
+                                          n2_ho_prep_timer_expired,
+                                          (void *[]){rrc},
+                                          1,
+                                          (uint64_t[]){ue->rrc_ue_id, source->prep_id},
+                                          2);
+}
+
+/** @brief Stop TNGRELOCprep on reception of the Handover Command (TS 38.413 8.4.1.2) */
+void nr_rrc_n2_ho_stop_prep_timer(gNB_RRC_UE_t *ue)
+{
+  nr_ho_source_cu_t *source = ue->ho_context ? ue->ho_context->source : NULL;
+  if (source && source->prep_timer) {
+    tick_timeout_stop(source->prep_timer);
+    source->prep_timer = NULL;
+  }
+}
+
+/** @brief TNGRELOCprep expiry (TS 38.413 8.4.1.3): the AMF did not answer the Handover Required,
+ *         so cancel the handover preparation and keep the UE on the source */
+void nr_rrc_n2_ho_prep_timeout(gNB_RRC_INST *rrc, const nr_rrc_n2_ho_prep_timeout_t *timeout)
+{
+  rrc_gNB_ue_context_t *ue_context_p = rrc_gNB_get_ue_context(rrc, timeout->ue_id);
+  if (!ue_context_p)
+    return;
+  gNB_RRC_UE_t *ue = &ue_context_p->ue_context;
+  nr_ho_source_cu_t *source = ue->ho_context ? ue->ho_context->source : NULL;
+  /* the preparation may have ended, or another one started, since the timer expired */
+  if (!source || !source->prep_timer || source->prep_id != timeout->prep_id)
+    return;
+
+  LOG_W(NR_RRC,
+        "UE %u: no answer to Handover Required after %d ms, cancelling the N2 handover\n",
+        ue->rrc_ue_id,
+        N2_HO_TNGRELOCPREP_MS);
+  nr_rrc_n2_ho_stop_prep_timer(ue);
+  ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_TNGRELOCPREP_EXPIRY};
+  rrc_gNB_send_NGAP_HANDOVER_CANCEL(rrc->module_id, ue, cause);
+  nr_rrc_finalize_ho(ue);
 }
 
 void nr_HO_N2_trigger_telnet(gNB_RRC_INST *rrc, uint32_t neighbour_pci, uint32_t rrc_ue_id)
