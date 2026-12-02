@@ -485,6 +485,8 @@ static int nr_process_mac_pdu(gNB_MAC_INST *nrmac,
       case UL_SCH_LCID_CCCH_64_BITS:
       case UL_SCH_LCID_CCCH_48_BITS_REDCAP:
       case UL_SCH_LCID_CCCH_48_BITS:
+        if (harq_pid < 0)
+          break; // The RAR grant belongs to an existing UE.
         if (lcid == UL_SCH_LCID_CCCH_64_BITS) {
           // Check if it is a valid CCCH1 message, we get all 00's messages very often
           bool valid_pdu = false;
@@ -591,6 +593,8 @@ static int nr_process_mac_pdu(gNB_MAC_INST *nrmac,
         break;
 
       case UL_SCH_LCID_SINGLE_ENTRY_PHR:
+        if (harq_pid < 0)
+          break; // No connected PUSCH allocation is available to normalize the headroom.
         /* Extract SINGLE ENTRY PHR elements for PHR calculation */
         ce_ptr = &pduP[mac_subheader_len];
         NR_SINGLE_ENTRY_PHR_MAC_CE *phr = (NR_SINGLE_ENTRY_PHR_MAC_CE *)ce_ptr;
@@ -761,7 +765,11 @@ static void handle_msg3_failed_rx(gNB_MAC_INST *mac, NR_RA_t *ra, rnti_t rnti, i
   ra->ra_state = nrRA_Msg3_retransmission;
 }
 
-static NR_UE_info_t *get_ra_UE_waiting_pusch(gNB_MAC_INST *mac, rnti_t rnti)
+static NR_UE_info_t *get_ra_UE_waiting_pusch(gNB_MAC_INST *mac,
+                                             const nr_cell_sched_t *cell,
+                                             frame_t frame,
+                                             slot_t slot,
+                                             rnti_t rnti)
 {
   NR_UE_info_t *UE = find_ra_ue(&mac->UE_info, rnti);
   if (!UE) {
@@ -774,12 +782,14 @@ static NR_UE_info_t *get_ra_UE_waiting_pusch(gNB_MAC_INST *mac, rnti_t rnti)
     LOG_W(NR_MAC, "UL SDU discarded for RNTI %04x RA state not waiting for PUSCH\n", rnti);
     return NULL;
   }
+  if (ra->cfra_first_preamble_seen && (UE->pcell != cell || ra->Msg3_frame != frame || ra->Msg3_slot != slot))
+    return NULL;
   return UE;
 }
 
-static void nr_rx_ra_sdu_crc(gNB_MAC_INST *mac, const nfapi_nr_crc_t *crc)
+static void nr_rx_ra_sdu_crc(gNB_MAC_INST *mac, const nr_cell_sched_t *cell, frame_t frame, slot_t slot, const nfapi_nr_crc_t *crc)
 {
-  NR_UE_info_t *UE = get_ra_UE_waiting_pusch(mac, crc->rnti);
+  NR_UE_info_t *UE = get_ra_UE_waiting_pusch(mac, cell, frame, slot, crc->rnti);
   if (!UE)
     return;
 
@@ -794,6 +804,15 @@ static void nr_rx_ra_sdu_crc(gNB_MAC_INST *mac, const nfapi_nr_crc_t *crc)
     UE->UE_sched_ctrl.ta_update = crc->timing_advance;
 }
 
+static bool has_pusch_data(const nfapi_nr_rx_data_pdu_t *rx)
+{
+  for (uint32_t k = 0; rx->pdu && k < rx->pdu_length; k++) {
+    if (rx->pdu[k] != 0)
+      return true;
+  }
+  return false;
+}
+
 static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
                             nr_cell_sched_t *cell,
                             const frame_t frame,
@@ -803,21 +822,20 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
                             int *num_data_ind,
                             rnti_t *rlc_rnti)
 {
-  NR_UE_info_t *UE = get_ra_UE_waiting_pusch(mac, rx->rnti);
+  NR_UE_info_t *UE = get_ra_UE_waiting_pusch(mac, cell, frame, slot, rx->rnti);
   if (!UE)
     return;
 
   NR_ServingCellConfigCommon_t *scc = cell->common_channels.ServingCellConfigCommon;
   NR_RA_t *ra = UE->ra;
 
-  // CFRA: we scheduled Msg3 (which does not exist in CFRA, see also
-  // nr_generate_Msg2()). We did not mark RA as complete right away, as the
-  // DLSCH scheduler might schedule in the same slot as Msg2 if RLC has data
-  // (which can only happen in do-ra), so we mark it as complete now.
-  // RA is free and zero when CFRA, store values before free for later usage
+  const bool has_data = has_pusch_data(rx);
   bool cfra = ra->cfra;
   int ra_type = ra->ra_type;
   if (cfra) {
+    // An undecoded uplink does not tell the gNB whether the UE received the RAR.
+    if (!has_data)
+      nr_prepare_cfra_retry(cell, UE, frame, slot);
     NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
     reset_dl_harq_list(sched_ctrl);
     reset_ul_harq_list(sched_ctrl);
@@ -831,6 +849,8 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
       LOG_E(NR_MAC, "cannot add UE %04x: list is full\n", UE->rnti);
       release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
       return;
+    } else if (UE->cfra_retry) {
+      LOG_A(NR_MAC, "(rnti 0x%04x) Starting connected scheduling while CFRA RAR reception is unconfirmed\n", UE->rnti);
     } else {
       LOG_A(NR_MAC, "(rnti 0x%04x) CFRA procedure succeeded!\n", UE->rnti);
     }
@@ -854,20 +874,11 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
   }
 
 
-  bool no_sig = true;
-  for (uint32_t k = 0; k < rx->pdu_length; k++) {
-    if (rx->pdu[k] != 0) {
-      no_sig = false;
-      break;
-    }
-  }
-
   T(T_GNB_MAC_UL_PDU_WITH_DATA, T_INT(mac->Mod_id), T_INT(cell->nr_cellid),
     T_INT(UE->rnti), T_INT(frame), T_INT(slot), T_INT(-1) /* harq_pid */,
     T_BUFFER(rx->pdu, rx->pdu_length));
 
-
-  if (no_sig) {
+  if (!has_data) {
     LOG_W(NR_MAC, "%s ULSCH with no signal\n", ra_type == RA_2_STEP ? "MsgA-PUSCH" : "MSG3");
     if (!cfra)
       handle_msg3_failed_rx(mac, ra, UE->rnti, cell->ul_bler.harq_round_max);
@@ -917,6 +928,7 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
       return;
     }
     // in case UE beam has changed
+    nr_stop_cfra_retry(old_UE);
     old_UE->UE_beam_index = UE->UE_beam_index;
     // Reset link failure for old UE
     nr_mac_reset_link_failure(&old_UE->UE_sched_ctrl);
@@ -1117,6 +1129,30 @@ static void _nr_rx_sdu_rx(gNB_MAC_INST *gNB_mac,
   handle_nr_ul_harq(cell, UE, UE->rnti, rx->harq_id, !crc_ok);
 }
 
+// PHY echoes this handle even if MAC has already reused the HARQ process for a later PUSCH.
+static uint32_t cfra_connected_pusch_handle(const NR_RA_t *ra, frame_t frame, slot_t slot, int harq_id)
+{
+  const uint32_t occasion = ((uint32_t)frame * NR_MAX_SLOTS_PER_FRAME + slot) * NR_MAX_HARQ_PROCESSES + harq_id;
+  return CFRA_CONNECTED_PUSCH_HANDLE_BIT | ((ra->cfra_window_id ^ occasion) & (CFRA_CONNECTED_PUSCH_HANDLE_BIT - 1));
+}
+
+static NR_cfra_grant_t *get_cfra_retry_grant(const NR_UE_info_t *UE,
+                                             const nr_cell_sched_t *cell,
+                                             frame_t frame,
+                                             slot_t slot,
+                                             uint32_t handle)
+{
+  NR_RA_t *ra = UE && UE->pcell == cell && !UE->UE_sched_ctrl.release_timer ? UE->cfra_retry : NULL;
+  if (ra) {
+    for (int i = 0; i < ra->num_cfra_grants; ++i) {
+      NR_cfra_grant_t *grant = nr_cfra_grant_at(ra, i);
+      if (grant->handle == handle && grant->frame == frame && grant->slot == slot)
+        return grant;
+    }
+  }
+  return NULL;
+}
+
 void nr_rx_sdu_crc(gNB_MAC_INST *mac,
                    nr_cell_sched_t *cell,
                    const frame_t frameP,
@@ -1124,11 +1160,37 @@ void nr_rx_sdu_crc(gNB_MAC_INST *mac,
                    const nfapi_nr_crc_t *crc)
 {
   NR_UE_info_t *UE = find_connected_nr_ue(&mac->UE_info, crc->rnti);
+  if (crc->handle & CFRA_RETRY_PUSCH_HANDLE_BIT) {
+    NR_cfra_grant_t *grant = get_cfra_retry_grant(UE, cell, frameP, slotP, crc->handle);
+    if (!grant || grant->crc_seen)
+      return;
+    grant->crc_seen = true;
+    if (crc->tb_crc_status == 0) {
+      NR_RA_t *ra = UE->cfra_retry;
+      // Once connected power control is running, a delayed RAR grant must not reset it.
+      if (!ra->cfra_has_connected_ul_measurement && grant == nr_cfra_grant_at(ra, ra->num_cfra_grants - 1)) {
+        if (crc->ul_cqi != 0xff)
+          nr_mac_pc_reset_snr(&UE->UE_sched_ctrl.pusch_pc, crc->ul_cqi * 5 - 640, crc->rssi);
+        if (crc->timing_advance != 0xffff)
+          UE->UE_sched_ctrl.ta_update = crc->timing_advance;
+      }
+      nr_stop_cfra_retry(UE);
+    }
+    return;
+  }
   if (UE) {
     DevAssert(UE->rnti == crc->rnti);
+    NR_RA_t *ra = UE->cfra_retry;
+    if (UE->pcell == cell && ra && (ra->cfra_retry_slots || ra->num_cfra_grants) && crc->harq_id < NR_MAX_HARQ_PROCESSES
+        && crc->handle == cfra_connected_pusch_handle(ra, frameP, slotP, crc->harq_id)) {
+      if (crc->rssi > 0 && (crc->ul_cqi != 0xff || crc->timing_advance != 0xffff))
+        ra->cfra_has_connected_ul_measurement = true;
+      if (crc->tb_crc_status == 0)
+        nr_stop_cfra_retry(UE);
+    }
     _nr_rx_sdu_crc(mac, cell, frameP, slotP, UE, crc);
   } else {
-    nr_rx_ra_sdu_crc(mac, crc);
+    nr_rx_ra_sdu_crc(mac, cell, frameP, slotP, crc);
   }
 }
 
@@ -1142,6 +1204,22 @@ rnti_t nr_rx_sdu_rx(gNB_MAC_INST *mac,
 {
   rnti_t rlc_rnti = 0;
   NR_UE_info_t *UE = find_connected_nr_ue(&mac->UE_info, rx->rnti);
+  if (rx->handle & CFRA_RETRY_PUSCH_HANDLE_BIT) {
+    NR_cfra_grant_t *grant = get_cfra_retry_grant(UE, cell, frameP, slotP, rx->handle);
+    if (!grant || grant->rx_seen)
+      return 0;
+    grant->rx_seen = true;
+    NR_RA_t *ra = UE->cfra_retry;
+    if (ra->ra_state == nrRA_WAIT_Msg3 && ra->Msg3_frame == frameP && ra->Msg3_slot == slotP)
+      ra->ra_state = nrRA_gNB_IDLE;
+    if (!has_pusch_data(rx))
+      return 0;
+
+    nr_stop_cfra_retry(UE);
+    UE->mac_stats.ul.total_bytes += rx->pdu_length;
+    nr_process_mac_pdu(mac, cell, UE, frameP, slotP, rx->pdu, rx->pdu_length, -1, data_ind, num_data_ind);
+    return UE->rnti;
+  }
   if (UE) {
     DevAssert(UE->rnti == rx->rnti);
     _nr_rx_sdu_rx(mac, cell, frameP, slotP, UE, rx, data_ind, num_data_ind, &rlc_rnti);
@@ -2388,15 +2466,15 @@ nfapi_nr_pusch_pdu_t *prepare_pusch_pdu(nfapi_nr_ul_tti_request_t *future_ul_tti
                                         int harq_id,
                                         int harq_round,
                                         int fh,
-                                        int rnti,
+                                        const NR_UE_UL_BWP_t *ul_bwp,
+                                        const NR_UE_ServingCell_Info_t *sc_info,
                                         const NR_beam_info_t *beam_info)
 {
   nfapi_nr_pusch_pdu_t *pusch_pdu = &future_ul_tti_req->pdus_list[future_ul_tti_req->n_pdus].pusch_pdu;
   memset(pusch_pdu, 0, sizeof(nfapi_nr_pusch_pdu_t));
-  const NR_UE_UL_BWP_t *ul_bwp = &UE->current_UL_BWP;
 
   pusch_pdu->pdu_bit_map = PUSCH_PDU_BITMAP_PUSCH_DATA;
-  pusch_pdu->rnti = rnti;
+  pusch_pdu->rnti = UE->rnti;
   pusch_pdu->handle = 0; //not yet used
   pusch_pdu->bwp_size = sched_pusch->bwp_info.bwpSize;
   pusch_pdu->bwp_start = sched_pusch->bwp_info.bwpStart;
@@ -2453,15 +2531,15 @@ nfapi_nr_pusch_pdu_t *prepare_pusch_pdu(nfapi_nr_ul_tti_request_t *future_ul_tti
 
   pusch_pdu->maintenance_parms_v3.ldpcBaseGraph = get_BG(sched_pusch->tb_size << 3, sched_pusch->R);
   pusch_pdu->maintenance_parms_v3.tbSizeLbrmBytes = 0;
-  if (UE->sc_info.rateMatching_PUSCH) {
+  if (sc_info->rateMatching_PUSCH) {
     // TBS_LBRM according to section 5.4.2.1 of 38.212
-    long *maxMIMO_Layers = UE->sc_info.maxMIMO_Layers_PUSCH;
+    long *maxMIMO_Layers = sc_info->maxMIMO_Layers_PUSCH;
     if (!maxMIMO_Layers && ul_bwp && ul_bwp->pusch_Config)
       maxMIMO_Layers = ul_bwp->pusch_Config->maxRank;
     int id = UE->uecap_fs_ids.ul_feature_set_percc_id;
     long lbrm_layers = maxMIMO_Layers ? *maxMIMO_Layers : ue_supported_ul_layers(UE->capability, id);
     AssertFatal (maxMIMO_Layers != NULL,"Option with max MIMO layers not configured is not supported\n");
-    pusch_pdu->maintenance_parms_v3.tbSizeLbrmBytes = nr_compute_tbslbrm(ul_bwp->mcs_table, UE->sc_info.ul_bw_tbslbrm, lbrm_layers);
+    pusch_pdu->maintenance_parms_v3.tbSizeLbrmBytes = nr_compute_tbslbrm(ul_bwp->mcs_table, sc_info->ul_bw_tbslbrm, lbrm_layers);
   }
   /* PUSCH PTRS */
   if (sched_pusch->dmrs_info.ptrsConfig) {
@@ -2484,6 +2562,16 @@ nfapi_nr_pusch_pdu_t *prepare_pusch_pdu(nfapi_nr_ul_tti_request_t *future_ul_tti
   return pusch_pdu;
 }
 
+static int next_available_ul_harq(const NR_UE_info_t *UE)
+{
+  const id_list_t *available = &UE->UE_sched_ctrl.available_ul_harq;
+  const NR_RA_t *retry = UE->cfra_retry;
+  // RAR grants use UL HARQ process 0. Keep it free until the last such PUSCH is on air.
+  if (available->head == 0 && retry && (retry->cfra_retry_slots || retry->ra_state == nrRA_WAIT_Msg3))
+    return available->next[0];
+  return available->head;
+}
+
 void post_process_ulsch(gNB_MAC_INST *nr_mac,
                         nr_cell_sched_t *cell,
                         post_process_pusch_t *pusch,
@@ -2504,19 +2592,14 @@ void post_process_ulsch(gNB_MAC_INST *nr_mac,
   int8_t harq_id = sched_pusch->ul_harq_pid;
   if (harq_id < 0) {
     /* PP has not selected a specific HARQ Process, get a new one */
-    harq_id = sched_ctrl->available_ul_harq.head;
+    harq_id = next_available_ul_harq(UE);
     AssertFatal(harq_id >= 0, "no free HARQ process available for UE %04x\n", UE->rnti);
-    id_list_pop_front(&sched_ctrl->available_ul_harq);
     sched_pusch->ul_harq_pid = harq_id;
-  } else {
-    /* PP selected a specific HARQ process. Check whether it will be a new
-     * transmission or a retransmission, and remove from the corresponding
-     * list */
-    if (sched_ctrl->ul_harq_processes[harq_id].round == 0)
-      id_list_remove(&sched_ctrl->available_ul_harq, harq_id);
-    else
-      id_list_remove(&sched_ctrl->retrans_ul_harq, harq_id);
   }
+  if (sched_ctrl->ul_harq_processes[harq_id].round == 0)
+    id_list_remove(&sched_ctrl->available_ul_harq, harq_id);
+  else
+    id_list_remove(&sched_ctrl->retrans_ul_harq, harq_id);
   NR_UE_ul_harq_t *cur_harq = &sched_ctrl->ul_harq_processes[harq_id];
   DevAssert(!cur_harq->is_waiting);
   if (cell->radio_config.disable_harq) {
@@ -2582,8 +2665,11 @@ void post_process_ulsch(gNB_MAC_INST *nr_mac,
                                                       harq_id,
                                                       cur_harq->round,
                                                       current_BWP->pusch_Config && current_BWP->pusch_Config->frequencyHopping,
-                                                      UE->rnti,
+                                                      current_BWP,
+                                                      &UE->sc_info,
                                                       &cell->beam_info);
+  if (UE->cfra_retry && (UE->cfra_retry->cfra_retry_slots || UE->cfra_retry->num_cfra_grants))
+    pusch_pdu->handle = cfra_connected_pusch_handle(UE->cfra_retry, sched_pusch->frame, sched_pusch->slot, harq_id);
   req->n_pdus += 1;
 
   // Calculate the normalized tx_power for PHR
@@ -2757,6 +2843,9 @@ static int collect_ul_candidates(gNB_MAC_INST *mac,
     NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
     if (!nr_mac_ue_is_active(UE))
       continue;
+    const NR_RA_t *retry = UE->cfra_retry;
+    if (retry && retry->ra_state == nrRA_WAIT_Msg3 && retry->Msg3_frame == sched_frame && retry->Msg3_slot == sched_slot)
+      continue;
 
     LOG_D(NR_MAC, "collect_ul_candidates: preparing UL scheduling for UE %04x\n", UE->rnti);
     NR_UE_UL_BWP_t *current_BWP = &UE->current_UL_BWP;
@@ -2818,7 +2907,7 @@ static int collect_ul_candidates(gNB_MAC_INST *mac,
     }
 
     /* Skip UE if no free HARQ processes */
-    if (sched_ctrl->available_ul_harq.head < 0) {
+    if (next_available_ul_harq(UE) < 0) {
       LOG_D(NR_MAC, "[UE %04x][%4d.%2d] has no free UL HARQ process, skipping\n", UE->rnti, frame, slot);
       continue;
     }

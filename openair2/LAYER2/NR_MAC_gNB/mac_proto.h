@@ -326,6 +326,8 @@ NR_UE_info_t *remove_ra_ue(NR_UEs_t *UEs, rnti_t rnti);
 size_t get_num_connected_ue(NR_UEs_t *UEs);
 NR_UE_info_t *find_connected_nr_ue(NR_UEs_t* UEs, rnti_t rntiP);
 bool transition_ra_connected_nr_ue(gNB_MAC_INST *nr_mac, NR_UE_info_t *UE);
+void nr_prepare_cfra_retry(nr_cell_sched_t *cell, NR_UE_info_t *UE, frame_t frame, slot_t slot);
+void nr_stop_cfra_retry(NR_UE_info_t *UE);
 bool add_connected_nr_ue(gNB_MAC_INST *nr_mac, NR_UE_info_t *UE);
 NR_UE_info_t *remove_connected_nr_ue(NR_UEs_t *UEs, rnti_t rnti);
 
@@ -338,11 +340,13 @@ nfapi_nr_pusch_pdu_t *prepare_pusch_pdu(nfapi_nr_ul_tti_request_t *future_ul_tti
                                         int harq_id,
                                         int harq_round,
                                         int fh,
-                                        int rnti,
+                                        const NR_UE_UL_BWP_t *ul_bwp,
+                                        const NR_UE_ServingCell_Info_t *sc_info,
                                         const NR_beam_info_t *beam_info);
 nfapi_nr_dl_tti_pdsch_pdu_rel15_t *prepare_pdsch_pdu(nfapi_nr_dl_tti_request_pdu_t *dl_tti_pdsch_pdu,
                                                      const nr_cell_sched_t *cell,
-                                                     const NR_UE_info_t *UE,
+                                                     const NR_UE_DL_BWP_t *dl_bwp,
+                                                     const NR_UE_ServingCell_Info_t *sc_info,
                                                      const NR_sched_pdsch_t *sched_pdsch,
                                                      const NR_PDSCH_Config_t *pdsch_Config,
                                                      bool is_sib1,
@@ -535,6 +539,12 @@ int beam_selection_procedures(nr_cell_sched_t *cell, NR_UE_info_t *UE);
 void beam_switching_procedure(gNB_MAC_INST *mac, nr_cell_sched_t *cell, NR_UE_info_t *UE, int new_beam_index);
 void nr_sr_reporting(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, frame_t frameP, slot_t slotP);
 bwp_info_t get_pdsch_bwp_start_size(nr_cell_sched_t *cell, NR_UE_info_t *UE);
+bwp_info_t get_pdsch_bwp_info(const nr_cell_sched_t *cell,
+                              const NR_UE_DL_BWP_t *dl_bwp,
+                              const NR_UE_ServingCell_Info_t *sc_info,
+                              const NR_SearchSpace_t *ss,
+                              const NR_ControlResourceSet_t *coreset,
+                              const NR_sched_pdcch_t *sched_pdcch);
 bwp_info_t get_pusch_bwp_start_size(NR_UE_info_t *UE);
 size_t dump_mac_stats(gNB_MAC_INST *gNB, const nr_cell_sched_t *cell, char *output, size_t strlen, bool reset_rsrp);
 periodic_ue_sched_t create_period_structure(nr_cell_sched_t *cell, nr_periodic_channel_t channel);
