@@ -32,6 +32,8 @@ static xnap_net_config_t *xn_net_config_tab = NULL;
 
 /* --xn-setup-only: stop after Xn Setup, else Xn handovers of a UE stub (xn-ho-sim.c) */
 static bool xn_setup_only = false;
+/* --xn-ho-timers: Xn handovers that expire TXnRELOCprep and TXnRELOCoverall at the source */
+static bool xn_ho_timers = false;
 
 uint32_t gnb_id = 0;
 uint32_t tac = 1;
@@ -230,12 +232,15 @@ int main(int argc, char **argv)
   char *Ofiles[8];
   int nOfiles = extract_conf_files(argc, argv, Ofiles, sizeofArray(Ofiles));
   nb_gnb_inst = (nOfiles > 0) ? nOfiles : 1;
-  for (int i = 1; i < argc; i++)
+  for (int i = 1; i < argc; i++) {
     xn_setup_only |= strcmp(argv[i], "--xn-setup-only") == 0;
+    xn_ho_timers |= strcmp(argv[i], "--xn-ho-timers") == 0;
+  }
   if (nOfiles < 2) {
     fprintf(stderr, "Testing Xn setup/handover requires at least 2 gNBs\n");
     fprintf(stderr,
-            "usage: %s -O <gNB1 config> -O <gNB2 config> [-O <gNB3 config> ...] [--ue-conf <UE config>] [--xn-setup-only]\n"
+            "usage: %s -O <gNB1 config> -O <gNB2 config> [-O <gNB3 config> ...] [--ue-conf <UE config>]\n"
+            "       [--xn-setup-only | --xn-ho-timers]\n"
             "       [config options, e.g. --log_config.xnap_log_level debug]\n",
             argv[0]);
     return EXIT_FAILURE;
@@ -255,7 +260,7 @@ int main(int argc, char **argv)
   synth_argv[synth_argc++] = "-O";
   synth_argv[synth_argc++] = Ofiles[0];
   for (int i = 1; i < argc; i++) {
-    if (strcmp(argv[i], "--xn-setup-only") == 0)
+    if (strcmp(argv[i], "--xn-setup-only") == 0 || strcmp(argv[i], "--xn-ho-timers") == 0)
       continue;
     if ((strlen(argv[i]) >= 2 && argv[i][1] == 'O') || strcmp(argv[i], "--ue-conf") == 0) {
       i++;
@@ -331,7 +336,7 @@ int main(int argc, char **argv)
     if (xn_setup_only)
       itti_send_msg_to_task(TASK_NGAP, i, msg_p);
     else
-      xn_ho_sim_add_gnb(i, msg_p, cell_id, ngu_ip);
+      xn_ho_sim_add_gnb(i, msg_p, cell_id, ngu_ip, xn_net_config_tab[i].t_reloc_prep_ms, xn_net_config_tab[i].t_reloc_overall_ms);
   }
 
   if (!xn_setup_only) {
@@ -347,7 +352,7 @@ int main(int argc, char **argv)
     AssertFatal(rc >= 0, "Create task for NAS UE failed\n");
     rc = itti_create_task(TASK_RRC_NRUE, xn_ho_rrc_ue_task, NULL);
     AssertFatal(rc >= 0, "Create task for RRC UE failed\n");
-    xn_ho_sim_start();
+    xn_ho_sim_start(xn_ho_timers);
   }
 
   printf("TYPE <CTRL-C> TO TERMINATE\n");

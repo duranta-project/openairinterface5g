@@ -9,10 +9,17 @@
  *   target: Handover Request Acknowledge, Path Switch Request (AMF), UE Context Release
  *   source: local release of the UE after UE Context Release
  * and hands the UE over round-robin gNB0 -> gNB1 -> ... -> gNB(N-1) -> gNB0 -> ...,
- * max(XN_HO_MIN, N) handovers. */
+ * max(XN_HO_MIN, N) handovers.
+ * Timer test: instead, two handovers gNB0 -> gNB1 that fail at the target, to expire the source
+ * guard timers of TS 38.423 §8.2.1.2:
+ *   1. the target withholds the Handover Request Acknowledge: TXnRELOCprep expires, the source
+ *      sends Handover Cancel to the target and ends the handover, the UE stays on the source
+ *   2. the target acknowledges, but the UE never arrives (no Path Switch, so no UE Context
+ *      Release): TXnRELOCoverall expires, the source requests the AMF to release the UE */
 
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <time.h>
 #include "common/utils/ocp_itti/intertask_interface.h"
 #include "executables/nr-uesoftmodem.h"
 #include "openair3/NAS/NR_UE/nr_nas_msg.h"
@@ -26,6 +33,10 @@
 // minimum number of handovers, whatever the number of gNBs
 #define XN_HO_MIN 5
 #define DUMMY_CONTAINER_LEN 8
+// accepted deviation of a timer expiry from its configured duration: the stub sees the start
+// and the expiry of the timer through ITTI messages, a bit after XnAP
+#define XN_TIMER_EARLY_MS 50
+#define XN_TIMER_LATE_MS 500
 
 /* functions of the UE stack not used by the NAS of the UE stub */
 int NB_UE_INST = 1;
@@ -122,6 +133,8 @@ typedef struct {
   MessageDef *ng_register_req; // gNB0: at start, the others: once the UE is attached to gNB0
   sctp_assoc_t peer_assoc_id[XN_HO_MAX_GNB]; // Xn association to each other gNB, 0 before Xn Setup
   int nb_xn_peers;
+  uint32_t t_reloc_prep_ms;
+  uint32_t t_reloc_overall_ms;
 } sim_gnb_t;
 
 typedef struct {
@@ -158,7 +171,24 @@ static int nb_ho_done = 0;
 static bool ho_started = false;
 static bool gnbs_started = false;
 
-void xn_ho_sim_add_gnb(int idx, MessageDef *ng_register_req, uint64_t cell_id, const char *ngu_ip)
+/* timer test: the failing handover in progress */
+typedef enum {
+  TIMER_STEP_PREP, // target withholds the Handover Request Acknowledge
+  TIMER_STEP_OVERALL, // the UE never arrives at the target
+  TIMER_STEP_RELEASE, // TXnRELOCoverall expired, waiting for the UE Context Release Command
+} timer_step_t;
+static bool timer_test = false;
+static timer_step_t timer_step = TIMER_STEP_PREP;
+static struct timespec timer_start; // start of the guard timer under test, as seen by the stub
+static bool prep_failure_seen = false; // TXnRELOCprep: handover ended at the source
+static bool prep_cancel_seen = false; // TXnRELOCprep: Handover Cancel received by the target
+
+void xn_ho_sim_add_gnb(int idx,
+                       MessageDef *ng_register_req,
+                       uint64_t cell_id,
+                       const char *ngu_ip,
+                       uint32_t t_reloc_prep_ms,
+                       uint32_t t_reloc_overall_ms)
 {
   AssertFatal(idx >= 0 && idx < XN_HO_MAX_GNB, "at most %d gNBs in the Xn handover test\n", XN_HO_MAX_GNB);
   if (idx + 1 > nb_gnb)
@@ -171,13 +201,24 @@ void xn_ho_sim_add_gnb(int idx, MessageDef *ng_register_req, uint64_t cell_id, c
   g->cell_id = cell_id;
   snprintf(g->ngu_ip, sizeof(g->ngu_ip), "%s", ngu_ip);
   g->ng_register_req = ng_register_req;
+  g->t_reloc_prep_ms = t_reloc_prep_ms;
+  g->t_reloc_overall_ms = t_reloc_overall_ms;
 }
 
-void xn_ho_sim_start(void)
+void xn_ho_sim_start(bool timer_test_)
 {
   AssertFatal(nb_gnb >= 2, "the Xn handover test needs at least 2 gNBs\n");
-  nb_ho = nb_gnb > XN_HO_MIN ? nb_gnb : XN_HO_MIN;
-  LOG_I(NR_RRC, "Xn handover test with %d gNBs and %d handovers: starting gNB0\n", nb_gnb, nb_ho);
+  timer_test = timer_test_;
+  nb_ho = timer_test ? 2 : (nb_gnb > XN_HO_MIN ? nb_gnb : XN_HO_MIN);
+  if (timer_test)
+    LOG_I(NR_RRC,
+          "Xn handover timer test with %d gNBs: TXnRELOCprep (%u ms), then TXnRELOCoverall (%u ms) expiry at gNB0: "
+          "starting gNB0\n",
+          nb_gnb,
+          gnb[0].t_reloc_prep_ms,
+          gnb[0].t_reloc_overall_ms);
+  else
+    LOG_I(NR_RRC, "Xn handover test with %d gNBs and %d handovers: starting gNB0\n", nb_gnb, nb_ho);
   itti_send_msg_to_task(TASK_NGAP, 0, gnb[0].ng_register_req);
 }
 
@@ -396,6 +437,7 @@ static void trigger_handover(void)
       .rrc_ue_id = ue.ue_id,
       .target_assoc_id = gnb[src].peer_assoc_id[dst],
   };
+  clock_gettime(CLOCK_MONOTONIC, &timer_start);
   // AMF NG-C address, as text in the Initial Context Setup Request
   struct in_addr amf_addr;
   if (inet_pton(AF_INET, ue.amf_ng_ip.ipv4_address, &amf_addr) == 1) {
@@ -417,6 +459,10 @@ static void process_handover_request(instance_t inst, xnap_handover_req_t *req)
         req->t_ng_node_ue_xnap_id,
         req->ue_context.num_pdu);
   AssertFatal(xn_bind_ue(req->t_ng_node_ue_xnap_id, ue.target_ue_id), "cannot bind t_xnap_ue_id %u\n", req->t_ng_node_ue_xnap_id);
+  if (timer_test && timer_step == TIMER_STEP_PREP) {
+    LOG_I(NR_RRC, "[gNB %ld] Xn HO target: UE stub %u: withholding the Handover Request Acknowledge\n", inst, ue.target_ue_id);
+    return;
+  }
 
   const int num_pdu = req->ue_context.num_pdu;
   xnap_pdusession_admitted_item_t *admitted = calloc_or_fail(num_pdu, sizeof(*admitted));
@@ -450,6 +496,13 @@ static void process_handover_request_ack(instance_t inst, const xnap_handover_re
         ack->rrc_ue_id,
         ack->s_ng_node_ue_xnap_id,
         ack->t_ng_node_ue_xnap_id);
+  if (timer_test) {
+    if (timer_step != TIMER_STEP_OVERALL) {
+      LOG_E(NR_RRC, "[gNB %ld] Xn handover timer test failed: Handover Request Acknowledge to a withheld Handover Request\n", inst);
+      exit(EXIT_FAILURE);
+    }
+    clock_gettime(CLOCK_MONOTONIC, &timer_start);
+  }
   MessageDef *msg = itti_alloc_new_message(TASK_RRC_GNB, inst, XNAP_SN_STATUS_TRANSFER);
   xnap_sn_status_transfer_t *sn = &XNAP_SN_STATUS_TRANSFER(msg);
   sn->rrc_ue_id = ue.ue_id;
@@ -463,6 +516,16 @@ static void process_handover_request_ack(instance_t inst, const xnap_handover_re
 /* target: "the UE arrived": switch the N3 path of its PDU sessions to this gNB */
 static void process_sn_status_transfer(instance_t inst, const xnap_sn_status_transfer_t *sn)
 {
+  if (timer_test) {
+    LOG_I(NR_RRC,
+          "[gNB %ld] Xn HO target: UE stub %u: SN Status Transfer received (s_xnap_ue_id %u t_xnap_ue_id %u), "
+          "the UE never arrives: no Path Switch Request\n",
+          inst,
+          sn->rrc_ue_id,
+          sn->s_ng_node_ue_xnap_id,
+          sn->t_ng_node_ue_xnap_id);
+    return;
+  }
   LOG_I(NR_RRC,
         "[gNB %ld] Xn HO target: UE stub %u: SN Status Transfer received (s_xnap_ue_id %u t_xnap_ue_id %u), "
         "UE arrived, sending Path Switch Request\n",
@@ -584,6 +647,112 @@ static void process_xn_setup(instance_t inst, const xnap_setup_ind_t *ind)
   trigger_handover();
 }
 
+static void __attribute__((noreturn)) handover_failed(instance_t inst, MessageDef *msg)
+{
+  LOG_E(NR_RRC, "[gNB %ld] Xn handover %d failed: %s\n", inst, nb_ho_done + 1, ITTI_MSG_NAME(msg));
+  exit(EXIT_FAILURE);
+}
+
+/* ---------------------------------------------------------------- timer test */
+
+static void __attribute__((noreturn)) timer_test_failed(instance_t inst, const char *what)
+{
+  LOG_E(NR_RRC, "[gNB %ld] Xn handover timer test failed: %s\n", inst, what);
+  exit(EXIT_FAILURE);
+}
+
+/* the guard timer under test expired at its configured duration */
+static void check_expiry_time(instance_t inst, const char *timer, uint32_t duration_ms)
+{
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  const int64_t elapsed_ms = (now.tv_sec - timer_start.tv_sec) * 1000 + (now.tv_nsec - timer_start.tv_nsec) / 1000000;
+  LOG_I(NR_RRC, "[gNB %ld] %s expired after %ld ms (configured %u ms)\n", inst, timer, elapsed_ms, duration_ms);
+  if (elapsed_ms < (int64_t)duration_ms - XN_TIMER_EARLY_MS || elapsed_ms > (int64_t)duration_ms + XN_TIMER_LATE_MS)
+    timer_test_failed(inst, "expiry too early or too late");
+}
+
+/* TXnRELOCprep expiry checked at both gNBs: second handover, for TXnRELOCoverall */
+static void prep_expiry_checked(void)
+{
+  if (!prep_failure_seen || !prep_cancel_seen)
+    return;
+  nb_ho_done++;
+  timer_step = TIMER_STEP_OVERALL;
+  LOG_I(NR_RRC,
+        "=== Xn handover %d/%d: TXnRELOCprep expiry done, UE stub %u still served by gNB%d\n",
+        nb_ho_done,
+        nb_ho,
+        ue.ue_id,
+        ue.serving);
+  sleep(1);
+  trigger_handover();
+}
+
+/* source: TXnRELOCprep expired, XnAP ended the handover as a local Handover Preparation Failure */
+static void process_prep_expiry_failure(instance_t inst, const xnap_handover_preparation_failure_t *fail)
+{
+  if (timer_step != TIMER_STEP_PREP || inst != ue.serving || fail->rrc_ue_id != ue.ue_id || !fail->local
+      || fail->cause.type != XNAP_CAUSE_RADIO_NETWORK || fail->cause.value != XNAP_CAUSE_RADIO_NETWORK_LAYER_TXN_RELOCPREP_EXPIRY) {
+    LOG_E(NR_RRC,
+          "[gNB %ld] UE %u: Handover Preparation Failure (%s, cause %d/%d)\n",
+          inst,
+          fail->rrc_ue_id,
+          fail->local ? "local" : "from the target",
+          fail->cause.type,
+          fail->cause.value);
+    timer_test_failed(inst, "unexpected Handover Preparation Failure");
+  }
+  check_expiry_time(inst, "TXnRELOCprep", gnb[inst].t_reloc_prep_ms);
+  LOG_I(NR_RRC, "[gNB %ld] Xn HO source: UE stub %u: handover ended by TXnRELOCprep expiry, the UE stays\n", inst, ue.ue_id);
+  prep_failure_seen = true;
+  prep_expiry_checked();
+}
+
+/* target: Handover Cancel sent by the source on TXnRELOCprep expiry */
+static void process_prep_expiry_cancel(instance_t inst, const xnap_handover_cancel_t *cancel)
+{
+  if (timer_step != TIMER_STEP_PREP || inst != ue.target || cancel->rrc_ue_id != ue.target_ue_id
+      || cancel->cause.type != XNAP_CAUSE_RADIO_NETWORK
+      || cancel->cause.value != XNAP_CAUSE_RADIO_NETWORK_LAYER_TXN_RELOCPREP_EXPIRY) {
+    LOG_E(NR_RRC,
+          "[gNB %ld] UE %u: Handover Cancel (cause %d/%d)\n",
+          inst,
+          cancel->rrc_ue_id,
+          cancel->cause.type,
+          cancel->cause.value);
+    timer_test_failed(inst, "unexpected Handover Cancel");
+  }
+  LOG_I(NR_RRC,
+        "[gNB %ld] Xn HO target: UE stub %u: Handover Cancel received (s_xnap_ue_id %u, cause TXnRELOCprep expiry)\n",
+        inst,
+        cancel->rrc_ue_id,
+        cancel->s_ng_node_ue_xnap_id);
+  prep_cancel_seen = true;
+  prep_expiry_checked();
+}
+
+/* source: TXnRELOCoverall expired, request the AMF to release the UE (TS 38.423 §8.2.7.4) */
+static void process_overall_expiry(instance_t inst, const xnap_reloc_overall_expiry_t *exp)
+{
+  if (timer_step != TIMER_STEP_OVERALL || inst != ue.serving || exp->rrc_ue_id != ue.ue_id)
+    timer_test_failed(inst, "unexpected TXnRELOCoverall expiry");
+  check_expiry_time(inst, "TXnRELOCoverall", gnb[inst].t_reloc_overall_ms);
+  nb_ho_done++;
+  timer_step = TIMER_STEP_RELEASE;
+  LOG_I(NR_RRC,
+        "[gNB %ld] Xn HO source: UE stub %u: TXnRELOCoverall expiry, sending UE Context Release Request to the AMF\n",
+        inst,
+        ue.ue_id);
+  MessageDef *msg = itti_alloc_new_message(TASK_RRC_GNB, inst, NGAP_UE_CONTEXT_RELEASE_REQ);
+  ngap_ue_release_req_t *req = &NGAP_UE_CONTEXT_RELEASE_REQ(msg);
+  req->gNB_ue_ngap_id = ue.ue_id;
+  req->cause = (ngap_cause_t){.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_TXNRELOCOVERALL_EXPIRY};
+  for (int i = 0; i < ue.nb_pdu; i++)
+    req->pdusession_ids[req->nb_of_pdusessions++] = ue.pdu[i].id;
+  itti_send_msg_to_task(TASK_NGAP, inst, msg);
+}
+
 static void *watchdog(void *arg)
 {
   (void)arg;
@@ -678,10 +847,22 @@ void *xn_ho_rrc_gnb_task(void *arg)
         process_ue_context_release(inst, &XNAP_UE_CONTEXT_RELEASE(msg));
         break;
       case XNAP_HANDOVER_PREP_FAILURE:
+        if (!timer_test)
+          handover_failed(inst, msg);
+        process_prep_expiry_failure(inst, &XNAP_HANDOVER_PREP_FAILURE(msg));
+        break;
       case XNAP_HANDOVER_CANCEL:
+        if (!timer_test)
+          handover_failed(inst, msg);
+        process_prep_expiry_cancel(inst, &XNAP_HANDOVER_CANCEL(msg));
+        break;
+      case XNAP_RELOC_OVERALL_EXPIRY:
+        if (!timer_test)
+          handover_failed(inst, msg);
+        process_overall_expiry(inst, &XNAP_RELOC_OVERALL_EXPIRY(msg));
+        break;
       case XNAP_PEER_SHUTDOWN_IND:
-        LOG_E(NR_RRC, "[gNB %ld] Xn handover %d failed: %s\n", inst, nb_ho_done + 1, ITTI_MSG_NAME(msg));
-        exit(EXIT_FAILURE);
+        handover_failed(inst, msg);
         break;
 
       /* end of the test: deregistration of the UE stub */
@@ -690,6 +871,13 @@ void *xn_ho_rrc_gnb_task(void *arg)
         NGAP_UE_CONTEXT_RELEASE_COMPLETE(resp).gNB_ue_ngap_id = NGAP_UE_CONTEXT_RELEASE_COMMAND(msg).gNB_ue_ngap_id;
         itti_send_msg_to_task(TASK_NGAP, inst, resp);
         sleep(1); // let NGAP send UE Context Release Complete
+        if (timer_test) {
+          if (timer_step != TIMER_STEP_RELEASE || inst != ue.serving
+              || NGAP_UE_CONTEXT_RELEASE_COMMAND(msg).gNB_ue_ngap_id != ue.ue_id)
+            timer_test_failed(inst, "UE released by the AMF before TXnRELOCoverall expiry");
+          LOG_I(NR_RRC, "Xn handover timer test completed successfully: TXnRELOCprep and TXnRELOCoverall expiry\n");
+          exit(EXIT_SUCCESS);
+        }
         if (nb_ho_done < nb_ho) {
           LOG_E(NR_RRC, "Xn handover test failed: UE released by the AMF after %d/%d handovers\n", nb_ho_done, nb_ho);
           exit(EXIT_FAILURE);

@@ -70,6 +70,9 @@ The following messages/procedures are integrated and tested:
   Initial Context Setup, PDU Session Resource Setup, Path Switch
   Request/Acknowledge, UE Context Release, UE context local release, with NAS
   registration and deregistration of the UE stub.
+* **XNAP (handover timer test):** TXnRELOCprep and TXnRELOCoverall at the
+  source, Handover Cancel on TXnRELOCprep expiry; NGAP UE Context Release
+  Request/Command on TXnRELOCoverall expiry.
 
 With `--xn-setup-only`, a test scenario is fixed to these steps:
 1. The 5G Core Network is deployed via Docker.
@@ -116,6 +119,38 @@ source gNB                                  target gNB                    AMF
    Preparation Failure or Cancel, an Xn peer shutdown, a UE release by the AMF
    before the last handover, or no completion within 120 s exits with
    `EXIT_FAILURE`.
+
+## Xn handover timers (`--xn-ho-timers`)
+
+With `--xn-ho-timers`, the UE stub is handed over twice from gNB0 to gNB1, and
+both handovers fail at the target, to expire the guard timers of the source
+(TS 38.423 §8.2.1.2) instead of completing:
+1. The target withholds the Handover Request Acknowledge: TXnRELOCprep expires
+   at gNB0, which sends Handover Cancel (cause TXnRELOCprep expiry) to gNB1 and
+   ends the handover as a local Handover Preparation Failure. The UE stays on
+   gNB0.
+2. The target acknowledges, but the UE never arrives (no Path Switch Request,
+   so no UE Context Release): TXnRELOCoverall expires at gNB0, which requests
+   the AMF to release the UE (UE Context Release Request, cause TXnRELOCoverall
+   expiry, §8.2.7.4). The AMF answers with a UE Context Release Command to gNB0.
+```
+source gNB0                                   target gNB1                   AMF
+   |--- Handover Request ----------------------->|  (no answer)              |
+   |    TXnRELOCprep expiry                      |                           |
+   |--- Handover Cancel ------------------------>|                           |
+   |--- Handover Request ----------------------->|                           |
+   |<-- Handover Request Acknowledge ------------|                           |
+   |--- SN Status Transfer --------------------->|  (UE never arrives)       |
+   |    TXnRELOCoverall expiry                   |                           |
+   |--- UE Context Release Request (NG) ------------------------------------>|
+   |<-- UE Context Release Command (NG) -------------------------------------|
+```
+The tester exits with `EXIT_SUCCESS` after the UE Context Release Command, and
+with `EXIT_FAILURE` on any other outcome, or if a timer expires more than 50 ms
+before or 500 ms after its configured duration, as seen by the stub RRC. The
+durations are `t_reloc_prep_ms` and `t_reloc_overall_ms` of the `Xn_INTERFACE`
+section of gNB0. The UE stub is not deregistered: the AMF keeps it registered,
+in CM-IDLE.
 
 The RRC containers of the XnAP messages (HandoverPreparationInformation,
 HandoverCommand, UE history) are dummy bytes, there is no user plane (dummy N3
@@ -184,6 +219,13 @@ e.g. `--log_config.xnap_log_level debug` to also log the XnAP UE ID table
 changes. The Xn handover steps are logged with `Xn HO source:` or
 `Xn HO target:`, and the XnAP UE IDs of both sides (`s_xnap_ue_id`,
 `t_xnap_ue_id`).
+
+Add `--xn-ho-timers` for the Xn handover timer test (at least 2 `-O` files,
+only gNB0 and gNB1 are used): look for `TXnRELOCprep expired after ... ms`,
+`TXnRELOCoverall expired after ... ms` and `Xn handover timer test completed
+successfully` in the logs. The timer durations of gNB0 can be changed on the
+command line, e.g. `--gNBs.[0].Xn_INTERFACE.t_reloc_prep_ms 400
+--gNBs.[0].Xn_INTERFACE.t_reloc_overall_ms 1500`.
 
 Add `--xn-setup-only` to only run Xn Setup (also at least 2 `-O` files): look
 for `Xn setup flow completed successfully for all N gNB instance(s)!` in the
