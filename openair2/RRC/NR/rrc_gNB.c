@@ -3247,10 +3247,16 @@ static void rrc_CU_process_ue_modification_required(MessageDef *msg_p, instance_
     nr_rrc_reconfiguration_req(rrc, UE);
     return;
   }
+  /* TS 38.473 clause 8.3.5.2: Confirm closes Class-1 when no further action */
   LOG_W(RRC,
-        "nothing to be done after UE Context Modification Required for UE ID %d/RNTI %04x\n",
+        "nothing to be done after UE Context Modification Required for UE ID %d/RNTI %04x, confirming\n",
         required->gNB_CU_ue_id,
         required->gNB_DU_ue_id);
+  f1ap_ue_context_modif_confirm_t confirm = {
+      .gNB_CU_ue_id = required->gNB_CU_ue_id,
+      .gNB_DU_ue_id = required->gNB_DU_ue_id,
+  };
+  rrc->mac_rrc.ue_context_modification_confirm(msg_p->ittiMsgHeader.originInstance, &confirm);
 }
 
 unsigned int mask_flip(unsigned int x) {
