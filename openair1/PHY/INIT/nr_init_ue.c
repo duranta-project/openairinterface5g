@@ -450,7 +450,7 @@ void term_nr_ue_sl_transport(PHY_VARS_NR_UE *ue)
  * by less than N_info / 64, and the TBS with its CRC fits in ceil((N' + 24) / 8424) code blocks of BG1. */
 static int nr_max_ldpc_segments(int num_rb, int layers)
 {
-  int64_t n_info = (int64_t)156 * num_rb * 8 * layers * 948 / 1024;
+  int64_t n_info = (int64_t)156 * num_rb * NR_MAX_QM * layers * 948 / 1024;
   n_info += n_info / 64;
   return (n_info + 24 + 8423) / 8424;
 }
@@ -541,7 +541,7 @@ void nr_init_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors, const NR_DL
    * right-size all per-actor scratch buffers, reducing the PDSCH working
    * set and easing L2 cache pressure. */
   const int max_layers = min(fp->nb_antennas_rx, NR_MAX_NB_LAYERS);
-  const uint32_t llr_buf_max = NR_NB_SC_PER_RB * NR_SYMBOLS_PER_SLOT * fp->N_RB_DL * 8 * max_layers;
+  const uint32_t llr_buf_max = NR_NB_SC_PER_RB * NR_SYMBOLS_PER_SLOT * fp->N_RB_DL * NR_MAX_QM * max_layers;
   /* Buffers are now 1-symbol-wide: channel compensation writes into them and
    * LLR+demapping consumes them within the same nr_rx_pdsch() call, so there
    * is no need to keep slot-wide storage. */
