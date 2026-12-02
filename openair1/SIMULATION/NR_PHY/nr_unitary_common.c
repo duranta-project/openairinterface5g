@@ -24,41 +24,42 @@ void sigint_handler(int arg)
   stop = true;
 }
 
-int oai_nfapi_nr_crc_indication(nfapi_nr_crc_indication_t *ind)
+int oai_nfapi_nr_crc_indication(const nfapi_nr_crc_indication_t *ind)
 {
   UNUSED(ind);
   return (0);
 }
-int oai_nfapi_nr_srs_indication(nfapi_nr_srs_indication_t *ind)
+int oai_nfapi_nr_srs_indication(const nfapi_nr_srs_indication_t *ind)
 {
   UNUSED(ind);
   return (0);
 }
-int oai_nfapi_nr_srs_toa_vendor_ext_indication(nfapi_nr_srs_toa_vendor_ext_indication_t *ind)
+int oai_nfapi_nr_srs_toa_vendor_ext_indication(const nfapi_nr_srs_toa_vendor_ext_indication_t *ind)
 {
   UNUSED(ind);
   return (0);
 }
-int oai_nfapi_nr_uci_indication(nfapi_nr_uci_indication_t *ind)
+int oai_nfapi_nr_uci_indication(const nfapi_nr_uci_indication_t *ind)
 {
   UNUSED(ind);
   return (0);
 }
-int oai_nfapi_nr_rach_indication(nfapi_nr_rach_indication_t *ind)
+int oai_nfapi_nr_rach_indication(const nfapi_nr_rach_indication_t *ind)
 {
   UNUSED(ind);
   return (0);
 }
-int oai_nfapi_nr_rx_data_indication(nfapi_nr_rx_data_indication_t *ind)
+int oai_nfapi_nr_rx_data_indication(const nfapi_nr_rx_data_indication_t *ind)
 {
   UNUSED(ind);
   return 0;
 }
 
-void handle_nr_slot_ind(uint16_t sfn, uint16_t slot)
+int handle_nr_slot_ind(const nfapi_nr_slot_indication_scf_t *ind, NR_Sched_Rsp_t *sched_resp)
 {
-  UNUSED(sfn);
-  UNUSED(slot);
+  UNUSED(ind);
+  UNUSED(sched_resp);
+  return 0;
 }
 
 void configure_nr_nfapi_pnf(char *vnf_ip_addr, int vnf_p5_port, char *pnf_ip_addr, int pnf_p7_port, int vnf_p7_port)
