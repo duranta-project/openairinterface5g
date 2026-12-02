@@ -406,6 +406,7 @@ static void ack_reconfig(nr_cell_sched_t *cell, NR_UE_info_t *UE)
     LOG_W(NR_MAC, "Received ACK for RRCReconfiguration, but nothing to apply!\n");
     return;
   }
+  nr_stop_cfra_retry(UE);
   ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, UE->CellGroup);
   UE->CellGroup = UE->reconfigCellGroup;
   UE->reconfigCellGroup = NULL;

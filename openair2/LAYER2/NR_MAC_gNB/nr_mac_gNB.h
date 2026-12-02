@@ -277,6 +277,18 @@ typedef struct NR_sched_pdcch {
   uint16_t rb_start;
 } NR_sched_pdcch_t;
 
+// The gNB sets this bit only on uplink grants sent in a repeated handover RAR.
+#define CFRA_RETRY_PUSCH_HANDLE_BIT (UINT32_C(1) << 31)
+
+typedef struct {
+  NR_UE_DL_BWP_t dl_bwp;
+  NR_UE_UL_BWP_t ul_bwp;
+  NR_UE_ServingCell_Info_t sc_info;
+  NR_SearchSpace_t *search_space;
+  NR_ControlResourceSet_t *coreset;
+  NR_sched_pdcch_t sched_pdcch;
+} NR_ra_sched_config_t;
+
 /*! \brief gNB template for the Random access information */
 typedef struct {
   /// Flag to indicate this process is active
@@ -331,6 +343,15 @@ typedef struct {
   nr_ra_type_t ra_type;
   /// CFRA flag
   bool cfra;
+  bool cfra_first_preamble_seen;
+  frame_t cfra_first_preamble_frame;
+  slot_t cfra_first_preamble_slot;
+  int cfra_retry_slots;
+  NR_ra_sched_config_t cfra_ra_config;
+  uint16_t cfra_retry_beam;
+  uint32_t cfra_retry_grant_handle;
+  frame_t cfra_retry_grant_frame;
+  slot_t cfra_retry_grant_slot;
 } NR_RA_t;
 
 /*! \brief gNB common channels */
@@ -901,6 +922,8 @@ typedef struct NR_UE_info {
   /// set when UE is moved to BWP0 for RA, switch back to first_active_bwp after next RRCReconfigurationComplete
   bool pending_bwp_restore;
   NR_RA_t *ra;
+  /// Target handover CFRA retained while RAR reception is unconfirmed.
+  NR_RA_t *cfra_retry;
   // 3GPP mandates that BWPs are enumerated consecutively, but we only send one (dedicated)
   // BWP to the UE (and modify that BWP on reconfiguration); consequently, the BWP ID for a
   // dedicated BWP is always 1 from the UE's point of view, even if the gNB has multiple BWPs.
@@ -1299,6 +1322,8 @@ typedef struct nr_cell_sched_s {
 
   /// Running PDU index for BCH/DLSCH building within one slot
   uint16_t pdu_index;
+  bool has_cfra_retries;
+  uint32_t cfra_retry_pusch_handle;
   /// UL PRB blacklist (SNR-based)
   uint16_t ulprbbl[MAX_BWP_SIZE];
   /// NFAPI SCF config request sent to the DU/L1

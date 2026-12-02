@@ -2594,6 +2594,7 @@ void delete_nr_ue_data(void *p)
     free_transportBlock_buffer(&sched_ctrl->harq_processes[i].transportBlock);
   free_sched_pucch_list(sched_ctrl);
   free_and_zero(UE->ra);
+  free_and_zero(UE->cfra_retry);
   free(UE);
 }
 
@@ -3231,7 +3232,15 @@ bool transition_ra_connected_nr_ue(gNB_MAC_INST *nr_mac, NR_UE_info_t *UE)
   // The RA completed, so the UE's UL works. Clear any UL-failure state
   nr_mac_reset_link_failure(&UE->UE_sched_ctrl);
 
-  free_and_zero(UE->ra);
+  if (UE->ra->cfra_retry_slots) {
+    DevAssert(!UE->cfra_retry);
+    UE->cfra_retry = UE->ra;
+    UE->ra = NULL;
+    UE->cfra_retry->ra_state = nrRA_gNB_IDLE;
+    UE->pcell->has_cfra_retries = true;
+  } else {
+    free_and_zero(UE->ra);
+  }
 
   return add_connected_nr_ue(nr_mac, UE);
 }
@@ -4183,6 +4192,7 @@ void send_initial_ul_rrc_message(int rnti, const uint8_t *sdu, sdu_size_t sdu_le
 
 bool prepare_initial_ul_rrc_message(gNB_MAC_INST *mac, nr_cell_sched_t *cell, NR_UE_info_t *UE)
 {
+  nr_stop_cfra_retry(UE);
   /* activate SRB0 */
   if (!nr_rlc_activate_srb0(UE->rnti, UE, send_initial_ul_rrc_message))
     return false;
