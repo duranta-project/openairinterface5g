@@ -2276,7 +2276,9 @@ void nr_schedule_RA(gNB_MAC_INST *mac,
         bool requested = false;
         if (UE->CellGroup) // request if we did not reject the UE
           requested = nr_mac_request_release_ue(mac, UE->rnti);
-        if (!requested)
+        if (requested)
+          UE->UE_sched_ctrl.ra_release_requested = true;
+        else
           to_release[num_release++] = UE->rnti;
         continue;
       }

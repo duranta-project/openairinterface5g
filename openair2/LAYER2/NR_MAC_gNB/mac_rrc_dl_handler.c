@@ -1091,6 +1091,8 @@ void ue_context_modification_refuse(const f1ap_ue_context_modif_refuse_t *refuse
    * unconfigured state. Therefore, we just free all RA-related info, and
    * request the release of the UE.  */
   bool release = UE->cm_info.trigger_info == MSG3_CRNTI;
+  if (release)
+    UE->UE_sched_ctrl.ra_release_requested = true;
   ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, UE->reconfigCellGroup);
   UE->reconfigCellGroup = NULL;
   UE->cm_info.trigger_info = NO_TRIGGER;
@@ -1130,7 +1132,7 @@ void ue_context_release_command(const f1ap_ue_context_rel_cmd_t *cmd)
   if (f1inst >= 0)
     newGtpuDeleteAllTunnels(f1inst, cmd->gNB_DU_ue_id);
 
-  if (UE->UE_sched_ctrl.link_failure || !cmd->rrc_container) {
+  if (nr_mac_has_link_failure(&UE->UE_sched_ctrl) || !cmd->rrc_container) {
     /* The UE is already not connected anymore or we have nothing to forward*/
     nr_mac_release_ue(mac, cmd->gNB_DU_ue_id);
     nr_mac_trigger_release_complete(mac, cmd->gNB_DU_ue_id);

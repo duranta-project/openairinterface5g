@@ -969,17 +969,21 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
   return;
 }
 
-static void nr_ul_harq_cleanup_stale(const nr_cell_sched_t *cell, NR_UE_info_t *UE,
-                                     frame_t frame, slot_t slot)
+static int nr_ul_harq_stale_slots(const nr_cell_sched_t *cell)
 {
-  NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
-  const int slots_per_frame = cell->frame_structure.numb_slots_frame;
   const int koffset = get_NTN_Koffset(cell->common_channels.ServingCellConfigCommon);
   /* Two frames covers normal delivery jitter. For NTN, HARQ feedback
    * legitimately arrives koffset slots later than on a terrestrial link,
    * so we add koffset to avoid prematurely freeing valid processes.
    * koffset is 0 on non-NTN cells, leaving terrestrial behaviour unchanged. */
-  const int harq_stale_slots = 2 * (slots_per_frame + koffset);
+  return 2 * (cell->frame_structure.numb_slots_frame + koffset);
+}
+
+static void nr_ul_harq_cleanup_stale(const nr_cell_sched_t *cell, NR_UE_info_t *UE, frame_t frame, slot_t slot)
+{
+  NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
+  const int slots_per_frame = cell->frame_structure.numb_slots_frame;
+  const int harq_stale_slots = nr_ul_harq_stale_slots(cell);
   const int max_abs_slot = MAX_FRAME_NUMBER * slots_per_frame;
   const int abs_slot = frame * slots_per_frame + slot;
 
@@ -1013,6 +1017,15 @@ static void nr_ul_harq_cleanup_stale(const nr_cell_sched_t *cell, NR_UE_info_t *
   }
 }
 
+static bool pusch_occasion_is_after(int occasion, int previous, int slots_per_frame)
+{
+  const int sfn_cycle = MAX_FRAME_NUMBER * slots_per_frame;
+  int distance = occasion - previous;
+  if (distance < 0)
+    distance += sfn_cycle;
+  return distance > 0 && distance < sfn_cycle / 2;
+}
+
 static void _nr_rx_sdu_crc(gNB_MAC_INST *gNB_mac,
                            nr_cell_sched_t *cell,
                            const frame_t frameP,
@@ -1021,7 +1034,7 @@ static void _nr_rx_sdu_crc(gNB_MAC_INST *gNB_mac,
                            const nfapi_nr_crc_t *crc)
 {
   NR_UE_sched_ctrl_t *UE_scheduling_control = &UE->UE_sched_ctrl;
-  if (crc->harq_id < 0) {
+  if (crc->harq_id >= NR_MAX_HARQ_PROCESSES) {
     LOG_E(NR_MAC, "UE %04x received ULSCH when feedback UL HARQ %d (unexpected ULSCH transmission)\n", UE->rnti, crc->harq_id);
     return;
   }
@@ -1052,22 +1065,39 @@ static void _nr_rx_sdu_crc(gNB_MAC_INST *gNB_mac,
       T_INT(crc->rssi));
   }
 
-  if (crc->tb_crc_status == 1) { // nack
-    if (crc->ul_cqi == 0xff || crc->ul_cqi <= 128) {
-      UE->UE_sched_ctrl.pusch_consecutive_dtx_cnt++;
+  if (crc->tb_crc_status == 1) {
+    const unsigned slots_per_frame = cell->frame_structure.numb_slots_frame;
+    const bool serving_slot = UE->pcell == cell && frameP < MAX_FRAME_NUMBER && slotP < slots_per_frame;
+    const int occasion = serving_slot ? frameP * slots_per_frame + slotP + 1 : 0;
+    const bool dtx = crc->ul_cqi == 0xff || crc->ul_cqi <= 128;
+    if (dtx) {
       UE->mac_stats.ulsch_DTX++;
       nr_mac_signal_dtx(&UE_scheduling_control->pusch_pc);
+      // A missed transmission from before recovery still counts in the statistics.
+      if (occasion && UE_scheduling_control->pusch_dtx_recovery_timer > 0
+          && (occasion == UE_scheduling_control->last_pusch_dtx_recovery_slot
+              || pusch_occasion_is_after(UE_scheduling_control->last_pusch_dtx_recovery_slot, occasion, slots_per_frame)))
+        return;
+
+      const int previous = UE_scheduling_control->latest_pusch_dtx_slot;
+      if (occasion && (!previous || pusch_occasion_is_after(occasion, previous, slots_per_frame)))
+        UE_scheduling_control->latest_pusch_dtx_slot = occasion;
+      UE_scheduling_control->pusch_consecutive_dtx_cnt++;
     }
 
     const int pusch_failure_thres = cell->radio_config.pusch.failure_thres;
-    if (!get_softmodem_params()->phy_test && UE->UE_sched_ctrl.pusch_consecutive_dtx_cnt >= pusch_failure_thres) {
+    if (!nr_mac_has_link_failure(UE_scheduling_control) && !get_softmodem_params()->phy_test
+        && UE_scheduling_control->pusch_consecutive_dtx_cnt >= pusch_failure_thres) {
       LOG_W(NR_MAC,
             "%4d.%2d UE %04x: Detected UL Failure on PUSCH after %d PUSCH DTX, stopping scheduling\n",
             frameP,
             slotP,
             UE->rnti,
-            UE->UE_sched_ctrl.pusch_consecutive_dtx_cnt);
-      nr_mac_trigger_link_failure(&UE->UE_sched_ctrl, UE->current_UL_BWP.scs);
+            UE_scheduling_control->pusch_consecutive_dtx_cnt);
+      if (serving_slot && dtx)
+        nr_mac_trigger_pusch_dtx_failure(UE_scheduling_control, UE->current_UL_BWP.scs);
+      else
+        nr_mac_trigger_link_failure(UE_scheduling_control, UE->current_UL_BWP.scs);
     }
   }
 
@@ -1075,6 +1105,36 @@ static void _nr_rx_sdu_crc(gNB_MAC_INST *gNB_mac,
   // needs the HARQ PID for power control-related changes, which we can
   // therefore not free here. I leave this for future work, it has been like
   // this for years.
+}
+
+static void recover_pusch_dtx(NR_UE_info_t *UE,
+                              const nr_cell_sched_t *cell,
+                              frame_t frame,
+                              slot_t slot,
+                              const nfapi_nr_rx_data_pdu_t *rx)
+{
+  NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
+  if (sched_ctrl->pusch_dtx_failure_timer <= LINK_FAILURE_REQ_GRACE || sched_ctrl->link_failure
+      || sched_ctrl->ra_release_requested || sched_ctrl->release_timer || nr_timer_is_active(&sched_ctrl->transm_timeout)
+      || UE->pcell != cell)
+    return;
+  // A CRC can pass at zero energy. Require a measured RSSI in the FAPI range.
+  if (!rx->rssi || rx->rssi > 1280)
+    return;
+  const NR_UE_ul_harq_t *harq = &sched_ctrl->ul_harq_processes[rx->harq_id];
+  if (cell->radio_config.disable_harq || !harq->is_waiting || harq->sched_pusch.frame != frame || harq->sched_pusch.slot != slot
+      || harq->sched_pusch.tb_size != rx->pdu_length)
+    return;
+
+  const int slots_per_frame = cell->frame_structure.numb_slots_frame;
+  const int occasion = frame * slots_per_frame + slot + 1;
+  if (!pusch_occasion_is_after(occasion, sched_ctrl->latest_pusch_dtx_slot, slots_per_frame))
+    return;
+  sched_ctrl->pusch_dtx_failure_timer = 0;
+  sched_ctrl->latest_pusch_dtx_slot = 0;
+  sched_ctrl->last_pusch_dtx_recovery_slot = occasion;
+  sched_ctrl->pusch_dtx_recovery_timer = nr_ul_harq_stale_slots(cell);
+  LOG_I(NR_MAC, "%4d.%2d UE %04x: Recovered from PUSCH DTX failure on a pending grant\n", frame, slot, UE->rnti);
 }
 
 static void _nr_rx_sdu_rx(gNB_MAC_INST *gNB_mac,
@@ -1087,7 +1147,7 @@ static void _nr_rx_sdu_rx(gNB_MAC_INST *gNB_mac,
                           int *num_data_ind,
                           rnti_t *rlc_rnti)
 {
-  if (rx->harq_id < 0) {
+  if (rx->harq_id >= NR_MAX_HARQ_PROCESSES) {
     LOG_E(NR_MAC, "UE %04x received ULSCH when feedback UL HARQ %d (unexpected ULSCH transmission)\n", UE->rnti, rx->harq_id);
     return;
   }
@@ -1096,6 +1156,8 @@ static void _nr_rx_sdu_rx(gNB_MAC_INST *gNB_mac,
   if (crc_ok) {
     LOG_D(NR_MAC, "Received PDU at MAC gNB \n");
     UE->UE_sched_ctrl.pusch_consecutive_dtx_cnt = 0;
+    if (!UE->UE_sched_ctrl.pusch_dtx_failure_timer)
+      UE->UE_sched_ctrl.latest_pusch_dtx_slot = 0;
     UE->UE_sched_ctrl.sched_ul_bytes -= rx->pdu_length;
     if (UE->UE_sched_ctrl.sched_ul_bytes < 0)
       UE->UE_sched_ctrl.sched_ul_bytes = 0;
@@ -1111,6 +1173,8 @@ static void _nr_rx_sdu_rx(gNB_MAC_INST *gNB_mac,
 
   UE->mac_stats.ul.total_bytes += rx->pdu_length;
   nr_ul_harq_cleanup_stale(cell, UE, frameP, slotP);
+  if (crc_ok)
+    recover_pusch_dtx(UE, cell, frameP, slotP, rx);
   // TODO: the only reason this is here is that nr_process_mac_pdu() needs HARQ
   // PDU for power control -- can we move this to the sending side?
   // ideally, free the HARQ process in CRC handling.

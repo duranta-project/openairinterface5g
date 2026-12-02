@@ -65,6 +65,7 @@
 #include "NR_TAG.h"
 
 /* Defs */
+#define LINK_FAILURE_REQ_GRACE 10000
 #define MAX_NUM_BWP 5
 #define MAX_NUM_CORESET 12
 /*!\brief Maximum number of random access process */
@@ -749,8 +750,13 @@ typedef struct {
   int16_t ta_update;
   bool ta_apply;
   int pusch_consecutive_dtx_cnt;
+  int latest_pusch_dtx_slot; // One-based slot within the SFN cycle, zero until the first DTX of a streak.
+  int pusch_dtx_failure_timer; // Remaining slots, zero when inactive and -1 when release is due.
+  int last_pusch_dtx_recovery_slot; // One-based slot of the PUSCH that restored scheduling.
+  int pusch_dtx_recovery_timer; // Remaining slots to ignore obsolete feedback for DTX failure detection.
   int pucch_consecutive_dtx_cnt;
   bool link_failure;
+  bool ra_release_requested; // RA or a refused context modification has already requested release from the CU.
   int link_failure_timer;
   int rlc_max_retx_cnt;  // count of RLC max RETX events, triggers release at threshold
   int release_timer;

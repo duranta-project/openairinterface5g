@@ -555,7 +555,9 @@ bool nr_mac_request_release_ue(const gNB_MAC_INST *nrmac, int rnti);
 void clean_bwp_structures(NR_SpCellConfig_t *spCellConfig);
 bool nr_mac_ue_is_active(const NR_UE_info_t *ue);
 
+bool nr_mac_has_link_failure(const NR_UE_sched_ctrl_t *sched_ctrl);
 void nr_mac_trigger_link_failure(NR_UE_sched_ctrl_t *sched_ctrl, NR_SubcarrierSpacing_t subcarrier_spacing);
+void nr_mac_trigger_pusch_dtx_failure(NR_UE_sched_ctrl_t *sched_ctrl, NR_SubcarrierSpacing_t subcarrier_spacing);
 void nr_mac_reset_link_failure(NR_UE_sched_ctrl_t *sched_ctrl);
 bool nr_mac_check_link_failure(gNB_MAC_INST *nrmac, int rnti, NR_UE_sched_ctrl_t *sched_ctrl);
 

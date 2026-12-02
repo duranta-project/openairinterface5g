@@ -3853,6 +3853,9 @@ void nr_mac_update_timers(gNB_MAC_INST *mac, nr_cell_sched_t *cell)
       continue;
     NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
 
+    if (sched_ctrl->pusch_dtx_recovery_timer > 0)
+      sched_ctrl->pusch_dtx_recovery_timer--;
+
     if (nr_mac_check_release(sched_ctrl)) {
       to_release[num_release++] = (ue_release_t){.rnti = UE->rnti, .send_complete = true};
       continue;
@@ -4242,19 +4245,28 @@ bool nr_mac_check_release(NR_UE_sched_ctrl_t *sched_ctrl)
   return sched_ctrl->release_timer == 0;
 }
 
+bool nr_mac_has_link_failure(const NR_UE_sched_ctrl_t *sched_ctrl)
+{
+  return sched_ctrl->link_failure || sched_ctrl->pusch_dtx_failure_timer != 0;
+}
+
 bool nr_mac_ue_is_active(const NR_UE_info_t *ue)
 {
   /* pass NR_UE_info_t, so that later we could adapt, e.g., for DRX */
   const NR_UE_sched_ctrl_t *sched_ctrl = &ue->UE_sched_ctrl;
-  if (sched_ctrl->link_failure)
+  if (nr_mac_has_link_failure(sched_ctrl))
     return false;
   if (nr_timer_is_active(&sched_ctrl->transm_interrupt))
     return false;
   return true;
 }
 
-#define LINK_FAILURE_REQ_GRACE 10000
 #define LINK_FAILURE_TIMEOUT 30000
+static int link_failure_timeout_slots(NR_SubcarrierSpacing_t subcarrier_spacing)
+{
+  return (LINK_FAILURE_REQ_GRACE + LINK_FAILURE_TIMEOUT) << subcarrier_spacing;
+}
+
 void nr_mac_trigger_link_failure(NR_UE_sched_ctrl_t *sched_ctrl, NR_SubcarrierSpacing_t subcarrier_spacing)
 {
   if (sched_ctrl->link_failure) {
@@ -4264,7 +4276,12 @@ void nr_mac_trigger_link_failure(NR_UE_sched_ctrl_t *sched_ctrl, NR_SubcarrierSp
   sched_ctrl->link_failure = true;
   // LINK_FAILURE_TIMEOUT ms till triggering release request
   // LINK_FAILURE_REQ_GRACE ms till automatically released after request
-  sched_ctrl->link_failure_timer = (LINK_FAILURE_REQ_GRACE + LINK_FAILURE_TIMEOUT) << subcarrier_spacing;
+  sched_ctrl->link_failure_timer = link_failure_timeout_slots(subcarrier_spacing);
+}
+
+void nr_mac_trigger_pusch_dtx_failure(NR_UE_sched_ctrl_t *sched_ctrl, NR_SubcarrierSpacing_t subcarrier_spacing)
+{
+  sched_ctrl->pusch_dtx_failure_timer = link_failure_timeout_slots(subcarrier_spacing);
 }
 
 void nr_mac_reset_link_failure(NR_UE_sched_ctrl_t *sched_ctrl)
@@ -4273,6 +4290,9 @@ void nr_mac_reset_link_failure(NR_UE_sched_ctrl_t *sched_ctrl)
   sched_ctrl->link_failure_timer = 0;
   sched_ctrl->pusch_consecutive_dtx_cnt = 0;
   sched_ctrl->rlc_max_retx_cnt = 0;
+  sched_ctrl->pusch_dtx_failure_timer = 0;
+  sched_ctrl->latest_pusch_dtx_slot = 0;
+  sched_ctrl->pusch_dtx_recovery_timer = 0;
 }
 
 /* \brief trigger a release request towards the CU.
@@ -4298,20 +4318,24 @@ bool nr_mac_request_release_ue(const gNB_MAC_INST *nrmac, int rnti)
 // returns true if the UE must be dropped (nr_mac_release_ue()) by the caller
 bool nr_mac_check_link_failure(gNB_MAC_INST *nrmac, int rnti, NR_UE_sched_ctrl_t *sched_ctrl)
 {
-  if (!sched_ctrl->link_failure)
+  if (!nr_mac_has_link_failure(sched_ctrl))
     return false;
-  if (sched_ctrl->link_failure_timer > 0)
+
+  // Either stop can expire first. Only a DTX stop can be lifted by an uplink grant.
+  if (sched_ctrl->link_failure && sched_ctrl->link_failure_timer > 0)
     sched_ctrl->link_failure_timer--;
-  /* trigger once: trigger when link_failure_timer == LINK_FAILURE_REQ_GRACE( we
-   * wait for a UE release command from upper layers), and UE is automatically
-   * released when no answer after LINK_FAILURE_REQ_GRACE */
-  if (sched_ctrl->link_failure_timer == LINK_FAILURE_REQ_GRACE) {
-    LOG_W(MAC, "UE %04x: request release after link failure timer expiry\n", rnti);
-    bool requested = nr_mac_request_release_ue(nrmac, rnti);
-    if (!requested)
-      sched_ctrl->link_failure_timer = 0; /* force expiry */
+  int timer = sched_ctrl->link_failure ? sched_ctrl->link_failure_timer : INT_MAX;
+  if (sched_ctrl->pusch_dtx_failure_timer) {
+    if (sched_ctrl->pusch_dtx_failure_timer > 0 && --sched_ctrl->pusch_dtx_failure_timer == 0)
+      sched_ctrl->pusch_dtx_failure_timer = -1;
+    timer = min(timer, sched_ctrl->pusch_dtx_failure_timer);
   }
-  if (sched_ctrl->link_failure_timer == 0) {
+  if (timer == LINK_FAILURE_REQ_GRACE) {
+    LOG_W(MAC, "UE %04x: request release after link failure timer expiry\n", rnti);
+    if (!nr_mac_request_release_ue(nrmac, rnti))
+      timer = 0;
+  }
+  if (timer <= 0) {
     LOG_W(NR_MAC, "UE %04x: no answer for release request, dropping UE\n", rnti);
     return true;
   }

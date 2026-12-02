@@ -124,7 +124,7 @@ size_t dump_mac_stats(gNB_MAC_INST *gNB, const nr_cell_sched_t *cell, char *outp
       output = st_append(output, end, "(none)");
     }
 
-    bool in_sync = !sched_ctrl->link_failure;
+    bool in_sync = !nr_mac_has_link_failure(sched_ctrl);
     output = st_append(output,
                        end,
                        " %s PH %d dB PCMAX %d dBm",
