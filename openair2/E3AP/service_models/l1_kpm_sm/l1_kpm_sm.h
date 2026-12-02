@@ -6,10 +6,11 @@
  * @file l1_kpm_sm.h
  * @brief L1-KPM Service Model (RAN Function ID 2): post-FFT IQ telemetry.
  *
- * Telemetry-only SM that dApps subscribe to. Each indication carries a
- * reference to the IQ data plus its timestamp, SFN and slot; the IQ samples
- * themselves live in the /e3_ran_buffers shared memory (written elsewhere).
- * Wire-compatible with NVIDIA cuBB's KPM SM so aerial dApps connect unchanged.
+ * Telemetry-only SM that dApps subscribe to. Each indication carries the slot
+ * (timestamp, SFN, slot) and, in cells[0], the cell (cell id, antennas, valid
+ * symbols) with a reference to the IQ data; the IQ samples themselves live in the
+ * /e3_ran_buffers shared memory (written elsewhere). The grammar is E3SM-L1-KPM
+ * version 1, the one NVIDIA Aerial's dApps read, so they connect unchanged.
  */
 #ifndef L1_KPM_SM_H
 #define L1_KPM_SM_H
@@ -23,11 +24,14 @@
 /** RAN-function (on-wire) ID, single-sourced from e3_config.h */
 #define L1_KPM_SM_RAN_FUNCTION_ID E3_SM_ID_KPM
 
-/* Telemetry IDs aerial subscribes to (wire value == bit position + 1). */
+/* Telemetry identifiers this SM serves (E3SM-L1-KPM clause 7.3). */
 #define L1_KPM_TID_IQ_SAMPLES 1u
 #define L1_KPM_TID_TIMESTAMP 4u
 #define L1_KPM_TID_SFN 5u
 #define L1_KPM_TID_SLOT 6u
+#define L1_KPM_TID_CELL_ID 7u
+#define L1_KPM_TID_N_RX_ANT 8u
+#define L1_KPM_TID_VALID_SYMBOL_MASK 1000u
 
 /** Build a libe3 SM descriptor for the L1-KPM SM. */
 e3_c_service_model_desc_t* create_l1_kpm_sm_model(void);
