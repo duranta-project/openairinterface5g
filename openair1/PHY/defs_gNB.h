@@ -316,6 +316,8 @@ typedef struct NR_gNB_PUSCH_s {
   rate_match_info_uci_t uci_info;
   /// information for dynamic CSIp2 size
   nr_csip2_dynamic_t csip2_info;
+  // CSI part 2 of unknown size (CSI part 1 CRC failure or size lookup failure)
+  bool csi2_size_unknown;
 } NR_gNB_PUSCH;
 
 /// Context data structure for RX/TX portion of slot processing

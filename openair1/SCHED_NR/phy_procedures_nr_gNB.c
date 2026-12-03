@@ -1686,9 +1686,28 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB,
     nr_uci_decoding(gNB, uci_ind, num_pusch, ulsch_idx_to_decode, frame_rx, slot_rx);
     if (gNB->if_inst && uci_ind->num_ucis > 0)
       gNB->if_inst->nr_uci_indication(uci_ind);
-    int ret_nr_ulsch_procedures = nr_ulsch_procedures(gNB, frame_rx, slot_rx, ulsch_idx_to_decode, num_pusch, rx_ind, crc_ind);
-    if (ret_nr_ulsch_procedures != 0)
-      LOG_E(NR_PHY, "Error in nr_ulsch_procedures, returned %d\n", ret_nr_ulsch_procedures);
+    // UL-SCH LLRs still mixed with a CSI part 2 of unknown size: TB reported in error, HARQ buffer untouched
+    int num_ulsch = 0;
+    for (int i = 0; i < num_pusch; i++) {
+      const int ULSCH_id = ulsch_idx_to_decode[i];
+      NR_gNB_PUSCH *pusch_vars = &gNB->pusch_vars[ULSCH_id];
+      if (!pusch_vars->csi2_size_unknown) {
+        ulsch_idx_to_decode[num_ulsch++] = ULSCH_id;
+        continue;
+      }
+      NR_gNB_ULSCH_t *ulsch = &gNB->ulsch[ULSCH_id];
+      const nfapi_nr_pusch_pdu_t *pdu = &ulsch->harq_process->ulsch_pdu;
+      LOG_D(NR_PHY, "%d.%d RNTI %04x: CSI part 2 size unknown, UL-SCH not decoded\n", ulsch->frame, ulsch->slot, ulsch->rnti);
+      ulsch->harq_process->processedSegments = 0;
+      nfapi_nr_crc_t *crc = &crc_ind->crc_list[crc_ind->number_crcs++];
+      nfapi_nr_rx_data_pdu_t *rx = &rx_ind->pdu_list[rx_ind->number_of_pdus++];
+      nr_fill_indication(gNB, ulsch->frame, ulsch->slot, pusch_vars, pdu, get_phy_stats(gNB, ulsch->rnti), NULL, 0, crc, rx);
+    }
+    if (num_ulsch > 0) {
+      int ret_nr_ulsch_procedures = nr_ulsch_procedures(gNB, frame_rx, slot_rx, ulsch_idx_to_decode, num_ulsch, rx_ind, crc_ind);
+      if (ret_nr_ulsch_procedures != 0)
+        LOG_E(NR_PHY, "Error in nr_ulsch_procedures, returned %d\n", ret_nr_ulsch_procedures);
+    }
     STOP_MEAS_FULL_SLOT(&gNB->ulsch_decoding_stats, slot_type, NR_UPLINK_SLOT);
   }
 
