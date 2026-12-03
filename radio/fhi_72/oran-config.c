@@ -917,7 +917,7 @@ static bool set_fh_per_mu_cfg(void *mplane_api, int ru_idx, int num_rus, split7_
 
   perMu->nDLBandwidth = 0; // Carrier bandwidth for in MHz. Value: 5->400. Not used in K release
   perMu->nULBandwidth = 0; // Carrier bandwidth for in MHz. Value: 5->400. Not used in K release
-  if (!set_fh_prach_config(mplane_api, s7cfg, RTE_MAX(s7cfg->tx_num_channels / num_rus, s7cfg->rx_num_channels / num_rus), prachp, nprach, &perMu->prach_conf))
+  if (!set_fh_prach_config(mplane_api, s7cfg, RTE_MAX(s7cfg->num_tx_bb / num_rus, s7cfg->num_rx_bb / num_rus), prachp, nprach, &perMu->prach_conf))
     return false;
   perMu->freqOffset = 0;
 
@@ -1011,7 +1011,7 @@ static bool set_fh_config(void *mplane_api, int ru_idx, int num_rus, enum xran_c
   fh_config->sector_id = 0; // Band sector ID for FH; not used in xran
   fh_config->nCC = 1; // number of Component carriers supported on FH; M-plane info
   fh_config->neAxc = s7cfg->num_tx_bb / num_rus; // number of eAxc supported on one CC for DL direction = PDSCH
-  fh_config->neAxcUl = s7cfg->rx_num_channels / num_rus; // number of eAxc supported on one CC for UL direction = PUSCH
+  fh_config->neAxcUl = s7cfg->num_rx_bb / num_rus; // number of eAxc supported on one CC for UL direction = PUSCH
   fh_config->nAntElmTRx = 0; // number of antenna elements for TX and RX = SRS; used only if XRAN_CATEGORY_B
   fh_config->nDLAbsFrePointA = 0; // Abs Freq Point A of the Carrier Center Frequency for in KHz Value; not used in xran
   fh_config->nULAbsFrePointA = 0; // Abs Freq Point A of the Carrier Center Frequency for in KHz Value; not used in xran

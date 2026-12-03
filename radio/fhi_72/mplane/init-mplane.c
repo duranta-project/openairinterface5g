@@ -192,7 +192,7 @@ bool manage_ru(ru_session_t *ru_session, const split7_config_t *s7cfg, const siz
   MP_LOG_I("Watchdog timer answer: \n\t%s\n", watchdog_answer);
 
   // save RU info for xran
-  const int max_num_ant = max(s7cfg->tx_num_channels/num_rus, s7cfg->rx_num_channels/num_rus);
+  const int max_num_ant = max(s7cfg->num_tx_bb / num_rus, s7cfg->num_rx_bb / num_rus);
   success = get_config_for_xran(operational_ds, max_num_ant, &ru_session->xran_mplane);
   AssertError(success, return false, "[MPLANE] Unable to retrieve required info for xran from RU \"%s\".\n", ru_session->ru_ip_add);
 

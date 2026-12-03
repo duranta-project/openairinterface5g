@@ -464,7 +464,13 @@ void init_eNB_afterRU(void)
     int aa = 0;
     for (int ru_id = 0; ru_id < gNB->num_RU; ru_id++) {
       AssertFatal(gNB->RU_list[ru_id]->common.rxdataF != NULL, "RU %d : common.rxdataF is NULL\n", gNB->RU_list[ru_id]->idx);
-      for (int i = 0; i < gNB->RU_list[ru_id]->nb_rx; aa++, i++) {
+      const int num_rx_bb = nr_get_num_rx_bb(&gNB->RU_list[ru_id]->config);
+      AssertFatal(aa + num_rx_bb <= gNB->frame_parms.nb_antennas_rx,
+                  "RU %d: %d RX ports exceed the %d gNB RX ports\n",
+                  gNB->RU_list[ru_id]->idx,
+                  num_rx_bb,
+                  gNB->frame_parms.nb_antennas_rx);
+      for (int i = 0; i < num_rx_bb; aa++, i++) {
         LOG_I(PHY, "Attaching RU %d antenna %d to gNB antenna %d\n", gNB->RU_list[ru_id]->idx, i, aa);
         gNB->common_vars.rxdataF[aa] = (c16_t *)gNB->RU_list[ru_id]->common.rxdataF[i];
       }

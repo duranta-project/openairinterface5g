@@ -98,6 +98,13 @@ int nr_get_num_tx_bb(const nfapi_nr_config_request_scf_t *cfg)
   return cfg->dbt_config.num_dig_beams > 0 ? cfg->dbt_config.num_txrus : cfg->carrier_config.num_tx_ant.value;
 }
 
+/* number of L1 RX baseband ports (rxdataF buffers)
+ * as UL DBT not yet implemented, each logical port is one baseband port */
+int nr_get_num_rx_bb(const nfapi_nr_config_request_scf_t *cfg)
+{
+  return cfg->carrier_config.num_rx_ant.value;
+}
+
 void phy_init_nr_gNB(PHY_VARS_gNB *gNB)
 {
   // shortcuts
