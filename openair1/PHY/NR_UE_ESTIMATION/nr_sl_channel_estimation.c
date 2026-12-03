@@ -6,7 +6,6 @@
 #include <string.h>
 
 #include "PHY/sse_intrin.h"
-#include "PHY/defs_gNB.h"
 #include "PHY/NR_REFSIG/nr_refsig.h"
 #include "PHY/NR_REFSIG/sl_refsig_defs.h"
 #include "PHY/NR_REFSIG/dmrs_nr.h"
