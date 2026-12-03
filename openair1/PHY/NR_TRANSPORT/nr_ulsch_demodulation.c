@@ -838,10 +838,14 @@ static rate_match_info_uci_t get_uci_on_pusch_info(const nfapi_nr_pusch_pdu_t *p
   uci_info.E_uci_CSI1 = uci_info.Q_dash_CSI1 * pusch_pdu->nrOfLayers * pusch_pdu->qam_mod_order;
 
   // get the number of coded CSI part 2 symbols and bits, TS 38.212 section 6.3.2.4.1.3
-  const double beta_csi2 = get_beta_offset_csi(pusch_uci->beta_offset_csi2);
-  sub = uci_info.Q_dash_CSI1 + (uci_info.O_ack > 2 ? uci_info.Q_dash_ACK : 0);
-  uci_info.Q_dash_CSI2 = get_Qd(pusch_uci->csi_part2_bit_length, beta_csi2, alpha, sumKr, s1, s1, sub);
-  uci_info.E_uci_CSI2 = uci_info.Q_dash_CSI2 * pusch_pdu->nrOfLayers * pusch_pdu->qam_mod_order;
+  // dynamic CSI part 2 placed by nr_pusch_csi2_late_demux() once its size is known
+  if (pusch_uci->csi_part2_bit_length != NFAPI_NR_DYNAMIC_CSI_PART2) {
+    const double beta_csi2 = get_beta_offset_csi(pusch_uci->beta_offset_csi2);
+    sub = uci_info.Q_dash_CSI1 + (uci_info.O_ack > 2 ? uci_info.Q_dash_ACK : 0);
+    uci_info.Q_dash_CSI2 = get_Qd(pusch_uci->csi_part2_bit_length, beta_csi2, alpha, sumKr, s1, s1, sub);
+    uci_info.E_uci_CSI2 = uci_info.Q_dash_CSI2 * pusch_pdu->nrOfLayers * pusch_pdu->qam_mod_order;
+  }
+  // dynamic CSI part 2: E_uci_CSI2 = 0 here, G_ulsch covers CSI2 + UL-SCH until nr_pusch_csi2_late_demux()
   uci_info.G_ulsch = G - uci_info.E_uci_CSI1 - uci_info.E_uci_CSI2 - (uci_info.O_ack > 2 ? uci_info.E_uci_ACK : 0);
   return uci_info;
 }

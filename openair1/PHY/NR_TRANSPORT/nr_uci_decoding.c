@@ -200,27 +200,50 @@ void nr_uci_decoding(PHY_VARS_gNB *phy_vars_gNB, nfapi_nr_uci_indication_t *uci_
       bytes = (pusch_uci->harq_ack_bit_length + 7) / 8;
       set_uci_payload(&ack_res.payload, pusch_uci->harq_ack_bit_length, bytes, pusch_ind->harq.harq_payload, sfn, slot);
     }
+    int csi2_bits = pusch_uci->csi_part2_bit_length == NFAPI_NR_DYNAMIC_CSI_PART2 ? 0 : pusch_uci->csi_part2_bit_length;
+    bool csi2_failed = false;
     if (pusch_uci->csi_part1_bit_length > 0) {
       pusch_ind->pduBitmap |= 4; // Bit 2: CSI Part 1
       nr_uci_decoder_result_t csi1_res = uci_on_pusch_decoded_helper(pusch->csi1_llrs,
                                                                      pusch_uci->csi_part1_bit_length,
                                                                      pusch->uci_info.E_uci_CSI1,
                                                                      pusch_pdu->qam_mod_order);
+      // set_uci_payload() shifts the payload out, keep it for the CSI part 2 size
+      const uint64_t csi1_payload = csi1_res.payload;
       pusch_ind->csi_part1.csi_part1_crc = csi1_res.crc_result;
       pusch_ind->csi_part1.csi_part1_bit_len = pusch_uci->csi_part1_bit_length;
       bytes = (pusch_uci->csi_part1_bit_length + 7) / 8;
       set_uci_payload(&csi1_res.payload, pusch_uci->csi_part1_bit_length, bytes, pusch_ind->csi_part1.csi_part1_payload, sfn, slot);
+
+      if (pusch_uci->csi_part2_bit_length == NFAPI_NR_DYNAMIC_CSI_PART2) {
+        // CSI part 1 CRC failure: CSI part 2 size unknown
+        int o2 = csi1_res.crc_result == 1 ? -1
+                                          : nr_get_csi_part2_size(csi1_payload,
+                                                                  pusch_pdu,
+                                                                  &phy_vars_gNB->gNB_config.uci_config,
+                                                                  pusch);
+        if (o2 < 0) {
+          csi2_failed = true;
+        } else {
+          nr_pusch_csi2_late_demux(pusch, pusch_pdu, o2, phy_vars_gNB->frame_parms.symbols_per_slot);
+          csi2_bits = o2;
+        }
+      }
     }
-    if (pusch_uci->csi_part2_bit_length > 0) {
+    if (csi2_failed) {
+      pusch_ind->pduBitmap |= 8; // Bit 3: CSI Part 2
+      pusch_ind->csi_part2.csi_part2_crc = 1;
+      pusch_ind->csi_part2.csi_part2_bit_len = 0;
+    } else if (csi2_bits > 0) {
       pusch_ind->pduBitmap |= 8; // Bit 3: CSI Part 2
       nr_uci_decoder_result_t csi2_res = uci_on_pusch_decoded_helper(pusch->csi2_llrs,
-                                                                     pusch_uci->csi_part2_bit_length,
+                                                                     csi2_bits,
                                                                      pusch->uci_info.E_uci_CSI2,
                                                                      pusch_pdu->qam_mod_order);
       pusch_ind->csi_part2.csi_part2_crc = csi2_res.crc_result;
-      pusch_ind->csi_part2.csi_part2_bit_len = pusch_uci->csi_part2_bit_length;
-      bytes = (pusch_uci->csi_part2_bit_length + 7) / 8;
-      set_uci_payload(&csi2_res.payload, pusch_uci->csi_part2_bit_length, bytes, pusch_ind->csi_part2.csi_part2_payload, sfn, slot);
+      pusch_ind->csi_part2.csi_part2_bit_len = csi2_bits;
+      bytes = (csi2_bits + 7) / 8;
+      set_uci_payload(&csi2_res.payload, csi2_bits, bytes, pusch_ind->csi_part2.csi_part2_payload, sfn, slot);
     }
     uci_ind->num_ucis += 1;
   }
