@@ -565,6 +565,7 @@ int main(int argc, char *argv[])
                                 .timer_config.sr_ProhibitTimer_v1700 = 0,
                                 .timer_config.t300 = 400,
                                 .timer_config.t301 = 400,
+                                .timer_config.t304 = 2000,
                                 .timer_config.t310 = 2000,
                                 .timer_config.n310 = 10,
                                 .timer_config.t311 = 3000,
@@ -614,7 +615,7 @@ int main(int argc, char *argv[])
                                              .ul_feature_set_percc_id = 1};
   NR_CellGroupConfig_t *scg = get_default_secondaryCellGroup(scc, UE_Capability_nr, &uecap_fs_ids, 0, 1, &conf, cell, uid, ssb_index);
   ASN_STRUCT_FREE(asn_DEF_NR_UE_NR_Capability, UE_Capability_nr);
-  scg->spCellConfig->reconfigurationWithSync = get_reconfiguration_with_sync(rnti, uid, scc, frame);
+  scg->spCellConfig->reconfigurationWithSync = get_reconfiguration_with_sync(rnti, uid, cell, frame);
 
   NR_BCCH_BCH_Message_t *mib = get_new_MIB_NR(scc);
 

@@ -773,6 +773,7 @@ int main(int argc, char **argv)
                                 .timer_config.sr_ProhibitTimer_v1700 = 0,
                                 .timer_config.t300 = 400,
                                 .timer_config.t301 = 400,
+                                .timer_config.t304 = 2000,
                                 .timer_config.t310 = 2000,
                                 .timer_config.n310 = 10,
                                 .timer_config.t311 = 3000,
@@ -827,7 +828,7 @@ int main(int argc, char **argv)
   NR_PDSCH_ServingCellConfig_t *pdsch_serving_cell =
       scg->spCellConfig->spCellConfigDedicated->pdsch_ServingCellConfig->choice.setup;
   *pdsch_serving_cell->ext1->maxMIMO_Layers = g_nrOfLayers;
-  scg->spCellConfig->reconfigurationWithSync = get_reconfiguration_with_sync(g_rnti, uid, scc, frame);
+  scg->spCellConfig->reconfigurationWithSync = get_reconfiguration_with_sync(g_rnti, uid, cell, frame);
   NR_BWP_Downlink_t *bwp = scg->spCellConfig->spCellConfigDedicated->downlinkBWP_ToAddModList->list.array[0];
 
   if (alloc_type == PDSCH_TYPE0) {

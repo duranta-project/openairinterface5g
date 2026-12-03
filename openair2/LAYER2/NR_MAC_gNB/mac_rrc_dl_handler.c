@@ -591,7 +591,7 @@ static NR_UE_info_t *create_new_UE(gNB_MAC_INST *mac,
   int ssb_index = get_ssbidx_from_beam(cell, UE->UE_beam_index);
   if (is_SA) {
     cellGroupConfig = get_initial_cellGroupConfig(UE->uid, UE->is_redcap, scc, cell, &mac->rlc_config, ssb_index);
-    cellGroupConfig->spCellConfig->reconfigurationWithSync = get_reconfiguration_with_sync(UE->rnti, UE->uid, scc, mac->frame);
+    cellGroupConfig->spCellConfig->reconfigurationWithSync = get_reconfiguration_with_sync(UE->rnti, UE->uid, cell, mac->frame);
     if (source_dedicated)
       release_stale_ho_source_bwps(cellGroupConfig->spCellConfig->spCellConfigDedicated, source_dedicated);
     UE->local_bwp_id = cell->radio_config.first_active_bwp;
@@ -600,7 +600,7 @@ static NR_UE_info_t *create_new_UE(gNB_MAC_INST *mac,
     NR_FrequencyInfoDL_t *frequencyInfoDL = scc->downlinkConfigCommon->frequencyInfoDL;
     UE->uecap_fs_ids = feature_set_ids_handler(cap, frequencyInfoDL, EN_DC);
     cellGroupConfig = get_default_secondaryCellGroup(scc, cap, &UE->uecap_fs_ids, 1, 1, &cell->radio_config, cell, UE->uid, ssb_index);
-    cellGroupConfig->spCellConfig->reconfigurationWithSync = get_reconfiguration_with_sync(UE->rnti, UE->uid, scc, mac->frame);
+    cellGroupConfig->spCellConfig->reconfigurationWithSync = get_reconfiguration_with_sync(UE->rnti, UE->uid, cell, mac->frame);
     // TODO: in NSA we assign capabilities here, otherwise outside => not logic
     UE->capability = cap;
     UE->local_bwp_id = 1; // get_default_secondaryCellGroup sets 1st active BWP as 1

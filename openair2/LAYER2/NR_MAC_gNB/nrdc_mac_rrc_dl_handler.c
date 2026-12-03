@@ -36,7 +36,7 @@ static NR_UE_info_t *nrdc_create_new_UE(gNB_MAC_INST *mac, nr_cell_sched_t *cell
   int ssb_index = get_ssbidx_from_beam(cell, UE->UE_beam_index);
   UE->uecap_fs_ids = feature_set_ids_handler(cap, scc->downlinkConfigCommon->frequencyInfoDL, NR_DC);
   NR_CellGroupConfig_t *cellGroupConfig = get_default_secondaryCellGroup(scc, cap, &UE->uecap_fs_ids, 1, 1, &cell->radio_config, cell, UE->uid, ssb_index);
-  cellGroupConfig->spCellConfig->reconfigurationWithSync = get_reconfiguration_with_sync(UE->rnti, UE->uid, scc, mac->frame);
+  cellGroupConfig->spCellConfig->reconfigurationWithSync = get_reconfiguration_with_sync(UE->rnti, UE->uid, cell, mac->frame);
   UE->capability = cap;
   UE->local_bwp_id = 1; // get_default_secondaryCellGroup sets 1st active BWP as 1
 

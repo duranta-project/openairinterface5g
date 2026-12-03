@@ -356,6 +356,7 @@ int main(int argc, char **argv)
       .timer_config.sr_ProhibitTimer_v1700 = 0,
       .timer_config.t300 = 400,
       .timer_config.t301 = 400,
+      .timer_config.t304 = 2000,
       .timer_config.t310 = 2000,
       .timer_config.n310 = 10,
       .timer_config.t311 = 3000,
@@ -405,7 +406,7 @@ int main(int argc, char **argv)
     rnti_t rnti = 0x1234 + u;
     NR_feature_set_ids_t ids = {0};
     NR_CellGroupConfig_t *cg = get_default_secondaryCellGroup(scc, NULL, &ids, 0, 1, &conf, cell, u, 0);
-    cg->spCellConfig->reconfigurationWithSync = get_reconfiguration_with_sync(rnti, u, scc, 0);
+    cg->spCellConfig->reconfigurationWithSync = get_reconfiguration_with_sync(rnti, u, cell, 0);
 
     /* Add DRB 1 to CellGroup so nr_mac_add_test_ue registers LCID 4. Default is
      * RLC UM (no real UE to ACK an AM TX). In AM mode (-A) we use AM and inject
