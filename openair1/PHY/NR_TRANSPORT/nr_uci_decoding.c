@@ -144,7 +144,14 @@ void set_uci_payload(uint64_t *in, int n_bits, int n_bytes, uint8_t *out, int fr
   }
 }
 
-static nr_uci_decoder_result_t uci_on_pusch_decoded_helper(const int16_t *llrs, int n_bits, int E, int Qm)
+/*
+ * y_valid: for 1-bit UCI, the LLRs at y placeholder positions (TS 38.212 Table 5.3.3.1-1)
+ * are unscrambled with the sequence of the previous bit (TS 38.211 6.3.1.1) and can be
+ * combined with c0. The demultiplexing does this for HARQ-ACK only. It can't be easily done for
+ * a dynamic CSI part 2, whose size is unknown when the LLRs are unscrambled. CSI part 1 is
+ * never 1 bit, and a 1-bit static CSI part 2 is not expected, so this is not handled there.
+ */
+static nr_uci_decoder_result_t uci_on_pusch_decoded_helper(const int16_t *llrs, int n_bits, int E, int Qm, bool y_valid)
 {
   nr_uci_decoder_result_t res = {0};
   if (n_bits > 11) {
@@ -157,6 +164,9 @@ static nr_uci_decoder_result_t uci_on_pusch_decoded_helper(const int16_t *llrs, 
     int N = n_bits == 1 ? Qm : (n_bits == 2 ? 3 * Qm : 32); // 5.3.3 of 38.212
     int8_t decoder_input[N];
     nr_rate_matching_smallcodeblock_rx(llrs, E, N, decoder_input);
+    // when y placeholder LLRs are not unscrambled with the previous bit's sequence: don't combine them with c0
+    if (n_bits == 1 && Qm > 1 && !y_valid)
+      decoder_input[1] = 0;
     res.crc_result = 2;
     if (n_bits > 2)
       res.payload = decodeSmallBlock(decoder_input, n_bits);
@@ -194,7 +204,8 @@ void nr_uci_decoding(PHY_VARS_gNB *phy_vars_gNB, nfapi_nr_uci_indication_t *uci_
       nr_uci_decoder_result_t ack_res = uci_on_pusch_decoded_helper(pusch->ack_llrs,
                                                                     pusch_uci->harq_ack_bit_length,
                                                                     pusch->uci_info.E_uci_ACK_actual,
-                                                                    pusch_pdu->qam_mod_order);
+                                                                    pusch_pdu->qam_mod_order,
+                                                                    true);
       pusch_ind->harq.harq_crc = ack_res.crc_result;
       pusch_ind->harq.harq_bit_len = pusch_uci->harq_ack_bit_length;
       bytes = (pusch_uci->harq_ack_bit_length + 7) / 8;
@@ -207,7 +218,8 @@ void nr_uci_decoding(PHY_VARS_gNB *phy_vars_gNB, nfapi_nr_uci_indication_t *uci_
       nr_uci_decoder_result_t csi1_res = uci_on_pusch_decoded_helper(pusch->csi1_llrs,
                                                                      pusch_uci->csi_part1_bit_length,
                                                                      pusch->uci_info.E_uci_CSI1,
-                                                                     pusch_pdu->qam_mod_order);
+                                                                     pusch_pdu->qam_mod_order,
+                                                                     false);
       // set_uci_payload() shifts the payload out, keep it for the CSI part 2 size
       const uint64_t csi1_payload = csi1_res.payload;
       pusch_ind->csi_part1.csi_part1_crc = csi1_res.crc_result;
@@ -239,7 +251,8 @@ void nr_uci_decoding(PHY_VARS_gNB *phy_vars_gNB, nfapi_nr_uci_indication_t *uci_
       nr_uci_decoder_result_t csi2_res = uci_on_pusch_decoded_helper(pusch->csi2_llrs,
                                                                      csi2_bits,
                                                                      pusch->uci_info.E_uci_CSI2,
-                                                                     pusch_pdu->qam_mod_order);
+                                                                     pusch_pdu->qam_mod_order,
+                                                                     false);
       pusch_ind->csi_part2.csi_part2_crc = csi2_res.crc_result;
       pusch_ind->csi_part2.csi_part2_bit_len = csi2_bits;
       bytes = (csi2_bits + 7) / 8;
