@@ -1,0 +1,941 @@
+/*
+ * SPDX-License-Identifier: LicenseRef-CSSL-1.0
+ *
+ * Inner-RX offload module on the AMD XDNA NPU (AIE2P, Ryzen AI): lib inner_rx_aie.so, --loader.inner_rx.shlibversion
+ * _aie. The single-layer receiver and the 2-layer QPSK / 16QAM one (nr_irx_aie_kernel.cc) run on COLS columns of ROWS
+ * compute tiles over chunks of T REs. Where it fits, each core takes the same RE range of every symbol, its channel
+ * window loaded once for the symbols that share an estimate; otherwise each symbol goes in one slice per column (the
+ * first column rotating with the symbol), each column's chunks in groups of ROWS that its memtile splits over its
+ * cores; see nr_irx_aie.py for the dataflow and gpu/aie/README.md for an overview. One
+ * design per layer count, whose hardware context replaces the other's when a batch needs it. The DMA offsets and sizes
+ * follow each batch (lengths, strides, RE maps, scrambling offsets), so the host writes the NPU instruction stream of
+ * every run itself: per symbol and column one shim BD per stream, and the BD encoding of mlir-aie (AIEDmaToNpu.cpp,
+ * AIETargetNPU.cpp: blockwrite, address patch, queue push, sync). The xclbin and the instruction stream aiecc generated
+ * for the design give the transaction header and the shim channel of each stream.
+ *
+ * Staging: one host-only buffer object per context with the RX staging (each symbol's antenna rows, then the control row
+ * of its chunks: header, the RE map where the kernel gathers through it, the scrambling words, written here), the CH,
+ * REMAP and SCRAMBLE staging, a zero area for the filler chunks that complete the columns' groups, and the padding the
+ * DMA windows read past; the chunk LLRs come back in a second one and are copied into the codeword. alloc_host serves an
+ * arena, a third host-only buffer object (rxdataF, for which register_host returns 0): the symbols without an RE map are
+ * then copied into the RX staging by the NPU's DMA (the loopback paths of nr_irx_aie.py) at the start of the run, those
+ * with one gathered here.
+ *
+ * Environment: NR_IRX_AIE_DIR, directory of irx<nrx>l<layers>c<cols>r<rows>.xclbin and its _insts.bin (default:
+ * nr_irx_aie/ next to the module); NR_IRX_AIE_COLS, NR_IRX_AIE_ROWS: the design (default 4 x 4); NR_IRX_AIE_ARENA_MB: the
+ * alloc_host arena (default 256); NR_IRX_AIE_KEEPALIVE_US: idle time after which an empty run keeps the NPU awake
+ * (default 500, 0: none; a run after a few milliseconds idle otherwise starts ~300 us late).
+ */
+
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <algorithm>
+#include <chrono>
+#include <fstream>
+#include <memory>
+#include <atomic>
+#include <string>
+#include <thread>
+#include <vector>
+#include "xrt/xrt_bo.h"
+#include "xrt/xrt_device.h"
+#include "xrt/xrt_hw_context.h"
+#include "xrt/xrt_kernel.h"
+#include "nr_inner_rx_offload.h"
+#include "nr_irx_aie_rec.h"
+
+namespace {
+
+constexpr int NRX = 4; // antennas of the design (fewer: the BDs read 4 rows, the kernel uses nb_rx)
+constexpr int T = NR_IRX_AIE_T(NRX), W = NR_IRX_AIE_W(NRX);
+constexpr uint32_t REC = NR_IRX_AIE_REC(NRX), HDRW = NR_IRX_AIE_HDR;
+constexpr uint32_t OUTW = NR_IRX_AIE_OUT(NRX) / 2; // LLR words per chunk
+constexpr uint32_t PAD = 4 * NRX * W; // words past each staging region a window or chunk may read
+constexpr uint32_t ZERO = 2 * NRX * W + 64; // the filler chunks' records and windows, the copies' padding
+constexpr uint32_t LB = 256; // loopback copy element (nr_irx_aie.py)
+constexpr int MAX_COL = 4;
+
+// streams of a column: records, windows, LLRs; the RX copy out of rxdataF and into the staging (shim COLS + column)
+enum { S_RX = 0, S_CH, S_OUT, S_LBI, S_LBO, S_N };
+constexpr int MM2S = 1, S2MM = 0; // npu.sync direction
+
+struct chan {
+  int col, dir, ch;
+};
+
+// one NPU transaction (XAie TXN 0.1, as aie-translate --aie-npu-to-binary writes it)
+struct txn {
+  std::vector<uint32_t> w;
+  uint32_t nops = 0;
+  void start(uint32_t h0, uint32_t h1)
+  {
+    w.assign({h0, h1, 0, 0});
+    nops = 0;
+  }
+  void write32(uint32_t a, uint32_t v)
+  {
+    w.insert(w.end(), {0u, 0u, a, 0u, v, 24u});
+    nops++;
+  }
+  void maskwrite(uint32_t a, uint32_t v, uint32_t m)
+  {
+    w.insert(w.end(), {3u, 0u, a, 0u, v, m, 28u});
+    nops++;
+  }
+  void blockwrite(uint32_t a, const uint32_t bd[8])
+  {
+    w.insert(w.end(), {1u, 0u, a, 48u});
+    w.insert(w.end(), bd, bd + 8);
+    nops++;
+  }
+  void patch(uint32_t a, int arg, uint32_t plus)
+  {
+    w.insert(w.end(), {0x81u, 48u, 0u, 0u, 0u, 0u, a, 0u, (uint32_t)arg, 0u, plus, 0u});
+    nops++;
+  }
+  void sync(const chan &c)
+  {
+    w.insert(w.end(), {0x80u, 16u, (uint32_t)c.dir | (uint32_t)c.col << 16, 1u << 8 | 1u << 16 | (uint32_t)c.ch << 24});
+    nops++;
+  }
+  void finish()
+  {
+    w[2] = nops;
+    w[3] = w.size() * 4;
+  }
+};
+
+constexpr uint32_t tile(int col)
+{
+  return (uint32_t)col << 25;
+}
+constexpr uint32_t ctrl_reg(const chan &c)
+{
+  return tile(c.col) + 0x1D200 + (c.dir == MM2S ? 0x10 : 0) + c.ch * 8;
+}
+
+// a shim DMA task: buffer offset (words) of argument arg, length (words), d0 x d1n rows of stride d1s x steps of d2s
+// (words; d0 0: linear), the whole repeated itn times itn steps of its apart (0: once)
+struct task {
+  int col, s; // stream
+  int c0, c1; // chunks [c0, c1) of the column's it feeds
+  int arg;
+  uint32_t off, len, d0, d1n, d1s, d2s, itn, its;
+};
+
+struct design {
+  std::string base; // irx<nrx>l<layers>c<cols>r<rows> in the artefact directory
+  bool parsed;
+  std::unique_ptr<xrt::hw_context> hw;
+  xrt::kernel k;
+  uint32_t h0, h1, ctrl_id; // transaction header, controller id field of the channels' control registers
+  chan c[MAX_COL][S_N];
+};
+
+} // namespace
+
+struct nr_irx_ctx {
+  xrt::bo instr, stage, out;
+  char *stage_h;
+  int16_t *out_h;
+  txn t;
+  std::vector<task> tasks;
+  std::vector<const nr_irx_aie_hdr_t *> chunks; // the batch's chunks (not the fillers)
+  std::vector<task> copies; // the RX copies out of rxdataF (before the other tasks)
+  std::vector<std::pair<uint32_t, uint32_t>> flush_stage; // the staging the host wrote (word offset, words)
+  uint64_t flush[NR_IRX_MAX_RX][2]; // per antenna, the words of the arena they read
+  bool busy;
+};
+
+static struct {
+  xrt::device dev;
+  design dsg[3]; // per layer count; one hardware context at a time (a design takes the 8 columns)
+  int cur; // layers of the design with a context, 0: none
+  int cols, rows;
+  nr_irx_ctx_t *ctx;
+  int n;
+  int max_nb_rx;
+  uint32_t stride; // REs per staging row
+  uint32_t max_col; // chunks per column and batch
+  // staging regions (words) in the stage buffer
+  uint32_t rx_sz, ch_sz, map_sz, scr_sz; // per symbol (RX and control rows, REMAP), per estimate (CH), per batch (SCRAMBLE)
+  uint32_t o_rx, o_ch, o_map, o_scr, o_zero, o_sink, stage_words;
+  // alloc_host arena
+  bool dev_open;
+  xrt::bo arena;
+  char *arena_h;
+  size_t arena_bytes, arena_used;
+  // keep-alive: an empty transaction run after keepalive_us idle
+  std::atomic<bool> keepalive_on, keepalive_stop; // a detached thread: the PHY may exit without shutdown
+  std::atomic<int64_t> last_run_ns;
+  xrt::bo empty_instr, empty_arg; // its own buffers: XRT does not bind a buffer another thread syncs
+  bool failed;
+  pthread_mutex_t lock, dev_lock; // contexts; the hardware context and the runs on it
+} g = {.lock = PTHREAD_MUTEX_INITIALIZER, .dev_lock = PTHREAD_MUTEX_INITIALIZER};
+
+static std::string art_dir(void)
+{
+  if (const char *e = getenv("NR_IRX_AIE_DIR"); e && *e)
+    return e;
+  Dl_info i;
+  if (dladdr((void *)&art_dir, &i) && i.dli_fname) {
+    std::string p = i.dli_fname;
+    const size_t s = p.rfind('/');
+    return (s == std::string::npos ? std::string(".") : p.substr(0, s)) + "/nr_irx_aie";
+  }
+  return "nr_irx_aie";
+}
+
+static bool read_file(const std::string &p, std::vector<uint32_t> &v)
+{
+  std::ifstream f(p, std::ios::binary | std::ios::ate);
+  if (!f)
+    return false;
+  const size_t n = f.tellg();
+  f.seekg(0);
+  v.resize(n / 4);
+  return (bool)f.read((char *)v.data(), n) && n % 4 == 0;
+}
+
+// the transaction header, the controller id and the shim channel of each stream from aiecc's instruction stream: per
+// fill of nr_irx_aie.py (RX, CH of each column, the copies out of rxdataF, the LLRs of each column, the copies into the
+// staging) a BD, its address patch, the control register's controller id and the queue push
+static bool parse_template(const std::vector<uint32_t> &v, design &d)
+{
+  if (v.size() < 4 || v[3] != v.size() * 4)
+    return false;
+  d.h0 = v[0];
+  d.h1 = v[1];
+  int s = 0;
+  const int n = g.cols * S_N;
+  d.ctrl_id = 0;
+  for (size_t i = 4, op = 0; op < v[2] && i < v.size(); op++) {
+    const uint32_t code = v[i] & 0xff;
+    if (code == 0) { // write32: a queue push
+      const uint32_t a = v[i + 2], r = a & 0x1ffffff;
+      if (s < n && r >= 0x1D204 && r <= 0x1D21C && (r & 4)) {
+        const uint32_t o = r - 0x1D204;
+        const int C = g.cols, col = s < 2 * C ? s / 2 : s % C;
+        const int st = s < 2 * C ? s % 2 : s < 3 * C ? S_LBI : s < 4 * C ? S_OUT : S_LBO;
+        d.c[col][st] = (chan){(int)(a >> 25), o >= 0x10 ? MM2S : S2MM, (int)((o & 0xf) / 8)};
+        s++;
+      }
+      i += 6;
+    } else if (code == 3) { // maskwrite
+      d.ctrl_id = v[i + 4];
+      i += 7;
+    } else if (code == 1) {
+      i += v[i + 3] / 4;
+    } else if (code == 0x81) {
+      i += 12;
+    } else if (code == 0x80) {
+      i += 4;
+    } else {
+      return false;
+    }
+  }
+  return s == n && d.ctrl_id != 0;
+}
+
+// the design of nl layers with the hardware context (the other one's released first); under dev_lock
+static design *use_design(int nl)
+{
+  design &d = g.dsg[nl];
+  if (g.cur == nl)
+    return &d;
+  d.base = art_dir() + "/irx" + std::to_string(NRX) + "l" + std::to_string(nl) + "c" + std::to_string(g.cols) + "r"
+           + std::to_string(g.rows);
+  if (!d.parsed) {
+    std::vector<uint32_t> tmpl;
+    if (!read_file(d.base + "_insts.bin", tmpl) || !parse_template(tmpl, d)) {
+      fprintf(stderr, "[inner_rx_aie] no usable %s_insts.bin (set NR_IRX_AIE_DIR, NR_IRX_AIE_COLS / ROWS)\n", d.base.c_str());
+      return NULL;
+    }
+    d.parsed = true;
+  }
+  if (g.cur) {
+    g.dsg[g.cur].k = xrt::kernel();
+    g.dsg[g.cur].hw.reset();
+    g.cur = 0;
+  }
+  try {
+    xrt::xclbin xb{std::string(d.base + ".xclbin")};
+    g.dev.register_xclbin(xb);
+    d.hw = std::make_unique<xrt::hw_context>(g.dev, xb.get_uuid());
+    d.k = xrt::kernel(*d.hw, "MLIR_AIE");
+  } catch (const std::exception &e) {
+    fprintf(stderr, "[inner_rx_aie] %s.xclbin: %s\n", d.base.c_str(), e.what());
+    return NULL;
+  }
+  g.cur = nl;
+  return &d;
+}
+
+static int env_int(const char *name, int def)
+{
+  const char *e = getenv(name);
+  return e && *e ? atoi(e) : def;
+}
+
+// the device and the single-layer design (by init or the first alloc_host); NULL if none
+static design *open_device(void)
+{
+  if (g.dev_open)
+    return g.cur ? &g.dsg[g.cur] : use_design(1);
+  g.cols = env_int("NR_IRX_AIE_COLS", 4);
+  g.rows = env_int("NR_IRX_AIE_ROWS", 4);
+  if (g.cols < 1 || g.cols > MAX_COL || g.rows < 1 || g.rows > 4)
+    return NULL;
+  try {
+    g.dev = xrt::device(0);
+  } catch (const std::exception &e) {
+    fprintf(stderr, "[inner_rx_aie] no NPU: %s\n", e.what());
+    return NULL;
+  }
+  g.dev_open = true;
+  return use_design(1);
+}
+
+// word offset of [p, p + bytes) in the arena, -1 if outside
+static long arena_off(const void *p, size_t bytes)
+{
+  const char *c = (const char *)p;
+  return g.arena_h && c >= g.arena_h && c + bytes <= g.arena_h + g.arena_used && (c - g.arena_h) % 4 == 0
+             ? (long)((c - g.arena_h) / 4)
+             : -1;
+}
+
+static int64_t now_ns(void)
+{
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// the NPU leaves its active state within milliseconds of idle, and the next run then starts ~300 us late: an empty run
+// (a transaction without operations) whenever the device is idle for period_us and not in use
+static void keepalive_loop(int period_us)
+{
+  while (!g.keepalive_stop) {
+    std::this_thread::sleep_for(std::chrono::microseconds(period_us / 2));
+    if (now_ns() - g.last_run_ns < (int64_t)period_us * 1000 || pthread_mutex_trylock(&g.dev_lock) != 0)
+      continue;
+    try {
+      if (g.cur) {
+        design &d = g.dsg[g.cur];
+        auto run = d.k(3, g.empty_instr, 16u, g.empty_arg, g.empty_arg, g.empty_arg);
+        run.wait(std::chrono::milliseconds(100));
+      }
+    } catch (const std::exception &e) {
+    }
+    g.last_run_ns = now_ns();
+    pthread_mutex_unlock(&g.dev_lock);
+  }
+  g.keepalive_on = false;
+}
+
+static void keepalive_end(void)
+{
+  g.keepalive_stop = true;
+  while (g.keepalive_on)
+    std::this_thread::sleep_for(std::chrono::microseconds(100));
+}
+
+extern "C" {
+
+int nr_irx_shutdown(void);
+
+int nr_irx_init(uint32_t max_re_per_symbol, int max_nb_rx, int nb_ctx)
+{
+  if (g.ctx || nb_ctx < 1 || max_nb_rx < 1 || max_nb_rx > NR_IRX_MAX_RX || max_re_per_symbol == 0 || max_re_per_symbol >= 65536)
+    return -1;
+  pthread_mutex_lock(&g.dev_lock);
+  design *d = open_device();
+  pthread_mutex_unlock(&g.dev_lock);
+  if (!d)
+    return -1;
+  g.max_nb_rx = max_nb_rx;
+  g.stride = (max_re_per_symbol + 15) & ~15u;
+  // a symbol: up to stride / (T / 2) + 1 chunks, its slice of a column one more than its share, the fillers completing
+  // the column's group
+  g.max_col = NR_IRX_MAX_SYM * ((2 * g.stride / T + 1) / g.cols + 1 + g.rows);
+  // the antennas' rows of the PUSCH stride (up to stride), the control row after the design's NRX rows
+  g.rx_sz = (NRX + 1) * g.stride + T;
+  g.ch_sz = 2 * max_nb_rx * g.stride;
+  g.map_sz = g.stride / 2;
+  g.scr_sz = NR_IRX_MAX_SYM * g.stride * 16 / 32 + 1;
+  g.o_rx = 0;
+  g.o_ch = g.o_rx + NR_IRX_MAX_SYM * g.rx_sz + PAD;
+  g.o_map = g.o_ch + NR_IRX_MAX_CH * g.ch_sz + PAD;
+  g.o_scr = g.o_map + NR_IRX_MAX_SYM * g.map_sz + PAD;
+  g.o_zero = g.o_scr + g.scr_sz + PAD;
+  g.o_sink = g.o_zero + ZERO; // the padding the copies into the staging write
+  g.stage_words = g.o_sink + LB;
+  g.ctx = new (std::nothrow) nr_irx_ctx_t[nb_ctx]();
+  if (!g.ctx)
+    return -1;
+  g.n = nb_ctx;
+  try {
+    for (int c = 0; c < nb_ctx; c++) {
+      nr_irx_ctx_t *x = &g.ctx[c];
+      x->instr = xrt::bo(g.dev, 1 << 18, XCL_BO_FLAGS_CACHEABLE, d->k.group_id(1));
+      x->stage = xrt::bo(g.dev, (size_t)g.stage_words * 4, XRT_BO_FLAGS_HOST_ONLY, d->k.group_id(3));
+      x->out = xrt::bo(g.dev, (size_t)g.cols * g.max_col * OUTW * 4, XRT_BO_FLAGS_HOST_ONLY, d->k.group_id(4));
+      x->stage_h = x->stage.map<char *>();
+      x->out_h = x->out.map<int16_t *>();
+      memset(x->stage_h, 0, (size_t)g.stage_words * 4);
+      x->stage.sync(XCL_BO_SYNC_BO_TO_DEVICE, (size_t)ZERO * 4, (size_t)g.o_zero * 4);
+    }
+  } catch (const std::exception &e) {
+    fprintf(stderr, "[inner_rx_aie] buffers: %s\n", e.what());
+    nr_irx_shutdown();
+    return -1;
+  }
+  const int ka = env_int("NR_IRX_AIE_KEEPALIVE_US", 500);
+  if (ka > 0) {
+    try {
+      const design &dd = g.dsg[g.cur];
+      const uint32_t e[4] = {dd.h0, dd.h1, 0, 16};
+      g.empty_instr = xrt::bo(g.dev, 4096, XCL_BO_FLAGS_CACHEABLE, d->k.group_id(1));
+      g.empty_arg = xrt::bo(g.dev, 4096, XRT_BO_FLAGS_HOST_ONLY, d->k.group_id(3));
+      memcpy(g.empty_instr.map<uint32_t *>(), e, 16);
+      g.empty_instr.sync(XCL_BO_SYNC_BO_TO_DEVICE);
+      g.keepalive_stop = false;
+      g.last_run_ns = now_ns();
+      g.keepalive_on = true;
+      std::thread(keepalive_loop, ka).detach();
+      static bool registered = false;
+      if (!registered) // stopped before the static buffer objects go, if the PHY exits without shutdown
+        registered = atexit(keepalive_end) == 0;
+    } catch (const std::exception &e) {
+      fprintf(stderr, "[inner_rx_aie] keep-alive: %s\n", e.what());
+    }
+  }
+  fprintf(stderr,
+          "[inner_rx_aie] %s: single layer and 2-layer QPSK / 16QAM, %d x %d cores, %d Rx design, chunks of %d REs; RX "
+          "from rxdataF in alloc_host memory\n",
+          g.dev.get_info<xrt::info::device::name>().c_str(),
+          g.cols,
+          g.rows,
+          NRX,
+          T);
+  return 0;
+}
+
+int nr_irx_shutdown(void)
+{
+  keepalive_end();
+  delete[] g.ctx;
+  g.ctx = NULL;
+  g.n = 0;
+  for (int l = 1; l <= 2; l++) {
+    g.dsg[l].k = xrt::kernel();
+    g.dsg[l].hw.reset();
+    g.dsg[l].parsed = false;
+  }
+  g.cur = 0;
+  g.failed = false;
+  return 0;
+}
+
+bool nr_irx_supported(int nb_layers, int nb_rx, int mod_order, int detector)
+{
+  (void)detector;
+  // 1, 2 or 4 Rx: the kernels' variants; 2 layers: QPSK / 16QAM, whose exact ML is also the CPU's L-best (64 / 256QAM:
+  // the CPU's L-best seeds in fp32, which the NPU has no exact equivalent of)
+  return !g.failed && (nb_rx == 1 || nb_rx == 2 || nb_rx == 4) && nb_rx <= std::min(NRX, g.max_nb_rx)
+         && ((nb_layers == 1 && (mod_order == 2 || mod_order == 4 || mod_order == 6 || mod_order == 8))
+             || (nb_layers == 2 && (mod_order == 2 || mod_order == 4)));
+}
+
+nr_irx_ctx_t *nr_irx_acquire(void)
+{
+  nr_irx_ctx_t *x = NULL;
+  pthread_mutex_lock(&g.lock);
+  for (int c = 0; c < g.n && !x; c++)
+    if (!g.ctx[c].busy) {
+      x = &g.ctx[c];
+      x->busy = true;
+    }
+  pthread_mutex_unlock(&g.lock);
+  return x;
+}
+
+void nr_irx_release(nr_irx_ctx_t *ctx)
+{
+  pthread_mutex_lock(&g.lock);
+  ctx->busy = false;
+  pthread_mutex_unlock(&g.lock);
+}
+
+void *nr_irx_staging(nr_irx_ctx_t *ctx, int k, int which)
+{
+  uint32_t *s = (uint32_t *)ctx->stage_h;
+  switch (which) {
+    case NR_IRX_STAGING_RX:
+      return k >= 0 && k < NR_IRX_MAX_SYM ? s + g.o_rx + k * g.rx_sz : NULL;
+    case NR_IRX_STAGING_CH:
+      return k >= 0 && k < NR_IRX_MAX_CH ? s + g.o_ch + k * g.ch_sz : NULL;
+    case NR_IRX_STAGING_REMAP:
+      return k >= 0 && k < NR_IRX_MAX_SYM ? s + g.o_map + k * g.map_sz : NULL;
+    case NR_IRX_STAGING_SCRAMBLE:
+      return k == 0 ? s + g.o_scr : NULL;
+    default:
+      return NULL;
+  }
+}
+
+int nr_irx_register_host(const void *ptr, size_t bytes)
+{
+  return arena_off(ptr, bytes) >= 0 ? 0 : 1;
+}
+
+// from the arena, allocated in order and never reused (the PHY's rxdataF and codeword buffers live as long as it)
+void *nr_irx_alloc_host(size_t bytes)
+{
+  void *p = NULL;
+  pthread_mutex_lock(&g.dev_lock);
+  design *d = open_device();
+  try {
+    if (d && !g.arena_h) {
+      g.arena_bytes = (size_t)env_int("NR_IRX_AIE_ARENA_MB", 256) << 20;
+      g.arena = xrt::bo(g.dev, g.arena_bytes, XRT_BO_FLAGS_HOST_ONLY, d->k.group_id(5));
+      g.arena_h = g.arena.map<char *>();
+      g.arena_used = 0;
+    }
+  } catch (const std::exception &e) {
+    fprintf(stderr, "[inner_rx_aie] alloc_host arena: %s\n", e.what());
+  }
+  const size_t n = (bytes + 4095) & ~(size_t)4095;
+  if (g.arena_h && g.arena_used + n <= g.arena_bytes) {
+    p = g.arena_h + g.arena_used;
+    g.arena_used += n;
+    memset(p, 0, bytes);
+  }
+  pthread_mutex_unlock(&g.dev_lock);
+  return p;
+}
+
+int nr_irx_free_host(void *ptr)
+{
+  return arena_off(ptr, 1) >= 0 ? 0 : -1;
+}
+
+} // extern "C"
+
+// word offset of p in [base, base + words) of the stage buffer, -1 if outside
+static long stage_off(const nr_irx_ctx_t *x, const void *p, uint32_t base, uint32_t words)
+{
+  const char *c = (const char *)p, *b = x->stage_h + (size_t)base * 4;
+  return p && c >= b && c < b + (size_t)words * 4 && (c - b) % 4 == 0 ? (long)((c - b) / 4) + base : -1;
+}
+
+// largest run [a, b) of the symbol's chunks of tc REs whose channel windows [s0 + c d, + W) start at or before their
+// first RE's allocation RE and cover their last one: s0 and d
+static int ch_run(const uint16_t *map, uint32_t len, uint32_t tc, int a, int nch, long *s0, long *d)
+{
+  for (int b = nch; b > a; b--) {
+    const long lo_a = map[a * tc], lo_b = map[(b - 1) * tc];
+    long dd = b - 1 > a ? (lo_b - lo_a) / (b - 1 - a) : tc, s = lo_a;
+    for (int c = a; c < b; c++)
+      s = std::min(s, (long)map[c * tc] - (c - a) * dd);
+    bool ok = s >= 0 && dd > 0;
+    for (int c = a; c < b && ok; c++) {
+      const uint32_t last = std::min(len, (uint32_t)(c + 1) * tc) - 1;
+      ok = map[last] - (s + (c - a) * dd) < W;
+    }
+    if (ok) {
+      *s0 = s;
+      *d = dd;
+      return b;
+    }
+  }
+  return -1;
+}
+
+// the transaction of a batch: the RX copies (ncopy tasks, complete before the rest: a copy's tasks into the staging,
+// then out of rxdataF, so syncing the oldest task of a channel cannot wait on an unqueued one), the whole-batch tasks
+// (nwhole, the LLRs), then the others in the order of their first chunk; at most 4 queued per channel and 16 BDs per
+// shim tile. A BD is recycled after a sync on a task whose chunks precede the next task's: the tasks of a shim tile all
+// feed its column, so every task feeding its cores up to them is queued by then, and the sync cannot wait on an
+// unqueued input.
+static int build_txn(const design &d, nr_irx_ctx_t *x, int ncopy, int nwhole)
+{
+  txn &t = x->t;
+  t.start(d.h0, d.h1);
+  std::vector<task> &v = x->tasks;
+  std::stable_sort(v.begin() + ncopy + nwhole, v.end(), [](const task &a, const task &b) { return a.c0 < b.c0; });
+  struct q_t {
+    std::vector<std::pair<int, int>> q; // (task, bd)
+    bool used = false;
+  } q[8][4];
+  int free_bd[8];
+  std::fill(free_bd, free_bd + 8, 0xffff);
+  auto qref = [&](const chan &c) -> q_t & { return q[c.col][c.dir * 2 + c.ch]; };
+  auto sync_oldest = [&](const chan &c) {
+    q_t &qq = qref(c);
+    t.sync(c);
+    free_bd[c.col] |= 1 << qq.q.front().second;
+    qq.q.erase(qq.q.begin());
+  };
+  for (size_t i = 0; i < v.size(); i++) {
+    const task &k = v[i];
+    const chan &c = d.c[k.col][k.s];
+    if ((int)i == ncopy) // the copies done
+      for (int col = 0; col < g.cols; col++)
+        for (int st = S_LBI; st <= S_LBO; st++)
+          while (!qref(d.c[col][st]).q.empty())
+            sync_oldest(d.c[col][st]);
+    while ((int)i < ncopy && (qref(c).q.size() >= 4 || !(free_bd[c.col] & 0xffff)))
+      sync_oldest(qref(c).q.empty() ? d.c[k.col][k.s == S_LBI ? S_LBO : S_LBI] : c);
+    while (qref(c).q.size() >= 4 || !(free_bd[c.col] & 0xffff)) {
+      // the channel on this tile whose oldest task ends first, before k starts
+      const chan *best = NULL;
+      int best_c1 = 0;
+      for (int a = 0; a < 4; a++) {
+        const q_t &qq = q[c.col][a];
+        if (qq.q.empty())
+          continue;
+        const task &o = v[qq.q.front().first];
+        if (o.c1 <= k.c0 && (!best || o.c1 < best_c1)) {
+          best = &d.c[o.col][o.s];
+          best_c1 = o.c1;
+        }
+      }
+      if (!best)
+        return -1;
+      sync_oldest(*best);
+    }
+    const int bd = __builtin_ctz(free_bd[c.col]);
+    free_bd[c.col] &= ~(1 << bd);
+    uint32_t w[8] = {k.len, 0, 0, 0, 3u << 30, 2u << 24, 0, 1u << 25};
+    if (k.d0) {
+      w[3] = (k.d0 & 0x3ff) << 20;
+      if (k.d1n > 1)
+        w[4] |= (k.d1n & 0x3ff) << 20 | ((k.d1s - 1) & 0xfffff);
+      else
+        w[4] |= 1u << 20;
+      w[5] |= (k.d2s - 1) & 0xfffff;
+    }
+    if (k.itn > 1)
+      w[6] = ((k.itn - 1) & 0x3f) << 20 | ((k.its - 1) & 0xfffff);
+    const uint32_t a = tile(c.col) + 0x1D000 + bd * 0x20;
+    t.blockwrite(a, w);
+    t.patch(a + 4, k.arg, k.off * 4);
+    q_t &qq = qref(c);
+    if (!qq.used) {
+      t.maskwrite(ctrl_reg(c), d.ctrl_id, 0x1F00);
+      qq.used = true;
+    }
+    t.write32(ctrl_reg(c) + 4, bd | (k.itn > 1 ? (k.itn - 1) << 16 : 0) | 0x80000000u);
+    qq.q.push_back({(int)i, bd});
+  }
+  // the copies (when nothing else), the inputs, then the LLRs
+  for (int col = 0; col < g.cols; col++)
+    for (int st = S_LBI; st <= S_LBO; st++)
+      while (!qref(d.c[col][st]).q.empty())
+        sync_oldest(d.c[col][st]);
+  for (int pass = 0; pass < 2; pass++)
+    for (int col = 0; col < g.cols; col++)
+      for (int s = 0; s < S_N; s++)
+        if (s <= S_OUT && (s == S_OUT) == (pass == 1))
+          while (!qref(d.c[col][s]).q.empty())
+            sync_oldest(d.c[col][s]);
+  t.finish();
+  return t.w.size() * 4 <= x->instr.size() ? 0 : -1;
+}
+
+// the RX of batch symbol k (direct: s->rx_ant into rxdataF in the arena) into its staging rows at word rx: without RE map,
+// by the NPU (loopback k % COLS: the rows in runs of 12 words, the stream padded to whole copy elements, out of the zero
+// area and into the sink); otherwise gathered here. Returns 1 if gathered here (the rows to flush), 0 if by the NPU.
+static int rx_copy(nr_irx_ctx_t *x, int k, const nr_irx_sym_t *s, int nb_rx, long rx)
+{
+  const uint32_t L = s->length, span = s->re_map ? s->re_map[L - 1] + 1 : L;
+  long o[NR_IRX_MAX_RX];
+  for (int a = 0; a < nb_rx; a++)
+    if ((o[a] = arena_off(s->rx_ant[a], (size_t)span * 4)) < 0)
+      return -1;
+  const long D = nb_rx > 1 ? o[1] - o[0] : 1;
+  bool even = D > 0; // antennas evenly spaced
+  for (int a = 2; a < nb_rx; a++)
+    even &= o[a] == o[0] + a * D;
+  const bool dma = !s->re_map && L % 12 == 0 && L / 12 <= 1023;
+  if (!dma) {
+    c16_t *dst = (c16_t *)((int32_t *)x->stage_h + rx);
+    for (int a = 0; a < nb_rx; a++)
+      for (uint32_t i = 0; i < L; i++)
+        dst[(size_t)a * s->stride + i] = s->rx_ant[a][s->re_map ? s->re_map[i] : i];
+    return 1;
+  }
+  for (int a = 0; a < nb_rx; a++) { // the rows of the arena to flush for the NPU
+    x->flush[a][0] = x->flush[a][1] > x->flush[a][0] ? std::min<uint64_t>(x->flush[a][0], o[a]) : o[a];
+    x->flush[a][1] = std::max<uint64_t>(x->flush[a][1], o[a] + L);
+  }
+  const long a0 = o[0];
+  const int l = k % g.cols;
+  const uint32_t n = nb_rx * L, pad = (LB - n % LB) % LB;
+  // the copy tasks have no chunks: c0 = c1 = -1. Into the staging first (they wait for the data), so a sync on the copy
+  // out of rxdataF never waits on an unqueued drain. The antennas in one task when evenly spaced within the BD's stride
+  // field.
+  x->copies.push_back({l, S_LBO, -1, -1, 0, (uint32_t)rx, n, 12, L / 12, 12, s->stride});
+  if (pad)
+    x->copies.push_back({l, S_LBO, -1, -1, 0, g.o_sink, pad, 0, 0, 0, 0});
+  if (even && D <= (1 << 20))
+    x->copies.push_back({l, S_LBI, -1, -1, 2, (uint32_t)a0, n, 12, L / 12, 12, (uint32_t)D});
+  else
+    for (int a = 0; a < nb_rx; a++)
+      x->copies.push_back({l, S_LBI, -1, -1, 2, (uint32_t)o[a], L, 12, L / 12, 12, 1});
+  if (pad)
+    x->copies.push_back({l, S_LBI, -1, -1, 0, g.o_zero, pad, 0, 0, 0, 0});
+  return 0;
+}
+
+extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, const nr_irx_params_t *p)
+{
+  if (nsym < 1 || nsym > NR_IRX_MAX_SYM || !nr_irx_supported(p->nb_layers, p->nb_rx, p->mod_order, p->detector))
+    return -1;
+  const int qm = p->mod_order, nl = p->nb_layers, C = g.cols;
+  const uint32_t *scr_h = (const uint32_t *)(x->stage_h + (size_t)g.o_scr * 4);
+  std::vector<task> &v = x->tasks;
+  v.clear();
+  x->chunks.clear();
+  x->copies.clear();
+  x->flush_stage.clear();
+  unsigned ch_used = 0; // the channel estimates the batch reads
+  for (int a = 0; a < NR_IRX_MAX_RX; a++)
+    x->flush[a][0] = x->flush[a][1] = 0;
+  int cnt[MAX_COL] = {0}; // chunks per column
+  // the symbols: validated, their RX staged (rx_copy), their geometry
+  struct geo_t {
+    long rx, ch; // staging words
+    bool step2; // a DMRS symbol of type 1 (every other RE)
+    uint32_t n; // fixed partition: the REs of each core (0: chunks dealt per symbol)
+  } geo[NR_IRX_MAX_SYM];
+  const int P = C * g.rows; // cores
+  for (int k = 0; k < nsym; k++) {
+    const nr_irx_sym_t *s = &sym[k];
+    geo_t &e = geo[k];
+    // direct: the RX of slot k, copied out of rxdataF (into the staging, by the NPU without RE map)
+    const bool direct = s->rx_ant[0] != NULL;
+    e.rx = direct ? g.o_rx + k * g.rx_sz : stage_off(x, s->rxF, g.o_rx, NR_IRX_MAX_SYM * g.rx_sz);
+    e.ch = stage_off(x, s->chF, g.o_ch, NR_IRX_MAX_CH * g.ch_sz);
+    const long map = s->re_map ? stage_off(x, s->re_map, g.o_map, NR_IRX_MAX_SYM * g.map_sz) : g.o_map;
+    const long scr = s->scramble ? stage_off(x, s->scramble, g.o_scr, g.scr_sz) : g.o_scr;
+    if (e.rx < 0 || (e.rx - g.o_rx) % g.rx_sz || e.ch < 0 || map < 0 || scr != g.o_scr || s->length == 0
+        || s->length > s->stride || s->stride > g.stride || s->ch_stride > g.stride
+        || (s->scramble && s->scramble_offset + s->length * nl * qm > g.scr_sz * 32))
+      return -1;
+    e.step2 = s->re_map != NULL;
+    for (uint32_t i = 1; i < s->length && e.step2; i++)
+      e.step2 = s->re_map[i] == s->re_map[0] + 2 * i;
+    // the fixed partition: each core the same REs of every symbol (its window loaded once for the symbols of a channel
+    // estimate), where the control record fits a core's share (n >= 96) and its channel a window (DMRS: 2 n <= T / 2)
+    const uint32_t n = (s->length + P - 1) / P;
+    e.n = n >= 96 && n <= T && (P - 1) * n < s->length && (!s->re_map || (e.step2 && n <= T / 2)) ? n : 0;
+    // the staging rows the host wrote (the PHY, or rx_copy): to flush for the NPU
+    const int host_rows = direct ? rx_copy(x, k, s, p->nb_rx, e.rx) : 1;
+    if (host_rows < 0)
+      return -1;
+    if (host_rows)
+      x->flush_stage.push_back({(uint32_t)e.rx, (uint32_t)(p->nb_rx * s->stride)});
+    ch_used |= 1u << (e.ch - g.o_ch) / g.ch_sz;
+  }
+  // the control record of a chunk: REs [i0, i0 + n) of symbol k, at word r of the staging, its output element
+  const auto chunk = [&](int k, int32_t *r, uint32_t i0, uint32_t n, int flags, long ch_base, uint32_t scr_off, int out) {
+    const nr_irx_sym_t *s = &sym[k];
+    nr_irx_aie_hdr_t *h = (nr_irx_aie_hdr_t *)r;
+    memset(h, 0, sizeof(*h));
+    h->n = n;
+    h->i0 = i0;
+    h->length = s->length;
+    h->flags = flags | (s->scramble ? NR_IRX_AIE_SCR : 0);
+    const uint32_t b0 = (s->scramble ? s->scramble_offset : 0) + i0 * nl * qm;
+    h->scr_shift = b0 & 31;
+    h->qm = qm;
+    h->sh = p->output_shift;
+    h->nb_rx = p->nb_rx;
+    h->cpe_r = s->cpe.r;
+    h->cpe_i = s->cpe.i;
+    h->ch_base = ch_base;
+    h->scr_off = scr_off;
+    h->sym = k;
+    h->out = out;
+    if (s->re_map && !(flags & NR_IRX_AIE_STEP2))
+      memcpy(r + NR_IRX_AIE_OFF_MAP, s->re_map + i0, (size_t)n * sizeof(uint16_t));
+    if (s->scramble)
+      memcpy(r + scr_off, scr_h + b0 / 32, ((h->scr_shift + n * nl * qm) / 32 + 2) * 4);
+    x->chunks.push_back(h);
+    return h;
+  };
+  for (int k = 0; k < nsym;) {
+    const nr_irx_sym_t *s = &sym[k];
+    const geo_t &e = geo[k];
+    int32_t *crow = (int32_t *)x->stage_h + e.rx + NRX * s->stride; // the control rows of the symbol's chunks
+    if (e.n) {
+      // a unit: the symbols from k without RE map that share its channel estimate and partition (one symbol with)
+      int u = 1;
+      while (!s->re_map && k + u < nsym && u < 64 && geo[k + u].n == e.n && !sym[k + u].re_map && geo[k + u].ch == e.ch
+             && sym[k + u].length == s->length && sym[k + u].stride == s->stride && sym[k + u].ch_stride == s->ch_stride
+             && geo[k + u].rx == e.rx + u * (long)g.rx_sz)
+        u++;
+      const uint32_t n = e.n, cstep = e.step2 ? 2 * n : n;
+      const long c0 = e.ch + (e.step2 ? s->re_map[0] : 0);
+      for (int col = 0; col < C; col++) {
+        const uint32_t a0 = col * g.rows * n; // the column's first core's REs
+        for (int j = 0; j < u; j++) {
+          int32_t *cr = (int32_t *)x->stage_h + geo[k + j].rx + NRX * s->stride;
+          for (int r = 0; r < g.rows; r++) {
+            const uint32_t i0 = a0 + r * n;
+            nr_irx_aie_hdr_t *h = chunk(k + j,
+                                        cr + i0,
+                                        i0,
+                                        std::min(n, s->length - i0),
+                                        e.step2 ? NR_IRX_AIE_STEP2 : NR_IRX_AIE_CONTIG,
+                                        i0,
+                                        HDRW,
+                                        col * g.max_col + cnt[col] + j * g.rows + r);
+            h->extra = j ? 0 : u - 1;
+          }
+        }
+        // the column's windows, once; its records, a group per symbol
+        v.push_back({col, S_CH, cnt[col], cnt[col] + u * g.rows, 0, (uint32_t)(c0 + (e.step2 ? 2 : 1) * a0),
+                     (uint32_t)g.rows * nl * NRX * W, W, (uint32_t)(nl * NRX), s->ch_stride, cstep});
+        v.push_back({col, S_RX, cnt[col], cnt[col] + u * g.rows, 0, (uint32_t)(e.rx + a0), (uint32_t)g.rows * REC, T,
+                     NRX + 1, s->stride, n, (uint32_t)u, g.rx_sz});
+        cnt[col] += u * g.rows;
+      }
+      for (int j = 0; j < u; j++)
+        x->flush_stage.push_back({(uint32_t)(geo[k + j].rx + NRX * s->stride), (uint32_t)(P * n)});
+      k += u;
+      continue;
+    }
+    // chunks of T REs dealt per symbol, or T / 2 when the channel of T REs spans more than a window: a DMRS symbol with
+    // data, or a map no run of windows covers
+    struct run_t {
+      int a, b;
+      long s0, d;
+    } runs[65536 / (T / 2) + 1];
+    int nrun = 0;
+    uint32_t tc = e.step2 ? T / 2 : T;
+    if (s->re_map && !e.step2)
+      for (int pass = 0; pass < 2; pass++, tc = T / 2) {
+        const int n = (s->length + tc - 1) / tc;
+        nrun = 0;
+        for (int a = 0; a < n;) {
+          const int b = ch_run(s->re_map, s->length, tc, a, n, &runs[nrun].s0, &runs[nrun].d);
+          if (b < 0)
+            break;
+          runs[nrun].a = a;
+          runs[nrun++].b = a = b;
+        }
+        if (nrun && runs[nrun - 1].b == n)
+          break;
+        if (pass)
+          return -1;
+      }
+    const int nch = (s->length + tc - 1) / tc;
+    if (!s->re_map || e.step2)
+      runs[nrun++] = (run_t){0, nch, e.step2 ? s->re_map[0] : 0, (e.step2 ? 2 : 1) * (long)tc};
+    // the symbol in one slice per column, the first column rotating with the symbol, each slice completed to whole groups
+    // with fillers (zero records: n 0); a window per chunk
+    for (int j = 0, a = 0; j < C; j++) {
+      const int col = (k + j) % C, m = nch / C + (j < nch % C), b = a + m;
+      for (int c = a; c < b; c++) {
+        long ch_base = 0;
+        for (int u = 0; u < nrun; u++)
+          if (c >= runs[u].a && c < runs[u].b)
+            ch_base = runs[u].s0 + (c - runs[u].a) * runs[u].d;
+        chunk(k,
+              crow + c * tc,
+              c * tc,
+              std::min(tc, s->length - c * tc),
+              !s->re_map ? NR_IRX_AIE_CONTIG : e.step2 ? NR_IRX_AIE_STEP2 : 0,
+              ch_base,
+              HDRW + tc / 2,
+              col * g.max_col + cnt[col] + (c - a));
+      }
+      if (m) {
+        // the records: the antenna rows and the control row, rows of the PUSCH stride
+        v.push_back({col, S_RX, cnt[col], cnt[col] + m, 0, (uint32_t)e.rx + a * tc, (uint32_t)m * REC, T, NRX + 1, s->stride, tc});
+        for (int u = 0; u < nrun; u++) { // the windows, per run of windows
+          const int ua = std::max(a, runs[u].a), ub = std::min(b, runs[u].b);
+          if (ua < ub)
+            v.push_back({col,
+                         S_CH,
+                         cnt[col] + ua - a,
+                         cnt[col] + ub - a,
+                         0,
+                         (uint32_t)(e.ch + runs[u].s0 + (ua - runs[u].a) * runs[u].d),
+                         (uint32_t)(ub - ua) * nl * NRX * W,
+                         W,
+                         (uint32_t)(nl * NRX),
+                         s->ch_stride,
+                         (uint32_t)runs[u].d});
+        }
+        cnt[col] += m;
+        const int f = (g.rows - m % g.rows) % g.rows;
+        if (f) {
+          v.push_back({col, S_CH, cnt[col], cnt[col] + f, 0, g.o_zero, (uint32_t)f * nl * NRX * W, W, (uint32_t)(nl * NRX), W, 1});
+          v.push_back({col, S_RX, cnt[col], cnt[col] + f, 0, g.o_zero, (uint32_t)f * REC, T, NRX + 1, T, 1});
+          cnt[col] += f;
+        }
+      }
+      a = b;
+    }
+    x->flush_stage.push_back({(uint32_t)(e.rx + NRX * s->stride), (uint32_t)(nch * tc)});
+    k++;
+  }
+  // per column: the LLRs of all its chunks (single-layer 64QAM: slots of 4 LLR pairs written 3 words apart, the next RE's
+  // first pair overwriting the fourth)
+  std::vector<task> whole;
+  for (int col = 0; col < C; col++) {
+    if (cnt[col] > (int)g.max_col)
+      return -1;
+    if (cnt[col])
+      whole.push_back(nl == 1 && qm == 6
+                          ? task{col, S_OUT, 0, cnt[col], 1, col * g.max_col * OUTW, cnt[col] * OUTW, 4, T, 3, OUTW}
+                          : task{col, S_OUT, 0, cnt[col], 1, col * g.max_col * OUTW, cnt[col] * OUTW, OUTW / 2, 2, OUTW / 2, OUTW});
+  }
+  v.insert(v.begin(), whole.begin(), whole.end());
+  v.insert(v.begin(), x->copies.begin(), x->copies.end());
+  pthread_mutex_lock(&g.dev_lock);
+  design *d = use_design(nl);
+  if (!d || build_txn(*d, x, x->copies.size(), whole.size()) != 0) {
+    pthread_mutex_unlock(&g.dev_lock);
+    return -1;
+  }
+  try {
+    memcpy(x->instr.map<uint32_t *>(), x->t.w.data(), x->t.w.size() * 4);
+    x->instr.sync(XCL_BO_SYNC_BO_TO_DEVICE, x->t.w.size() * 4, 0);
+    // what the host wrote and the batch reads: the rows of rxdataF the NPU copies, the staging rows and control rows, the
+    // channel estimates
+    for (int a = 0; a < NR_IRX_MAX_RX; a++)
+      if (x->flush[a][1] > x->flush[a][0])
+        g.arena.sync(XCL_BO_SYNC_BO_TO_DEVICE, (x->flush[a][1] - x->flush[a][0]) * 4, x->flush[a][0] * 4);
+    for (const auto &f : x->flush_stage)
+      x->stage.sync(XCL_BO_SYNC_BO_TO_DEVICE, (size_t)f.second * 4, (size_t)f.first * 4);
+    for (int e = 0; e < NR_IRX_MAX_CH; e++)
+      if (ch_used & (1u << e))
+        x->stage.sync(XCL_BO_SYNC_BO_TO_DEVICE, (size_t)g.ch_sz * 4, (size_t)(g.o_ch + e * g.ch_sz) * 4);
+    auto run = d->k(3, x->instr, (unsigned)(x->t.w.size() * 4), x->stage, x->out, g.arena_h ? g.arena : x->stage);
+    if (run.wait(std::chrono::milliseconds(2000)) != ERT_CMD_STATE_COMPLETED) {
+      fprintf(stderr, "[inner_rx_aie] run did not complete: the module is disabled\n");
+      g.failed = true;
+      pthread_mutex_unlock(&g.dev_lock);
+      return -1;
+    }
+    g.last_run_ns = now_ns();
+    pthread_mutex_unlock(&g.dev_lock);
+    for (int col = 0; col < C; col++)
+      if (cnt[col])
+        x->out.sync(XCL_BO_SYNC_BO_FROM_DEVICE, (size_t)cnt[col] * OUTW * 4, (size_t)col * g.max_col * OUTW * 4);
+  } catch (const std::exception &e) {
+    fprintf(stderr, "[inner_rx_aie] run: %s\n", e.what());
+    g.failed = true;
+    pthread_mutex_unlock(&g.dev_lock);
+    return -1;
+  }
+  for (const nr_irx_aie_hdr_t *h : x->chunks)
+    memcpy(sym[h->sym].llr_cw + (size_t)h->i0 * nl * qm, x->out_h + (size_t)h->out * OUTW * 2, (size_t)h->n * nl * qm * 2);
+  return 0;
+}

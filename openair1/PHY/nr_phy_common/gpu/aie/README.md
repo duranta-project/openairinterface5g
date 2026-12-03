@@ -1,0 +1,333 @@
+# PUSCH inner RX on the AMD XDNA NPU (AIE2P)
+
+`libinner_rx_aie.so` runs the gNB PUSCH inner receiver on the NPU of AMD Ryzen AI processors:
+- matched filter with the PTRS phase correction;
+- LLRs;
+- layer demapping;
+- descrambling into the codeword buffer.
+
+It plugs into the PHY through the generic inner-RX offload interface (`openair1/PHY/nr_phy_common/inc/nr_inner_rx_offload.h`), the same one the CUDA/HIP (`_gpu`) and OpenCL (`_cl`) modules use. It is selected at run time with `--loader.inner_rx.shlibversion _aie`.
+
+**Goal:** offload the CPU, not beat it. The target is the Ryzen AI P185 Embedded: same NPU, slower CPU cores.
+- **Slot budgets:** a UE needs the inner RX done in about 500–625 µs per slot; for a gNB, 2.5 ms is acceptable.
+- **Validation:** BLER is the criterion that matters.
+
+**Status (2026-12-03):** working and validated, but not committed. The sources are only in Raymond's working tree (`dl-inner-rx-pr356`) and the hafnium build tree (`~knopp/claude-scratch/oai-aie`).
+
+## Contents
+
+1. [What runs where](#1-what-runs-where)
+2. [Machine and toolchain](#2-machine-and-toolchain)
+3. [Building](#3-building)
+4. [Running and checking](#4-running-and-checking)
+5. [Benchmarking](#5-benchmarking)
+6. [Architecture](#6-architecture)
+7. [Current results](#7-current-results)
+8. [Known limits and leads](#8-known-limits-and-leads)
+9. [Gotchas](#9-gotchas)
+10. [References](#10-references)
+
+## 1. What runs where
+
+| Case | On the NPU | Exactness vs the CPU path |
+|---|---|---|
+| 1 layer, QPSK–256QAM, 1/2/4 Rx | yes | bit-exact |
+| 2 layers, QPSK, 2/4 Rx | yes | bit-exact |
+| 2 layers, 16QAM, 2/4 Rx | yes | **not** bit-exact; BLER-identical (see §6.5) |
+| 2 layers, 64/256QAM | no, stays on the CPU | — |
+| 3 Rx, more than 4 Rx, more than 2 layers | no, stays on the CPU | — |
+
+`nr_irx_supported()` decides what goes to the NPU; anything it declines is processed on the CPU as usual. 2-layer 64/256QAM stays on the CPU because the production L-best detector uses an fp32 MMSE seed with divisions, and AIE2P has no fp16 (only bf16/bfp16). Porting it means a fixed-point seed validated by BLER, which hasn't been started.
+
+## 2. Machine and toolchain
+
+hafnium (172.21.16.59): Minisforum MS-S1 MAX, **AMD Ryzen AI Max+ 395** (Strix Halo, 16 Zen 5 cores), Ubuntu 24.04.
+
+| Component | Version on hafnium |
+|---|---|
+| NPU | RyzenAI-npu5, `aie2p`, 8 columns x 6 rows: shim, memtile, 4 compute rows; 32 compute tiles |
+| Kernel driver | amdxdna in Linux 7.0.0 (`amdxdna-dkms 7.0.0-rc1`); `/dev/accel/accel0`, the user must be in group `render` |
+| NPU firmware | 1.1.2.65 |
+| XRT | 2.25.0 (`libxrt-dev`, `libxrt-npu2`, `libxrt-utils-npu`) |
+| mlir-aie (IRON) | `~/mlir-aie` (v1.3.1, wheels `mlir-aie 0.0.1.2026033104`), set up with `utils/quick_setup.sh`, venv `ironenv/` |
+| Peano (llvm-aie) | 21.0.0.2026040201, target `aie2p-none-unknown-elf` (no Chess compiler needed) |
+
+Check the device with `xrt-smi examine` (it lists the NPU) and `xrt-smi validate`.
+
+## 3. Building
+
+Prerequisites are XRT and an mlir-aie checkout with its `ironenv` (the IRON Python bindings, `aiecc.py` and Peano). Then:
+
+```bash
+mkdir build && cd build
+cmake .. -GNinja -DENABLE_PHY_AIE=ON -DAIE_MLIR_AIE_DIR=$HOME/mlir-aie -DENABLE_TESTS=ON
+ninja generate_T            # first build only: avoids a T_IDs.h race
+ninja nr_ulsim inner_rx_aie test_irx_aie
+```
+
+The CMake code is in `openair1/PHY/nr_phy_common/CMakeLists.txt` (`ENABLE_PHY_AIE`). Besides the host module, it builds the NPU binaries into `build/nr_irx_aie/`:
+
+- **Kernel objects:** Peano compiles `nr_irx_aie_kernel.cc` twice, with `-DNRX=4 -DNL=1|2`, into `nr_irx_aie_kernel_4l{1,2}.o`.
+- **Designs:** for each layer count (1, 2) and array size (`1x1 4x1 4x4`), `python3 nr_irx_aie.py 4 <layers> <cols> <rows>` writes `irx4l<L>c<C>r<R>.mlir`. `aiecc.py --dynamic-objFifos` compiles it to `irx4l<L>c<C>r<R>.xclbin` and `irx4l<L>c<C>r<R>_insts.bin`, with logs in `irx4l*.log`.
+
+The full NPU build takes a few minutes. To try another array size, add it to `AIE_ARRAYS` in the CMake file. Other values of `NRX` would need the host side changed too: it is a compile-time constant there.
+
+## 4. Running and checking
+
+### Environment variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `NR_IRX_AIE_DIR` | `nr_irx_aie/` next to the module | directory of the `.xclbin` / `_insts.bin` files |
+| `NR_IRX_AIE_COLS`, `NR_IRX_AIE_ROWS` | 4, 4 | which design to load (it must have been built) |
+| `NR_IRX_AIE_ARENA_MB` | 256 | host-only buffer serving `alloc_host` (the PHY's `rxdataF` lives in it, §6.4); 0 or 1 forces staging copies |
+| `NR_IRX_AIE_KEEPALIVE_US` | 500 | an empty NPU run after that much idle time keeps the NPU awake (§6.6); 0 disables it |
+
+### Module test
+
+```bash
+cd build
+ctest -R test_irx_aie                     # or directly, with timings:
+NR_IRX_AIE_DIR=$PWD/nr_irx_aie ./openair1/PHY/nr_phy_common/tests/test_irx_aie
+```
+
+`tests/test_irx_aie.c` calls the module through the offload interface and compares it with the production CPU receivers.
+- **Input:** 5 symbols of 273 PRB per batch:
+  - two without RE map;
+  - one with a PTRS-like map;
+  - one DMRS type-1 symbol (every other RE);
+  - a 3-RE one.
+- **Cases:** amplitudes from normal to clipped, 1/2/4 Rx, QPSK–256QAM for 1 layer, QPSK/16QAM for 2 layers.
+- **RX paths:** "staging" (RX copied into the module's buffer) and "in place" (RX read from `alloc_host` memory, like the PHY's `rxdataF`).
+- **Pass criterion:** every LLR equal to the CPU's, except 2-layer 16QAM, which passes if fewer than 0.1% of the bits the CPU is confident about (|LLR| ≥ 16) change sign.
+- **Output:** each line gives the best and median wall time of 20 runs and, in brackets, the host process CPU time (best / median).
+- **Exit status:** 77 (skipped) when no usable NPU is found.
+
+### In nr_ulsim
+
+```bash
+cd build
+export NR_IRX_AIE_DIR=$PWD/nr_irx_aie
+# 1 layer, 4 Rx, 273 PRB, 256QAM (MCS table 2, MCS 25)
+taskset -c 6,7 ./nr_ulsim -n 300 -s 40 -S 40 -R 273 -r 273 -q 1 -z 4 -P -Y 7 -m 25 --loader.inner_rx.shlibversion _aie
+# 2 layers, 16QAM (MCS 5 of table 2), 2 UE antennas
+taskset -c 6,7 ./nr_ulsim -n 300 -s 40 -S 40 -R 273 -r 273 -q 1 -z 4 -P -Y 7 -m 5 -y 2 -W 2 -D lbest --loader.inner_rx.shlibversion _aie
+```
+
+Drop `--loader.inner_rx.shlibversion _aie` for the CPU baseline. `-P` prints the timing table: "RX PUSCH Symbol Processing time" is the inner RX, which the module replaces. `-Y 7` gives the PHY one thread-pool worker on core 7, with the main thread on core 6.
+
+The module prints one line at start-up, e.g. `[inner_rx_aie] RyzenAI-npu5: single layer and 2-layer QPSK / 16QAM, 4 x 4 cores, 4 Rx design, chunks of 256 REs; RX from rxdataF in alloc_host memory`. If it can't run a case, the PHY logs it and falls back to the CPU.
+
+### BLER validation
+
+Any change to the kernels needs a seeded SNR sweep with and without the module. With `OAI_RNGSEED` fixed, both runs see the same noise, so the error counts must match point for point (or, for a deliberately non-bit-exact change, at least not get worse):
+
+```bash
+OAI_RNGSEED=1234 ./nr_ulsim -n 200 -R 273 -r 273 -q 1 -z 4 -P -Y 7 -m 10 -y 2 -W 2 -D lbest -s 7.4 -S 9.2
+OAI_RNGSEED=1234 ./nr_ulsim -n 200 -R 273 -r 273 -q 1 -z 4 -P -Y 7 -m 10 -y 2 -W 2 -D lbest -s 7.4 -S 9.2 \
+  --loader.inner_rx.shlibversion _aie
+```
+
+SNR steps are 0.2 dB. Pick the range around the waterfall, so most points have neither 0 nor all errors. Also cover a fading channel (e.g. `-g A,l,10`, TDL-A) and 2 Rx (`-z 2`).
+
+## 5. Benchmarking
+
+- **Use slot-level numbers.** Per-stage timers in `nr_ulsim` are noisy from run to run; compare runs of 300+ slots and repeat each. For host CPU load, use `/usr/bin/time -f "%U+%S"` on the whole run. Only the *difference* between CPU and module runs means anything, since the total includes the channel simulation.
+- **The module test isolates the module** (5 symbols per run, best and median of 20). It is the right tool for kernel and DMA changes; `nr_ulsim` is for end-to-end numbers.
+- **Idle wake-up.** The NPU drops out of its active state within milliseconds of idle, and the next run then starts 300–600 µs late. `nr_ulsim` leaves ~5 ms between slots, so without the keep-alive every slot pays this. Always say whether `NR_IRX_AIE_KEEPALIVE_US` was on.
+- **Power mode.** `xrt-smi configure --pmode performance|turbo` (sudo) gave only 3–14%; the measurements here use the default mode.
+- **No cycle counter.** Peano for aie2p has no `get_cycles`. Kernel time is estimated by difference: a no-op kernel, or the same run with 1, 4 and 16 cores.
+- **Core scaling.** `NR_IRX_AIE_COLS/ROWS` with the `1x1`, `4x1` and `4x4` designs separates compute-bound from data-movement-bound cases.
+- **`perf` doesn't work on hafnium** (`perf_event_paranoid` 4).
+
+## 6. Architecture
+
+Files in this directory:
+
+| File | Role |
+|---|---|
+| `nr_irx_aie_rec.h` | chunk record layout, shared by kernel, design and host |
+| `nr_irx_aie_kernel.cc` | tile kernels (AIE API C++, compiled by Peano) |
+| `nr_irx_aie.py` | IRON design: tiles, object FIFOs, memtile split/join |
+| `nr_irx_aie.cpp` | host module (XRT): buffers, the NPU instruction stream of every run, offload interface |
+| `../../tests/test_irx_aie.c` | module test |
+
+### 6.1 Offload interface
+
+The PHY calls the module once per PUSCH and slot with a **batch of symbols**, at most 14 (`nr_irx_run`). For each symbol it supplies:
+- **RX:** either pointers into each antenna's `rxdataF`, or the RX already extracted into the module's staging;
+- **channel estimates:** `[layers][Rx][REs]`, one copy per DMRS symbol, in staging;
+- **RE map** (allocation RE of each data RE: DMRS/PTRS symbols) or none;
+- **descrambling bits:** packed, 1 bit per LLR;
+- **CPE** (PTRS phase);
+- the output slice of the codeword (`llr_cw`).
+
+Parameters per batch: layers, Rx, Qm, detector, output shift, and λ (2-layer seed). The call is synchronous.
+
+### 6.2 Chunks and records
+
+Work is cut into **chunks of T = 256 REs** of one symbol (T = 128 for more than 4 Rx). A chunk travels as two NPU objects:
+
+```
+record  (int32 words, (NRX+1) x T):   row 0..3   RX of antenna 0..3, c16 per word, T REs
+                                      row 4      control row: header (16 words) | RE map (uint16) | scrambling words
+window  (c16, [NL][NRX][W], W = T + 32): channel estimates covering the chunk's REs (plus the PTRS gaps)
+output  (int16, T x 8):               the chunk's LLRs, [n][Qm * NL]  (1-layer 64QAM: slots of 8, last pair a filler)
+```
+
+The header (`nr_irx_aie_hdr_t`) carries:
+- the number of REs `n` (0 for a filler chunk);
+- the first RE `i0`;
+- flags: `CONTIG` (window indexed by RE), `STEP2` (DMRS type 1: channel at 2i), `SCR` (descramble);
+- `ch_base` for RE-mapped chunks;
+- Qm, output shift, number of Rx, CPE;
+- the bit offset of the first LLR in its scrambling word;
+- `extra` (see 6.3).
+
+The host writes the control row as a fifth row behind the antenna rows in the staging, so one DMA stream carries both.
+
+### 6.3 Array layout (4 x 4 design)
+
+```
+ column:     0        1        2        3     |    4        5        6        7
+ rows 2-5:  4 cores  4 cores  4 cores  4 cores |   idle     idle     idle     idle
+ row 1   :  memtile c: split rx{c} over its     |  memtile 4+c: split ch{c} (windows) over the
+ (memtile)  4 cores, join their LLRs -> out{c}  |  cores of column c; forward lb{c} -> lbo{c}
+ row 0   :  shim c: rx{c} in, ch{c} in, out{c}  |  shim 4+c: lb{c} in (rxdataF), lbo{c} out
+ (shim)                                         |           (staging): the RX loopback copy
+```
+
+- **Streams.** Each column has 3: records (`rx{c}`), windows (`ch{c}`), LLRs (`out{c}`). A group of 4 records (one per core) is split in the column's memtile. The windows are split in memtile `4+c`, because a memtile has only a few DMA channels. The four cores' outputs are joined back into one stream.
+- **Core loop** (`core()` in `nr_irx_aie.py`, built with `--dynamic-objFifos`):
+  1. acquire a window;
+  2. acquire a record and run the kernel;
+  3. repeat step 2 `extra` more times with the **same window** (the value comes from the first record's header);
+  4. release the window.
+
+  So the channel estimate goes to a core once for all the symbols that share it.
+- **Partition.** Where the share fits, the host gives **each core the same RE range of every symbol**: n = ⌈L/16⌉ REs, between 96 and T, and at most T/2 on DMRS type-1 symbols. Consecutive symbols without RE map that share a channel estimate form a **unit**, up to 64 symbols: one window task and one record task (with a BD repeat count) per column for the whole unit.
+- **Fallback.** Symbols that don't fit the partition are cut into T (or T/2) REs per chunk and dealt round robin over the columns. Each column's slice is padded with **filler chunks** (n = 0, read from a zero area) to whole groups of 4.
+- **Unused tiles.** Columns 4–7 do only data movement, so 16 of the 32 compute tiles are used. The whole array is taken, so there is one hardware context at a time (§8).
+
+### 6.4 Host side: buffers and the per-run instruction stream
+
+The cores loop forever, and DMA offsets, sizes and strides change with every batch: lengths, strides, RE maps, which symbols share an estimate. So **the host writes the NPU instruction stream (the "transaction") for every run itself**. The encoding is mlir-aie's (`AIEDmaToNpu.cpp`, `AIETargetNPU.cpp`):
+- a BD blockwrite (8 words);
+- the DDR address patch (argument index and byte offset);
+- a maskwrite of the controller id;
+- the queue push (`bd | repeat << 16 | 0x80000000`);
+- the TCT sync.
+
+The transaction header and the shim channel assigned to each stream are read from the `_insts.bin` that aiecc produced with the xclbin (`parse_template`). Limits handled in `build_txn`:
+- at most 4 tasks queued per channel;
+- 16 BDs per shim tile;
+- a BD is reused only after a sync on a task that precedes it.
+
+Buffers are XRT buffer objects of type host-only, mapped into the process:
+
+| Buffer | Content |
+|---|---|
+| staging (`stage`, kernel arg 3) | RX rows + control rows per symbol, channel estimates, RE maps, scrambling bits, zero area |
+| output (`out`, arg 4) | chunk LLRs, copied into the codeword on return |
+| arena (arg 5) | `alloc_host` memory: the PHY allocates `rxdataF` (and could the codeword) there |
+
+**Direct `rxdataF`:**
+- symbols **without** RE map are copied from `rxdataF` into the staging by the NPU's own DMA, a loopback through shims 4–7 and their memtiles, at the start of the run;
+- symbols **with** a map are gathered by the host.
+
+**Cache coherence:** the NPU's DMA is **not** cache-coherent with the CPU. Every range the host wrote is flushed (`bo.sync(TO_DEVICE, size, offset)`) before the run, and the output is synced back after. Without the flush, every LLR is garbage.
+
+### 6.5 Kernels
+
+- **Data layout:** vectors of 32 REs with real and imaginary parts in separate vectors. The int16 semantics reproduce the CPU's SSE/AVX2 code: wrapping 32-bit accumulators, floor shifts, saturating packs, `mulhrs` rounding.
+- **1 layer:** MRC over the antennas with the CPE rotation, channel magnitudes, the LLRs of `nr_compute_llr` per modulation, then descrambling. The antenna count is a template parameter (`blocks<NB, NA>`).
+- **2 layers:** the compensation of `nr_channel_compensation`, the exact max-log ML of `nr_qpsk_llr_2layer` / `nr_qam16_llr_2layer`, layer demap and descrambling. The antenna count is a run-time value, to fit program memory.
+- **2-layer 16QAM:** the CPU's metric saturates intermediate int16 sums. AIE2P has no saturating int16 vector add outside the accumulator path, and that path crashes the Peano register allocator. The kernel instead shifts each 32-RE block's inputs right by `s` (`qam16_shift`, from a bound on the input maxima), computes the metrics with plain adds, then shifts the LLRs back with saturation. The LLR magnitudes differ from the CPU's, but sign decisions agree and BLER is identical. This was checked on AWGN MCS 5/10, TDL-A MCS 5/10 with 4 Rx and TDL-A MCS 10 with 2 Rx.
+
+### 6.6 Designs, contexts, keep-alive
+
+- **One xclbin per layer count.** Switching between the 1-layer and 2-layer design destroys and re-creates the hardware context (`use_design`), which takes milliseconds. A slot mix of 1- and 2-layer PUSCHs pays that each time.
+- **Keep-alive:** a background thread submits an empty transaction when the NPU has been idle for `NR_IRX_AIE_KEEPALIVE_US`. It is stopped by an `atexit` handler before XRT's static objects are destroyed (`nr_ulsim` never calls `nr_irx_shutdown`).
+
+## 7. Current results
+
+Measured on hafnium on 2026-12-03: default power mode, keep-alive on unless noted, 4×4 design, 273 PRB, 4 Rx. CPU means the production SIMD receiver (AVX-512, Zen 5) with one pool thread.
+
+### nr_ulsim (300 slots, PUSCH symbol processing per slot)
+
+| Case | CPU | NPU | NPU, keep-alive off | Process CPU, CPU run → NPU run |
+|---|---|---|---|---|
+| 1 layer 256QAM (MCS 25) | 133 µs | 320 µs | 538 µs | 1.53 → 1.38 s |
+| 1 layer 64QAM (MCS 19) | 168 µs | **906 µs** | 1148 µs | 1.32 → 1.25 s |
+| 2 layers 16QAM (MCS 5) | 809 µs | 637 µs | 985 µs | 1.59 → 1.40 s |
+| 2 layers QPSK (MCS 2) | 384 µs | 360 µs | 737 µs | 1.25 → 1.17 s |
+
+All runs had 0 block errors. The NPU's main value is taking work off the CPU, but per slot it is also faster than one Zen 5 core for 2-layer 16QAM. 1-layer 64QAM is an outlier (§8).
+
+### Module test (`test_irx_aie`, 5 symbols per run, 4 Rx, amplitude 12000, best of 20)
+
+| Case | Staging: run (host CPU) | In place: run (host CPU) |
+|---|---|---|
+| 1 layer QPSK | 128 µs (29 µs) | 150 µs (42 µs) |
+| 1 layer 16QAM | 128 µs (34 µs) | 146 µs (46 µs) |
+| 1 layer 64QAM | **326 µs** (38 µs) | 346 µs (51 µs) |
+| 1 layer 256QAM | 145 µs (39 µs) | 168 µs (52 µs) |
+| 2 layers QPSK | 154 µs (33 µs) | 181 µs (47 µs) |
+| 2 layers 16QAM | 253 µs (40 µs) | 276 µs (54 µs) |
+
+### Core scaling (module test, 4 Rx, in place)
+
+| Design | 1 layer 256QAM | 2 layers 16QAM |
+|---|---|---|
+| 1 core (1x1) | 473 µs | 1998 µs |
+| 4 cores (4x1) | 228 µs | 613 µs |
+| 16 cores (4x4) | 155 µs | 265 µs |
+
+1-layer is limited by data movement beyond 4 cores, while 2-layer 16QAM is still compute-bound.
+
+### History, for orientation
+
+| Step | 1 layer 256QAM | 2 layers 16QAM |
+|---|---|---|
+| Scalar kernel, 1 core | 10–25× slower than the vector kernel | — |
+| 4 cores, vector kernel | ~550–700 µs | ~2000–2500 µs |
+| 16 cores (4×4) | ~670 µs | ~1000 µs |
+| Non-saturating 16QAM metric | — | ~900–990 µs |
+| Direct `rxdataF` (host CPU per slot ~105–120 → ~85–90 µs) | ~640–710 µs | ~880–990 µs |
+| Fixed RE range per core, unit windows | no change alone | no change alone |
+| Keep-alive | **~320 µs** | **~635 µs** |
+
+The fixed-range step only paid off once the idle wake-up, which had been hiding everything else, was removed. One slot moves about 4 MB through the shim DMAs, at an effective ~4.5–5 GB/s.
+
+## 8. Known limits and leads
+
+These are the open points, roughly by expected payoff. None has been tried unless stated.
+
+1. **1-layer 64QAM is about 2.5× slower than 256QAM** (906 vs 320 µs in `nr_ulsim`, 326 vs 145 µs in the module test), although it moves less data. Its output is special: the kernel writes 4-pair slots and the shim S2MM BD uses 4-word elements 3 words apart (`d0 = 4`, stride 3), so the next RE overwrites the filler pair. Small-element strided DMA is known to be slow (§9), so this is the first suspect. Writing packed 3-pair LLRs in the kernel, or a dense output with the host compacting, should be measured.
+2. **Data movement dominates the single-layer case.** The core-scaling table above shows it. Ideas:
+   - send the channel estimates at int8/bfp16 precision, if BLER allows;
+   - avoid the staging copy for RE-mapped symbols (DMRS/PTRS) with a shim BD per run of contiguous REs;
+   - write LLRs directly into the codeword (would save ~15 µs of host copy; needs care at element boundaries).
+3. **Only 16 of 32 compute tiles are used.** Columns 4–7 only split windows and do the loopback copy. Moving those jobs into columns 0–3, which have spare DMA channels for some streams, would free 16 cores for 2-layer 16QAM.
+4. **One design per layer count.** A single xclbin containing both kernels would remove the context switch. It is also needed for several PUSCHs or cells per run: batching them into one transaction is the preferred multi-cell design.
+5. **2-layer 64/256QAM** needs a fixed-point (or bf16) L-best seed, validated by BLER.
+6. **Keep-alive costs power.** Measuring the NPU's power with and without it, on the P185 or via `xrt-smi`, would tell whether an alternative is needed: for example keep-alive only while slots are scheduled.
+
+## 9. Gotchas
+
+- **Peano register allocator:** it crashes ("ran out of registers", "Register not in mBMm") on saturating adds through accumulators. Workarounds: select-based saturation, or splitting the kernel into `noinline` phases.
+- **Program memory is ~16 KB per core.** Each templated kernel variant costs ~1 KB; past about 12 variants the link fails. Make antenna counts run-time values where possible.
+- **Data memory is 64 KB per core,** shared by the FIFO buffers (double-buffered), the stack and statics. The kernel stack frame is ~3 KB for 1 layer and 0x1380 for 2 layers. The design sets 0x1000 / 0x1A00; with the default 0x800 the stack overflows into the input buffers and **the NPU hangs** (XRT reports "unexpected command state").
+- **Hangs:** a run that doesn't complete within 2 s disables the module for the rest of the process (`[inner_rx_aie] run did not complete`). After a hang, check `xrt-smi examine`; reloading the driver may be needed.
+- **DMA:** strided shim reads and writes with small (4-byte) elements are much slower than whole windows. `aie::interleave_custom_static` is very slow (no hardware shuffle); keep data planar.
+- **Coherence:** always `sync` what the host wrote before a run (§6.4).
+- **AIE2P has no IEEE fp16 vectors.** It has bf16, bfp16 (MX9) and emulated fp32. The fp16 intrinsics in AMD's "AIE-ML v2" documents (AM027, UG1639) are for `aie2ps`, a different chip.
+
+## 10. References
+
+- mlir-aie / IRON: https://github.com/Xilinx/mlir-aie (programming guide in `programming_guide/`, examples in `programming_examples/`); the transaction encoding is in `lib/Dialect/AIEX/Transforms/AIEDmaToNpu.cpp` and `lib/Targets/AIETargetNPU.cpp`.
+- AIE API (C++ kernel library): headers in `$MLIR_AIE_INSTALL_DIR/include/aie_api`; the aie2p specifics are in `aie_api/detail/aie2p`.
+- Peano intrinsics: `include/aie2p` in the llvm-aie install.
+- There is no public AIE2P architecture manual. The closest is AM020 (AIE-ML architecture), which covers memtiles, DMA BDs and locks.
+- XRT native API: https://xilinx.github.io/XRT/master/html/xrt_native_apis.html
+- The CPU receivers this module reproduces: `nr_channel_compensation.c` and `nr_compute_llr.c` (`nr_qpsk_llr_2layer`, `nr_qam16_llr_2layer`) in `../../src/`; the OpenCL port it started from: `../opencl/nr_irx_int.cl`.
