@@ -1351,6 +1351,11 @@ int main(int argc, char **argv)
         round++;
       } // round
 
+      // the UE TBS comes from its own decoding of the DCI, the bit buffers below are sized with the gNB TBS
+      AssertFatal(TBS == 8 * pdsch_pdu_rel15->TBSize[0],
+                  "UE TBS %u bits does not match gNB TBS %u bits: gNB and UE PDSCH configurations differ\n",
+                  TBS,
+                  8 * pdsch_pdu_rel15->TBSize[0]);
       if (test_input_bit == NULL) {
         test_input_bit = (unsigned char *)malloc16(8 * pdsch_pdu_rel15->TBSize[0]);
         estimated_output_bit = (unsigned char *)malloc16(8 * pdsch_pdu_rel15->TBSize[0]);
