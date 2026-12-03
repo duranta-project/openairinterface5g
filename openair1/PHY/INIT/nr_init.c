@@ -91,6 +91,13 @@ void reset_active_stats(PHY_VARS_gNB *gNB, int frame)
   }
 }
 
+/* number of L1 TX baseband ports (txdataF buffers)
+ * if no DBT present, each logical port is one baseband port */
+int nr_get_num_tx_bb(const nfapi_nr_config_request_scf_t *cfg)
+{
+  return cfg->dbt_config.num_dig_beams > 0 ? cfg->dbt_config.num_txrus : cfg->carrier_config.num_tx_ant.value;
+}
+
 void phy_init_nr_gNB(PHY_VARS_gNB *gNB)
 {
   // shortcuts
@@ -165,7 +172,7 @@ void phy_init_nr_gNB(PHY_VARS_gNB *gNB)
    * RU to copy/recover freq-domain memory from there */
   common_vars->rxdataF = malloc16_clear(Prx * sizeof(*common_vars->rxdataF));
 
-  common_vars->num_tx_bb = common_vars->dbt_lut ? cfg->dbt_config.num_txrus : Ptx;
+  common_vars->num_tx_bb = nr_get_num_tx_bb(cfg);
 
   /* beam_id array is common for tx and rx so the max number of both is taken */
   const unsigned int num_antenna_ports = max(common_vars->num_tx_bb, Prx);
