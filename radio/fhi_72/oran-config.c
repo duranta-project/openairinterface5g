@@ -968,14 +968,9 @@ static bool set_fh_config(void *mplane_api, int ru_idx, int num_rus, enum xran_c
 {
   AssertFatal(num_rus == 1 || num_rus == 2, "only support 1 or 2 RUs as of now\n");
   AssertFatal(ru_idx < num_rus, "illegal ru_idx %d: must be < %d\n", ru_idx, num_rus);
-  DevAssert(s7cfg->tx_num_channels > 0 && s7cfg->rx_num_channels > 0 && s7cfg->num_distributed_ru > 0);
+  DevAssert(s7cfg->num_tx_bb > 0 && s7cfg->num_rx_bb > 0 && s7cfg->num_distributed_ru > 0);
   DevAssert(s7cfg->tx_bw > 0 && s7cfg->rx_bw > 0);
-  DevAssert(s7cfg->tx_freq[0] > 0);
-  for (int i = 1; i < s7cfg->tx_num_channels; ++i)
-    DevAssert(s7cfg->tx_freq[0] == s7cfg->tx_freq[i]);
-  DevAssert(s7cfg->rx_freq[0] > 0);
-  for (int i = 1; i < s7cfg->rx_num_channels; ++i)
-    DevAssert(s7cfg->rx_freq[0] == s7cfg->rx_freq[i]);
+  DevAssert(s7cfg->tx_freq > 0 && s7cfg->rx_freq > 0);
   paramdef_t FHconfigs[] = ORAN_FH_DESC;
   paramlist_def_t FH_ConfigList = {CONFIG_STRING_ORAN_FH};
   char aprefix[MAX_OPTNAME_SIZE] = {0};

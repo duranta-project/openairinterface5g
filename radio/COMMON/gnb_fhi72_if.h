@@ -18,24 +18,20 @@ typedef struct split7_config {
   duplex_mode_t duplex_mode;
   /*! number of downlink resource blocks */
   int num_rb_dl;
-  /*! number of TX channels (=TX antennas) */
-  int tx_num_channels;
-  /*! number of RX channels (=RX antennas) */
-  int rx_num_channels;
-  /*! number of L1 TX baseband ports (txdataF buffers), <= tx_num_channels: one DL eAxC each */
+  /*! number of L1 TX baseband ports (txdataF buffers), <= RU TX antennas: one DL eAxC each */
   int num_tx_bb;
-  /*! number of L1 RX baseband ports (rxdataF buffers), <= rx_num_channels: one UL eAxC each */
+  /*! number of L1 RX baseband ports (rxdataF buffers), <= RU RX antennas: one UL eAxC each */
   int num_rx_bb;
   /*! number of distributed radio-units */
   int num_distributed_ru;
   /*! TX/RX bandwidth in Hz */
   double tx_bw;
   double rx_bw;
-  /*! TX/RX center frequency in Hz, index: [0..tx/rx_num_channels[ */
-  double tx_freq[OPENAIR0_MAX_ANTENNAS];
-  double rx_freq[OPENAIR0_MAX_ANTENNAS];
-  /*! TX gain in dB, index: [0..tx_num_channels[ */
-  double tx_gain[OPENAIR0_MAX_ANTENNAS];
+  /*! TX/RX center frequency in Hz, of every eAxC */
+  double tx_freq;
+  double rx_freq;
+  /*! TX gain in dB, of every eAxC */
+  double tx_gain;
   /*! Common numerology */
   int mu;
   /*! number of slots per frame */
@@ -44,9 +40,9 @@ typedef struct split7_config {
   int sl_ahead;
   /*! direction of each slot in a frame, as nr_slot_select(): NR_DOWNLINK_SLOT, NR_UPLINK_SLOT or NR_MIXED_SLOT (FDD: all) */
   uint8_t slot_dir[160];
-  /*! frequency-domain RX buffers, index: [0..rx_num_channels[; points to RU_t common.rxdataF */
+  /*! frequency-domain RX buffers, index: [0..num_rx_bb[; points to RU_t common.rxdataF */
   int32_t **rxdataF;
-  /*! precoded frequency-domain TX buffers, index: [0..tx_num_channels[; points to RU_t common.txdataF_BF */
+  /*! precoded frequency-domain TX buffers, index: [0..num_tx_bb[; points to RU_t common.txdataF_BF */
   int32_t **txdataF_BF;
   /*! RU thread pool for per-antenna U-plane (de)compression; NULL: inline. Points to RU_t threadPool */
   tpool_t *tpool;

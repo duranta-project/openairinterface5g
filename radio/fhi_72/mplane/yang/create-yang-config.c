@@ -235,12 +235,12 @@ static bool create_uplane_conf_v2(const ru_session_t *ru_session, const split7_c
     VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"rx-array-carriers\" node.\n");
 
     char rx_freq[16];
-    snprintf(rx_freq, sizeof(rx_freq), "%.0f", s7cfg->rx_freq[0]);
+    snprintf(rx_freq, sizeof(rx_freq), "%.0f", s7cfg->rx_freq);
     ret = lyd_new_term(rx_carrier_node, NULL, "center-of-channel-bandwidth", rx_freq, 0, NULL);
     VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"center-of-channel-bandwidth\" node.\n");
 
     char rx_arfcn[16];
-    snprintf(rx_arfcn, sizeof(rx_arfcn), "%d", to_nrarfcn(s7cfg->rx_freq[0]));
+    snprintf(rx_arfcn, sizeof(rx_arfcn), "%d", to_nrarfcn(s7cfg->rx_freq));
     ret = lyd_new_term(rx_carrier_node, NULL, "absolute-frequency-center", rx_arfcn, 0, NULL);
     VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"absolute-frequency-center\" node.\n");
 
@@ -277,12 +277,12 @@ static bool create_uplane_conf_v2(const ru_session_t *ru_session, const split7_c
     VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"tx-array-carriers\" node.\n");
 
     char tx_freq[16];
-    snprintf(tx_freq, sizeof(tx_freq), "%.0f", s7cfg->tx_freq[0]);
+    snprintf(tx_freq, sizeof(tx_freq), "%.0f", s7cfg->tx_freq);
     ret = lyd_new_term(tx_carrier_node, NULL, "center-of-channel-bandwidth", tx_freq, 0, NULL);
     VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"center-of-channel-bandwidth\" node.\n");
 
     char tx_arfcn[16];
-    snprintf(tx_arfcn, sizeof(tx_arfcn), "%d", to_nrarfcn(s7cfg->tx_freq[0]));
+    snprintf(tx_arfcn, sizeof(tx_arfcn), "%d", to_nrarfcn(s7cfg->tx_freq));
     ret = lyd_new_term(tx_carrier_node, NULL, "absolute-frequency-center", tx_arfcn, 0, NULL);
     VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"absolute-frequency-center\" node.\n");
 
@@ -293,7 +293,7 @@ static bool create_uplane_conf_v2(const ru_session_t *ru_session, const split7_c
 
     // s7cfg->tx_gain takes the value of att_tx from the RU section of gNB config file
     // we assume the same gain is applied to all channels; same as above for the frequency
-    const double tx_gain_value = ((s7cfg->tx_gain[0] * 10000) < ru_session->xran_mplane.max_tx_gain) ? (s7cfg->tx_gain[0] * 10000) : ru_session->xran_mplane.max_tx_gain;
+    const double tx_gain_value = ((s7cfg->tx_gain * 10000) < ru_session->xran_mplane.max_tx_gain) ? (s7cfg->tx_gain * 10000) : ru_session->xran_mplane.max_tx_gain;
     char tx_gain_str[8];
     snprintf(tx_gain_str, sizeof(tx_gain_str), "%.f", tx_gain_value);
     ret = lyd_new_term(tx_carrier_node, NULL, "gain", tx_gain_str, 0, NULL);
