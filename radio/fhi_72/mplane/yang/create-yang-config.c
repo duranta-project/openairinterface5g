@@ -267,7 +267,7 @@ static bool create_uplane_conf_v2(const ru_session_t *ru_session, const split7_c
     VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"active\" node.\n");
   }
 
-  const size_t num_tx_ch = s7cfg->tx_num_channels / num_rus;
+  const size_t num_tx_ch = s7cfg->num_tx_bb / num_rus;
 
   // TX carriers
   const size_t num_tx_carriers = (ru_session->ru_mplane_config.tx_carriers.num == 1) ? 1 : num_tx_ch;

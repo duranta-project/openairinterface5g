@@ -442,6 +442,8 @@ void fill_split7_2_config(const RU_t *ru)
   split7->num_rb_dl = fp->N_RB_DL;
   split7->tx_num_channels = ru->nb_tx;
   split7->rx_num_channels = ru->nb_rx;
+  split7->num_tx_bb = nr_get_num_tx_bb(config);
+  AssertFatal(split7->num_tx_bb <= ru->nb_tx, "%d L1 TX ports, but the RU has %d TX antennas\n", split7->num_tx_bb, ru->nb_tx);
   split7->num_distributed_ru = 1;
   double sample_rate;
   get_samplerate_and_bw(fp->numerology_index, fp->N_RB_DL, fp->threequarter_fs, &sample_rate, &split7->tx_bw, &split7->rx_bw);
