@@ -58,6 +58,8 @@
 #include "NR_SDAP-Config.h"
 #include "NR_RRCReconfigurationComplete.h"
 #include "NR_RRCReconfigurationComplete-IEs.h"
+#include "NR_RRCResumeComplete.h"
+#include "NR_RRCResumeComplete-IEs.h"
 #include "NR_DLInformationTransfer.h"
 #include "NR_RRCReestablishmentRequest.h"
 #include "NR_RRCResume.h"
@@ -872,6 +874,35 @@ int do_NR_RRCReconfigurationComplete(uint8_t *buffer, size_t buffer_size, const 
   LOG_I(NR_RRC,"rrcReconfigurationComplete Encoded %zd bits (%zd bytes)\n",enc_rval.encoded,(enc_rval.encoded+7)/8);
   ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_NR_UL_DCCH_Message, &ul_dcch_msg);
   return((enc_rval.encoded+7)/8);
+}
+
+/** @brief Encode RRCResumeComplete without optional fields (TS 38.331 clause 6.2.2).
+ * @return the encoded message, to be freed by the caller; empty if the encoding failed */
+byte_array_t do_RRCResumeComplete(const uint8_t Transaction_id)
+{
+  byte_array_t msg = {0};
+  NR_UL_DCCH_Message_t ul_dcch_msg = {0};
+  ul_dcch_msg.message.present = NR_UL_DCCH_MessageType_PR_c1;
+  asn1cCalloc(ul_dcch_msg.message.choice.c1, c1);
+  c1->present = NR_UL_DCCH_MessageType__c1_PR_rrcResumeComplete;
+  asn1cCalloc(c1->choice.rrcResumeComplete, resumeComplete);
+  resumeComplete->rrc_TransactionIdentifier = Transaction_id;
+  resumeComplete->criticalExtensions.present = NR_RRCResumeComplete__criticalExtensions_PR_rrcResumeComplete;
+  NR_RRCResumeComplete_IEs_t *ies = calloc_or_fail(1, sizeof(*ies));
+  resumeComplete->criticalExtensions.choice.rrcResumeComplete = ies;
+
+  if (LOG_DEBUGFLAG(DEBUG_ASN1))
+    xer_fprint(stdout, &asn_DEF_NR_UL_DCCH_Message, &ul_dcch_msg);
+
+  int val = uper_encode_to_new_buffer(&asn_DEF_NR_UL_DCCH_Message, NULL, &ul_dcch_msg, (void **)&msg.buf);
+  ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_NR_UL_DCCH_Message, &ul_dcch_msg);
+  if (val <= 0) {
+    LOG_E(NR_RRC, "ASN1 message encoding failed (RRCResumeComplete, %d)!\n", val);
+    return msg;
+  }
+  msg.len = val;
+  LOG_D(NR_RRC, "RRCResumeComplete Encoded %ld bytes\n", msg.len);
+  return msg;
 }
 
 int do_RRCSetupComplete(uint8_t *buffer,

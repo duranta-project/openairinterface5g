@@ -167,6 +167,8 @@ typedef struct {
 
 byte_array_t do_RRCResume(const nr_rrc_resume_params_t *params);
 
+byte_array_t do_RRCResumeComplete(const uint8_t Transaction_id);
+
 int do_RRCReestablishment(int8_t nh_ncc, uint8_t *const buffer, size_t buffer_size, const uint8_t Transaction_id);
 
 int do_RRCReestablishmentComplete(uint8_t *buffer, size_t buffer_size, int64_t rrc_TransactionIdentifier);

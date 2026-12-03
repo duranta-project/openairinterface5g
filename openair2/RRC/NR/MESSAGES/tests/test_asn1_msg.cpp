@@ -16,6 +16,7 @@ extern "C" {
 #include "NR_DRB-ToAddModList.h"
 #include "NR_DL-DCCH-Message.h"
 #include "NR_UL-CCCH-Message.h"
+#include "NR_UL-DCCH-Message.h"
 #include "NR_SRB-ToAddModList.h"
 #include "NR_InterFreqCarrierFreqInfo.h"
 #include "ds/byte_array.h"
@@ -262,6 +263,24 @@ TEST(nr_asn1, rrc_resume)
     EXPECT_EQ(*drb->reestablishPDCP, NR_DRB_ToAddMod__reestablishPDCP_true);
   }
   ASN_STRUCT_FREE(asn_DEF_NR_DL_DCCH_Message, msg);
+  free_byte_array(ba);
+}
+
+TEST(nr_asn1, rrc_resume_complete)
+{
+  byte_array_t ba = do_RRCResumeComplete(2);
+  ASSERT_NE(ba.buf, nullptr);
+  ASSERT_GT(ba.len, 0u);
+
+  NR_UL_DCCH_Message_t *msg = nullptr;
+  asn_dec_rval_t dec = uper_decode_complete(nullptr, &asn_DEF_NR_UL_DCCH_Message, (void **)&msg, ba.buf, ba.len);
+  ASSERT_EQ(dec.code, RC_OK);
+  ASSERT_EQ(msg->message.present, NR_UL_DCCH_MessageType_PR_c1);
+  ASSERT_EQ(msg->message.choice.c1->present, NR_UL_DCCH_MessageType__c1_PR_rrcResumeComplete);
+  const NR_RRCResumeComplete_t *complete = msg->message.choice.c1->choice.rrcResumeComplete;
+  EXPECT_EQ(complete->rrc_TransactionIdentifier, 2);
+  EXPECT_EQ(complete->criticalExtensions.present, NR_RRCResumeComplete__criticalExtensions_PR_rrcResumeComplete);
+  ASN_STRUCT_FREE(asn_DEF_NR_UL_DCCH_Message, msg);
   free_byte_array(ba);
 }
 
