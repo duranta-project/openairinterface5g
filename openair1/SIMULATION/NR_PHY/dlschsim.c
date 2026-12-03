@@ -27,6 +27,7 @@
 #include "nfapi/oai_integration/vendor_ext.h"
 #include "openair1/PHY/phy_extern_nr_ue.h"
 #include "nfapi/open-nFAPI/fapi/inc/nr_fapi_p5_utils.h"
+#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 
 //#define DEBUG_NR_DLSCHSIM
 

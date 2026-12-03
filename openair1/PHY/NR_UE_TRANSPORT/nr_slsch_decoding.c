@@ -8,6 +8,7 @@
 #include "common/utils/LOG/log.h"
 #include "executables/nr-uesoftmodem.h"
 #include <string.h>
+#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 
 //#define DEBUG_ULSCH_DECODING
 //#define gNB_DEBUG_TRACE

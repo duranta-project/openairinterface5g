@@ -9,7 +9,6 @@
 #define __NR_TRANSPORT_PROTO_UE__H__
 #include "PHY/defs_nr_UE.h"
 #include "SCHED_NR_UE/defs.h"
-#include "PHY/NR_TRANSPORT/nr_transport_common_proto.h"
 #include <math.h>
 #include "PHY/CODING/nrPolar_tools/nr_polar_psbch_defs.h"
 #include "PHY/NR_REFSIG/ss_pbch_nr.h"

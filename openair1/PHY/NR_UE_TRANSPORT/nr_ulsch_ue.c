@@ -17,7 +17,6 @@
 #include "common/utils/assertions.h"
 #include "common/utils/nr/nr_common.h"
 #include "PHY/nr_phy_common/inc/nr_phy_common.h"
-#include "PHY/NR_TRANSPORT/nr_transport_common_proto.h"
 #include "PHY/NR_TRANSPORT/nr_sch_dmrs.h"
 #include "PHY/defs_nr_common.h"
 #include "PHY/TOOLS/tools_defs.h"

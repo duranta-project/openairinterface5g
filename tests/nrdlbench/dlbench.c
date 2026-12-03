@@ -36,7 +36,6 @@
 #include "PHY/CODING/nrLDPC_coding/nrLDPC_coding_interface.h"
 #include "PHY/INIT/nr_phy_init.h"
 #include "PHY/NR_TRANSPORT/nr_dlsch.h"
-#include "PHY/NR_TRANSPORT/nr_transport_common_proto.h"
 #include "PHY/TOOLS/tools_defs.h"
 #include "PHY/defs_gNB.h"
 #include "PHY/defs_nr_common.h"
