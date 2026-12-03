@@ -308,57 +308,6 @@ static void deliver_sdu_drb(void *_ue, nr_pdcp_entity_t *entity,
   }
 }
 
-static void deliver_sdu_srb(void *_ue, nr_pdcp_entity_t *entity,
-                            char *buf, int size,
-                            const nr_pdcp_integrity_data_t *msg_integrity)
-{
-  AssertFatal(0, "deliver_sdu_srb() should not be called\n");
-  nr_pdcp_ue_t *ue = _ue;
-  int srb_id;
-  int i;
-
-  for (i = 0; i < sizeofArray(ue->srb) ; i++) {
-    if (entity == ue->srb[i]) {
-      srb_id = i+1;
-      goto srb_found;
-    }
-  }
-
-  LOG_E(PDCP, "%s:%d:%s: fatal, no SRB found for UE ID/RNTI %ld\n", __FILE__, __LINE__, __FUNCTION__, ue->ue_id);
-  exit(1);
-
-srb_found:
-  if (entity->is_gnb) {
-    MessageDef *message_p = itti_alloc_new_message(TASK_PDCP_GNB, 0, F1AP_UL_RRC_MESSAGE);
-    AssertFatal(message_p != NULL, "OUT OF MEMORY\n");
-    f1ap_ul_rrc_message_t *ul_rrc = &F1AP_UL_RRC_MESSAGE(message_p);
-    ul_rrc->gNB_CU_ue_id = ue->ue_id;
-    /* look up the correct secondary UE ID to provide complete information to
-     * RRC, the RLC-PDCP interface does not transport this information */
-    f1_ue_data_t ue_data = cu_get_f1_ue_data(ue->ue_id);
-    ul_rrc->gNB_DU_ue_id = ue_data.secondary_ue;
-    message_p->ittiMsgHeader.originInstance = ue_data.du_assoc_id;
-    ul_rrc->srb_id = srb_id;
-    ul_rrc->rrc_container = malloc(size);
-    AssertFatal(ul_rrc->rrc_container != NULL, "OUT OF MEMORY\n");
-    memcpy(ul_rrc->rrc_container, buf, size);
-    ul_rrc->rrc_container_length = size;
-    itti_send_msg_to_task(TASK_RRC_GNB, 0, message_p);
-  } else {
-    uint8_t *rrc_buffer_p = itti_malloc(TASK_PDCP_UE, TASK_RRC_NRUE, size);
-    AssertFatal(rrc_buffer_p != NULL, "OUT OF MEMORY\n");
-    memcpy(rrc_buffer_p, buf, size);
-    MessageDef *message_p = itti_alloc_new_message(TASK_PDCP_UE, 0, NR_RRC_DCCH_DATA_IND);
-    AssertFatal(message_p != NULL, "OUT OF MEMORY\n");
-    NR_RRC_DCCH_DATA_IND(message_p).dcch_index = srb_id;
-    NR_RRC_DCCH_DATA_IND(message_p).sdu_p = rrc_buffer_p;
-    NR_RRC_DCCH_DATA_IND(message_p).sdu_size = size;
-    memcpy(&NR_RRC_DCCH_DATA_IND(message_p).msg_integrity, msg_integrity, sizeof(*msg_integrity));
-    ue_id_t ue_id = ue->ue_id;
-    itti_send_msg_to_task(TASK_RRC_NRUE, ue_id, message_p);
-  }
-}
-
 /** @brief Hands a PDCP SRB PDU to RLC asynchronously */
 void deliver_pdu_srb_rlc(void *data, ue_id_t ue_id, int srb_id, char *buf, int size, int sdu_id)
 {
@@ -417,7 +366,7 @@ void add_srb(int is_gnb,
                                   0,      // PDU session ID (not relevant)
                                   false,  // has SDAP RX (not relevant)
                                   false,  // has SDAP TX (not relevant)
-                                  deliver_sdu_srb,
+                                  NULL,
                                   ue,
                                   is_gnb ? nr_pdcp_max_count_reached_srb : NULL,
                                   max_count_reached_data,
