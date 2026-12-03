@@ -3493,13 +3493,23 @@ void nr_csirs_scheduling(gNB_MAC_INST *gNB_mac, nr_cell_sched_t *cell, frame_t f
           nfapi_nr_dl_tti_csi_rs_pdu_rel15_t *csirs_pdu_rel15 = &dl_tti_csirs_pdu->csi_rs_pdu.csi_rs_pdu_rel15;
           csirs_pdu_rel15->precodingAndBeamforming.num_prgs = 1;
           csirs_pdu_rel15->precodingAndBeamforming.prg_size = resourceMapping.freqBand.nrofRBs; //1 PRG of max size
-          csirs_pdu_rel15->precodingAndBeamforming.dig_bf_interfaces = 1;
           csirs_pdu_rel15->precodingAndBeamforming.prgs_list[0].pm_idx = 0;
-          const uint16_t fapi_beam = convert_to_fapi_beam(UE->UE_beam_index, &cell->beam_info);
-          // TODO: set correctly dig_bf_interface_list when ports of same CDM group is used and PMI if used.
-          csirs_pdu_rel15->precodingAndBeamforming.prgs_list[0].dig_bf_interface_list[0].beam_idx = fapi_beam;
           const nr_pdsch_AntennaPorts_t *p = &cell->radio_config.pdsch_AntennaPorts;
           const uint16_t num_max_csi_ports = p->N1 * p->N2 * p->XP;
+          const nr_mac_config_t *rc = &cell->radio_config;
+          if (rc->num_csirs_beams > 0 && rc->num_csirs_beams == num_max_csi_ports) {
+            // One digital beam per CSI-RS port (csirs_beams, in port order), so the L1
+            // sends each port on its own beam, e.g. one TXRU per port for PMI reporting.
+            csirs_pdu_rel15->precodingAndBeamforming.dig_bf_interfaces = rc->num_csirs_beams;
+            for (int k = 0; k < rc->num_csirs_beams; k++)
+              csirs_pdu_rel15->precodingAndBeamforming.prgs_list[0].dig_bf_interface_list[k].beam_idx =
+                  convert_to_fapi_beam(rc->csirs_beams[k], &cell->beam_info);
+          } else {
+            csirs_pdu_rel15->precodingAndBeamforming.dig_bf_interfaces = 1;
+            const uint16_t fapi_beam = convert_to_fapi_beam(UE->UE_beam_index, &cell->beam_info);
+            // TODO: set correctly dig_bf_interface_list when ports of same CDM group is used and PMI if used.
+            csirs_pdu_rel15->precodingAndBeamforming.prgs_list[0].dig_bf_interface_list[0].beam_idx = fapi_beam;
+          }
           /* The L1 does not take number of spatial streams parameter into
           consideration because the CSI-RS generation function uses information
           in mapping params to determine number of ports and maps to contiguous

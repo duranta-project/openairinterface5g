@@ -1549,16 +1549,17 @@ static void check_dbt_beam_ids(const nr_beam_table_t *bt)
 }
 
 /* the beam ID names a digital beam table entry by beam_idx, not by row number */
-static void check_ssb_beams_in_dbt(const int32_t *ssb_beams, int num_ssb_beams, const nr_beam_table_t *bt)
+static void check_beams_in_dbt(const char *list_name, const int32_t *beams, int num_beams, const nr_beam_table_t *bt)
 {
-  for (int i = 0; i < num_ssb_beams; i++) {
+  for (int i = 0; i < num_beams; i++) {
     bool found = false;
     for (int b = 0; b < bt->num_beams && !found; b++)
-      found = (bt->beam_ids ? bt->beam_ids[b] : b) == ssb_beams[i];
+      found = (bt->beam_ids ? bt->beam_ids[b] : b) == beams[i];
     AssertFatal(found,
-                MACRLC_SSB_BEAMS_LIST "[%d] = %d is not a beam of the digital beam table (%d entries)\n",
+                "%s[%d] = %d is not a beam of the digital beam table (%d entries)\n",
+                list_name,
                 i,
-                ssb_beams[i],
+                beams[i],
                 bt->num_beams);
   }
 }
@@ -1752,9 +1753,32 @@ static nr_mac_config_t get_mac_config(configmodule_interface_t *cfg,
       for (int b = 0; b < num_ssb_beams; b++)
         config.ssb_beams[b] = gpd(macrlc_p, macrlc_np, MACRLC_SSB_BEAMS_LIST)->iptr[b];
       if (have_dbt)
-        check_ssb_beams_in_dbt(config.ssb_beams, num_ssb_beams, &config.bt);
+        check_beams_in_dbt(MACRLC_SSB_BEAMS_LIST, config.ssb_beams, num_ssb_beams, &config.bt);
       else
         config.beam_config.beam_id_to_ru = true;
+      /* Optional per-port CSI-RS beams: with a digital beam table, CSI-RS port k is sent
+       * on beam csirs_beams[k] instead of every port on the UE's beam (e.g. one TXRU per
+       * port, for a PMI-capable multi-port CSI-RS). Checked against the port count below. */
+      config.num_csirs_beams = gpd(macrlc_p, macrlc_np, MACRLC_CSIRS_BEAMS_LIST)->numelt;
+      if (config.num_csirs_beams > 0) {
+        AssertFatal(have_dbt, MACRLC_CSIRS_BEAMS_LIST " needs a digital beam table (" MACRLC_DBT_FILE ")\n");
+        // the OAI L1 still beamforms every CSI-RS port with the beam of the first interface
+        AssertFatal(NFAPI_MODE == NFAPI_MODE_AERIAL,
+                    MACRLC_CSIRS_BEAMS_LIST " is only supported with the Aerial L1 for now\n");
+        AssertFatal(config.num_csirs_beams <= NFAPI_MAX_NUM_BG_IF,
+                    MACRLC_CSIRS_BEAMS_LIST " has %d entries, the FAPI beamforming list holds %d\n",
+                    config.num_csirs_beams,
+                    NFAPI_MAX_NUM_BG_IF);
+        config.csirs_beams = calloc_or_fail(config.num_csirs_beams, sizeof(*config.csirs_beams));
+        for (int b = 0; b < config.num_csirs_beams; b++)
+          config.csirs_beams[b] = gpd(macrlc_p, macrlc_np, MACRLC_CSIRS_BEAMS_LIST)->iptr[b];
+        check_beams_in_dbt(MACRLC_CSIRS_BEAMS_LIST, config.csirs_beams, config.num_csirs_beams, &config.bt);
+        LOG_I(GNB_APP,
+              "CSI-RS: %d ports on per-port beams %d..%d (" MACRLC_CSIRS_BEAMS_LIST ")\n",
+              config.num_csirs_beams,
+              config.csirs_beams[0],
+              config.csirs_beams[config.num_csirs_beams - 1]);
+      }
       break;
     case BF_METHOD_DYNAMIC:
       /* TODO static beams for control, SRS-based precoding for DLSCH/ULSCH; also has
@@ -2014,16 +2038,29 @@ void RCconfig_nr_macrlc(configmodule_interface_t *cfg)
       /* The scheduler repeats the same beam ID on every beamforming port of a PDU
        * (the dig_bf_interface_list loops), so with more than one CSI port a single
        * beam's weights would be applied to all of them instead of one vector per
-       * port. */
+       * port. Multi-port is allowed only when csirs_beams gives each CSI-RS port its
+       * own beam, and PDSCH is kept unprecoded (identity_precoding_matrix), so no
+       * multi-port precoder is applied on top of a single static beam. */
       const nr_pdsch_AntennaPorts_t *ap = &config.pdsch_AntennaPorts;
       const int csi_ports = ap->N1 * ap->N2 * ap->XP;
-      AssertFatal(csi_ports == 1,
-                  "a digital beam table is only supported with one CSI port, but pdsch_AntennaPorts N1 %d N2 %d XP %d give "
-                  "%d: the same beam ID is signalled for every FAPI beamforming port\n",
-                  ap->N1,
-                  ap->N2,
-                  ap->XP,
-                  csi_ports);
+      if (csi_ports > 1) {
+        AssertFatal(config.num_csirs_beams == csi_ports,
+                    "a digital beam table with %d CSI ports (pdsch_AntennaPorts N1 %d N2 %d XP %d) needs " MACRLC_CSIRS_BEAMS_LIST
+                    " with one beam per port, got %d\n",
+                    csi_ports,
+                    ap->N1,
+                    ap->N2,
+                    ap->XP,
+                    config.num_csirs_beams);
+        AssertFatal(cell->identity_pm,
+                    "a digital beam table with %d CSI ports needs " MACRLC_IDENTITY_PM " = 1: PDSCH stays on one static beam "
+                    "per layer, a PMI precoder over the CSI ports has nothing to act on\n",
+                    csi_ports);
+      } else {
+        AssertFatal(config.num_csirs_beams <= 1,
+                    MACRLC_CSIRS_BEAMS_LIST " has %d entries but there is one CSI port\n",
+                    config.num_csirs_beams);
+      }
     }
 
   }

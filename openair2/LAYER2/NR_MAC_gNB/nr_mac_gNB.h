@@ -245,6 +245,9 @@ typedef struct nr_mac_config_s {
   /// beam IDs statically allocated to SSB/PRACH, one per transmitted SSB
   int num_ssb_beams;
   int32_t *ssb_beams;
+  /// digital beam table IDs for the CSI-RS ports, one per port; 0 = all ports on the UE's beam
+  int num_csirs_beams;
+  int32_t *csirs_beams;
   int num_agg_level_candidates[NUM_PDCCH_AGG_LEVELS];
   nr_redcap_config_t *redcap;
   nr_ptrs_config_t *ptrs;
