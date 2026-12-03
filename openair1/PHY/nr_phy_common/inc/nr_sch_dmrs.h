@@ -8,7 +8,6 @@
 #include "PHY/defs_nr_common.h"
 #include "nfapi/open-nFAPI/nfapi/public_inc/nfapi_nr_interface.h"
 
-
 void get_antenna_ports(uint8_t *ap, uint8_t n_symbs, uint8_t config);
 void get_Wt(int *Wt, const int ap, const nfapi_nr_dmrs_type_e config);
 void get_Wf(int *Wf, const int ap, const nfapi_nr_dmrs_type_e config);

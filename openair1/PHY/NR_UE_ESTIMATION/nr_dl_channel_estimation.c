@@ -10,7 +10,7 @@
 #include "nr_estimation.h"
 #include "PHY/NR_REFSIG/nr_refsig.h"
 #include "PHY/NR_REFSIG/nr_mod_table.h"
-#include "PHY/NR_TRANSPORT/nr_sch_dmrs.h"
+#include "PHY/nr_phy_common/inc/nr_sch_dmrs.h"
 #include "nr_phy_common.h"
 #include "filt16a_32.h"
 #include "T.h"
