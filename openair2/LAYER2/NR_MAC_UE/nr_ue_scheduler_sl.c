@@ -608,9 +608,7 @@ int sl_psfch_pssch_slot_index(const SL_ResourcePool_params_t *pool, size_t phy_m
   return nr_sl_psfch_row(k, min_time_gap, psfch_period);
 }
 
-bool slot_has_psfch(NR_UE_MAC_INST_t *mac, const SL_ResourcePool_params_t *pool, uint64_t abs_index_cur_slot, uint8_t psfch_period, size_t phy_sl_map_size, NR_TDD_UL_DL_ConfigCommon_t *conf) {
-  (void)mac;
-  (void)conf;
+bool slot_has_psfch(const SL_ResourcePool_params_t *pool, uint64_t abs_index_cur_slot, uint8_t psfch_period, size_t phy_sl_map_size) {
   if (psfch_period == 0)
     return false;
   const size_t bit_pos = sl_abs_slot_to_bit_pos(abs_index_cur_slot, phy_sl_map_size);
@@ -634,14 +632,13 @@ void validate_selected_sl_slot(NR_UE_MAC_INST_t *mac, bool tx, bool rx, NR_TDD_U
   AssertFatal(pool != NULL && pool->phy_sl_bitmap.buf != NULL, "Missing physical sidelink pool bitmap\n");
   const size_t map_size = (pool->phy_sl_bitmap.size << 3) - pool->phy_sl_bitmap.bits_unused;
   const uint64_t abs_slot = normalize(&frame_slot, mac->numerology);
-  AssertFatal(is_sl_slot(mac, &pool->phy_sl_bitmap, map_size, abs_slot),
+  AssertFatal(is_sl_slot(&pool->phy_sl_bitmap, map_size, abs_slot),
               "Selected slot %u.%u is not assigned to the configured sidelink resource pool\n",
               frame_slot.frame,
               frame_slot.slot);
 }
 
-bool is_sl_slot(NR_UE_MAC_INST_t *mac, BIT_STRING_t *phy_sl_bitmap, size_t phy_map_sz, uint64_t abs_slot) {
-  (void)mac;
+bool is_sl_slot(BIT_STRING_t *phy_sl_bitmap, size_t phy_map_sz, uint64_t abs_slot) {
   return phy_map_sz > 0 && get_bit_from_map(phy_sl_bitmap->buf, abs_slot % phy_map_sz);
 }
 
@@ -1296,7 +1293,6 @@ void nr_ue_sl_psfch_scheduler(NR_UE_MAC_INST_t *mac,
                               uint16_t slot,
                               long psfch_period,
                               nr_sidelink_indication_t *sl_ind,
-                              const NR_SL_BWP_ConfigCommon_r16_t *sl_bwp,
                               sl_nr_tx_config_request_t *tx_config,
                               uint8_t *config_type) {
   tx_config->sfn = frame;
@@ -1651,19 +1647,17 @@ void nr_ue_sidelink_scheduler(nr_sidelink_indication_t *sl_ind, NR_UE_MAC_INST_t
       uint8_t pool_id = 0;
       SL_ResourcePool_params_t *sl_rx_rsrc_pool = sl_mac->sl_RxPool[pool_id];
       size_t phy_map_sz = (sl_rx_rsrc_pool->phy_sl_bitmap.size << 3) - sl_rx_rsrc_pool->phy_sl_bitmap.bits_unused;
-      rx_allowed = is_sl_slot(mac, &sl_rx_rsrc_pool->phy_sl_bitmap, phy_map_sz, rx_abs_slot);
+      rx_allowed = is_sl_slot(&sl_rx_rsrc_pool->phy_sl_bitmap, phy_map_sz, rx_abs_slot);
       rx_config.sfn = frame;
       rx_config.slot = slot;
       long rx_psfch_period = 0;
       if (mac->sl_rx_res_pool->sl_PSFCH_Config_r16 && mac->sl_rx_res_pool->sl_PSFCH_Config_r16->choice.setup
           && mac->sl_rx_res_pool->sl_PSFCH_Config_r16->choice.setup->sl_PSFCH_Period_r16)
         rx_psfch_period = psfch_periods[*mac->sl_rx_res_pool->sl_PSFCH_Config_r16->choice.setup->sl_PSFCH_Period_r16];
-      bool rx_slot_has_psfch = slot_has_psfch(mac,
-                                              sl_rx_rsrc_pool,
+      bool rx_slot_has_psfch = slot_has_psfch(sl_rx_rsrc_pool,
                                               rx_abs_slot,
                                               rx_psfch_period,
-                                              phy_map_sz,
-                                              mac->SL_MAC_PARAMS->sl_TDD_config);
+                                              phy_map_sz);
       LOG_D(NR_MAC,
             "%4d.%2d RX-pool PSFCH=%d period=%ld; TX-pool feedback period=%ld\n",
             frame,
@@ -1681,12 +1675,10 @@ void nr_ue_sidelink_scheduler(nr_sidelink_indication_t *sl_ind, NR_UE_MAC_INST_t
 
       SL_ResourcePool_params_t *sl_tx_rsrc_pool = sl_mac->sl_TxPool[pool_id];
       size_t tx_phy_map_sz = (sl_tx_rsrc_pool->phy_sl_bitmap.size << 3) - sl_tx_rsrc_pool->phy_sl_bitmap.bits_unused;
-      bool feedback_slot_has_psfch = slot_has_psfch(mac,
-                                                    sl_tx_rsrc_pool,
+      bool feedback_slot_has_psfch = slot_has_psfch(sl_tx_rsrc_pool,
                                                     rx_abs_slot,
                                                     psfch_period,
-                                                    tx_phy_map_sz,
-                                                    mac->SL_MAC_PARAMS->sl_TDD_config);
+                                                    tx_phy_map_sz);
 
       /* 37aba09737: If this slot is a PSFCH occasion for any pending HARQ, arm
        * the slot for standalone PSFCH RX (TX UE listening for ACK/NACK).
@@ -1705,7 +1697,7 @@ void nr_ue_sidelink_scheduler(nr_sidelink_indication_t *sl_ind, NR_UE_MAC_INST_t
                   slot,
                   matched,
                   rx_allowed);
-            configure_psfch_params_rx(mac->ue_id, mac, &rx_config);
+            configure_psfch_params_rx(mac, &rx_config);
             if (rx_config.sl_rx_config_list[0].num_psfch_pdus > 0) {
               /* Retain PSCCH monitoring only in RX-pool slots.  A TX-pool
                * PSFCH occasion can still require standalone feedback RX. */
@@ -1742,7 +1734,6 @@ void nr_ue_sidelink_scheduler(nr_sidelink_indication_t *sl_ind, NR_UE_MAC_INST_t
                              sl_ind->slot_tx,
                              outgoing_psfch_period,
                              sl_ind,
-                             mac->sl_bwp,
                              &tx_config,
                              &tti_action);
       reset_sched_psfch(mac, sl_ind->frame_tx, sl_ind->slot_tx);
@@ -1784,7 +1775,6 @@ void nr_ue_sidelink_scheduler(nr_sidelink_indication_t *sl_ind, NR_UE_MAC_INST_t
 
 seq_arr_t get_nr_sl_comm_opportunities(NR_UE_MAC_INST_t *mac,
                                     uint64_t abs_idx_cur_slot,
-                                    uint8_t bwp_id,
                                     uint16_t mu,
                                     uint16_t pool_id,
                                     uint8_t t1,
@@ -1813,7 +1803,7 @@ seq_arr_t get_nr_sl_comm_opportunities(NR_UE_MAC_INST_t *mac,
 
   bool sl_has_psfch = false;
   for (uint64_t i = first_abs_slot_ind; i <= last_abs_slot_ind; i++) {
-    if (is_sl_slot(mac, &sl_tx_rsrc_pool->phy_sl_bitmap, phy_map_sz, i)) // slot is a sidelink slot
+    if (is_sl_slot(&sl_tx_rsrc_pool->phy_sl_bitmap, phy_map_sz, i)) // slot is a sidelink slot
     {
       // PSCCH
       // Number of  RBs used for PSCCH
@@ -1830,7 +1820,7 @@ seq_arr_t get_nr_sl_comm_opportunities(NR_UE_MAC_INST_t *mac,
       uint8_t start_sl_pscch_sym = 1;
       // PSSCH
       uint16_t sl_pssch_sym_start = *mac->sl_bwp->sl_BWP_Generic_r16->sl_StartSymbol_r16;
-      sl_has_psfch = slot_has_psfch(mac, sl_tx_rsrc_pool, i, psfch_period, phy_map_sz, mac->SL_MAC_PARAMS->sl_TDD_config);
+      sl_has_psfch = slot_has_psfch(sl_tx_rsrc_pool, i, psfch_period, phy_map_sz);
       int num_psfch_symbols = 0;
       if (sl_has_psfch && resource_pool->sl_PSFCH_Config_r16 && resource_pool->sl_PSFCH_Config_r16->choice.setup->sl_PSFCH_Period_r16
           && *resource_pool->sl_PSFCH_Config_r16->choice.setup->sl_PSFCH_Period_r16 > 0) {
@@ -2200,7 +2190,6 @@ static void free_sl_projection(void *projection)
 seq_arr_t* get_candidate_resources(frameslot_t *frame_slot, NR_UE_MAC_INST_t *mac, seq_arr_t *sensing_data, seq_arr_t *transmit_history) {
 
   uint16_t pool_id = 0;
-  uint8_t bwp_id = 0;
   sl_nr_ue_mac_params_t *sl_mac = mac->SL_MAC_PARAMS;
   uint8_t mu = sl_mac->sl_phy_config.sl_config_req.sl_bwp_config.sl_scs;
   nr_sl_transmission_params_t *sl_tx_params = &sl_mac->mac_tx_params;
@@ -2248,7 +2237,6 @@ seq_arr_t* get_candidate_resources(frameslot_t *frame_slot, NR_UE_MAC_INST_t *ma
   // Find sidelink slots from tx_phy_sl_bitmap
   seq_arr_t candidate_slots = get_nr_sl_comm_opportunities(mac,
                                                  abs_slot_ind,
-                                                 bwp_id,
                                                  mu,
                                                  pool_id,
                                                  t1,

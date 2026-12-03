@@ -1213,7 +1213,7 @@ void *UE_thread(void *arg)
 
         SL_ResourcePool_params_t *sl_tx_rsrc_pool = mac->SL_MAC_PARAMS->sl_TxPool[pool_id];
         uint16_t phy_map_sz_tx = ((sl_tx_rsrc_pool->phy_sl_bitmap.size << 3) - sl_tx_rsrc_pool->phy_sl_bitmap.bits_unused);
-        bool sl_tx_slot = is_sl_slot(mac, &sl_tx_rsrc_pool->phy_sl_bitmap, phy_map_sz_tx, absolute_slot + duration_rx_to_tx);
+        bool sl_tx_slot = is_sl_slot(&sl_tx_rsrc_pool->phy_sl_bitmap, phy_map_sz_tx, absolute_slot + duration_rx_to_tx);
         if (sl_tx_slot) {
           frameslot_t frame_slot_tx;
           frame_slot_tx.frame = curMsg.proc.frame_tx;
@@ -1224,7 +1224,7 @@ void *UE_thread(void *arg)
 
         SL_ResourcePool_params_t *sl_rx_rsrc_pool = mac->SL_MAC_PARAMS->sl_RxPool[pool_id];
         uint16_t phy_map_sz_rx = ((sl_rx_rsrc_pool->phy_sl_bitmap.size << 3) - sl_rx_rsrc_pool->phy_sl_bitmap.bits_unused);
-        bool sl_rx_slot = is_sl_slot(mac, &sl_rx_rsrc_pool->phy_sl_bitmap, phy_map_sz_rx, absolute_slot);
+        bool sl_rx_slot = is_sl_slot(&sl_rx_rsrc_pool->phy_sl_bitmap, phy_map_sz_rx, absolute_slot);
         if (sl_rx_slot) {
           frameslot_t frame_slot_rx;
           frame_slot_rx.frame = curMsg.proc.frame_rx;

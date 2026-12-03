@@ -62,7 +62,7 @@ void reset_sl_harq_list(NR_SL_UE_sched_ctrl_t *sched_ctrl) {
   sched_ctrl->sched_sl_bytes = 0;
 }
 
-void abort_nr_ue_sl_harq(NR_UE_MAC_INST_t *mac, int8_t harq_pid, NR_SL_UE_info_t *UE_info)
+void abort_nr_ue_sl_harq(int8_t harq_pid, NR_SL_UE_info_t *UE_info)
 {
   NR_SL_UE_sched_ctrl_t *sched_ctrl = &UE_info->UE_sched_ctrl;
 
@@ -129,7 +129,7 @@ void handle_nr_ue_sl_harq(module_id_t mod_id,
             "src id %4d, Slharq id %d crc failed in all rounds\n",
             src_id,
             harq_pid);
-      abort_nr_ue_sl_harq(mac, harq_pid, UE);
+      abort_nr_ue_sl_harq(harq_pid, UE);
     } else {
       harq->round++;
       LOG_D(NR_MAC,
@@ -156,7 +156,7 @@ void handle_nr_ue_sl_harq(module_id_t mod_id,
     harq->feedback_slot = -1;
     if (harq->round >= (HARQ_ROUND_MAX - 1)) {
       UE->mac_sl_stats.cumul_round[HARQ_ROUND_MAX]++;
-      abort_nr_ue_sl_harq(mac, harq_pid, UE);
+      abort_nr_ue_sl_harq(harq_pid, UE);
     } else {
       harq->round++;
       id_list_push_back(&sched_ctrl->retrans_sl_harq, harq_pid);
@@ -246,7 +246,7 @@ void handle_nr_ue_sl_psfch(module_id_t mod_id,
             result->ack_nack < 0 ? "DTX" : "NACK",
             result->peer_id,
             result->harq_pid);
-      abort_nr_ue_sl_harq(mac, result->harq_pid, UE);
+      abort_nr_ue_sl_harq(result->harq_pid, UE);
     } else {
       harq->round++;
       LOG_D(NR_MAC,
@@ -395,7 +395,7 @@ void nr_schedule_slsch(NR_UE_MAC_INST_t *mac, int frameP, int slotP, nr_sci_pdu_
   uint64_t tx_abs_slot = normalize(&fs, mu);
   SL_ResourcePool_params_t *sl_tx_rsrc_pool = sl_mac->sl_TxPool[pool_id];
   size_t phy_map_sz = ((sl_tx_rsrc_pool->phy_sl_bitmap.size << 3) - sl_tx_rsrc_pool->phy_sl_bitmap.bits_unused);
-  bool sl_has_psfch = slot_has_psfch(mac, sl_tx_rsrc_pool, tx_abs_slot, psfch_period, phy_map_sz, mac->SL_MAC_PARAMS->sl_TDD_config);
+  bool sl_has_psfch = slot_has_psfch(sl_tx_rsrc_pool, tx_abs_slot, psfch_period, phy_map_sz);
   /* TS 38.214 8.1.3.2: for periods 2 and 4, SCI 1-A signals whether
    * this PSSCH allocation has the three-symbol PSFCH overhead. */
   sci_pdu->psfch_overhead.val =
