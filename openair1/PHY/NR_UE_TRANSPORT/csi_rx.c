@@ -28,82 +28,6 @@
 //#define NR_CSIRS_DEBUG
 //#define NR_CSIIM_DEBUG
 
-static void nr_det_A_2x2(c16_t *a_mf_00,
-                         c16_t *a_mf_01,
-                         c16_t *a_mf_10,
-                         c16_t *a_mf_11,
-                         int32_t *det_fin,
-                         const unsigned short nb_rb)
-{
-  simde__m128i *a_mf_00_128 = (simde__m128i *)a_mf_00;
-  simde__m128i *a_mf_01_128 = (simde__m128i *)a_mf_01;
-  simde__m128i *a_mf_10_128 = (simde__m128i *)a_mf_10;
-  simde__m128i *a_mf_11_128 = (simde__m128i *)a_mf_11;
-  simde__m128i *det_fin_128 = (simde__m128i *)det_fin;
-
-  for (int rb = 0; rb < 3 * nb_rb; rb++) {
-    // complex multiplication (I_a+jQ_a)(I_d+jQ_d) = (I_aI_d - Q_aQ_d) + j(Q_aI_d + I_aQ_d)
-    // The imag part is often zero, we compute only the real part
-    simde__m128i ad_re_128 = simde_mm_madd_epi16(oai_mm_conj(a_mf_00_128[0]), a_mf_11_128[0]); // Re: I_a0*I_d0 - Q_a1*Q_d1
-
-    // complex multiplication (I_b+jQ_b)(I_c+jQ_c) = (I_bI_c - Q_bQ_c) + j(Q_bI_c + I_bQ_c)
-    // The imag part is often zero, we compute only the real part
-    simde__m128i bc_re_128 = simde_mm_madd_epi16(oai_mm_conj(a_mf_01_128[0]), a_mf_10_128[0]); // Re: I_b0*I_c0 - Q_b1*Q_c1
-
-    simde__m128i det_re_128 = simde_mm_sub_epi32(ad_re_128, bc_re_128);
-
-    // det in Q30 format
-    det_fin_128[0] = simde_mm_abs_epi32(det_re_128);
-
-    det_fin_128 += 1;
-    a_mf_00_128 += 1;
-    a_mf_01_128 += 1;
-    a_mf_10_128 += 1;
-    a_mf_11_128 += 1;
-  }
-}
-
-/*
- * nr_sq_matrix_elem(): Calculate the squares of the elements of a matrix
- */
-static void nr_sq_matrix_elem(c16_t *a, int32_t *a_sq, const unsigned short nb_rb)
-{
-  simde__m128i *a_128 = (simde__m128i *)a;
-  simde__m128i *a_sq_128 = (simde__m128i *)a_sq;
-  for (int rb = 0; rb < 3 * nb_rb; rb++) {
-    a_sq_128[0] = simde_mm_madd_epi16(a_128[0], a_128[0]);
-    a_sq_128 += 1;
-    a_128 += 1;
-  }
-}
-
-/*
- * Frobenius norm^2 of A
- */
-static void nr_frob_norm_2x2(int32_t *a_00_sq,
-                             int32_t *a_01_sq,
-                             int32_t *a_10_sq,
-                             int32_t *a_11_sq,
-                             int32_t *num_fin,
-                             const unsigned short nb_rb)
-{
-  simde__m128i *a_00_sq_128 = (simde__m128i *)a_00_sq;
-  simde__m128i *a_01_sq_128 = (simde__m128i *)a_01_sq;
-  simde__m128i *a_10_sq_128 = (simde__m128i *)a_10_sq;
-  simde__m128i *a_11_sq_128 = (simde__m128i *)a_11_sq;
-  simde__m128i *num_fin_128 = (simde__m128i *)num_fin;
-  for (int rb = 0; rb < 3 * nb_rb; rb++) {
-    simde__m128i sq_a_plus_sq_d_128 = simde_mm_add_epi32(a_00_sq_128[0], a_11_sq_128[0]);
-    simde__m128i sq_b_plus_sq_c_128 = simde_mm_add_epi32(a_01_sq_128[0], a_10_sq_128[0]);
-    num_fin_128[0] = simde_mm_add_epi32(sq_a_plus_sq_d_128, sq_b_plus_sq_c_128);
-    num_fin_128 += 1;
-    a_00_sq_128 += 1;
-    a_01_sq_128 += 1;
-    a_10_sq_128 += 1;
-    a_11_sq_128 += 1;
-  }
-}
-
 bool is_csi_rs_in_symbol(const fapi_nr_dl_config_csirs_pdu_rel15_t csirs_config_pdu, const int symbol) {
 
   bool ret = false;
@@ -260,12 +184,10 @@ static int nr_csi_rs_channel_estimation(const NR_DL_FRAME_PARMS *fp,
                                         const csi_mapping_parms_t *csi_mapping,
                                         const int CDM_group_size,
                                         c16_t csi_rs_ls_estimated_channel[][csi_mapping->ports][fp->ofdm_symbol_size],
-                                        c16_t csi_rs_estimated_channel_freq[][csi_mapping->ports][fp->ofdm_symbol_size],
-                                        int16_t *log2_maxh)
+                                        c16_t csi_rs_estimated_channel_freq[][csi_mapping->ports][fp->ofdm_symbol_size])
 {
   const int meas_bitmap = csirs_config_pdu->measurement_bitmap;
   AssertFatal(meas_bitmap != 1, "No need to do CSI-RS channel estimation for only RSRP measurment\n");
-  int maxh = 0;
 
   for (int ant_rx = 0; ant_rx < fp->nb_antennas_rx; ant_rx++) {
 
@@ -371,19 +293,6 @@ static int nr_csi_rs_channel_estimation(const NR_DL_FRAME_PARMS *fp,
     if (meas_bitmap == 0)
       continue;
 
-    /// For log2_maxh computation
-    AssertFatal(csirs_config_pdu->nr_of_rbs > 0, " nr_of_rbs needs to be greater than 0\n");
-    for (int rb = csirs_config_pdu->start_rb; rb < stop_rb; rb++) {
-      if (csirs_config_pdu->freq_density <= 1 && csirs_config_pdu->freq_density != (rb % 2)) {
-        continue;
-      }
-      uint16_t k = rb * NR_NB_SC_PER_RB;
-      for (uint16_t port_tx = 0; port_tx < csi_mapping->ports; port_tx++) {
-        c16_t *csi_rs_estimated_channel16 = &csi_rs_estimated_channel_freq[ant_rx][port_tx][k];
-        maxh = cmax3(maxh, abs(csi_rs_estimated_channel16->r), abs(csi_rs_estimated_channel16->i));
-      }
-    }
-
 #ifdef NR_CSIRS_DEBUG
     for (int k = 0; k < fp->ofdm_symbol_size; k++) {
       int rb = k / NR_NB_SC_PER_RB;
@@ -404,233 +313,34 @@ static int nr_csi_rs_channel_estimation(const NR_DL_FRAME_PARMS *fp,
 #endif
   }
 
-  if (meas_bitmap > 1) {
-    *log2_maxh = log2_approx(maxh - 1);
-  }
-
   return 0;
 }
 
-/*
- * Rank Indicator (RI) estimation based on the condition number of the CSI-RS channel correlation matrix.
- *
- * For the estimated MIMO channel H (rows -> UE receive antenna, columns -> transmit layers), the algorithm computes either:
- *      A = H^H x H
- * or equivalently:
- *      A = H x H^H
- * depending on which dimension is smaller, such that A remains 2x2.
- *
- * In the 2x2 case:
- *      A = | a b |
- *          | c d |
- *
- * The condition metric is approximated as:
- *                           ||A||²_F
- *      cond_dB = 10log10( ------------ )
- *                            det(A)
- * where:
- *      ||A||²_F = |a|² + |b|² + |c|² + |d|²
- * and
- *      det(A) = ad - bc
- *
- * This metric is related to the matrix condition number:
- *      lambda_max / lambda_min
- * where lambda_max and lambda_min are the largest and smallest eigenvalues of A.
- *
- * Similar eigenvalues indicate low spatial correlation and good layer separability (RI = 2), while highly unbalanced eigenvalues
- * indicate an ill-conditioned channel and rank-1 preference.
- *
- * The condition metric is evaluated for each CSI-RS RE and compared against a fixed threshold (5 dB).
- */
-static int nr_csi_rs_ri_estimation_2(int nb_antennas_rx,
-                                     int N_ports,
-                                     int ofdm_sz,
-                                     const c16_t ch_freq[][N_ports][ofdm_sz],
-                                     int start_rb,
-                                     int nr_of_rbs,
-                                     int freq_density,
-                                     int16_t log2_maxh)
+// Rank, PMI and codeword SINR: with PMI, Type I single-panel codebook of 2, 4, 8 or 12 ports (TS 38.214 Tables
+// 5.2.2.2.1-1, -5 and -6); without, the ports of TS 38.214 Section 5.2.1.4.2
+static bool nr_csi_rs_ri_pmi_sinr(int nb_antennas_rx,
+                                  int N_ports,
+                                  int osz,
+                                  const c16_t ch_freq[][N_ports][osz],
+                                  const fapi_nr_dl_config_csirs_pdu_rel15_t *cfg,
+                                  uint32_t noise,
+                                  uint8_t *rank_indicator,
+                                  nr_csi_pmi_t *pmi,
+                                  int32_t *precoded_sinr_dB)
 {
-  // Choose between H^H*H (sum over RX antennas) and H*H^H (sum over TX ports)
-  // so that the resulting A matrix stays 2x2 regardless of the asymmetric dimension.
-  const bool is_HhxH = (N_ports <= nb_antennas_rx);
-  const int A_dim = 2; // min(nb_antennas_rx, N_ports), always 2 here
-  const int outer_dim = is_HhxH ? nb_antennas_rx : N_ports; // dimension being summed over
-
-  // A 12 dB threshold was chosen to allow rank-2 operation also in moderately correlated channels.
-  // A fairly conservative value for many real-world scenarios would be 5. While 18 would almost always give RI = 2.
-  // Add 3 dB since ||A||^2_F / det(A) has a theoretical 3 dB floor for an ideal 2x2 channel, i.e., 12 + 3 = 15.
-  const int cond_dB_threshold = 15;
-  int count = 0;
-
-  // 2x2 correlation matrix A and per-subcarrier intermediates.
-  c16_t A[A_dim][A_dim][ofdm_sz] __attribute__((aligned(32)));
-  memset(A, 0, sizeof(A));
-  int32_t A_sq[A_dim][A_dim][ofdm_sz] __attribute__((aligned(32)));
-  int32_t det_A[ofdm_sz] __attribute__((aligned(32)));
-  int32_t A_frob_norm_sq[ofdm_sz] __attribute__((aligned(32)));
-
-  // Scratch buffer for one conj-product, reused across the (i, j, outer) triple loop.
-  c16_t conjch_ch[ofdm_sz] __attribute__((aligned(32)));
-
-  for (int rb = start_rb; rb < start_rb + nr_of_rbs; rb++) {
-    if (freq_density <= 1 && freq_density != (rb % 2))
-      continue;
-    const int k = rb * NR_NB_SC_PER_RB;
-
-    // Accumulate A[i][j] over the outer dimension:
-    //   is_HhxH : A[i][j] = sum_{m} conj(ch[m][i]) * ch[m][j]      (m = RX antenna)
-    //   !is_HhxH: A[i][j] = sum_{m} conj(ch[i][m]) * ch[j][m]      (m = TX port; gives (H*H^H)^T)
-    for (int idx_outer = 0; idx_outer < outer_dim; idx_outer++) {
-      for (int i = 0; i < A_dim; i++) {
-        for (int j = 0; j < A_dim; j++) {
-          const c16_t *ch_for_conj = is_HhxH ? &ch_freq[idx_outer][i][k] : &ch_freq[i][idx_outer][k];
-          const c16_t *ch_plain = is_HhxH ? &ch_freq[idx_outer][j][k] : &ch_freq[j][idx_outer][k];
-          // conjch_ch = conj(ch_for_conj) * ch_plain over 1 RB (12 subcarriers)
-          mult_cpx_conj_vector((c16_t *)ch_for_conj, (c16_t *)ch_plain, &conjch_ch[k], NR_NB_SC_PER_RB, log2_maxh);
-          // A[i][j] += conjch_ch
-          nr_a_sum_b(&A[i][j][k], &conjch_ch[k], 1);
-        }
-      }
-    }
-
-    // Determinant of A (denominator of the condition metric).
-    nr_det_A_2x2(&A[0][0][k], &A[0][1][k], &A[1][0][k], &A[1][1][k], &det_A[k], 1);
-
-    // Per-element |A_ij|^2 and their sum -> Frobenius norm^2 of A (numerator).
-    nr_sq_matrix_elem(&A[0][0][k], &A_sq[0][0][k], 1);
-    nr_sq_matrix_elem(&A[0][1][k], &A_sq[0][1][k], 1);
-    nr_sq_matrix_elem(&A[1][0][k], &A_sq[1][0][k], 1);
-    nr_sq_matrix_elem(&A[1][1][k], &A_sq[1][1][k], 1);
-    nr_frob_norm_2x2(&A_sq[0][0][k], &A_sq[0][1][k], &A_sq[1][0][k], &A_sq[1][1][k], &A_frob_norm_sq[k], 1);
-
-#ifdef NR_CSIRS_DEBUG
-    for (int i = 0; i < A_dim; i++) {
-      for (int j = 0; j < A_dim; j++) {
-        c16_t *a_k = &A[i][j][k];
-        int32_t *a_sq_k = &A_sq[i][j][k];
-        LOG_I(NR_PHY, "A[%i][%i][%i] = (%i, %i)\n", i, j, k, a_k->r, a_k->i);
-        LOG_I(NR_PHY, "A_sq[%i][%i][%i] = %i\n", i, j, k, *a_sq_k);
-      }
-    }
-    LOG_I(NR_PHY, "(%i) det_A = %i\n", k, det_A[k]);
-    LOG_I(NR_PHY, "(%i) A_frob_norm_sq = %i\n", k, A_frob_norm_sq[k]);
-#endif
-
-    // Evaluate the condition metric per RE and run a majority vote.
-    for (int sc_idx = 0; sc_idx < NR_NB_SC_PER_RB; sc_idx++) {
-      int8_t denum_db = dB_fixed(det_A[k + sc_idx]);
-      int8_t numer_db = dB_fixed(A_frob_norm_sq[k + sc_idx]);
-      int cond_db = numer_db - denum_db;
-
-#ifdef NR_CSIRS_DEBUG
-      LOG_I(NR_PHY, "denum_db = %i, numer_db = %i, cond_db = %i\n", denum_db, numer_db, cond_db);
-#endif
-
-      if (cond_db < cond_dB_threshold)
-        count++;
-      else
-        count--;
-    }
+  const bool with_pmi = (cfg->measurement_bitmap & (1 << 3)) && N_ports > 1;
+  if (with_pmi && cfg->codebook_n1 == 0) {
+    LOG_W(NR_PHY, "PMI not implemented for %d ports with this codebook\n", N_ports);
+    return false;
   }
-
-#ifdef NR_CSIRS_DEBUG
-  LOG_I(NR_PHY, "count = %i\n", count);
-#endif
-
-  // Rank 2 if the channel is well-conditioned in the majority of REs, rank 1 otherwise.
-  if (count > 0) {
-#ifdef NR_CSIRS_DEBUG
-    LOG_I(NR_PHY, "rank = 2\n");
-#endif
-    return 1;
-  } else {
-#ifdef NR_CSIRS_DEBUG
-    LOG_I(NR_PHY, "rank = 1\n");
-#endif
-    return 0;
-  }
-}
-
-static int nr_csi_rs_ri_estimation(const PHY_VARS_NR_UE *ue,
-                                   const fapi_nr_dl_config_csirs_pdu_rel15_t *csirs_config_pdu,
-                                   const uint8_t N_ports,
-                                   const c16_t csi_rs_estimated_channel_freq[][N_ports][ue->frame_parms.ofdm_symbol_size],
-                                   const int16_t log2_maxh)
-{
-  const NR_DL_FRAME_PARMS *fp = &ue->frame_parms;
-  const int max_rank = min(fp->nb_antennas_rx, N_ports);
-  switch (max_rank) {
-    case 1:
-      return 0;
-    case 2:
-      return nr_csi_rs_ri_estimation_2(fp->nb_antennas_rx,
-                                       N_ports,
-                                       fp->ofdm_symbol_size,
-                                       csi_rs_estimated_channel_freq,
-                                       csirs_config_pdu->start_rb,
-                                       csirs_config_pdu->nr_of_rbs,
-                                       csirs_config_pdu->freq_density,
-                                       log2_maxh);
-    default:
-      LOG_W(NR_PHY, "Rank indicator computation is not implemented for %i x %i system\n", fp->nb_antennas_rx, N_ports);
-      return 0;
-  }
-}
-
-// SISO case
-static void nr_csi_rs_pmi_1port(int nb_antennas_rx,
-                                int N_ports,
-                                int osz,
-                                const c16_t ch_freq[][N_ports][osz],
-                                const fapi_nr_dl_config_csirs_pdu_rel15_t *cfg,
-                                uint32_t noise,
-                                int32_t *precoded_sinr_dB)
-{
-  int64_t signal_power = 0;
-  int num_h_vectors = 0;
-  for (int rb = cfg->start_rb; rb < cfg->start_rb + cfg->nr_of_rbs; rb++) {
-    if (cfg->freq_density <= 1 && cfg->freq_density != (rb % 2))
-      continue;
-    int k = rb * NR_NB_SC_PER_RB;
-    for (int ant_rx = 0; ant_rx < nb_antennas_rx; ant_rx++) {
-      c16_t h = ch_freq[ant_rx][0][k];
-      signal_power += (int64_t)h.r * h.r + (int64_t)h.i * h.i;
-    }
-    num_h_vectors++;
-  }
-  if (num_h_vectors == 0)
-    return;
-
-  signal_power /= num_h_vectors;
-  *precoded_sinr_dB = dB_fixed(signal_power) - dB_fixed(noise);
-
-  LOG_D(NR_PHY,
-        "[nr_csi_rs_pmi_1port] signal_power = %li (%i dB), noise = %u (%i dB)\n  --> precoded_sinr_dB = %i dB\n",
-        signal_power,
-        (int)(10 * log10(signal_power)),
-        noise,
-        (int)(10 * log10(noise)),
-        *precoded_sinr_dB);
-}
-
-// Rank and Type I single-panel PMI selected jointly; 2, 4, 8 or 12 ports (TS 38.214 Tables 5.2.2.2.1-1, -5 and -6)
-static bool nr_csi_rs_ri_pmi_single_panel(int nb_antennas_rx,
-                                          int N_ports,
-                                          int osz,
-                                          const c16_t ch_freq[][N_ports][osz],
-                                          const fapi_nr_dl_config_csirs_pdu_rel15_t *cfg,
-                                          uint32_t noise,
-                                          uint8_t *rank_indicator,
-                                          nr_csi_pmi_t *pmi,
-                                          int32_t *precoded_sinr_dB)
-{
-  if (N_ports != 2 * cfg->codebook_n1 * cfg->codebook_n2) {
+  if (with_pmi && N_ports != 2 * cfg->codebook_n1 * cfg->codebook_n2) {
     LOG_W(NR_PHY, "PMI: %d CSI-RS ports do not match codebook N1 %d N2 %d\n", N_ports, cfg->codebook_n1, cfg->codebook_n2);
     return false;
   }
+  // without PMI, layers are on the first ports only
+  const int ports = with_pmi ? N_ports : min(N_ports, NR_CSI_PMI_MAX_RANK);
   // R = sum H^H H over the measured REs, upper triangle only.
-  c64_t R[N_ports][N_ports];
+  c64_t R[ports][ports];
   memset(R, 0, sizeof(R));
   int num_h_vectors = 0;
   for (int rb = cfg->start_rb; rb < cfg->start_rb + cfg->nr_of_rbs; rb++) {
@@ -638,8 +348,8 @@ static bool nr_csi_rs_ri_pmi_single_panel(int nb_antennas_rx,
       continue;
     int k = rb * NR_NB_SC_PER_RB;
     for (int ant_rx = 0; ant_rx < nb_antennas_rx; ant_rx++) {
-      for (int i = 0; i < N_ports; i++)
-        for (int j = i; j < N_ports; j++)
+      for (int i = 0; i < ports; i++)
+        for (int j = i; j < ports; j++)
           R[i][j] = c64x16maddConjShift(ch_freq[ant_rx][i][k], ch_freq[ant_rx][j][k], R[i][j], 0);
     }
     num_h_vectors++;
@@ -649,22 +359,31 @@ static bool nr_csi_rs_ri_pmi_single_panel(int nb_antennas_rx,
 
   int rank = 1;
   int sinr_dB = 0;
-  if (!nr_csi_ri_pmi_type1_single_panel(cfg->codebook_n1,
-                                        cfg->codebook_n2,
-                                        nb_antennas_rx,
-                                        cfg->ri_restriction,
-                                        &R[0][0],
-                                        num_h_vectors,
-                                        noise,
-                                        cfg->codebook_subset,
-                                        &rank,
-                                        pmi,
-                                        &sinr_dB)) {
-    LOG_W(NR_PHY,
-          "PMI: no precoder for %d ports allowed by RI restriction 0x%02x and the codebook subset restriction\n",
-          N_ports,
-          cfg->ri_restriction);
-    return false;
+  if (with_pmi) {
+    if (!nr_csi_ri_pmi_type1_single_panel(cfg->codebook_n1,
+                                          cfg->codebook_n2,
+                                          nb_antennas_rx,
+                                          cfg->ri_restriction,
+                                          &R[0][0],
+                                          num_h_vectors,
+                                          noise,
+                                          cfg->codebook_subset,
+                                          &rank,
+                                          pmi,
+                                          &sinr_dB)) {
+      LOG_W(NR_PHY,
+            "PMI: no precoder for %d ports allowed by RI restriction 0x%02x and the codebook subset restriction\n",
+            N_ports,
+            cfg->ri_restriction);
+      return false;
+    }
+  } else {
+    // RI not reported: rank 1
+    const uint8_t ri_restriction = cfg->measurement_bitmap & (1 << 1) ? cfg->ri_restriction : 1;
+    if (!nr_csi_ri_port_selection(ports, nb_antennas_rx, ri_restriction, &R[0][0], num_h_vectors, noise, &rank, &sinr_dB)) {
+      LOG_W(NR_PHY, "RI: no rank of %d ports allowed by RI restriction 0x%02x\n", N_ports, ri_restriction);
+      return false;
+    }
   }
   *rank_indicator = rank - 1;
   *precoded_sinr_dB = sinr_dB;
@@ -900,7 +619,6 @@ void nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
                        &noise_power,
                        rxdataF);
 
-  int16_t log2_maxh = 0;
   // if we need to measure only RSRP no need to do channel estimation
   if (csirs_config_pdu->measurement_bitmap != 1) {
     const bool use_trs_buff = (csirs_config_pdu->csi_type == 0 && res_idx == 0);
@@ -912,8 +630,7 @@ void nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
                                  &mapping_parms,
                                  CDM_group_size,
                                  (use_trs_buff) ? trs_estimates : csi_rs_ls_estimated_channel,
-                                 csi_rs_estimated_channel_freq,
-                                 &log2_maxh);
+                                 csi_rs_estimated_channel_freq);
   }
 
   const uint32_t noise = csi_info->csi_im_meas_computed ? csi_info->interference_plus_noise_power : noise_power;
@@ -922,37 +639,20 @@ void nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
   int32_t precoded_sinr_dB = 0;
   bool sinr_valid = false;
   // bitmap bit 1 RI, bit 3 PMI, bit 4 CQI
-  if ((csirs_config_pdu->measurement_bitmap & 8) && mapping_parms.ports > 1 && csirs_config_pdu->codebook_n1 > 0) {
-    sinr_valid = nr_csi_rs_ri_pmi_single_panel(frame_parms->nb_antennas_rx,
-                                               mapping_parms.ports,
-                                               frame_parms->ofdm_symbol_size,
-                                               csi_rs_estimated_channel_freq,
-                                               csirs_config_pdu,
-                                               noise > 0 ? noise : 1,
-                                               &rank_indicator,
-                                               &pmi,
-                                               &precoded_sinr_dB);
+  if (csirs_config_pdu->measurement_bitmap & ((1 << 1) | (1 << 3) | (1 << 4))) {
+    sinr_valid = nr_csi_rs_ri_pmi_sinr(frame_parms->nb_antennas_rx,
+                                       mapping_parms.ports,
+                                       frame_parms->ofdm_symbol_size,
+                                       csi_rs_estimated_channel_freq,
+                                       csirs_config_pdu,
+                                       noise > 0 ? noise : 1,
+                                       &rank_indicator,
+                                       &pmi,
+                                       &precoded_sinr_dB);
     if (!sinr_valid)
       rank_indicator = nr_csi_restrict_rank(1, csirs_config_pdu->ri_restriction) - 1;
-  } else {
-    if (csirs_config_pdu->measurement_bitmap & 2) {
-      rank_indicator = nr_csi_rs_ri_estimation(ue, csirs_config_pdu, mapping_parms.ports, csi_rs_estimated_channel_freq, log2_maxh);
-      rank_indicator = nr_csi_restrict_rank(rank_indicator + 1, csirs_config_pdu->ri_restriction) - 1;
-    }
-    if ((csirs_config_pdu->measurement_bitmap & 8) && mapping_parms.ports == 1) {
-      nr_csi_rs_pmi_1port(frame_parms->nb_antennas_rx,
-                          mapping_parms.ports,
-                          frame_parms->ofdm_symbol_size,
-                          csi_rs_estimated_channel_freq,
-                          csirs_config_pdu,
-                          noise > 0 ? noise : 1,
-                          &precoded_sinr_dB);
-      sinr_valid = true;
-    } else if (csirs_config_pdu->measurement_bitmap & 8) {
-      LOG_W(NR_PHY, "PMI not implemented for %d ports with this codebook\n", mapping_parms.ports);
-    }
   }
-  // CQI 0 (out of range) without a valid rank and PMI
+  // CQI 0 (out of range) without a valid rank
   const uint8_t cqi = sinr_valid && (csirs_config_pdu->measurement_bitmap & 16) ? nr_csi_cqi_from_sinr(precoded_sinr_dB) : 0;
 
   int trs_cfo = 0;
@@ -979,6 +679,12 @@ void nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
       break;
     case 1:
       LOG_D(NR_PHY, "%d.%d [UE %d] RSRP = %i dBm\n", proc->frame_rx, proc->nr_slot_rx, ue->Mod_id, rsrp_dBm);
+      break;
+    case 18:
+      LOG_D(NR_PHY, "RI = %i, SINR = %i dB, CQI = %i\n", rank_indicator + 1, precoded_sinr_dB, cqi);
+      break;
+    case 19:
+      LOG_D(NR_PHY, "RSRP = %i dBm, RI = %i, SINR = %i dB, CQI = %i\n", rsrp_dBm, rank_indicator + 1, precoded_sinr_dB, cqi);
       break;
     case 26 :
       LOG_D(NR_PHY, "RI = %i i1 = %i.%i.%i, i2 = %i, SINR = %i dB, CQI = %i\n",

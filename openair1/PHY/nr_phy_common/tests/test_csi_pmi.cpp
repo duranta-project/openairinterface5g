@@ -403,6 +403,46 @@ TEST(CsiRiPmi, TwoPortsRank2PrecodersRestricted)
   EXPECT_FALSE(nr_csi_ri_pmi_type1_single_panel(1, 1, 2, 0x02, R.data(), 1, 1, rank1_only, &rank, &pmi, &sinr));
 }
 
+// Without PMI: layer k on port k, W = [I_r; 0] / sqrt(r)
+TEST(CsiRiPortSelection, Sinr)
+{
+  // 2 RX, 2 ports, H = 2 * I: rank 1 SINR |h_00|^2 / noise, rank 2 two layers of half power each
+  std::vector<std::vector<cd>> H = {{2, 0}, {0, 2}};
+  auto R = covariance(H, 1, 1000);
+  int rank, sinr;
+  ASSERT_TRUE(nr_csi_ri_port_selection(2, 1, 0xff, R.data(), 1, 40000, &rank, &sinr));
+  EXPECT_EQ(rank, 1);
+  EXPECT_EQ(sinr, 20); // 4e6 / 4e4
+  ASSERT_TRUE(nr_csi_ri_port_selection(2, 2, 0x02, R.data(), 1, 40000, &rank, &sinr));
+  EXPECT_EQ(rank, 2);
+  EXPECT_EQ(sinr, 17); // 2e6 / 4e4 per layer, orthogonal
+  // high SINR: rank 2 doubles the throughput
+  ASSERT_TRUE(nr_csi_ri_port_selection(2, 2, 0xff, R.data(), 1, 40000, &rank, &sinr));
+  EXPECT_EQ(rank, 2);
+  // low SINR: rank 2 at -8 dB is CQI 0, rank 1 at -5 dB is CQI 1
+  ASSERT_TRUE(nr_csi_ri_port_selection(2, 2, 0xff, R.data(), 1, 12649111, &rank, &sinr));
+  EXPECT_EQ(rank, 1);
+  EXPECT_EQ(sinr, -5);
+  // RI restriction, RX antennas and ports bound the rank
+  ASSERT_TRUE(nr_csi_ri_port_selection(2, 2, 0x01, R.data(), 1, 40000, &rank, &sinr));
+  EXPECT_EQ(rank, 1);
+  ASSERT_TRUE(nr_csi_ri_port_selection(1, 2, 0xff, R.data(), 1, 40000, &rank, &sinr));
+  EXPECT_EQ(rank, 1);
+  EXPECT_FALSE(nr_csi_ri_port_selection(1, 2, 0x02, R.data(), 1, 40000, &rank, &sinr));
+  EXPECT_FALSE(nr_csi_ri_port_selection(2, 1, 0x02, R.data(), 1, 40000, &rank, &sinr));
+}
+
+// A rank-1 channel: both ports see the same RX antenna, rank 2 is singular
+TEST(CsiRiPortSelection, CorrelatedChannelRank1)
+{
+  std::vector<std::vector<cd>> H = {{2, 2}, {0, 0}};
+  auto R = covariance(H, 1, 1000);
+  int rank, sinr;
+  ASSERT_TRUE(nr_csi_ri_port_selection(2, 2, 0xff, R.data(), 1, 40000, &rank, &sinr));
+  EXPECT_EQ(rank, 1);
+  EXPECT_EQ(sinr, 20);
+}
+
 // Same thresholds as the SINR to CQI chain this replaced in csi_rx.c
 TEST(CsiCqi, FromSinr)
 {

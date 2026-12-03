@@ -125,6 +125,21 @@ static int to_db(double x)
   return x > 1e-3 ? (int)lround(10 * log10(x)) : -30;
 }
 
+// Estimated throughput of a rank: rank * efficiency of the CQI of its SINR
+static double rank_throughput(int rank, int sinr_db)
+{
+  return rank * cqi_efficiency[nr_csi_cqi_from_sinr(sinr_db)];
+}
+
+// 2 layers with G = W^H R W / noise, det = det(I + G): MMSE SINR of layer k is 1 / [(I + G)^-1]_kk - 1; one codeword
+// with the capacity of both layers
+static int rank2_sinr_db(double det, double g11, double g22)
+{
+  const double sinr1 = det / (1 + g22) - 1;
+  const double sinr2 = det / (1 + g11) - 1;
+  return to_db(sqrt((1 + sinr1) * (1 + sinr2)) - 1);
+}
+
 // (N1, N2) of TS 38.214 Table 5.2.2.2.1-1 (2 ports) and 5.2.2.2.1-2 with 4, 8 and 12 ports
 static bool supported_n1n2(int n1, int n2)
 {
@@ -238,10 +253,7 @@ bool nr_csi_pmi_type1_single_panel(int n1,
       }
   if (best < 0)
     return false;
-  // MMSE SINR of layer k: 1 / [(I + G)^-1]_kk - 1; one codeword with the capacity of both layers
-  const double sinr1 = best / (1 + best_g22) - 1;
-  const double sinr2 = best / (1 + best_g11) - 1;
-  *sinr_db = to_db(sqrt((1 + sinr1) * (1 + sinr2)) - 1);
+  *sinr_db = rank2_sinr_db(best, best_g11, best_g22);
   return true;
 }
 
@@ -265,11 +277,47 @@ bool nr_csi_ri_pmi_type1_single_panel(int n1,
     int s;
     if (!nr_csi_pmi_type1_single_panel(n1, n2, r, R, num_re, noise, codebook_subset, &p, &s))
       continue;
-    const double se = r * cqi_efficiency[nr_csi_cqi_from_sinr(s)];
+    const double se = rank_throughput(r, s);
     if (se > best) {
       best = se;
       *rank = r;
       *pmi = p;
+      *sinr_db = s;
+    }
+  }
+  return best >= 0;
+}
+
+bool nr_csi_ri_port_selection(int ports,
+                              int max_rank,
+                              uint8_t ri_restriction,
+                              const c64_t *R,
+                              int num_re,
+                              uint32_t noise,
+                              int *rank,
+                              int *sinr_db)
+{
+  if (ports < 1 || ports > NR_CSI_PMI_MAX_PORTS || num_re <= 0)
+    return false;
+  const double n = (double)num_re * (noise > 0 ? noise : 1);
+  double best = -1;
+  for (int r = 1; r <= max_rank && r <= ports && r <= NR_CSI_PMI_MAX_RANK; r++) {
+    if (!((ri_restriction >> (r - 1)) & 1))
+      continue;
+    int s;
+    if (r == 1) {
+      s = to_db(R[0].r / n);
+    } else {
+      // W = I_2 / sqrt(2)
+      const double g11 = R[0].r / (2 * n);
+      const double g22 = R[ports + 1].r / (2 * n);
+      const double complex g12 = (R[1].r + I * (double)R[1].i) / (2 * n);
+      s = rank2_sinr_db((1 + g11) * (1 + g22) - creal(g12 * conj(g12)), g11, g22);
+    }
+    const double se = rank_throughput(r, s);
+    if (se > best) {
+      best = se;
+      *rank = r;
       *sinr_db = s;
     }
   }

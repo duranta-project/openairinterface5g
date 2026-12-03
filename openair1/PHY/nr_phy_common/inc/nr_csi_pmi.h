@@ -109,6 +109,32 @@ bool nr_csi_ri_pmi_type1_single_panel(int n1,
                                       nr_csi_pmi_t *pmi,
                                       int *sinr_db);
 
+/**
+ * @brief Select the rank of a CSI report without PMI, reportQuantity cri-RI-CQI (TS 38.214 Section 5.2.1.4.2).
+ *
+ * Layer k of rank r is on CSI-RS port k at equal power, W = [I_r; 0] / sqrt(r): the ports of non-PMI-PortIndication
+ * when it is not configured. The rank is selected as in nr_csi_ri_pmi_type1_single_panel(), the SINR of rank 2 is
+ * that of nr_csi_pmi_type1_single_panel().
+ *
+ * @param ports number of CSI-RS ports, 1 to NR_CSI_PMI_MAX_PORTS
+ * @param max_rank largest rank the UE can receive, e.g. its RX antenna count
+ * @param ri_restriction bit r set: rank r + 1 allowed
+ * @param R channel covariance, as for nr_csi_pmi_type1_single_panel()
+ * @param num_re number of REs summed in R
+ * @param noise noise plus interference power per RE and RX antenna, in the scale of |h|^2
+ * @param rank selected rank
+ * @param sinr_db SINR of the codeword, in dB
+ * @return false if no rank up to @p max_rank and @p ports is allowed by @p ri_restriction
+ */
+bool nr_csi_ri_port_selection(int ports,
+                              int max_rank,
+                              uint8_t ri_restriction,
+                              const c64_t *R,
+                              int num_re,
+                              uint32_t noise,
+                              int *rank,
+                              int *sinr_db);
+
 #ifdef __cplusplus
 }
 #endif

@@ -3100,7 +3100,7 @@ static nfapi_nr_ue_csi_payload_t get_csirs_RI_PMI_CQI_payload(NR_UE_MAC_INST_t *
                                              mac->csirs_measurements.i_1_1,
                                              mac->csirs_measurements.i_1_2,
                                              mac->csirs_measurements.i_1_3);
-      const uint8_t pmi_x2 = mac->csirs_measurements.i_2;
+      const uint8_t pmi_x2 = mac->csirs_measurements.i_2 & ((1 << pmi_x2_bitlen) - 1);
       const uint8_t ri_index = nr_ri_index(csi_report->csi_meas_bitlen.ri_restriction, ri);
 
       // TODO: Improvements will be needed to cri_bitlen>0 and pmi_x1_bitlen>0
@@ -3231,6 +3231,7 @@ nfapi_nr_ue_csi_payload_t nr_get_csi_payload(NR_UE_MAC_INST_t *mac,
         csi = get_ssb_rsrp_payload(mac, csi_reportconfig, csi_ResourceConfigId, csi_MeasConfig);
         break;
       case NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_PMI_CQI:
+      case NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_CQI: // PMI bit lengths 0
         csi = get_csirs_RI_PMI_CQI_payload(mac, csi_reportconfig, csi_ResourceConfigId, csi_MeasConfig, mapping_type);
         break;
       case NR_CSI_ReportConfig__reportQuantity_PR_cri_RSRP:
@@ -3238,7 +3239,6 @@ nfapi_nr_ue_csi_payload_t nr_get_csi_payload(NR_UE_MAC_INST_t *mac,
         break;
       case NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_i1:
       case NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_i1_CQI:
-      case NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_CQI:
       case NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_LI_PMI_CQI:
         LOG_E(NR_MAC, "Measurement report %d based on CSI-RS is not available\n", csi_reportconfig->reportQuantity.present);
         break;

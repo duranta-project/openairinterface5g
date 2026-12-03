@@ -1207,22 +1207,22 @@ static uint8_t set_csirs_measurement_bitmap(NR_CSI_MeasConfig_t *csi_measconfig,
     // bit 0 RSRP bit 1 RI bit 2 LI bit 3 PMI bit 4 CQI bit 5 i1
     switch (report_config->reportQuantity.present) {
       case NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_PMI_CQI:
-        meas_bitmap += (1 << 1) + (1 << 3) + (1 << 4);
+        meas_bitmap |= (1 << 1) | (1 << 3) | (1 << 4);
         break;
       case NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_i1:
-        meas_bitmap += (1 << 1) + (1 << 5);
+        meas_bitmap |= (1 << 1) | (1 << 5);
         break;
       case NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_i1_CQI:
-        meas_bitmap += (1 << 1) + (1 << 4) + (1 << 5);
+        meas_bitmap |= (1 << 1) | (1 << 4) | (1 << 5);
         break;
       case NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_CQI:
-        meas_bitmap += (1 << 1) + (1 << 4);
+        meas_bitmap |= (1 << 1) | (1 << 4);
         break;
       case NR_CSI_ReportConfig__reportQuantity_PR_cri_RSRP:
-        meas_bitmap += 1;
+        meas_bitmap |= 1;
         break;
       case NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_LI_PMI_CQI:
-        meas_bitmap += (1 << 1) + (1 << 2) + (1 << 3) + (1 << 4);
+        meas_bitmap |= (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4);
         break;
       default:
         AssertFatal(false, "Unexpected measurement report type %d\n", report_config->reportQuantity.present);
