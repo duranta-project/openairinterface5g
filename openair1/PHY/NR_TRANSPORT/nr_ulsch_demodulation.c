@@ -6,7 +6,7 @@
 #include "PHY/phy_extern.h"
 #include "nfapi_nr_interface_scf.h"
 #include "nr_transport_proto.h"
-#include "PHY/NR_TRANSPORT/nr_sch_dmrs.h"
+#include "PHY/nr_phy_common/inc/nr_sch_dmrs.h"
 #include "PHY/NR_REFSIG/dmrs_nr.h"
 #include "PHY/NR_REFSIG/ptrs_nr.h"
 #include "PHY/NR_ESTIMATION/nr_ul_estimation.h"
