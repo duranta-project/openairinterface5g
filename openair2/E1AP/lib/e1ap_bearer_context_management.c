@@ -1107,6 +1107,8 @@ bool eq_bearer_context_setup_response(const e1ap_bearer_setup_resp_t *a, const e
       _EQ_CHECK_LONG(drb_a->id, drb_b->id);
       _EQ_CHECK_INT(drb_a->numUpParam, drb_b->numUpParam);
       _EQ_CHECK_INT(drb_a->numQosFlowSetup, drb_b->numQosFlowSetup);
+      for (int k = 0; k < drb_a->numQosFlowSetup; k++)
+        _EQ_CHECK_LONG(drb_a->qosFlows[k].qfi, drb_b->qosFlows[k].qfi);
     }
     // Check DRB Failed
     for (int j = 0; j < ps_a->numDRBFailed; j++) {
