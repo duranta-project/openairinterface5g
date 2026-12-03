@@ -8,8 +8,10 @@
 
 It plugs into the PHY through the generic inner-RX offload interface (`openair1/PHY/nr_phy_common/inc/nr_inner_rx_offload.h`), the same one the CUDA/HIP (`_gpu`) and OpenCL (`_cl`) modules use. It is selected at run time with `--loader.inner_rx.shlibversion _aie`.
 
+**gNB only, for now.** Only the gNB PUSCH path (`NR_TRANSPORT/nr_ulsch_demodulation.c`) calls the offload interface. The receivers it reproduces (`nr_inner_rx` and the functions under it) are shared with the UE's PDSCH path, so the UE can use the same module once its PDSCH demodulation is connected to the interface (§8).
+
 **Goal:** offload the CPU, not beat it. The target is the Ryzen AI P185 Embedded: same NPU, slower CPU cores.
-- **Slot budgets:** a UE needs the inner RX done in about 500–625 µs per slot; for a gNB, 2.5 ms is acceptable.
+- **Slot budgets:** for a gNB, 2.5 ms per slot is acceptable; a UE, once connected, would need the inner RX done in about 500–625 µs.
 - **Validation:** BLER is the criterion that matters.
 
 **Status (2026-12-03):** working and validated, but not committed. The sources are only in Raymond's working tree (`dl-inner-rx-pr356`) and the hafnium build tree (`~knopp/claude-scratch/oai-aie`).
@@ -311,7 +313,11 @@ These are the open points, roughly by expected payoff. None has been tried unles
 3. **Only 16 of 32 compute tiles are used.** Columns 4–7 only split windows and do the loopback copy. Moving those jobs into columns 0–3, which have spare DMA channels for some streams, would free 16 cores for 2-layer 16QAM.
 4. **One design per layer count.** A single xclbin containing both kernels would remove the context switch. It is also needed for several PUSCHs or cells per run: batching them into one transaction is the preferred multi-cell design.
 5. **2-layer 64/256QAM** needs a fixed-point (or bf16) L-best seed, validated by BLER.
-6. **Keep-alive costs power.** Measuring the NPU's power with and without it, on the P185 or via `xrt-smi`, would tell whether an alternative is needed: for example keep-alive only while slots are scheduled.
+6. **UE support.** Connect the UE's PDSCH demodulation (`NR_UE_TRANSPORT`) to the offload interface, as `nr_ulsch_demodulation.c` does for PUSCH. On the UE side:
+   - the RE maps add CSI-RS and other reserved REs;
+   - 2-layer 64/256QAM (item 5) and up to 4 layers matter more in downlink;
+   - the slot budget is 500–625 µs.
+7. **Keep-alive costs power.** Measuring the NPU's power with and without it, on the P185 or via `xrt-smi`, would tell whether an alternative is needed: for example keep-alive only while slots are scheduled.
 
 ## 9. Gotchas
 
