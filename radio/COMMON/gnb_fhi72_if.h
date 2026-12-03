@@ -22,6 +22,8 @@ typedef struct split7_config {
   int tx_num_channels;
   /*! number of RX channels (=RX antennas) */
   int rx_num_channels;
+  /*! number of L1 TX baseband ports (txdataF buffers), <= tx_num_channels: one DL eAxC each */
+  int num_tx_bb;
   /*! number of distributed radio-units */
   int num_distributed_ru;
   /*! TX/RX bandwidth in Hz */
