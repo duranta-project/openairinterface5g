@@ -6,10 +6,10 @@
  * \brief Top-level routines for implementing LDPC-coded (DLSCH) transport channels from 38-212, 15.2
  */
 
-#include "nr_transport_common_proto.h"
 #include "PHY/CODING/coding_defs.h"
 #include "PHY/defs_nr_common.h"
 #include "log.h"
+#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 
 uint32_t
 nr_get_G(uint16_t nb_rb, uint16_t nb_symb_sch, uint8_t nb_re_dmrs, uint16_t length_dmrs, uint32_t unav_res, uint8_t Qm, uint8_t Nl)

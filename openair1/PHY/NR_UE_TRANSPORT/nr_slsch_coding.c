@@ -12,6 +12,7 @@
 #include "PHY/CODING/nrLDPC_coding/nrLDPC_coding_interface.h"
 #include "PHY/NR_UE_TRANSPORT/nr_transport_ue.h"
 #include "executables/nr-uesoftmodem.h"
+#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 
 int nr_slsch_encoding(PHY_VARS_NR_UE *ue,
                       const sl_nr_tx_config_pscch_pssch_pdu_t *pscch_pssch_pdu,

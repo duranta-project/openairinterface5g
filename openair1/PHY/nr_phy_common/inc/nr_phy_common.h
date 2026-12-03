@@ -21,6 +21,15 @@ static inline uint32_t nr_max_coded_bits(int nb_rb, int nb_symbols, int nb_layer
   return (uint32_t)nb_symbols * nb_rb * NR_NB_SC_PER_RB * NR_MAX_QM * nb_layers;
 }
 
+uint32_t nr_get_G(uint16_t nb_rb,
+                  uint16_t nb_symb_sch,
+                  uint8_t nb_re_dmrs,
+                  uint16_t length_dmrs,
+                  uint32_t unav_res,
+                  uint8_t Qm,
+                  uint8_t Nl);
+uint32_t nr_get_G_SL(uint16_t nb_rb, uint16_t nb_symb_sch, uint8_t nb_re_dmrs, uint16_t length_dmrs, uint8_t sci1_dmrs_overlap, uint16_t sci1_re, uint16_t sci1_rb, uint16_t sci2_re, uint16_t csi_rs_re, uint8_t Qm, uint8_t Nl);
+int nr_get_E(uint32_t G, uint8_t C, uint8_t Qm, uint8_t Nl, uint8_t r);
 void nr_group_sequence_hopping(pucch_GroupHopping_t PUCCH_GroupHopping,
                                uint32_t n_id,
                                int n_hop,

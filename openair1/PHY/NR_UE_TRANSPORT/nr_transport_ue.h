@@ -10,7 +10,6 @@
 #include <limits.h>
 #include "PHY/CODING/nrLDPC_decoder/nrLDPC_types.h"
 #include "nfapi/open-nFAPI/nfapi/public_inc/fapi_nr_ue_interface.h"
-#include "../NR_TRANSPORT/nr_transport_common_proto.h"
 
 typedef struct {
   /// Index of current HARQ round for this ULSCH
