@@ -6,8 +6,6 @@
 
 #include "PHY/defs_nr_UE.h"
 #include <openair1/PHY/TOOLS/phy_scope_interface.h>
-#include "openair1/PHY/NR_TRANSPORT/nr_ulsch.h"
-#include "openair1/PHY/NR_TRANSPORT/nr_transport_proto.h"
 #include "common/utils/LOG/log.h"
 #include "utils/nr/nr_common.h"
 #include "UTIL/OPT/opt.h"

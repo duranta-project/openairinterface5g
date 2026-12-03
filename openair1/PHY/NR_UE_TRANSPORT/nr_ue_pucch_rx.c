@@ -2,16 +2,6 @@
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  */
 
-/*! \file PHY/NR_TRANSPORT/pucch_rx.c
- * \brief Top-level routines for decoding the PUCCH physical channel
- * \author A. Mico Pereperez, Padarthi Naga Prasanth, Francesco Mani, Raymond Knopp
- * \date 2020
- * \version 0.2
- * \company Eurecom
- * \email:
- * \note
- * \warning
- */
 #include<stdio.h>
 #include <string.h>
 #include <math.h>
@@ -22,13 +12,11 @@
 
 #include "PHY/impl_defs_nr.h"
 #include "PHY/defs_nr_common.h"
-#include "PHY/defs_gNB.h"
 #include "PHY/sse_intrin.h"
 #include "PHY/NR_UE_TRANSPORT/pucch_nr.h"
 #include <openair1/PHY/CODING/nrSmallBlock/nr_small_block_defs.h>
-#include "PHY/NR_TRANSPORT/nr_transport_common_proto.h"
-#include "PHY/NR_TRANSPORT/nr_transport_proto.h"
 #include "PHY/nr_phy_common/inc/nr_sequences_tables.h"
+#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 #include "PHY/NR_REFSIG/nr_refsig.h"
 #include "common/utils/LOG/log.h"
 #include "common/utils/LOG/vcd_signal_dumper.h"

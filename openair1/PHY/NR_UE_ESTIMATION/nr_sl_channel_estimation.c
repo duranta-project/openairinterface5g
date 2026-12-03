@@ -6,12 +6,11 @@
 #include <string.h>
 
 #include "PHY/sse_intrin.h"
-#include "PHY/defs_gNB.h"
 #include "PHY/NR_REFSIG/nr_refsig.h"
 #include "PHY/NR_REFSIG/sl_refsig_defs.h"
 #include "PHY/NR_REFSIG/dmrs_nr.h"
-#include "PHY/NR_TRANSPORT/nr_sch_dmrs.h"
-#include "PHY/NR_UE_ESTIMATION/filt16a_32.h"
+#include "PHY/nr_phy_common/inc/nr_sch_dmrs.h"
+#include "PHY/nr_phy_common/inc/filt16a_32.h"
 #include "PHY/nr_phy_common/inc/nr_phy_common.h"
 #include "common/utils/nr/nr_common.h"
 #include "executables/softmodem-common.h"

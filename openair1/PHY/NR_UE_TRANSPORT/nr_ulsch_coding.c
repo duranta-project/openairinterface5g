@@ -13,6 +13,7 @@
 #include "PHY/NR_UE_TRANSPORT/nr_transport_ue.h"
 #include "T_messages_creator.h"
 #include "executables/nr-uesoftmodem.h"
+#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 
 int nr_ulsch_pre_encoding(NR_UL_UE_HARQ_t *harq_process,
                           uint32_t tb_size_bytes,
