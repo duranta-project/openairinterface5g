@@ -5040,6 +5040,8 @@ void compute_csi_bitlen(const NR_CSI_MeasConfig_t *csi_MeasConfig, nr_csi_report
 
     reportQuantity_type = csi_reportconfig->reportQuantity.present;
     csi_report->reportQuantity_type = reportQuantity_type;
+    // set by the compute_*_bitlen() of the report quantity
+    csi_report->csi_meas_bitlen = (CSI_Meas_bitlen_t){0};
     // set by compute_pmi_bitlen() for reports with PMI only
     csi_report->codebook_mode = 0;
     csi_report->N1 = 0;
