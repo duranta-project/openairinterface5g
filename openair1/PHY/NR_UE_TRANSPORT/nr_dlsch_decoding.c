@@ -17,6 +17,7 @@
 #include "common/utils/nr/nr_common.h"
 #include "openair1/PHY/TOOLS/phy_scope_interface.h"
 #include "nfapi/open-nFAPI/nfapi/public_inc/nfapi_nr_interface.h"
+#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 
 static extended_kpi_ue kpiStructure = {0};
 

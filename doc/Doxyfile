@@ -2005,7 +2005,7 @@ INPUT                  = \
 @CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/nr_phy_common/src/nr_uci_tools_common.c \
 @CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/NR_TRANSPORT/nr_dlsch_coding.c \
 @CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/NR_TRANSPORT/nr_prach.c \
-@CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/NR_TRANSPORT/nr_scrambling.c \
+@CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/nr_phy_common/src/nr_scrambling.c \
 @CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/impl_defs_top_NB_IoT.h \
 @CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/defs_L1_NB_IoT.h \
 @CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/LTE_UE_TRANSPORT/srs_modulation.c \
