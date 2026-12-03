@@ -12,15 +12,6 @@ typedef struct {
   int crc_result; // 0 = pass 1 = fail 2 = not present
 } nr_uci_decoder_result_t;
 
-// Value of a CSI part 1 field: bit k of the decoded payload is a_k, the first bit of a field is its MSB
-static uint32_t csi_part1_field(uint64_t payload, int offset, int size)
-{
-  uint32_t v = 0;
-  for (int i = 0; i < size; i++)
-    v = (v << 1) | ((payload >> (offset + i)) & 1);
-  return v;
-}
-
 // Size of each CSI part 2 entry from decoded CSI part 1 (SCF 222.10 UCI part 1 to part 2 correspondence)
 static bool csi_part2_size_lookup(uint64_t csi1_payload,
                                   int csi1_len,
@@ -75,7 +66,7 @@ static bool csi_part2_size_lookup(uint64_t csi1_payload,
               csi1_len);
         return false;
       }
-      idx = (idx << p->param_sizes[j]) | csi_part1_field(csi1_payload, p->param_offsets[j], p->param_sizes[j]);
+      idx = (idx << p->param_sizes[j]) | nr_get_uci_field(csi1_payload, p->param_offsets[j], p->param_sizes[j]);
     }
     part2_bits[i] = m->map[idx]; // idx < 2^(sum of sizes) since sizes match the map
   }

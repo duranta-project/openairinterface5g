@@ -267,6 +267,18 @@ static int get_crc_uci(const uint32_t ouci)
   return L;
 }
 
+/*
+ * Value of a field of a UCI payload held in a 64-bit integer: bit k of the payload is a_k,
+ * the first bit of the field is its MSB
+ */
+uint32_t nr_get_uci_field(uint64_t payload, int offset, int size)
+{
+  uint32_t v = 0;
+  for (int i = 0; i < size; i++)
+    v = (v << 1) | ((payload >> (offset + i)) & 1);
+  return v;
+}
+
 uint32_t get_Qd_first_term(const uint32_t ouci, double beta, const uint32_t eff_bits, const uint32_t s1)
 {
   return ceil(((double)ouci + get_crc_uci(ouci)) * (double)beta * s1 / eff_bits);

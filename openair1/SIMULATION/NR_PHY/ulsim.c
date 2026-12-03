@@ -25,6 +25,7 @@
 #include "PHY/NR_REFSIG/ptrs_nr.h"
 #include "PHY/NR_REFSIG/ul_ref_seq_nr.h"
 #include "PHY/NR_TRANSPORT/nr_transport_common_proto.h"
+#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 #include "PHY/NR_TRANSPORT/nr_ulsch.h"
 #include "PHY/NR_UE_TRANSPORT/nr_transport_ue.h"
 #include "PHY/TOOLS/tools_defs.h"
@@ -134,7 +135,9 @@ int main(int argc, char *argv[])
   corr_level_t corr_level = CORR_LEVEL_LOW;
   uint16_t N_RB_DL = 106, N_RB_UL = 106, mu = 1;
   uint8_t length_dmrs = pusch_len1;
-
+  bool dyn_csi2 = false;
+  int dyn_csi2_field_bits = 0; // RI field width in CSI part 1
+  int dyn_csi2_sizes[4] = {0}; // CSI part 2 size per CSI part 1 field value
   int loglvl = OAILOG_WARNING;
   uint16_t nb_symb_sch = 12;
   int start_symbol = 0;
@@ -207,7 +210,7 @@ int main(int argc, char *argv[])
   void *d_channel_coeffs_gpu = NULL;
 #endif
 
-  while ((c = getopt(argc, argv, "--:O:a:b:c:d:ef:g:h:i:jk:l:m:n:o:p:q:r:s:t:u:v:w:y:z:A:C:F:G:H:I:M:N:PR:S:T:U:L:ZW:E:X:Y:"))
+  while ((c = getopt(argc, argv, "--:O:a:b:c:d:ef:g:h:i:jk:l:m:n:o:p:q:r:s:t:u:v:w:y:z:A:C:D:F:G:H:I:M:N:PR:S:T:U:L:ZW:E:X:Y:"))
          != -1) {
     /* ignore long options starting with '--', option '-O' and their arguments that are handled by configmodule */
     /* with this opstring getopt returns 1 for non-option arguments, refer to 'man 3 getopt' */
@@ -400,6 +403,24 @@ int main(int argc, char *argv[])
       num_antennas_per_thread = atoi(optarg);
       break;
 
+    case 'D': {
+      dyn_csi2 = true;
+      int n = 0;
+      char *saveptr = NULL;
+      for (char *tok = strtok_r(optarg, ",", &saveptr); tok; tok = strtok_r(NULL, ",", &saveptr)) {
+        AssertFatal(n < 4, "-D: at most 4 CSI part 2 sizes (2-bit RI)\n");
+        dyn_csi2_sizes[n++] = atoi(tok);
+      }
+      AssertFatal(n == 2 || n == 4, "-D: number of CSI part 2 sizes must be 2 or 4, got %d\n", n);
+      dyn_csi2_field_bits = __builtin_ctz(n);
+      for (int v = 0; v < n; v++)
+        // != 1: 1-bit CSI part 2 decoding doesn't use the y placeholder, <= 30: payloads built with rand()
+        AssertFatal(dyn_csi2_sizes[v] >= 0 && dyn_csi2_sizes[v] != 1 && dyn_csi2_sizes[v] <= 30,
+                    "-D: invalid CSI part 2 size %d\n",
+                    dyn_csi2_sizes[v]);
+      break;
+    }
+
     case 'F':
       input_fd = fopen(optarg, "r");
       if (input_fd == NULL) {
@@ -508,6 +529,9 @@ int main(int argc, char *argv[])
       printf("-c RNTI\n");
       printf("-C Specify the number of threads for the simulation\n");
       printf("-d Introduce delay in terms of number of samples\n");
+      printf("-D Dynamic CSI part 2 size, list of CSI part 2 sizes, one per CSI p1 value (2 or 4 values, 1 or 2-bit CSI p1 element).\n"
+             "   Information is taken from the first CSI part 1 field. Requires -o, whose CSI part 2 value is then ignored.\n"
+             "   e.g. -o 2,7,0 -D 6,4,4,4 (PMI sizes for values of p1 from 1 to 4)\n");
       printf("-e To simulate MSG3 configuration\n");
       printf("-E {SRS: [0] Disabled, [1] Enabled} e.g. -E 1\n");
       printf("-f <flag> Enable optional feature flag. Available flags:\n");
@@ -563,6 +587,11 @@ int main(int argc, char *argv[])
               precod_nbr_layers,
               n_tx,
               n_rx);
+
+  if (dyn_csi2)
+    AssertFatal(uci_on_pusch && csi1_bits >= dyn_csi2_field_bits,
+                "-D requires -o with at least %d CSI part 1 bits\n",
+                dyn_csi2_field_bits);
 
   logInit();
   set_glog(loglvl);
@@ -703,6 +732,17 @@ int main(int argc, char *argv[])
   nfapi_nr_config_request_scf_t *cfg = &gNB->gNB_config;
   cfg->carrier_config.num_tx_ant.value = 1;
   cfg->carrier_config.num_rx_ant.value = n_rx;
+  if (dyn_csi2) {
+    nfapi_nr_uci_config_t *uci_cfg = &cfg->uci_config;
+    uci_cfg->num_uci2_maps = 1;
+    uci_cfg->uci2_maps = calloc_or_fail(1, sizeof(*uci_cfg->uci2_maps));
+    nfapi_nr_uci_part2_map_t *m = &uci_cfg->uci2_maps[0];
+    m->num_part1_params = 1;
+    m->sizes_part1_params[0] = dyn_csi2_field_bits;
+    m->map = calloc_or_fail(1 << dyn_csi2_field_bits, sizeof(*m->map));
+    for (int v = 0; v < (1 << dyn_csi2_field_bits); v++)
+      m->map[v] = dyn_csi2_sizes[v];
+  }
 
   gNB->chest_freq = chest_type[0];
   gNB->chest_time = chest_type[1];
@@ -1147,12 +1187,22 @@ int main(int argc, char *argv[])
           pusch_pdu->pdu_bit_map |= PUSCH_PDU_BITMAP_PUSCH_UCI;
           pusch_pdu->pusch_uci.harq_ack_bit_length = ack_bits;
           pusch_pdu->pusch_uci.csi_part1_bit_length = csi1_bits;
-          pusch_pdu->pusch_uci.csi_part2_bit_length = csi2_bits;
+          pusch_pdu->pusch_uci.csi_part2_bit_length = dyn_csi2 ? NFAPI_NR_DYNAMIC_CSI_PART2 : csi2_bits;
           pusch_pdu->pusch_uci.alpha_scaling = 3; // equivalent to a value of 1
           // using default values per 38.331
           pusch_pdu->pusch_uci.beta_offset_harq_ack = 11;
           pusch_pdu->pusch_uci.beta_offset_csi1 = 13;
           pusch_pdu->pusch_uci.beta_offset_csi2 = 13;
+          if (dyn_csi2) {
+            nfapi_nr_uci_p1top2_maps_v7 *p1p2 = &pusch_pdu->bc_ext_v7.uci_p1top2_map;
+            p1p2->num_part2s = 1;
+            nfapi_nr_uci_part1_to_part2_t *p = &p1p2->p1top2[0];
+            p->priority = 0;
+            p->num_part1_params = 1;
+            p->param_offsets[0] = 0; // RI is the first CSI part 1 field
+            p->param_sizes[0] = dyn_csi2_field_bits;
+            p->part2_size_map_index = 0;
+          }
         }
         pusch_pdu->pusch_ptrs.ptrs_time_density = ptrs_time_density;
         pusch_pdu->pusch_ptrs.ptrs_freq_density = ptrs_freq_density;
@@ -1255,8 +1305,12 @@ int main(int argc, char *argv[])
           pusch_config_pdu->pusch_uci.harq_payload = rand() & ((1 << ack_bits) - 1);
           pusch_config_pdu->pusch_uci.csi_payload.p1_bits = csi1_bits;
           pusch_config_pdu->pusch_uci.csi_payload.part1_payload = rand() & ((1 << csi1_bits) - 1);
-          pusch_config_pdu->pusch_uci.csi_payload.p2_bits = csi2_bits;
-          pusch_config_pdu->pusch_uci.csi_payload.part2_payload = rand() & ((1 << csi2_bits) - 1);
+          int tx_csi2_bits = csi2_bits;
+          if (dyn_csi2)
+            tx_csi2_bits =
+                dyn_csi2_sizes[nr_get_uci_field(pusch_config_pdu->pusch_uci.csi_payload.part1_payload, 0, dyn_csi2_field_bits)];
+          pusch_config_pdu->pusch_uci.csi_payload.p2_bits = tx_csi2_bits;
+          pusch_config_pdu->pusch_uci.csi_payload.part2_payload = rand() & ((1 << tx_csi2_bits) - 1);
           pusch_config_pdu->pusch_uci.alpha_scaling = 3;
           pusch_config_pdu->pusch_uci.beta_offset_harq_ack = 11;
           pusch_config_pdu->pusch_uci.beta_offset_csi1 = 13;
@@ -1585,13 +1639,25 @@ int main(int argc, char *argv[])
             break;
           }
         }
-        int csi2_bytes = (csi2_bits + 7) / 8;
-        for (i = 0; i < csi2_bytes; i++) {
-          if (((pusch_config_pdu->pusch_uci.csi_payload.part2_payload >> (i * 8)) & 255) != pusch_ind->csi_part2.csi_part2_payload[i]) {
-            errors_csi2++;
-            round = max_rounds; // aborting multiple rounds detection, UCI needs to be decoded first round
-            break;
+        const int exp_csi2_bits = pusch_config_pdu->pusch_uci.csi_payload.p2_bits;
+        bool csi2_error = false;
+        if (exp_csi2_bits > 0) {
+          if (!(pusch_ind->pduBitmap & 8) || pusch_ind->csi_part2.csi_part2_bit_len != exp_csi2_bits) {
+            csi2_error = true;
+          } else {
+            for (i = 0; i < (exp_csi2_bits + 7) / 8; i++) {
+              if (((pusch_config_pdu->pusch_uci.csi_payload.part2_payload >> (i * 8)) & 255) != pusch_ind->csi_part2.csi_part2_payload[i]) {
+                csi2_error = true;
+                break;
+              }
+            }
           }
+        } else if (dyn_csi2 && (pusch_ind->pduBitmap & 8)) {
+          csi2_error = true; // no CSI part 2 sent, none expected in the indication
+        }
+        if (csi2_error) {
+          errors_csi2++;
+          round = max_rounds; // aborting multiple rounds detection, UCI needs to be decoded first round
         }
 
         if ((ulsch_gNB->last_iteration_cnt >= ulsch_gNB->max_ldpc_iterations) || ul_proc_error == 1) {

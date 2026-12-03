@@ -43,4 +43,5 @@ uint32_t get_Qd(const uint32_t ouci,
                 const uint32_t s1,
                 const uint32_t s2,
                 const uint32_t sub);
+uint32_t nr_get_uci_field(uint64_t payload, int offset, int size);
 #endif
