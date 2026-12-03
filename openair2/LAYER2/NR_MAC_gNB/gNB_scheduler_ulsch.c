@@ -2876,7 +2876,7 @@ static int collect_ul_candidates(gNB_MAC_INST *mac,
     cand.retx_harq_pid = -1;
     cand.sched_long_inactivity = long_inactivity;
     cand.pending_bytes = B;
-    cand.current_mcs = UE->mac_stats.ul.mcs;
+    cand.current_mcs = min(UE->mac_stats.ul.mcs, max_mcs_table);
     cand.max_mcs = max_mcs;
     cand.delta_olla = sched_ctrl->ul_olla_stats.delta_olla;
     cand.snrx10 = sched_ctrl->ul_olla_stats.snrx10_equiv;
