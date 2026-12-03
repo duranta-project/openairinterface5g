@@ -2188,7 +2188,7 @@ INPUT                  = \
 @CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/NR_UE_ESTIMATION/nr_adjust_synch_ue.c \
 @CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/NR_UE_ESTIMATION/nr_estimation.h \
 @CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/NR_UE_ESTIMATION/nr_ue_measurements.c \
-@CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/NR_UE_ESTIMATION/filt16a_32.h \
+@CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/nr_phy_common/inc/filt16a_32.h \
 @CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/NR_UE_ESTIMATION/nr_adjust_gain.c \
 @CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/types.h \
 @CMAKE_CURRENT_SOURCE_DIR@/../openair1/PHY/defs_UE.h \

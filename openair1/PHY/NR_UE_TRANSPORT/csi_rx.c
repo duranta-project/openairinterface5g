@@ -22,7 +22,7 @@
 #include "nr_phy_common.h"
 #include "PHY/NR_REFSIG/nr_refsig.h"
 #include "common/utils/nr/nr_common.h"
-#include "PHY/NR_UE_ESTIMATION/filt16a_32.h"
+#include "PHY/nr_phy_common/inc/filt16a_32.h"
 
 //#define NR_CSIRS_DEBUG
 //#define NR_CSIIM_DEBUG
