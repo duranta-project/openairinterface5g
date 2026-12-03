@@ -17,7 +17,8 @@
 #define NFAPI_MAX_NUM_GROUPS 8
 #define NFAPI_MAX_NUM_CB 8
 #define NFAPI_MAX_NUM_PRGS 1
-#define NFAPI_MAX_NUM_BG_IF 6
+// one beam per port of the largest CSI-RS resource (32 ports, TS 38.211 Table 7.4.1.5.3-1)
+#define NFAPI_MAX_NUM_BG_IF 32
 
 // Extension to the generic structures for single tlv values
 
