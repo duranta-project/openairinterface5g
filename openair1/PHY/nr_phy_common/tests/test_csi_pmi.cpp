@@ -403,6 +403,23 @@ TEST(CsiRiPmi, TwoPortsRank2PrecodersRestricted)
   EXPECT_FALSE(nr_csi_ri_pmi_type1_single_panel(1, 1, 2, 0x02, R.data(), 1, 1, rank1_only, &rank, &pmi, &sinr));
 }
 
+TEST(CsiRiPmi, AllRestricted)
+{
+  const uint64_t rank1_only_2ports[NR_CSI_SUBSET_WORDS] = {0x0f, 0};
+  EXPECT_FALSE(nr_csi_ri_pmi_all_restricted(1, 1, 2, 0x03, rank1_only_2ports));
+  EXPECT_TRUE(nr_csi_ri_pmi_all_restricted(1, 1, 2, 0x02, rank1_only_2ports));
+  EXPECT_TRUE(nr_csi_ri_pmi_all_restricted(1, 1, 2, 0x00, all_allowed));
+  EXPECT_TRUE(nr_csi_ri_pmi_all_restricted(2, 1, 2, 0x03, none_allowed));
+  // 4 ports (2, 1): beams 0..7; rank 2 pairs beam l with l + 4 (i_1,3 = 1) or l + 0
+  const uint64_t beam0[NR_CSI_SUBSET_WORDS] = {0x01, 0};
+  EXPECT_FALSE(nr_csi_ri_pmi_all_restricted(2, 1, 2, 0x02, beam0)); // i_1,3 = 0: v_0 twice
+  const uint64_t beam0_4[NR_CSI_SUBSET_WORDS] = {0x11, 0};
+  EXPECT_FALSE(nr_csi_ri_pmi_all_restricted(2, 1, 1, 0x01, beam0_4));
+  EXPECT_TRUE(nr_csi_ri_pmi_all_restricted(2, 1, 1, 0x02, beam0_4)); // rank 2 only, UE up to rank 1
+  // (N1, N2) not supported: not reported as restricted
+  EXPECT_FALSE(nr_csi_ri_pmi_all_restricted(4, 2, 2, 0x03, none_allowed));
+}
+
 // Without PMI: layer k on port k, W = [I_r; 0] / sqrt(r)
 TEST(CsiRiPortSelection, Sinr)
 {

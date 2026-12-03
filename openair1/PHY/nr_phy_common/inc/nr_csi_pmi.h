@@ -110,6 +110,22 @@ bool nr_csi_ri_pmi_type1_single_panel(int n1,
                                       int *sinr_db);
 
 /**
+ * @brief Whether the restrictions of a supported codebook leave no rank and PMI to report, so that
+ *        nr_csi_ri_pmi_type1_single_panel() fails for any channel.
+ *
+ * @param max_rank largest rank the UE can receive
+ * @param ri_restriction bit r set: rank r + 1 allowed
+ * @param codebook_subset codebook subset restriction, as for nr_csi_pmi_type1_single_panel()
+ * @return true if (@p n1, @p n2) is supported and no rank up to @p max_rank allowed by @p ri_restriction has a
+ *         precoder allowed by @p codebook_subset
+ */
+bool nr_csi_ri_pmi_all_restricted(int n1,
+                                  int n2,
+                                  int max_rank,
+                                  uint8_t ri_restriction,
+                                  const uint64_t codebook_subset[NR_CSI_SUBSET_WORDS]);
+
+/**
  * @brief Select the rank of a CSI report without PMI, reportQuantity cri-RI-CQI (TS 38.214 Section 5.2.1.4.2).
  *
  * Layer k of rank r is on CSI-RS port k at equal power, W = [I_r; 0] / sqrt(r): the ports of non-PMI-PortIndication
