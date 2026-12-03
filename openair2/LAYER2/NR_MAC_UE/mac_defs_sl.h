@@ -119,6 +119,9 @@ typedef struct SL_ResourcePool_params {
   BIT_STRING_t phy_sl_bitmap;
   // sl_slot_counts[i] counts pool slots before byte i; refreshed under mac->if_mutex.
   uint32_t *sl_slot_counts;
+  // Configured PSFCH RB indices in ascending order; shared by TX and RX parameter calculation.
+  uint16_t psfch_rbs[MAX_BWP_SIZE];
+  uint16_t num_psfch_rbs;
   //NUM Subchannels in this resource pool
   uint16_t num_subch;
 

@@ -347,6 +347,26 @@ static int sl_configure_physical_pool_bitmap(NR_UE_MAC_INST_t *mac,
   return map_size;
 }
 
+static void sl_configure_psfch_rbs(SL_ResourcePool_params_t *pool)
+{
+  pool->num_psfch_rbs = 0;
+  const NR_SL_ResourcePool_r16_t *rrc_pool = pool->respool;
+  if (!rrc_pool->sl_PSFCH_Config_r16
+      || rrc_pool->sl_PSFCH_Config_r16->present != NR_SetupRelease_SL_PSFCH_Config_r16_PR_setup)
+    return;
+
+  const BIT_STRING_t *rb_set = rrc_pool->sl_PSFCH_Config_r16->choice.setup->sl_PSFCH_RB_Set_r16;
+  if (!rb_set)
+    return;
+  const size_t num_bits = (rb_set->size << 3) - rb_set->bits_unused;
+  AssertFatal(num_bits <= MAX_BWP_SIZE, "PSFCH RB bitmap exceeds %d RBs\n", MAX_BWP_SIZE);
+  // ASN.1 bitmaps are MSB first; padding is not part of the configured RB set.
+  for (size_t rb = 0; rb < num_bits; rb++) {
+    if (get_bit_from_map(rb_set->buf, rb))
+      pool->psfch_rbs[pool->num_psfch_rbs++] = rb;
+  }
+}
+
 // RRC calls this API when RRC is configured with Sidelink PRE-configuration I.E
 int nr_rrc_mac_config_req_sl_preconfig(module_id_t module_id,
                                        NR_SL_PreconfigurationNR_r16_t *sl_preconfiguration,
@@ -403,6 +423,7 @@ int nr_rrc_mac_config_req_sl_preconfig(module_id_t module_id,
             sl_mac->sl_RxPool[i] = malloc16_clear(sizeof(SL_ResourcePool_params_t));
           mac->sl_rx_res_pool = rxpool;
           sl_mac->sl_RxPool[i]->respool = rxpool;
+          sl_configure_psfch_rbs(sl_mac->sl_RxPool[i]);
           uint16_t sci_1a_len = 0, num_subch = 0;
           sci_1a_len = sl_determine_sci_1a_len(&num_subch,
                                                sl_mac->sl_RxPool[i]->respool,
@@ -430,6 +451,7 @@ int nr_rrc_mac_config_req_sl_preconfig(module_id_t module_id,
           if (sl_mac->sl_TxPool[i] == NULL)
             sl_mac->sl_TxPool[i] = malloc16_clear(sizeof(SL_ResourcePool_params_t));
           sl_mac->sl_TxPool[i]->respool = txpool;
+          sl_configure_psfch_rbs(sl_mac->sl_TxPool[i]);
           uint8_t tproc1_valaues[] = {3, 5, 9, 17};
           uint8_t mu = get_softmodem_params()->numerology;
           struct NR_SL_UE_SelectedConfigRP_r16 *sl_ue_selected_config = sl_mac->sl_TxPool[i]->respool->sl_UE_SelectedConfigRP_r16;
