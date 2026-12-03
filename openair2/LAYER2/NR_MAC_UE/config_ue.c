@@ -18,6 +18,7 @@
 #include "RRC/NR_UE/verify_RRC.h"
 #include "RRC/NR_UE/L2_interface_ue.h"
 #include "oai_asn1.h"
+#include "nr_csi_pmi.h"
 
 #define EARTH_MU          3.986004418e14   // m^3/s^2
 #define SMA_OFFSET_M      6500000.0
@@ -2881,6 +2882,25 @@ static void configure_servingcell_info(NR_UE_MAC_INST_t *mac, NR_ServingCellConf
               "CSI report %ld: codebookMode %d not supported, PMI not measured\n",
               csi_report->reportConfigId,
               csi_report->codebook_mode);
+      const NR_CSI_ReportConfig__reportQuantity_PR q = csi_report->reportQuantity_type;
+      const bool with_ri = q == NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_PMI_CQI
+                           || q == NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_i1
+                           || q == NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_i1_CQI
+                           || q == NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_CQI
+                           || q == NR_CSI_ReportConfig__reportQuantity_PR_cri_RI_LI_PMI_CQI;
+      if (with_ri && csi_report->csi_meas_bitlen.ri_restriction == 0)
+        LOG_W(NR_MAC, "CSI report %ld: RI restriction allows no rank, CQI 0\n", csi_report->reportConfigId);
+      else if (csi_report->codebook_mode == 1
+          && nr_csi_ri_pmi_all_restricted(csi_report->N1,
+                                          csi_report->N2,
+                                          NR_CSI_PMI_MAX_RANK,
+                                          csi_report->csi_meas_bitlen.ri_restriction,
+                                          csi_report->codebook_subset))
+        LOG_W(NR_MAC,
+              "CSI report %ld: no rank allowed by RI restriction 0x%02x has a precoder allowed by the codebook subset "
+              "restriction, CQI 0\n",
+              csi_report->reportConfigId,
+              csi_report->csi_meas_bitlen.ri_restriction);
     }
   }
 

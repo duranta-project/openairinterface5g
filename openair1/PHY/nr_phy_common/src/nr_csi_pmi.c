@@ -288,6 +288,21 @@ bool nr_csi_ri_pmi_type1_single_panel(int n1,
   return best >= 0;
 }
 
+bool nr_csi_ri_pmi_all_restricted(int n1,
+                                  int n2,
+                                  int max_rank,
+                                  uint8_t ri_restriction,
+                                  const uint64_t codebook_subset[NR_CSI_SUBSET_WORDS])
+{
+  if (!supported_n1n2(n1, n2))
+    return false;
+  // any allowed precoder is selected on a zero channel
+  const c64_t R[NR_CSI_PMI_MAX_PORTS * NR_CSI_PMI_MAX_PORTS] = {0};
+  int rank, sinr_db;
+  nr_csi_pmi_t pmi;
+  return !nr_csi_ri_pmi_type1_single_panel(n1, n2, max_rank, ri_restriction, R, 1, 1, codebook_subset, &rank, &pmi, &sinr_db);
+}
+
 bool nr_csi_ri_port_selection(int ports,
                               int max_rank,
                               uint8_t ri_restriction,
