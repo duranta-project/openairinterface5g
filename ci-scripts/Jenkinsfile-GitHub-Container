@@ -20,6 +20,7 @@ def do4Gtest = false
 def do5Gtest = false
 def do5GUeTest = false
 def doORUtest = false
+def doHwTest = false
 
 def mrValidationWarning = ""
 
@@ -90,6 +91,9 @@ pipeline {
             }
             if (env.GITHUB_PR_LABELS.contains('O-RU')) {
               doORUtest = true
+            }
+            if (env.GITHUB_PR_LABELS.contains('CI-HW')) {
+              doHwTest = true
             }
             if (env.GITHUB_PR_LABELS.contains('documentation')) {
               doBuild = false
@@ -238,7 +242,7 @@ pipeline {
         }
       }
     }
-    stage ("Image Test Processes") {
+    stage ("Virtualized Test Processes") {
       when { expression {doBuild} }
       parallel {
         stage ("PhySim-Cluster-5G") {
@@ -376,6 +380,57 @@ pipeline {
             }
           }
         }
+        // intentionally in these tests: does important performance tests
+        stage ("gNB-N300-Timing-Phytest-LDPC") {
+          when { expression {do5Gtest || do5GUeTest} }
+          steps {
+            script {
+              triggerDownstreamJob ('RAN-gNB-N300-Timing-Phytest-LDPC')
+            }
+          }
+          post {
+            always {
+              script {
+                finalizeDownstreamJob('RAN-gNB-N300-Timing-Phytest-LDPC')
+              }
+            }
+          }
+        }
+        stage ("gNB-UE-HIP-LDPC") {
+          when { expression {do5Gtest || do5GUeTest} }
+          steps {
+            script {
+              triggerDownstreamJob ('RAN-gNB-UE-HIP-LDPC')
+            }
+          }
+          post {
+            always {
+              script {
+                finalizeDownstreamJob('RAN-gNB-UE-HIP-LDPC')
+              }
+            }
+          }
+        }
+        stage ("SA-ORU-CN5G") {
+          when { expression {do5Gtest || doORUtest} }
+          steps {
+            script {
+              triggerDownstreamJob ('RAN-SA-ORU-CN5G')
+            }
+          }
+          post {
+            always {
+              script {
+                finalizeDownstreamJob('RAN-SA-ORU-CN5G')
+              }
+            }
+          }
+        }
+      }
+    }
+    stage ("Hardware Test Processes") {
+      when { expression {doHwTest && doBuild && (do4Gtest || do5Gtest)} }
+      parallel {
         stage ("LTE-B200-FDD-LTEBOX-Container") {
           when { expression {do4Gtest} }
           steps {
@@ -448,36 +503,6 @@ pipeline {
             always {
               script {
                 finalizeDownstreamJob('RAN-SA-B200-Module-SABOX-Container')
-              }
-            }
-          }
-        }
-        stage ("gNB-N300-Timing-Phytest-LDPC") {
-          when { expression {do5Gtest || do5GUeTest} }
-          steps {
-            script {
-              triggerDownstreamJob ('RAN-gNB-N300-Timing-Phytest-LDPC')
-            }
-          }
-          post {
-            always {
-              script {
-                finalizeDownstreamJob('RAN-gNB-N300-Timing-Phytest-LDPC')
-              }
-            }
-          }
-        }
-        stage ("gNB-UE-HIP-LDPC") {
-          when { expression {do5Gtest || do5GUeTest} }
-          steps {
-            script {
-              triggerDownstreamJob ('RAN-gNB-UE-HIP-LDPC')
-            }
-          }
-          post {
-            always {
-              script {
-                finalizeDownstreamJob('RAN-gNB-UE-HIP-LDPC')
               }
             }
           }
@@ -583,21 +608,6 @@ pipeline {
             always {
               script {
                 finalizeDownstreamJob('RAN-SA-FHI72-FR2-CN5G')
-              }
-            }
-          }
-        }
-        stage ("SA-ORU-CN5G") {
-          when { expression {do5Gtest || doORUtest} }
-          steps {
-            script {
-              triggerDownstreamJob ('RAN-SA-ORU-CN5G')
-            }
-          }
-          post {
-            always {
-              script {
-                finalizeDownstreamJob('RAN-SA-ORU-CN5G')
               }
             }
           }
