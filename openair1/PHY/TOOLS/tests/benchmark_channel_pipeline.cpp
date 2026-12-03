@@ -12,6 +12,9 @@
 #include "common/config/config_userapi.h"
 #include <memory>
 #include <string>
+#include <chrono>
+#include <cstring>
+#include <sys/mman.h>
 #include "benchmark/benchmark.h"
 #include "test_channel_pipeline_tools.h"
 #include "channel_pipeline.h"
@@ -88,6 +91,131 @@ static void BM_channel_convolution_gpu(benchmark::State &state)
   state.counters["MSPS"] = benchmark::Counter(total_samples / 1000000.f, benchmark::Counter::kIsRate);
 
   cuda_channel_pipeline_shutdown(gpu_context);
+}
+
+// One call as vrtsim makes it: context sized for 1 ms at 61.44 Msps, TX split into history and new samples,
+// same taps on every call (the CIR changes about once per second).
+static void BM_channel_pipeline_gpu_vrtsim(benchmark::State &state)
+{
+  const int nb_tx = state.range(0);
+  const int nb_rx = state.range(1);
+  const int num_samples = state.range(2);
+  const int channel_length = state.range(3);
+  const int hist = channel_length - 1;
+
+  std::vector<std::vector<c16_t>> tx0(nb_tx, std::vector<c16_t>(hist)), tx1(nb_tx, std::vector<c16_t>(num_samples));
+  std::vector<const c16_t *> tx0_p(nb_tx), tx1_p(nb_tx);
+  for (int a = 0; a < nb_tx; a++) {
+    generate_random_signal(tx0[a].data(), hist);
+    generate_random_signal(tx1[a].data(), num_samples);
+    tx0_p[a] = tx0[a].data();
+    tx1_p[a] = tx1[a].data();
+  }
+  std::vector<std::vector<c16_t>> out(nb_rx, std::vector<c16_t>(num_samples));
+  std::vector<c16_t *> out_p(nb_rx);
+  for (int r = 0; r < nb_rx; r++)
+    out_p[r] = out[r].data();
+  std::vector<std::vector<cf_t>> taps(nb_tx * nb_rx, std::vector<cf_t>(channel_length));
+  std::vector<const cf_t *> chan_p(nb_tx * nb_rx);
+  for (int l = 0; l < nb_tx * nb_rx; l++) {
+    generate_random_signal_float(taps[l].data(), channel_length);
+    chan_p[l] = taps[l].data();
+  }
+
+  void *gpu_context = cuda_channel_pipeline_init(61440, nb_tx, nb_rx, channel_length);
+  for (auto _ : state) {
+    cuda_channel_pipeline(gpu_context,
+                          chan_p.data(),
+                          tx0_p.data(),
+                          tx1_p.data(),
+                          hist,
+                          out_p.data(),
+                          nullptr,
+                          num_samples,
+                          num_samples,
+                          channel_length,
+                          nb_tx,
+                          nb_rx,
+                          0.0f);
+  }
+  cuda_channel_pipeline_shutdown(gpu_context);
+}
+
+// Host-memory side of a vrtsim call. mode 0: CPU never touches the buffers. mode 1: as vrtsim_write_with_chanmod, the CPU
+// writes the TX input, then copies each RX output into a MAP_SHARED ring (shm_td_iq_channel_tx); gpu_us and copy_us are
+// timed separately. mode 2: the GPU writes straight into a rotating ring, so each call touches new pages.
+static void BM_channel_pipeline_gpu_vrtsim_io(benchmark::State &state)
+{
+  const int nb_tx = state.range(0);
+  const int nb_rx = state.range(1);
+  const int num_samples = state.range(2);
+  const int channel_length = state.range(3);
+  const int mode = state.range(4);
+  const int hist = channel_length - 1;
+  const size_t ring_len = 30720 * 20; // CIRCULAR_BUFFER_SIZE in shm_td_iq_channel.c
+
+  std::vector<std::vector<c16_t>> tx0(nb_tx, std::vector<c16_t>(hist)), tx1(nb_tx, std::vector<c16_t>(num_samples)),
+      src(nb_tx, std::vector<c16_t>(num_samples));
+  std::vector<const c16_t *> tx0_p(nb_tx), tx1_p(nb_tx);
+  for (int a = 0; a < nb_tx; a++) {
+    generate_random_signal(tx0[a].data(), hist);
+    generate_random_signal(src[a].data(), num_samples);
+    tx1[a] = src[a];
+    tx0_p[a] = tx0[a].data();
+    tx1_p[a] = tx1[a].data();
+  }
+  std::vector<std::vector<c16_t>> out(nb_rx, std::vector<c16_t>(num_samples));
+  const size_t ring_bytes = sizeof(c16_t) * ring_len * nb_rx;
+  c16_t *ring = (c16_t *)mmap(NULL, ring_bytes, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  if (ring == MAP_FAILED) {
+    state.SkipWithError("mmap failed");
+    return;
+  }
+  memset(ring, 0, ring_bytes);
+  std::vector<c16_t *> out_p(nb_rx);
+  std::vector<std::vector<cf_t>> taps(nb_tx * nb_rx, std::vector<cf_t>(channel_length));
+  std::vector<const cf_t *> chan_p(nb_tx * nb_rx);
+  for (int l = 0; l < nb_tx * nb_rx; l++) {
+    generate_random_signal_float(taps[l].data(), channel_length);
+    chan_p[l] = taps[l].data();
+  }
+
+  void *gpu_context = cuda_channel_pipeline_init(61440, nb_tx, nb_rx, channel_length);
+  size_t pos = 0;
+  double gpu_us = 0, copy_us = 0;
+  for (auto _ : state) {
+    if (mode == 1)
+      for (int a = 0; a < nb_tx; a++)
+        memcpy(tx1[a].data(), src[a].data(), sizeof(c16_t) * num_samples);
+    for (int r = 0; r < nb_rx; r++)
+      out_p[r] = mode == 2 ? ring + r * ring_len + pos : out[r].data();
+    auto t0 = std::chrono::steady_clock::now();
+    cuda_channel_pipeline(gpu_context,
+                          chan_p.data(),
+                          tx0_p.data(),
+                          tx1_p.data(),
+                          hist,
+                          out_p.data(),
+                          nullptr,
+                          num_samples,
+                          num_samples,
+                          channel_length,
+                          nb_tx,
+                          nb_rx,
+                          0.0f);
+    auto t1 = std::chrono::steady_clock::now();
+    if (mode == 1)
+      for (int r = 0; r < nb_rx; r++)
+        memcpy(ring + r * ring_len + pos, out[r].data(), sizeof(c16_t) * num_samples);
+    auto t2 = std::chrono::steady_clock::now();
+    gpu_us += std::chrono::duration<double, std::micro>(t1 - t0).count();
+    copy_us += std::chrono::duration<double, std::micro>(t2 - t1).count();
+    pos = (pos + num_samples) % ring_len;
+  }
+  state.counters["gpu_us"] = benchmark::Counter(gpu_us, benchmark::Counter::kAvgIterations);
+  state.counters["copy_us"] = benchmark::Counter(copy_us, benchmark::Counter::kAvgIterations);
+  cuda_channel_pipeline_shutdown(gpu_context);
+  munmap(ring, ring_bytes);
 }
 
 #endif
@@ -226,6 +354,23 @@ BENCHMARK(BM_channel_convolution_gpu)
         {8, 16, 32, 64}, // channel_length
     })
     ->Iterations(50);
+
+// {nb_tx, nb_rx, num_samples, channel_length}: O-RU DL and UE UL calls for 4 and 8 O-RU antennas, 4 UE antennas
+BENCHMARK(BM_channel_pipeline_gpu_vrtsim)
+    ->Args({4, 4, 4096, 8})
+    ->Args({8, 4, 4096, 8})
+    ->Args({4, 4, 30720, 8})
+    ->Args({4, 8, 30720, 8})
+    ->UseRealTime()
+    ->MinTime(2.0);
+
+// {nb_tx, nb_rx, num_samples, channel_length, mode}
+BENCHMARK(BM_channel_pipeline_gpu_vrtsim_io)
+    ->ArgsProduct({{4}, {4}, {4096}, {8}, {0, 1, 2}})
+    ->ArgsProduct({{8}, {4}, {4096}, {8}, {0, 1, 2}})
+    ->ArgsProduct({{4}, {4, 8}, {30720}, {8}, {0, 1, 2}})
+    ->UseRealTime()
+    ->MinTime(2.0);
 #endif
 
 BENCHMARK(BM_channel_convolution_cpu)

@@ -60,6 +60,9 @@ typedef enum { ROLE_SERVER = 1, ROLE_CLIENT } role;
 #define DEFAULT_DESCRIPTOR "/tmp/vrtsim_connection"
 #define DEFAULT_CONNECTION_TIMEOUT 120
 #define TPOOL_HLP "Thread pool for channel modelling. Only used if CUDA support is disabled."
+#define CHANMOD_MAX_SAMPLES_HLP                                                                                \
+  "Split each channel-modelled write into calls of at most this many samples. Short GPU calls let the peer's " \
+  "calls run in between. 0: one call per write.\n"
 
 // clang-format off
 #define VRTSIM_PARAMS_DESC \
@@ -85,7 +88,8 @@ typedef enum { ROLE_SERVER = 1, ROLE_CLIENT } role;
      {"thread-pool",            TPOOL_HLP, .strptr = &vrtsim_state->thread_pool_cores, .defstrval = "-1,-1,-1,-1", TYPE_STRING, 0}, \
      {"shm_channel_name",       "Shared memory channel name\n", 0, .strptr = &vrtsim_state->shm_channel_name, .defstrval = DEFAULT_CHANNEL_NAME, TYPE_STRING, 0}, \
      {"timing-thread-core",     "clock core", 0, .iptr = &vrtsim_state->timing_thread_core, .defintval = -1, TYPE_INT, 0}, \
-     {"disable-timing-thread",  "Disable timing thread for testing", 0, .iptr = &vrtsim_state->disable_timing_thread, .defintval = 0, TYPE_INT, 0} \
+     {"disable-timing-thread",  "Disable timing thread for testing", 0, .iptr = &vrtsim_state->disable_timing_thread, .defintval = 0, TYPE_INT, 0}, \
+     {"chanmod_max_samples",    CHANMOD_MAX_SAMPLES_HLP, 0, .iptr = &vrtsim_state->chanmod_max_samples, .defintval = 0, TYPE_INT, 0} \
   };
 // clang-format on
 
@@ -179,6 +183,7 @@ typedef struct {
   char *shm_channel_name;
   int disable_timing_thread;
   int timing_thread_core;
+  int chanmod_max_samples;
 
   client_info_t client_info;
   pthread_t ipc_thread;
@@ -771,7 +776,9 @@ static int vrtsim_write_internal(vrtsim_state_t *vrtsim_state, openair0_timestam
   tx_timing->average_tx_budget = .05 * budget + .95 * tx_timing->average_tx_budget;
   histogram_add(&tx_timing->tx_histogram, budget);
 
-  int ret = shm_td_iq_channel_tx(vrtsim_state->channel, timestamp, nsamps, aarx, (sample_t *)samples);
+  // samples == NULL: the channel pipeline already wrote the span in place (shm_td_iq_channel_tx_ptr())
+  int ret = samples ? shm_td_iq_channel_tx(vrtsim_state->channel, timestamp, nsamps, aarx, (sample_t *)samples)
+                    : shm_td_iq_channel_tx_commit(vrtsim_state->channel, timestamp, nsamps, aarx);
 
   if (ret == CHANNEL_ERROR_TOO_LATE) {
     tx_timing->tx_samples_late += nsamps;
@@ -871,10 +878,19 @@ static int vrtsim_write_with_chanmod(vrtsim_state_t *vrtsim_state,
       channel_pipeline_channel_set(*pipeline_channel, (const cf_t **)channel_impulse_response_p, nb_tx, nb_rx, channel_length);
     }
 #endif
+    // Write the output straight into the shm ring, which saves one memcpy per RX antenna. Use the stack buffer if a
+    // span is late, too early or wraps: a wrap would split the output and change the pipeline's call shape.
     c16_t output[nb_rx][nsamps] __attribute__((aligned(32)));
     c16_t *output_ptr[nb_rx] __attribute__((aligned(32)));
+    bool in_place = true;
     for (int aarx = 0; aarx < nb_rx; aarx++) {
-      output_ptr[aarx] = output[aarx];
+      output_ptr[aarx] = (c16_t *)shm_td_iq_channel_tx_ptr(vrtsim_state->channel, timestamp, nsamps, rx_antenna_offset + aarx);
+      in_place &= output_ptr[aarx] != NULL;
+    }
+    if (!in_place) {
+      for (int aarx = 0; aarx < nb_rx; aarx++) {
+        output_ptr[aarx] = output[aarx];
+      }
     }
     c16_t *input_ptr[nb_tx] __attribute__((aligned(32)));
     for (int i = 0; i < nb_tx; i++) {
@@ -915,7 +931,7 @@ static int vrtsim_write_with_chanmod(vrtsim_state_t *vrtsim_state,
 #endif
 
     for (int aarx = 0; aarx < nb_rx; aarx++) {
-      vrtsim_write_internal(vrtsim_state, timestamp, output[aarx], nsamps, rx_antenna_offset + aarx);
+      vrtsim_write_internal(vrtsim_state, timestamp, in_place ? NULL : output[aarx], nsamps, rx_antenna_offset + aarx);
     }
     rx_antenna_offset += nb_rx;
   }
@@ -956,7 +972,16 @@ static int vrtsim_write(openair0_device_t *device,
     struct timespec ts;
     int ret = clock_gettime(CLOCK_MONOTONIC, &ts);
     AssertFatal(ret == 0, "clock_gettime failed\n");
-    int num_samples_processed = vrtsim_write_with_chanmod(vrtsim_state, timestamp, samplesVoid, nsamps, nbAnt);
+    // The channel history (saved_samples) carries over from one call to the next, so the calls give the same output.
+    const int max_chunk = vrtsim_state->chanmod_max_samples > 0 ? vrtsim_state->chanmod_max_samples : nsamps;
+    int num_samples_processed = 0;
+    for (int off = 0; off < nsamps; off += max_chunk) {
+      const int n = min(max_chunk, nsamps - off);
+      void *chunk[nbAnt];
+      for (int a = 0; a < nbAnt; a++)
+        chunk[a] = (c16_t *)samplesVoid[a] + off;
+      num_samples_processed += vrtsim_write_with_chanmod(vrtsim_state, timestamp + off, chunk, n, nbAnt);
+    }
     struct timespec end;
     ret = clock_gettime(CLOCK_MONOTONIC, &end);
     AssertFatal(ret == 0, "clock_gettime failed\n");
