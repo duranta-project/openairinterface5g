@@ -15,8 +15,8 @@
 #include "PHY/NR_REFSIG/dmrs_nr.h"
 #include "PHY/NR_REFSIG/ptrs_nr.h"
 #include "common/utils/nr/nr_common.h"
-#include "PHY/NR_TRANSPORT/nr_transport_common_proto.h"
 #include "PHY/nr_phy_common/inc/nr_phy_meas.h"
+#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 #include "executables/softmodem-common.h"
 #include "SCHED_NR/sched_nr.h"
 
