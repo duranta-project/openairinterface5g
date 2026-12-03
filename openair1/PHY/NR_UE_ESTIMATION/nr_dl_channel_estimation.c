@@ -12,7 +12,7 @@
 #include "PHY/NR_REFSIG/nr_mod_table.h"
 #include "PHY/nr_phy_common/inc/nr_sch_dmrs.h"
 #include "nr_phy_common.h"
-#include "filt16a_32.h"
+#include "PHY/nr_phy_common/inc/filt16a_32.h"
 #include "T.h"
 #include <openair1/PHY/TOOLS/phy_scope_interface.h>
 #include "nfapi/open-nFAPI/nfapi/public_inc/nfapi_nr_interface.h"
