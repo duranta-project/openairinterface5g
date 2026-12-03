@@ -2,10 +2,6 @@
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  */
 
-/*!\file openair1/SIMULATION/NR_PHY/nr_unitary_common.c
- * \brief common functions to NR PHY unitary tests
- * \company EURECOM
- */
 #include "nfapi/oai_integration/vendor_ext.h"
 #include "nfapi/open-nFAPI/nfapi/public_inc/nfapi_nr_interface_scf.h"
 #include "openair2/NR_PHY_INTERFACE/NR_IF_Module.h"

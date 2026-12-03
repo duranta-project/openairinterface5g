@@ -4,9 +4,6 @@
 
 /*! \file gNB_scheduler_uci.c
  * \brief MAC procedures related to UCI
- * \date 2020
- * \version 1.0
- * \company Eurecom
  */
 
 #include <softmodem-common.h>

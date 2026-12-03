@@ -2,17 +2,6 @@
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  */
 
-/* \file nr_ue_sci.h
- * \brief Definitions and Structures for sci/slsch procedures for Sidelink UE
- * \author R. Knopp
- * \date 2023
- * \version 0.1
- * \company Eurecom
- * \email: knopp@eurecom.fr
- * \note
- * \warning
- */
-
 #ifndef __LAYER2_NR_UE_SCI_H__
 #define __LAYER2_NR_UE_SCI_H__
 #include "LAYER2/NR_MAC_COMMON/nr_mac.h"
