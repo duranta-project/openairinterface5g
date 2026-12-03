@@ -12,7 +12,7 @@
 #include "openair2/E3AP/ran_func_spectrum_extern.h"
 
 /* Max configurable sensing-PUSCH beams. Bounded by the FAPI beamforming fanout
- * NFAPI_MAX_NUM_BG_IF (=6); a _Static_assert in the Aerial TU enforces it. */
+ * NFAPI_MAX_NUM_BG_IF; a _Static_assert in the Aerial TU enforces it. */
 #define SENSING_MAX_BEAMS 6
 
 /* Shape of the sensing PUSCH PDU (Aerial only). The symbol range comes from the

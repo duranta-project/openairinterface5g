@@ -58,6 +58,7 @@
 #define MACRLC_PUCCH_RSSI_THRESHOLD          "pucch_RSSI_Threshold"
 #define MACRLC_STATS_MAX_UE                  "stats_max_ue"
 #define MACRLC_SPATIAL_STREAM_IDX            "spatial_stream_index"
+#define MACRLC_CSIRS_BEAMS_LIST              "csirs_beams"
 
 #define HLP_MACRLC_UL_PRBBLACK "SNR threshold to decide whether a PRB will be blacklisted or not"
 #define HLP_MACRLC_DL_BLER_UP "Upper threshold of BLER to decrease DL MCS"
@@ -83,6 +84,7 @@
 #define HLP_MACRLC_PUCCH_RSSI_THRESHOLD "Limits PUCCH TPC commands based on RSSI to prevent ADC railing. Value range [-1280, 0], unit 0.1 dBm/dBFS"
 #define HLP_MACRLC_STATS_MAX_UE "Maximum number of UEs before disabling periodical output (0 to disable)"
 #define HLP_MACRLC_SPATIAL_STREAM_INDEX "Array of RU antenna ports / eAxCIDs to be used by L1. This may only be applicable for MU-MIMO. Value range [0, 15]"
+#define HLP_MACRLC_CSIRS_BEAMS "Digital beam table IDs for the CSI-RS ports, one per port (N1*N2*XP), in port order. Unset: every port uses the UE's beam"
 
 /*-------------------------------------------------------------------------------------------------------------------------------------------------------*/
 /*                                            MacRLC  configuration parameters                                                                           */
@@ -135,6 +137,7 @@
                                                                                0, .uptr=NULL,   .defintarrayval=0,          TYPE_INTARRAY,0}, \
   {MACRLC_ANALOG_BEAMFORMING_REMOVED,  NULL,                     0, .strptr=NULL, .defstrval=NULL,            TYPE_STRING,  0}, \
   {MACRLC_BEAM_WEIGHTS_LIST_REMOVED,   NULL,                     0, .iptr=NULL,   .defintarrayval=0,          TYPE_INTARRAY,0}, \
+  {MACRLC_CSIRS_BEAMS_LIST,            HLP_MACRLC_CSIRS_BEAMS,   0, .iptr=NULL,   .defintarrayval=0,          TYPE_INTARRAY,0}, \
 }
 // clang-format off
 
@@ -184,6 +187,7 @@
   { .s2 = { NULL } }, /* Spatial stream index */ \
   { .s5 = { NULL } }, /* removed set_analog_beamforming */ \
   { .s5 = { NULL } }, /* removed beam_weights */ \
+  { .s5 = { NULL } }, /* CSI-RS beams */ \
 }
 
 /*---------------------------------------------------------------------------------------------------------------------------------------------------------*/

@@ -317,6 +317,13 @@ configuration](../RRC/rrc-usage.md) as well for SIB configuration.
   in downlink
 * `do_CSIRS` (default 0): flag whether to use channel-state information
   reference signal (CSI-RS)
+* `csirs_row` (default 0): row of TS 38.211 Table 7.4.1.5.3-1 used for the
+  CSI-RS resource, i.e. how its ports are spread over CDM groups, frequency
+  positions and OFDM symbols. It must be a row for the port count
+  `pdsch_AntennaPorts_N1 * pdsch_AntennaPorts_N2 * pdsch_AntennaPorts_XP`:
+  1 port: 2; 2 ports: 3; 4 ports: 4, 5; 8 ports: 6, 7, 8; 12 ports: 9, 10.
+  0 selects the first row of the port count. The resource takes the lowest
+  frequency positions of the row and ends on the last symbol of the slot
 * `do_SRS` (default `none`): string to define SRS type (options: `none`, `periodic`, or `aperiodic`)
 * `CSI_report_type` (default `ssb_rsrp`): parameter to enable different CSI reporting (options: `ssb_rsrp`, `ssb_sinr` and `cri_rsrp`)
   Default setting of CSI reporting quantity is SSB-RSRP.

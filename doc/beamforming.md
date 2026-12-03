@@ -139,12 +139,38 @@ the number of logical ports and of TX antennas can differ.
 - Only PDUs whose beam IDs have the MSB clear are beamformed with the table;
   see [Beam ID encoding](#beam-id-encoding).
 
-A single CSI port is required, that is `pdsch_AntennaPorts_N1 *
+By default a single CSI port is required, that is `pdsch_AntennaPorts_N1 *
 pdsch_AntennaPorts_N2 * pdsch_AntennaPorts_XP` must be 1. The scheduler signals
 one beam ID per PDU and repeats it on every FAPI beamforming port, so with more
 ports the weights of a single beam would be applied to all of them instead of
 one weight vector per port. A table configured together with more CSI ports is
-rejected at startup.
+rejected at startup, unless each CSI-RS port gets its own beam:
+
+- `csirs_beams` lists one beam ID of the table per CSI-RS port, in port order
+  (`N1 * N2 * XP` entries). The CSI-RS PDU then carries one digital
+  beamforming interface per port, and L1 sends port `k` on beam
+  `csirs_beams[k]`. A table entry with a single non-zero weight puts a port on
+  one TXRU, so the UE measures the per-TXRU channel and can report a PMI over
+  it.
+- `identity_precoding_matrix = 1` is required with it: PDSCH stays on one
+  static beam per layer, so there is no precoder to apply over the CSI ports.
+- `csirs_row` selects how the ports are spread over OFDM symbols, e.g.
+  `csirs_row = 7` puts ports 0-3 and 4-7 of an 8-port resource on two symbols
+  (see [mac-usage.md](MAC/mac-usage.md)).
+- Only the Aerial L1 supports it for now. The OAI L1 still beamforms every
+  CSI-RS port with the beam of the first interface, so `csirs_beams` is
+  rejected at startup with it.
+
+```
+MACRLCs = ({
+  ...
+  bf_method                 = "predefined";
+  ssb_beams                 = [55];
+  dbt_file                  = "beams_with_8_one_txru_entries.csv";
+  csirs_beams               = [109, 110, 111, 112, 113, 114, 115, 116];
+  identity_precoding_matrix = 1;
+});
+```
 
 The table can come from either of two places, checked in this order:
 
