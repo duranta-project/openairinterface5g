@@ -222,6 +222,7 @@ typedef struct nr_mac_config_s {
   int pusch_AntennaPorts;
   int minRXTXTIME;
   int do_CSIRS;
+  int csirs_row; // TS 38.211 Table 7.4.1.5.3-1 row of the CSI-RS resource, 0: default of the port count
   nr_srs_type_t do_SRS;
   int do_TCI;
   int max_num_rsrp;

@@ -1607,6 +1607,7 @@ static nr_mac_config_t get_mac_config(configmodule_interface_t *cfg,
   LOG_I(GNB_APP, "minTXRXTIME %d\n", config.minRXTXTIME);
   config.do_TCI = *gnb_p[GNB_DO_TCI_IDX].iptr;
   config.do_CSIRS = *gnb_p[GNB_DO_CSIRS_IDX].iptr;
+  config.csirs_row = *gnb_p[GNB_CSIRS_ROW_IDX].iptr;
   const char *srs_type_s = *gnb_p[GNB_DO_SRS_IDX].strptr;
   config.do_SRS = config_get_processedint(cfg, &gnb_p[GNB_DO_SRS_IDX]);
   config.max_num_rsrp = *gnb_p[GNB_LIMIT_RSRP_REPORT_IDX].iptr;
@@ -1635,6 +1636,8 @@ static nr_mac_config_t get_mac_config(configmodule_interface_t *cfg,
         config.num_ulharq);
   int tot_ant = config.pdsch_AntennaPorts.N1 * config.pdsch_AntennaPorts.N2 * config.pdsch_AntennaPorts.XP;
   AssertFatal(config.maxMIMO_layers != 0 && config.maxMIMO_layers <= tot_ant, "Invalid maxMIMO_layers %d\n", config.maxMIMO_layers);
+  if (config.do_CSIRS) // fails if csirs_row is not a row for this port count
+    LOG_I(GNB_APP, "CSI-RS: %d ports on TS 38.211 Table 7.4.1.5.3-1 row %d\n", tot_ant, nr_csirs_row(config.csirs_row, tot_ant));
 
   // Construct default aggragation level list or read from config
   int uess_num_agg_level_candidates[NUM_PDCCH_AGG_LEVELS];

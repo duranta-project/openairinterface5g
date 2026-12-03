@@ -154,6 +154,9 @@ rejected at startup, unless each CSI-RS port gets its own beam:
   it.
 - `identity_precoding_matrix = 1` is required with it: PDSCH stays on one
   static beam per layer, so there is no precoder to apply over the CSI ports.
+- `csirs_row` selects how the ports are spread over OFDM symbols, e.g.
+  `csirs_row = 7` puts ports 0-3 and 4-7 of an 8-port resource on two symbols
+  (see [mac-usage.md](MAC/mac-usage.md)).
 - Only the Aerial L1 supports it for now. The OAI L1 still beamforms every
   CSI-RS port with the beam of the first interface, so `csirs_beams` is
   rejected at startup with it.

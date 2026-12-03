@@ -430,6 +430,60 @@ static void set_csirs_periodicity(NR_NZP_CSI_RS_Resource_t *nzpcsi0,
     AssertFatal(false, "Invalid CSIRS period %d\n", ideal_period);
 }
 
+/* Rows of TS 38.211 Table 7.4.1.5.3-1 a CSI-RS resource for CSI reporting can use (row 1 is TRS), the
+ * default row of each port count first. The resource takes the lowest frequency positions of the row and
+ * ends on the last symbol of the slot (one resource earlier per SSB of the slot, see symbol_index). */
+typedef struct {
+  int row;
+  int ports;
+  long nrof_ports; // NR_CSI_RS_ResourceMapping__nrofPorts_*
+  long cdm_type; // NR_CSI_RS_ResourceMapping__cdm_Type_*
+  int n_k; // frequency positions k_i
+  int n_sym; // OFDM symbols the resource spans
+} nr_csirs_row_t;
+
+static const nr_csirs_row_t nr_csirs_rows[] = {
+    {2, 1, NR_CSI_RS_ResourceMapping__nrofPorts_p1, NR_CSI_RS_ResourceMapping__cdm_Type_noCDM, 1, 1},
+    {3, 2, NR_CSI_RS_ResourceMapping__nrofPorts_p2, NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2, 1, 1},
+    {4, 4, NR_CSI_RS_ResourceMapping__nrofPorts_p4, NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2, 1, 1}, // k0, k0+2
+    {5, 4, NR_CSI_RS_ResourceMapping__nrofPorts_p4, NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2, 1, 2},
+    {6, 8, NR_CSI_RS_ResourceMapping__nrofPorts_p8, NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2, 4, 1},
+    {7, 8, NR_CSI_RS_ResourceMapping__nrofPorts_p8, NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2, 2, 2},
+    {8, 8, NR_CSI_RS_ResourceMapping__nrofPorts_p8, NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2, 2, 2},
+    {9, 12, NR_CSI_RS_ResourceMapping__nrofPorts_p12, NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2, 6, 1},
+    {10, 12, NR_CSI_RS_ResourceMapping__nrofPorts_p12, NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2, 3, 2},
+};
+
+static const nr_csirs_row_t *get_csirs_row(int row)
+{
+  for (int i = 0; i < sizeofArray(nr_csirs_rows); i++)
+    if (nr_csirs_rows[i].row == row)
+      return &nr_csirs_rows[i];
+  return NULL;
+}
+
+/* the row of a CSI-RS resource with num_ports ports: csirs_row, or the default row of the port count if 0 */
+int nr_csirs_row(int csirs_row, int num_ports)
+{
+  char valid[32] = "";
+  int len = 0;
+  for (int i = 0; i < sizeofArray(nr_csirs_rows); i++) {
+    const nr_csirs_row_t *r = &nr_csirs_rows[i];
+    if (r->ports != num_ports)
+      continue;
+    if (csirs_row == 0 || csirs_row == r->row)
+      return r->row;
+    len += snprintf(valid + len, sizeof(valid) - len, " %d", r->row);
+  }
+  AssertFatal(len > 0, "CSI-RS with %d ports is not supported\n", num_ports);
+  AssertFatal(false,
+              "csirs_row %d is not a row for %d CSI-RS ports, use one of:%s (TS 38.211 Table 7.4.1.5.3-1)\n",
+              csirs_row,
+              num_ports,
+              valid);
+  return 0;
+}
+
 static NR_NZP_CSI_RS_Resource_t *get_nzp_csi_rs_resource(int id,
                                                          int num_dl_antenna_ports,
                                                          int curr_bwp,
@@ -440,58 +494,35 @@ static NR_NZP_CSI_RS_Resource_t *get_nzp_csi_rs_resource(int id,
   NR_NZP_CSI_RS_Resource_t *nzpcsi = calloc(1, sizeof(*nzpcsi));
   nzpcsi->nzp_CSI_RS_ResourceId = id;
 
+  const nr_csirs_row_t *r = get_csirs_row(nr_csirs_row(cell->radio_config.csirs_row, num_dl_antenna_ports));
   NR_CSI_RS_ResourceMapping_t resourceMapping = {0};
-  switch (num_dl_antenna_ports) {
-    case 1:
+  switch (r->row) {
+    case 2: // 12-bit bitmap, k0 = 0
       resourceMapping.frequencyDomainAllocation.present = NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_row2;
       resourceMapping.frequencyDomainAllocation.choice.row2.buf = calloc(2, sizeof(uint8_t));
       resourceMapping.frequencyDomainAllocation.choice.row2.size = 2;
       resourceMapping.frequencyDomainAllocation.choice.row2.bits_unused = 4;
       resourceMapping.frequencyDomainAllocation.choice.row2.buf[0] = 0;
       resourceMapping.frequencyDomainAllocation.choice.row2.buf[1] = 16;
-      resourceMapping.nrofPorts = NR_CSI_RS_ResourceMapping__nrofPorts_p1;
-      resourceMapping.cdm_Type = NR_CSI_RS_ResourceMapping__cdm_Type_noCDM;
       break;
-    case 2:
-      resourceMapping.frequencyDomainAllocation.present = NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_other;
-      resourceMapping.frequencyDomainAllocation.choice.other.buf = calloc(1, sizeof(uint8_t));
-      resourceMapping.frequencyDomainAllocation.choice.other.size = 1;
-      resourceMapping.frequencyDomainAllocation.choice.other.bits_unused = 2;
-      resourceMapping.frequencyDomainAllocation.choice.other.buf[0] = 4;
-      resourceMapping.nrofPorts = NR_CSI_RS_ResourceMapping__nrofPorts_p2;
-      resourceMapping.cdm_Type = NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2;
-      break;
-    case 4:
+    case 4: // 3-bit bitmap, k0 = 0 (CDM groups on k0 and k0 + 2)
       resourceMapping.frequencyDomainAllocation.present = NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_row4;
       resourceMapping.frequencyDomainAllocation.choice.row4.buf = calloc(1, sizeof(uint8_t));
       resourceMapping.frequencyDomainAllocation.choice.row4.size = 1;
       resourceMapping.frequencyDomainAllocation.choice.row4.bits_unused = 5;
       resourceMapping.frequencyDomainAllocation.choice.row4.buf[0] = 32;
-      resourceMapping.nrofPorts = NR_CSI_RS_ResourceMapping__nrofPorts_p4;
-      resourceMapping.cdm_Type = NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2;
       break;
-    case 8:
+    default: // 6-bit bitmap [b5..b0], k_i = 2 * f(i): the n_k lowest positions
       resourceMapping.frequencyDomainAllocation.present = NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_other;
       resourceMapping.frequencyDomainAllocation.choice.other.buf = calloc(1, sizeof(uint8_t));
       resourceMapping.frequencyDomainAllocation.choice.other.size = 1;
       resourceMapping.frequencyDomainAllocation.choice.other.bits_unused = 2;
-      resourceMapping.frequencyDomainAllocation.choice.other.buf[0] = 60;
-      resourceMapping.nrofPorts = NR_CSI_RS_ResourceMapping__nrofPorts_p8;
-      resourceMapping.cdm_Type = NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2;
+      resourceMapping.frequencyDomainAllocation.choice.other.buf[0] = ((1 << r->n_k) - 1) << 2;
       break;
-    case 12:
-      resourceMapping.frequencyDomainAllocation.present = NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_other;
-      resourceMapping.frequencyDomainAllocation.choice.other.buf = calloc(1, sizeof(uint8_t));
-      resourceMapping.frequencyDomainAllocation.choice.other.size = 1;
-      resourceMapping.frequencyDomainAllocation.choice.other.bits_unused = 2;
-      resourceMapping.frequencyDomainAllocation.choice.other.buf[0] = 252;
-      resourceMapping.nrofPorts = NR_CSI_RS_ResourceMapping__nrofPorts_p12;
-      resourceMapping.cdm_Type = NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2;
-      break;
-    default:
-      AssertFatal(false, "Number of ports not yet supported\n");
   }
-  resourceMapping.firstOFDMSymbolInTimeDomain = 13 - symbol_index;
+  resourceMapping.nrofPorts = r->nrof_ports;
+  resourceMapping.cdm_Type = r->cdm_type;
+  resourceMapping.firstOFDMSymbolInTimeDomain = NR_SYMBOLS_PER_SLOT - r->n_sym * (symbol_index + 1);
   resourceMapping.firstOFDMSymbolInTimeDomain2 = NULL;
   resourceMapping.density.present = NR_CSI_RS_ResourceMapping__density_PR_one;
   resourceMapping.density.choice.one = (NULL_t)0;
