@@ -801,8 +801,9 @@ sequenceDiagram
     Note over ue,cn: Resume service
 
     ue->>ue: NAS_INITIAL_UL_TRANSFER_REQ
-    ue->>ue: nr_rrc_ue_prepare_RRCSetupRequest()
     ue->>ue: nr_rrc_trigger_mac_ra(NR_MAC_RA_START_SETUP)
+    ue->>ue: init_RA() asks RRC to prepare Msg3
+    ue->>ue: nr_rrc_ue_prepare_RRCSetupRequest()
     ue->>du: RRCSetupRequest
     du->>cu: F1AP Initial UL RRC Message Transfer (RRCSetupRequest)
     cu->>cu: rrc_handle_RRCSetupRequest()
