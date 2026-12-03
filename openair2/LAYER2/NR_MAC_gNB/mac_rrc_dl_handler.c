@@ -13,6 +13,7 @@
 #include "NR_HandoverPreparationInformation.h"
 #include "NR_CG-ConfigInfo.h"
 #include "NR_RRCReconfiguration.h"
+#include "NR_ReconfigurationWithSync.h"
 #include "openair3/ocp-gtpu/gtp_itf.h"
 #include "openair2/LAYER2/nr_pdcp/nr_pdcp_oai_api.h"
 #include "lib/f1ap_rrc_message_transfer.h"
@@ -775,6 +776,9 @@ void ue_context_setup_request(const f1ap_ue_context_setup_req_t *req)
     /* new UE: report the C-RNTI we allocated back to the CU */
     resp.crnti = malloc_or_fail(sizeof(*resp.crnti));
     *resp.crnti = UE->rnti;
+    if (is_SA && cu2du->ho_prep_info != NULL)
+      UE->CellGroup->spCellConfig->reconfigurationWithSync->t304 =
+          get_NR_ReconfigurationWithSync_t304(&cell->radio_config.timer_config);
   }
 
   NR_CellGroupConfig_t *new_CellGroup = get_cellgroup_config(UE);

@@ -107,6 +107,7 @@ NR_CellGroupConfig_t *get_default_secondaryCellGroup(const NR_ServingCellConfigC
                                                      int uid,
                                                      int ssb_index);
 
+long get_NR_ReconfigurationWithSync_t304(const nr_mac_timers_t *timer_config);
 NR_ReconfigurationWithSync_t *get_reconfiguration_with_sync(rnti_t rnti, uid_t uid, const NR_ServingCellConfigCommon_t *scc, int frame);
 
 struct NR_RLC_Config *nr_srb_config(const nr_rlc_configuration_t *default_rlc_config);

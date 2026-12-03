@@ -2544,6 +2544,31 @@ static long get_NR_UE_TimersAndConstants_t301(const nr_mac_timers_t *timer_confi
   }
 }
 
+long get_NR_ReconfigurationWithSync_t304(const nr_mac_timers_t *timer_config)
+{
+  // TS 38.331 clause 6.3.2, ReconfigurationWithSync.
+  switch (timer_config->t304) {
+    case 50:
+      return NR_ReconfigurationWithSync__t304_ms50;
+    case 100:
+      return NR_ReconfigurationWithSync__t304_ms100;
+    case 150:
+      return NR_ReconfigurationWithSync__t304_ms150;
+    case 200:
+      return NR_ReconfigurationWithSync__t304_ms200;
+    case 500:
+      return NR_ReconfigurationWithSync__t304_ms500;
+    case 1000:
+      return NR_ReconfigurationWithSync__t304_ms1000;
+    case 2000:
+      return NR_ReconfigurationWithSync__t304_ms2000;
+    case 10000:
+      return NR_ReconfigurationWithSync__t304_ms10000;
+    default:
+      AssertFatal(false, "Invalid value configured for t304: %d ms\n", timer_config->t304);
+  }
+}
+
 static long get_NR_UE_TimersAndConstants_t310(const nr_mac_timers_t *timer_config)
 {
   switch (timer_config->t310) {
