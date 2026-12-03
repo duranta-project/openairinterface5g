@@ -50,6 +50,18 @@ if (ENABLE_PHY_OPENCL AND NR_LBEST_F16_FLAGS)
   set_tests_properties(test_irx_cl PROPERTIES SKIP_RETURN_CODE 77 LABELS "opencl")
 endif()
 
+# AIE inner-RX module against the production CPU receivers (1 layer and 2-layer QPSK bit-exact, 2-layer 16QAM by sign
+# agreement); skipped without a usable NPU
+if (ENABLE_PHY_AIE)
+  add_executable(test_irx_aie test_irx_aie.c $<TARGET_OBJECTS:inner_rx_aie_obj>)
+  target_include_directories(test_irx_aie PRIVATE ../inc/)
+  target_link_libraries(test_irx_aie PRIVATE ${XRT_COREUTIL_LIB} PHY_NR nr_phy_common minimal_lib m pthread dl stdc++)
+  add_dependencies(test_irx_aie inner_rx_aie_npu)
+  add_dependencies(tests test_irx_aie)
+  add_test(NAME test_irx_aie COMMAND ./test_irx_aie)
+  set_tests_properties(test_irx_aie PROPERTIES SKIP_RETURN_CODE 77 LABELS "aie" ENVIRONMENT NR_IRX_AIE_DIR=${CMAKE_BINARY_DIR}/nr_irx_aie)
+endif()
+
 # GPU detectors: bit-exact against the CPU fp32 kernels (skipped without a device), and slot-level timing
 if (ENABLE_PHY_GPU)
   # the CPU fp32 kernels without FMA contraction (symbols *_w128_exact): the GPU kernels must match them bit for bit

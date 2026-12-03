@@ -129,6 +129,64 @@ if (ENABLE_PHY_OPENCL)
   endforeach()
 endif()
 
+# AIE inner-RX offload module (nr_inner_rx_offload.h, --loader.inner_rx.shlibversion _aie): the single-layer and the
+# 2-layer QPSK / 16QAM receivers on the XDNA NPU of Ryzen AI (gpu/aie/README.md). The NPU binaries (nr_irx_aie/irx<nrx>l<layers>c<cols>r<rows>.xclbin and the
+# instruction stream aiecc generates with it) are built with mlir-aie (IRON + Peano) from AIE_MLIR_AIE_DIR, a checkout set up with utils/quick_setup.sh.
+add_boolean_option(ENABLE_PHY_AIE OFF "Build the AIE (Ryzen AI NPU) NR inner-RX offload module" OFF)
+if (ENABLE_PHY_AIE)
+  find_path(XRT_INCLUDE_DIR NAMES xrt/xrt_kernel.h HINTS /usr/include /opt/xilinx/xrt/include)
+  find_library(XRT_COREUTIL_LIB xrt_coreutil HINTS /usr/lib/x86_64-linux-gnu /opt/xilinx/xrt/lib)
+  if (NOT XRT_INCLUDE_DIR OR NOT XRT_COREUTIL_LIB)
+    message(FATAL_ERROR "ENABLE_PHY_AIE requires XRT (libxrt-dev, libxrt-npu2)")
+  endif()
+  set(AIE_MLIR_AIE_DIR "" CACHE PATH "mlir-aie checkout with ironenv/ (utils/quick_setup.sh)")
+  if (NOT EXISTS ${AIE_MLIR_AIE_DIR}/ironenv/bin/activate)
+    message(FATAL_ERROR "ENABLE_PHY_AIE requires AIE_MLIR_AIE_DIR=<mlir-aie checkout with ironenv>")
+  endif()
+  # objects of the module and of its test (tests/test_irx_aie.c)
+  add_library(inner_rx_aie_obj OBJECT gpu/aie/nr_irx_aie.cpp)
+  target_include_directories(inner_rx_aie_obj PRIVATE inc/ gpu/aie ${OPENAIR_DIR} ${XRT_INCLUDE_DIR})
+  set_target_properties(inner_rx_aie_obj PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_STANDARD 20)
+  add_library(inner_rx_aie MODULE $<TARGET_OBJECTS:inner_rx_aie_obj>)
+  target_link_libraries(inner_rx_aie PRIVATE ${XRT_COREUTIL_LIB})
+  set_target_properties(inner_rx_aie PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+  set(AIE_SRC ${CMAKE_CURRENT_SOURCE_DIR}/gpu/aie)
+  set(AIE_OUT ${CMAKE_BINARY_DIR}/nr_irx_aie)
+  set(AIE_NRX 4)
+  # one design per number of layers and per array of cores: columns x rows (NR_IRX_AIE_COLS / ROWS)
+  set(AIE_ARRAYS 1x1 4x1 4x4)
+  set(AIE_BIN)
+  foreach(l 1 2)
+    foreach(a ${AIE_ARRAYS})
+      string(REPLACE "x" "r" ar ${a})
+      set(d irx${AIE_NRX}l${l}c${ar})
+      list(APPEND AIE_BIN ${AIE_OUT}/${d}.xclbin ${AIE_OUT}/${d}_insts.bin)
+    endforeach()
+  endforeach()
+  string(REPLACE ";" " " AIE_ARRAYS_ARG "${AIE_ARRAYS}")
+  add_custom_command(OUTPUT ${AIE_BIN}
+                     COMMAND ${CMAKE_COMMAND} -E make_directory ${AIE_OUT}
+                     COMMAND bash -c "set -e; source ${AIE_MLIR_AIE_DIR}/ironenv/bin/activate; \
+source ${AIE_MLIR_AIE_DIR}/utils/env_setup.sh > /dev/null; cd ${AIE_OUT}; \
+for l in 1 2; do $PEANO_INSTALL_DIR/bin/clang++ -O2 --target=aie2p-none-unknown-elf -std=c++20 -DNRX=${AIE_NRX} -DNL=$l \
+-I${AIE_SRC} -I$MLIR_AIE_INSTALL_DIR/include -I$MLIR_AIE_INSTALL_DIR/aie_runtime_lib/AIE2P -Wno-attributes \
+-c ${AIE_SRC}/nr_irx_aie_kernel.cc -o nr_irx_aie_kernel_${AIE_NRX}l$l.o; \
+for a in ${AIE_ARRAYS_ARG}; do c=$(echo $a | cut -dx -f1); r=$(echo $a | cut -dx -f2); d=irx${AIE_NRX}l$l''c$c''r$r; \
+python3 ${AIE_SRC}/nr_irx_aie.py ${AIE_NRX} $l $c $r > $d.mlir; \
+aiecc.py --dynamic-objFifos --aie-generate-xclbin --aie-generate-npu-insts --no-xchesscc --no-xbridge \
+--xclbin-name=$d.xclbin --npu-insts-name=$d''_insts.bin $d.mlir > $d.log 2>&1; done; done"
+                     DEPENDS ${AIE_SRC}/nr_irx_aie.py ${AIE_SRC}/nr_irx_aie_kernel.cc ${AIE_SRC}/nr_irx_aie_rec.h
+                     COMMENT "inner_rx_aie: NPU binaries (mlir-aie)"
+                     VERBATIM)
+  add_custom_target(inner_rx_aie_npu DEPENDS ${AIE_BIN})
+  add_dependencies(inner_rx_aie inner_rx_aie_npu)
+  foreach(t nr-softmodem nr_ulsim)
+    if (TARGET ${t})
+      add_dependencies(${t} inner_rx_aie)
+    endif()
+  endforeach()
+endif()
+
 add_library(nr_ue_phy_meas src/nr_ue_phy_meas.c)
 target_include_directories(nr_ue_phy_meas PUBLIC inc/)
 target_link_libraries(nr_ue_phy_meas PUBLIC utils)
