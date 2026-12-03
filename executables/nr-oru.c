@@ -4,6 +4,7 @@
 
 #include "common/config/config_userapi.h"
 #include "common/utils/system.h"
+#include "radio/fhi_72/oran-params.h"
 #include "nr-oru.h"
 #include "openair1/PHY/defs_nr_common.h"
 #include "PHY/NR_TRANSPORT/nr_transport_proto.h"
@@ -105,7 +106,7 @@
 #define CONFIG_STRING_T2A_CP "T2a_cp"
 #define CONFIG_STRING_PRACH_EAXC_OFFSET "prach_eaxc_offset"
 #define CONFIG_STRING_PRACH_KBAR "prach_kbar"
-#define CONFIG_STRING_COMP_TYPE         "comp_type"
+#define CONFIG_STRING_COMP_METHOD "comp_method"
 #define CONFIG_STRING_CLOCK_TIMEBASE    "clock_timebase"
 #define CONFIG_STRING_EAXC_DL "eaxc_dl"
 #define CONFIG_STRING_EAXC_UL "eaxc_ul"
@@ -125,7 +126,12 @@
 #define HLP_MTU "MTU for RX and TX."
 #define HLP_PRACH_EAXC_OFFSET "PRACH eAxC offset."
 #define HLP_PRACH_KBAR "PRACH sequence offset in the PRACH PRBs, in int16; default: 2 * k_bar of TS 38.211 Table 6.3.3.2-1"
-#define HLP_COMP_TYPE         "DL U-plane compression method: none, bfp, blkscale, or ulaw."
+#define HLP_COMP_METHOD \
+  "U-plane compression method: none, bfp, blkscale, or ulaw. DL only, and also UL and PRACH with comp_hdr_type static."
+#define HLP_COMP_HDR_TYPE \
+  "Compression header type: dynamic (udCompHdr in each U-plane section) or static (no udCompHdr, cuBB dl/ul_iq_data_fmt)."
+#define HLP_IQ_WIDTH "IQ bit width of comp_method with comp_hdr_type static (1 to 16)."
+#define HLP_IQ_WIDTH_PRACH "PRACH IQ bit width with comp_hdr_type static. 0: iq_width."
 #define HLP_EAXC_DL "DL eAxC IDs, e.g. cuBB eAxC_id_pdsch; ID i is DL stream (or TX antenna) i. Empty: RU port layout."
 #define HLP_EAXC_UL "UL eAxC IDs, e.g. cuBB eAxC_id_pusch; ID i is UL stream (or RX antenna) i. Empty: RU port layout."
 #define HLP_EAXC_PRACH "PRACH eAxC IDs, e.g. cuBB eAxC_id_prach; ID i is PRACH stream i. Empty: prach_eaxc_offset."
@@ -133,9 +139,9 @@
 #define HLP_CLOCK_TIMEBASE \
   "Timescale of CLOCK_REALTIME for FH GPS mapping: utc (default, GPS = unix - epoch + 18) or tai (GPS = unix - epoch - 19)."
 
-#define COMP_TYPE_CHECK                                                               \
-  &(checkedparam_t)                                                                   \
-  {                                                                                   \
+#define COMP_METHOD_CHECK                                                                           \
+  &(checkedparam_t)                                                                                 \
+  {                                                                                                 \
     .s3a = { config_checkstr_assign_integer, {"none", "bfp", "blkscale", "ulaw"}, {0, 1, 2, 3}, 4 } \
   }
 
@@ -160,7 +166,10 @@
   {CONFIG_STRING_T2A_CP,                     "",                    0,                      .iptr=NULL,       .defintarrayval=NULL,         TYPE_INTARRAY,     0}, \
   {CONFIG_STRING_PRACH_EAXC_OFFSET,          HLP_PRACH_EAXC_OFFSET, 0,                      .u8ptr=NULL,      .defuintval=0,                TYPE_UINT8,        0}, \
   {CONFIG_STRING_PRACH_KBAR,                 HLP_PRACH_KBAR,        0,                      .uptr=NULL,       .defuintval=0,                TYPE_UINT,         0}, \
-  {CONFIG_STRING_COMP_TYPE,                  HLP_COMP_TYPE,         0,                      .strptr=NULL,     .defstrval="none",           TYPE_STRING,       0, COMP_TYPE_CHECK}, \
+  {CONFIG_STRING_COMP_METHOD,                HLP_COMP_METHOD,       0,                      .strptr=NULL,     .defstrval="none",           TYPE_STRING,       0, COMP_METHOD_CHECK}, \
+  {ORAN_RU_COMP_HDR_TYPE,                    HLP_COMP_HDR_TYPE,     0,                      .strptr=NULL,     .defstrval="dynamic",        TYPE_STRING,       0, COMP_HDR_TYPE_CHECK}, \
+  {ORAN_RU_CONFIG_IQWIDTH,                   HLP_IQ_WIDTH,          0,                      .u8ptr=NULL,      .defuintval=0,                TYPE_UINT8,        0}, \
+  {ORAN_RU_CONFIG_IQWIDTH_PRACH,             HLP_IQ_WIDTH_PRACH,    0,                      .u8ptr=NULL,      .defuintval=0,                TYPE_UINT8,        0}, \
   {CONFIG_STRING_CLOCK_TIMEBASE,             HLP_CLOCK_TIMEBASE,    0,                      .strptr=NULL,     .defstrval="utc",            TYPE_STRING,       0, CLOCK_TIMEBASE_CHECK}, \
   {CONFIG_STRING_EAXC_DL,                    HLP_EAXC_DL,           0,                      .iptr=NULL,       .defintarrayval=NULL,         TYPE_INTARRAY,     0}, \
   {CONFIG_STRING_EAXC_UL,                    HLP_EAXC_UL,           0,                      .iptr=NULL,       .defintarrayval=NULL,         TYPE_INTARRAY,     0}, \
@@ -527,9 +536,14 @@ int get_oru_options(ORU_t *oru)
     fh_cfg->du_mac_addrs[i] = gpd(fh_param, nump, CONFIG_STRING_DU_MAC_ADDRESSES)->strlistptr[i];
     AssertFatal(strlen(fh_cfg->du_mac_addrs[i]) == 17, "Invalid MAC address\n");
   }
-  int comp_type_idx = config_paramidx_fromname(fh_param, nump, CONFIG_STRING_COMP_TYPE);
-  AssertFatal(comp_type_idx >= 0, "Index for %s config option not found!\n", CONFIG_STRING_COMP_TYPE);
-  fh_cfg->comp_type = (fh_comp_method_t)config_get_processedint(config_get_if(), &fh_param[comp_type_idx]);
+  int comp_method_idx = config_paramidx_fromname(fh_param, nump, CONFIG_STRING_COMP_METHOD);
+  AssertFatal(comp_method_idx >= 0, "Index for %s config option not found!\n", CONFIG_STRING_COMP_METHOD);
+  fh_cfg->comp_method = (fh_comp_method_t)config_get_processedint(config_get_if(), &fh_param[comp_method_idx]);
+  int comp_hdr_type_idx = config_paramidx_fromname(fh_param, nump, ORAN_RU_COMP_HDR_TYPE);
+  AssertFatal(comp_hdr_type_idx >= 0, "Index for %s config option not found!\n", ORAN_RU_COMP_HDR_TYPE);
+  fh_cfg->comp_hdr_type = (fh_comp_hdr_type_t)config_get_processedint(config_get_if(), &fh_param[comp_hdr_type_idx]);
+  fh_cfg->iq_width = *gpd(fh_param, nump, ORAN_RU_CONFIG_IQWIDTH)->u8ptr;
+  fh_cfg->iq_width_prach = *gpd(fh_param, nump, ORAN_RU_CONFIG_IQWIDTH_PRACH)->u8ptr;
   int clock_tb_idx = config_paramidx_fromname(fh_param, nump, CONFIG_STRING_CLOCK_TIMEBASE);
   AssertFatal(clock_tb_idx >= 0, "Index for %s config option not found!\n", CONFIG_STRING_CLOCK_TIMEBASE);
   fh_cfg->clock_timebase = (fh_clock_timebase_t)config_get_processedint(config_get_if(), &fh_param[clock_tb_idx]);
