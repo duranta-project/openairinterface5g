@@ -115,12 +115,11 @@ uint8_t push16(uint16_t in, uint8_t **out, uint8_t *end)
   uint8_t *pOut = *out;
 
   if ((end - pOut) >= 2) {
-#if FAPI_TARGET_BYTE_ORDER == __ORDER_LITTLE_ENDIAN__
-    pOut[1] = (in & 0xFF00) >> 8;
-    pOut[0] = (in & 0xFF);
+#if FAPI_BYTES_NEEDS_BSWAP
+    const uint16_t swapped = __builtin_bswap16(in);
+    memcpy(pOut, &swapped, sizeof(swapped));
 #else
-    pOut[0] = (in & 0xFF00) >> 8;
-    pOut[1] = (in & 0xFF);
+    memcpy(pOut, &in, sizeof(in));
 #endif
     (*out) += 2;
     return 2;
@@ -136,12 +135,11 @@ uint8_t pushs16(int16_t in, uint8_t **out, uint8_t *end)
   uint8_t *pOut = *out;
 
   if ((end - pOut) >= 2) {
-#if FAPI_TARGET_BYTE_ORDER == __ORDER_LITTLE_ENDIAN__
-    pOut[1] = (in & 0xFF00) >> 8;
-    pOut[0] = (in & 0xFF);
+#if FAPI_BYTES_NEEDS_BSWAP
+    const int16_t swapped = (int16_t)__builtin_bswap16(in);
+    memcpy(pOut, &swapped, sizeof(swapped));
 #else
-    pOut[0] = (in & 0xFF00) >> 8;
-    pOut[1] = (in & 0xFF);
+    memcpy(pOut, &in, sizeof(in));
 #endif
     (*out) += 2;
     return 2;
