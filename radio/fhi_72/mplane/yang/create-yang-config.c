@@ -225,7 +225,7 @@ static bool create_uplane_conf_v2(const ru_session_t *ru_session, const split7_c
   ret = lyd_new_path(NULL, (struct ly_ctx *)ru_session->ctx, "/o-ran-uplane-conf:user-plane-configuration", NULL, 0, root);
   VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create root \"user-plane-configuration\" node.\n");
 
-  const size_t num_rx_ch = s7cfg->rx_num_channels / num_rus;
+  const size_t num_rx_ch = s7cfg->num_rx_bb / num_rus;
 
   // RX carriers
   const size_t num_rx_carriers = (ru_session->ru_mplane_config.rx_carriers.num == 1) ? 1 : num_rx_ch;
