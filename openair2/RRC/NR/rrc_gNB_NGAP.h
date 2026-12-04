@@ -77,6 +77,7 @@ void rrc_gNB_free_Handover_Request(ngap_handover_request_t *msg);
 void rrc_gNB_send_NGAP_HANDOVER_REQUEST_ACKNOWLEDGE(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, byte_array_t ho_command);
 
 void rrc_gNB_process_HandoverCommand(gNB_RRC_INST *rrc, const ngap_handover_command_t *msg);
+void rrc_gNB_process_HandoverPreparationFailure(gNB_RRC_INST *rrc, const ngap_handover_preparation_failure_t *msg);
 void rrc_gNB_free_Handover_Command(ngap_handover_command_t *msg);
 
 void rrc_gNB_send_NGAP_HANDOVER_NOTIFY(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE);

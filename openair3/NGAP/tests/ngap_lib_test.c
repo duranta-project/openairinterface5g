@@ -13,6 +13,8 @@
 #include "conversions.h" // TBCD_TO_MCC_MNC, OCTET_STRING_TO_INT*
 #include "ngap_common.h" // NGAP_ERROR, NGAP_DEBUG, ngap_messages_types.h
 #include "ngap_gNB_paging.h" // encode_ng_paging, decode_ng_paging, free_ng_paging
+#include "ngap_gNB_decoder.h" // ngap_gNB_decode_pdu
+#include "ngap_gNB_mobility_management.h" // decode_ng_handover_preparation_failure
 #include "ngap_msg_includes.h" // NGAP_NGAP_PDU_t, NGAP_Paging_t, etc.
 #include "oai_asn1.h" // ASN_STRUCT_FREE, asn_DEF_NGAP_NGAP_PDU
 #include "config/config_load_configmodule.h" // configmodule_interface_t
@@ -95,6 +97,60 @@ static void test_ngap_paging_encode_decode(void)
   free_ng_paging(&orig);
 }
 
+/** @brief Test that a Handover Preparation Failure sent by the AMF is decoded */
+static void test_ngap_handover_preparation_failure_decode(void)
+{
+  NGAP_NGAP_PDU_t pdu = {0};
+  pdu.present = NGAP_NGAP_PDU_PR_unsuccessfulOutcome;
+  asn1cCalloc(pdu.choice.unsuccessfulOutcome, head);
+  head->procedureCode = NGAP_ProcedureCode_id_HandoverPreparation;
+  head->criticality = NGAP_Criticality_reject;
+  head->value.present = NGAP_UnsuccessfulOutcome__value_PR_HandoverPreparationFailure;
+  NGAP_HandoverPreparationFailure_t *out = &head->value.choice.HandoverPreparationFailure;
+  {
+    asn1cSequenceAdd(out->protocolIEs.list, NGAP_HandoverPreparationFailureIEs_t, ie);
+    ie->id = NGAP_ProtocolIE_ID_id_AMF_UE_NGAP_ID;
+    ie->criticality = NGAP_Criticality_ignore;
+    ie->value.present = NGAP_HandoverPreparationFailureIEs__value_PR_AMF_UE_NGAP_ID;
+    asn_uint642INTEGER(&ie->value.choice.AMF_UE_NGAP_ID, (1ULL << 39) + 7);
+  }
+  {
+    asn1cSequenceAdd(out->protocolIEs.list, NGAP_HandoverPreparationFailureIEs_t, ie);
+    ie->id = NGAP_ProtocolIE_ID_id_RAN_UE_NGAP_ID;
+    ie->criticality = NGAP_Criticality_ignore;
+    ie->value.present = NGAP_HandoverPreparationFailureIEs__value_PR_RAN_UE_NGAP_ID;
+    ie->value.choice.RAN_UE_NGAP_ID = 42;
+  }
+  {
+    asn1cSequenceAdd(out->protocolIEs.list, NGAP_HandoverPreparationFailureIEs_t, ie);
+    ie->id = NGAP_ProtocolIE_ID_id_Cause;
+    ie->criticality = NGAP_Criticality_ignore;
+    ie->value.present = NGAP_HandoverPreparationFailureIEs__value_PR_Cause;
+    ie->value.choice.Cause.present = NGAP_Cause_PR_radioNetwork;
+    ie->value.choice.Cause.choice.radioNetwork = NGAP_CauseRadioNetwork_ho_failure_in_target_5GC_ngran_node_or_target_system;
+  }
+
+  uint8_t msgbuf[1024];
+  asn_enc_rval_t enc = aper_encode_to_buffer(&asn_DEF_NGAP_NGAP_PDU, NULL, &pdu, msgbuf, sizeof(msgbuf));
+  AssertFatal(enc.encoded > 0, "aper_encode_to_buffer() failed\n");
+  ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_NGAP_NGAP_PDU, &pdu);
+
+  NGAP_NGAP_PDU_t dec_pdu = {0};
+  AssertFatal(ngap_gNB_decode_pdu(&dec_pdu, msgbuf, enc.encoded) == 0, "ngap_gNB_decode_pdu() rejected the message\n");
+  ngap_handover_preparation_failure_t msg = {0};
+  AssertFatal(decode_ng_handover_preparation_failure(&msg, &dec_pdu) == 0, "decode_ng_handover_preparation_failure() failed\n");
+  ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_NGAP_NGAP_PDU, &dec_pdu);
+
+  AssertFatal(msg.amf_ue_ngap_id == (1ULL << 39) + 7, "AMF UE NGAP ID %lu\n", msg.amf_ue_ngap_id);
+  AssertFatal(msg.gNB_ue_ngap_id == 42, "RAN UE NGAP ID %u\n", msg.gNB_ue_ngap_id);
+  AssertFatal(msg.cause.type == NGAP_CAUSE_RADIO_NETWORK
+                  && msg.cause.value == NGAP_CAUSE_RADIO_NETWORK_HO_FAILURE_IN_TARGET_5GC_NGRAN_NODE_OR_TARGET_SYSTEM,
+              "cause %d/%d\n",
+              msg.cause.type,
+              msg.cause.value);
+  LOG_A(NGAP, "decode_ng_handover_preparation_failure() test passed\n");
+}
+
 /** @brief Test decoding of all GUAMI fields */
 static void test_ngap_guami_decode(void)
 {
@@ -128,6 +184,7 @@ int main(void)
 
   test_ngap_paging_encode_decode();
   test_ngap_guami_decode();
+  test_ngap_handover_preparation_failure_decode();
   LOG_A(NGAP, "All NGAP tests passed!\n");
   return 0;
 }

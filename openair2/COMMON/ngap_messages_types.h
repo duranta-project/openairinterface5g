@@ -45,6 +45,7 @@
 #define NGAP_HANDOVER_REQUEST(mSGpTR) (mSGpTR)->ittiMsg.ngap_handover_request
 #define NGAP_HANDOVER_REQUEST_ACKNOWLEDGE(mSGpTR) (mSGpTR)->ittiMsg.ngap_handover_request_ack
 #define NGAP_HANDOVER_COMMAND(mSGpTR) (mSGpTR)->ittiMsg.ngap_handover_command
+#define NGAP_HANDOVER_PREPARATION_FAILURE(mSGpTR) (mSGpTR)->ittiMsg.ngap_handover_preparation_failure
 #define NGAP_HANDOVER_NOTIFY(mSGpTR) (mSGpTR)->ittiMsg.ngap_handover_notify
 #define NGAP_HANDOVER_CANCEL(mSGpTR) (mSGpTR)->ittiMsg.ngap_handover_cancel
 #define NGAP_HANDOVER_CANCEL_ACK(mSGpTR) (mSGpTR)->ittiMsg.ngap_handover_cancel_ack
@@ -691,6 +692,13 @@ typedef struct {
   // AMF UE NGAP ID
   uint64_t amf_ue_ngap_id;
 } ngap_handover_cancel_ack_t;
+
+/* Handover Preparation Failure 9.2.3.3 3GPP TS 38.413 */
+typedef struct {
+  uint64_t amf_ue_ngap_id;
+  uint32_t gNB_ue_ngap_id;
+  ngap_cause_t cause;
+} ngap_handover_preparation_failure_t;
 
 /* Path Switch Request 9.2.3.8 3GPP TS 38.413 */
 typedef struct ngap_path_switch_req_s {

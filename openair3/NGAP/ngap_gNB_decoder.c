@@ -139,6 +139,10 @@ static int ngap_gNB_decode_successful_outcome(NGAP_NGAP_PDU_t *pdu) {
       free(res.buffer);
       break;
 
+    case NGAP_ProcedureCode_id_HandoverCancel:
+      NGAP_INFO("Handover Cancel successful outcome message\n");
+      break;
+
     default:
       NGAP_ERROR("Unknown procedure ID (%d) for successfull outcome message\n",
                  (int)pdu->choice.successfulOutcome->procedureCode);
@@ -160,6 +164,10 @@ static int ngap_gNB_decode_unsuccessful_outcome(NGAP_NGAP_PDU_t *pdu) {
    case NGAP_ProcedureCode_id_PathSwitchRequest:
       res = asn_encode_to_new_buffer(NULL, ATS_CANONICAL_XER, &asn_DEF_NGAP_NGAP_PDU, pdu);
       free(res.buffer);
+      break;
+
+    case NGAP_ProcedureCode_id_HandoverPreparation:
+      NGAP_INFO("Handover Preparation unsuccessful outcome message\n");
       break;
 
     default:
