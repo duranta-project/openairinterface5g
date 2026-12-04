@@ -69,6 +69,11 @@ add_dependencies(tests test_sse_intrinsics)
 add_test(NAME test_sse_intrinsics
   COMMAND ./test_sse_intrinsics)
 
+add_executable(test_noise_device test_noise_device.cpp)
+target_link_libraries(test_noise_device PRIVATE GTest::gtest noise_device LOG minimal_lib)
+add_dependencies(tests test_noise_device)
+add_test(NAME test_noise_device COMMAND test_noise_device)
+
 add_executable(benchmark_channel_pipeline benchmark_channel_pipeline.cpp test_channel_pipeline_tools.c)
 target_link_libraries(benchmark_channel_pipeline PRIVATE UTIL SIMU PHY_COMMON LOG CONFIG_LIB shlib_loader m channel_pipeline benchmark::benchmark thread-pool)
 
