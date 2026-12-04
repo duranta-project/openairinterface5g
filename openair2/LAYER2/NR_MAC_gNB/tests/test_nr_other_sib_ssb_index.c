@@ -58,6 +58,8 @@ int test_other_sib_ssb_index(uint64_t ssb_bitmap)
       .pdsch_AntennaPorts = {.N1 = 1, .N2 = 1, .XP = 1},
       .pusch_AntennaPorts = 1,
       .minRXTXTIME = 6,
+      .min_k1 = 6,
+      .min_k2 = 6,
       .num_dlharq = 16,
       .num_ulharq = 16,
       .maxMIMO_layers = 1,

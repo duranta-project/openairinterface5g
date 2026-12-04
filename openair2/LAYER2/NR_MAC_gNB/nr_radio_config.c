@@ -890,7 +890,7 @@ static NR_SetupRelease_SRS_Config_t *get_config_srs(const NR_ServingCellConfigCo
                                                     const int res_id,
                                                     const int ul_id,
                                                     const long maxMIMO_Layers,
-                                                    const int minRXTXTIME,
+                                                    const int k2,
                                                     nr_srs_type_t do_srs)
 {
   NR_SetupRelease_SRS_Config_t *setup_release_srs_Config = calloc_or_fail(1, sizeof(*setup_release_srs_Config));
@@ -904,7 +904,6 @@ static NR_SetupRelease_SRS_Config_t *get_config_srs(const NR_ServingCellConfigCo
   asn1cSeqAdd(&srs_Config->srs_ResourceToAddModList->list, srs_res0);
 
   srs_Config->srs_ResourceSetToAddModList = calloc_or_fail(1, sizeof(*srs_Config->srs_ResourceSetToAddModList));
-  int k2 = minRXTXTIME;
   int num_res_set = 1;
   const long usage = NR_SRS_ResourceSet__usage_codebook;
   NR_SRS_ResourceSet_t *srs_resset = get_srs_resourceset(num_res_set, res_id, usage, k2, num_res_set, do_srs);
@@ -1121,13 +1120,12 @@ static int tda_cmp(const void *tda_a, const void *tda_b)
 /* \brief Set up a list of time domain allocations as suitable for the TDD
  * pattern. This will be used by get_num_ul_tda(), which requires a specific
  * ordering, hence we qsort() the list at the end according to tda_cmp(). */
-void nr_rrc_config_ul_tda(NR_ServingCellConfigCommon_t *scc, int min_fb_delay, nr_srs_type_t do_SRS)
+void nr_rrc_config_ul_tda(NR_ServingCellConfigCommon_t *scc, int k2, nr_srs_type_t do_SRS)
 {
   NR_PUSCH_TimeDomainResourceAllocationList_t *tda_list =
       scc->uplinkConfigCommon->initialUplinkBWP->pusch_ConfigCommon->choice.setup->pusch_TimeDomainAllocationList;
   AssertFatal(tda_list->list.count == 0, "already have pusch_TimeDomainAllocationList members\n");
 
-  const int k2 = min_fb_delay;
   const int mu = scc->uplinkConfigCommon->initialUplinkBWP->genericParameters.subcarrierSpacing;
 
   // UL TDA index 0 is basic slot configuration starting in symbol 0 til the last but one symbol
@@ -1941,7 +1939,7 @@ static NR_BWP_Uplink_t *config_uplinkBWP(bool is_SA,
   config_pucch_resset1(scc, pucch_Config, uid, curr_bwp, uecap, &configuration->pdsch_AntennaPorts);
   set_pucch_power_config(pucch_Config);
   scheduling_request_config(cell, pucch_Config, ubwp->bwp_Common->genericParameters.subcarrierSpacing);
-  set_dl_DataToUL_ACK(pucch_Config, configuration->minRXTXTIME);
+  set_dl_DataToUL_ACK(pucch_Config, configuration->min_k1);
   int id = fs_ids ? fs_ids->ul_feature_set_percc_id : 0;
   ubwp->bwp_Dedicated->pusch_Config = config_pusch(configuration, scc, uecap, id);
 
@@ -1953,7 +1951,7 @@ static NR_BWP_Uplink_t *config_uplinkBWP(bool is_SA,
                                                    ubwp->bwp_Id,
                                                    fs_ids ? fs_ids->ulset_id : 0,
                                                    maxMIMO_Layers,
-                                                   configuration->minRXTXTIME,
+                                                   configuration->min_k2,
                                                    configuration->do_SRS);
 
   ubwp->bwp_Dedicated->configuredGrantConfig = NULL;
@@ -3412,11 +3410,11 @@ static NR_BWP_UplinkDedicated_t *configure_initial_ul_bwp(const NR_ServingCellCo
                                                 0,
                                                 fs_ids ? fs_ids->ulset_id : 0,
                                                 maxMIMO_Layers,
-                                                configuration->minRXTXTIME,
+                                                configuration->min_k2,
                                                 configuration->do_SRS);
 
   scheduling_request_config(cell, pucch_Config, scc->uplinkConfigCommon->initialUplinkBWP->genericParameters.subcarrierSpacing);
-  set_dl_DataToUL_ACK(pucch_Config, configuration->minRXTXTIME);
+  set_dl_DataToUL_ACK(pucch_Config, configuration->min_k1);
   return initialUplinkBWP;
 }
 
@@ -4105,7 +4103,7 @@ void update_cellGroupConfig(NR_CellGroupConfig_t *cellGroupConfig,
                                                     bwp_id,
                                                     fs_ids ? fs_ids->ulset_id : 0,
                                                     maxMIMO_Layers,
-                                                    configuration->minRXTXTIME,
+                                                    configuration->min_k2,
                                                     configuration->do_SRS);
     }
     set_ul_mcs_table(configuration->force_UL256qam_off ? NULL : uecap, scc, pusch_Config);
@@ -4232,7 +4230,7 @@ NR_CellGroupConfig_t *get_default_secondaryCellGroup(const NR_ServingCellConfigC
                                                 0,
                                                 fs_ids ? fs_ids->ulset_id : 0,
                                                 maxMIMO_Layers,
-                                                configuration->minRXTXTIME,
+                                                configuration->min_k2,
                                                 configuration->do_SRS);
 
   // Downlink BWPs
@@ -4490,7 +4488,7 @@ static bool extract_gap_offset_from_smtc(const NR_SSB_MTC_t *ssb_mtc, long *gapO
   return true;
 }
 
-measgap_config_t create_measgap_config(const NR_MeasurementTimingConfiguration_t *mtc, int scs, int min_rxtxtime)
+measgap_config_t create_measgap_config(const NR_MeasurementTimingConfiguration_t *mtc, int scs, int min_k1)
 {
   measgap_config_t mgc = {0};
   const NR_MeasTimingList_t *mtlist = mtc->criticalExtensions.choice.c1->choice.measTimingConf->measTiming;
@@ -4518,17 +4516,17 @@ measgap_config_t create_measgap_config(const NR_MeasurementTimingConfiguration_t
   mgc.mgta = mgta;
   mgc.n_slots_mgta = ((int)(10 * get_mgta(mgta)) << scs) / 10;
 
-  // We start the timer K2 slots earlier to avoid scheduling feedback PUCCHs inside measGap
+  // We start the timer K1 slots earlier to avoid scheduling feedback PUCCHs inside measGap
   // or depending on the current min_rxtxtime earlier
   // TS 38.214 - Table 6.1.2.1.1.2
-  const int max_k2 = max(3, min_rxtxtime);
+  const int max_k1 = max(3, min_k1);
 
-  mgc.n_slots_advance = mgc.n_slots_mgta + max_k2;
+  mgc.n_slots_advance = mgc.n_slots_mgta + max_k1;
 
   mgc.mgl_ms = get_mgl(mgl);
   DevAssert(mgc.mgl_ms != -1);
   mgc.mgl = mgl;
-  mgc.mgl_slots = ((int)(10 * (mgc.mgl_ms + max_k2)) << scs) / 10;
+  mgc.mgl_slots = ((int)(10 * (mgc.mgl_ms + max_k1)) << scs) / 10;
 
   mgc.enable = true;
 

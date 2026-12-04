@@ -1217,7 +1217,7 @@ int nr_acknack_scheduling(nr_cell_sched_t *cell,
    * called often, don't try to lock every time */
   const NR_ServingCellConfigCommon_t *scc = cell->common_channels.ServingCellConfigCommon;
   const int NTN_gNB_Koffset = get_NTN_Koffset(scc);
-  const int minfbtime = cell->radio_config.minRXTXTIME + NTN_gNB_Koffset;
+  const int minfbtime = cell->radio_config.min_k1 + NTN_gNB_Koffset;
   const NR_UE_UL_BWP_t *ul_bwp = &UE->current_UL_BWP;
   const frame_structure_t *fs = &cell->frame_structure;
   const int n_slots_frame = fs->numb_slots_frame;

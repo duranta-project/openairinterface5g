@@ -843,7 +843,7 @@ void ue_context_setup_request(const f1ap_ue_context_setup_req_t *req)
 
   if (mtc) {
     /* creates a suitable measGap config to be used in the gNB */
-    UE->measgap_config = create_measgap_config(mtc, UE->current_DL_BWP.scs, cell->radio_config.minRXTXTIME);
+    UE->measgap_config = create_measgap_config(mtc, UE->current_DL_BWP.scs, cell->radio_config.min_k1);
     /* encodes the measGapConfig created, if useful (or not!) */
     byte_array_t *mgc = calloc_or_fail(1, sizeof(*mgc));
     mgc->buf = calloc_or_fail(1, 1024);

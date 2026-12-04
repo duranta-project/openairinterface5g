@@ -3911,7 +3911,7 @@ void UL_tti_req_ahead_initialization(nr_cell_sched_t *cell, int n, frame_t frame
   if (cell->ul_next.f == UINT16_MAX) {
     const NR_ServingCellConfigCommon_t *scc = cell->common_channels.ServingCellConfigCommon;
     const fsn_t current = {frameP, slotP, *scc->ssbSubcarrierSpacing};
-    cell->ul_next = fsn_add_delta(current, cell->radio_config.minRXTXTIME + get_NTN_Koffset(scc));
+    cell->ul_next = fsn_add_delta(current, cell->radio_config.min_k2 + get_NTN_Koffset(scc));
   }
 
   if(cell->UL_tti_req_ahead[1].Slot == 1)
