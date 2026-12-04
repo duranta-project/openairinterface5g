@@ -35,10 +35,9 @@ static bool check_resourcesForInterference(const NR_CSI_MeasConfig_t *meas, NR_C
   return true;
 }
 
-static bool check_resourcesForChannelMeasurement(const NR_CSI_MeasConfig_t *meas,
-                                                 NR_CSI_ResourceConfigId_t res_id,
-                                                 struct NR_CSI_ReportConfig__reportQuantity quantity)
+static bool check_resourcesForChannelMeasurement(const NR_CSI_MeasConfig_t *meas, const NR_CSI_ReportConfig_t *csirep)
 {
+  const NR_CSI_ResourceConfigId_t res_id = csirep->resourcesForChannelMeasurement;
   NR_CSI_ResourceConfig_t *res = NULL;
   if (meas->csi_ResourceConfigToAddModList) {
     for (int i = 0; i < meas->csi_ResourceConfigToAddModList->list.count; i++) {
@@ -49,20 +48,65 @@ static bool check_resourcesForChannelMeasurement(const NR_CSI_MeasConfig_t *meas
   if (!res) {
     LOG_E(NR_RRC, "No CSI-Resource matching with resourcesForChannelMeasurement set in report config\n");
     return false;
-  } else {
-    if (res->csi_RS_ResourceSetList.present != NR_CSI_ResourceConfig__csi_RS_ResourceSetList_PR_nzp_CSI_RS_SSB) {
-      LOG_E(NR_RRC, "resourcesForChannelMeasurement doesn't point to CSI-RS-SSB resource\n");
+  }
+  if (res->csi_RS_ResourceSetList.present != NR_CSI_ResourceConfig__csi_RS_ResourceSetList_PR_nzp_CSI_RS_SSB
+      || !res->csi_RS_ResourceSetList.choice.nzp_CSI_RS_SSB) {
+    LOG_E(NR_RRC, "resourcesForChannelMeasurement doesn't point to CSI-RS-SSB resource\n");
+    return false;
+  }
+
+  const struct NR_CSI_ResourceConfig__csi_RS_ResourceSetList__nzp_CSI_RS_SSB *sets =
+      res->csi_RS_ResourceSetList.choice.nzp_CSI_RS_SSB;
+  const NR_CSI_ReportConfig__ext2__reportQuantity_r16_PR qty_r16 =
+      (csirep->ext2 && csirep->ext2->reportQuantity_r16)
+          ? csirep->ext2->reportQuantity_r16->present
+          : NR_CSI_ReportConfig__ext2__reportQuantity_r16_PR_NOTHING;
+  const bool is_ssb =
+      csirep->reportQuantity.present == NR_CSI_ReportConfig__reportQuantity_PR_ssb_Index_RSRP
+      || qty_r16 == NR_CSI_ReportConfig__ext2__reportQuantity_r16_PR_ssb_Index_SINR_r16;
+
+  if (is_ssb) {
+    if (!sets->csi_SSB_ResourceSetList || sets->csi_SSB_ResourceSetList->list.count == 0
+        || !meas->csi_SSB_ResourceSetToAddModList) {
+      LOG_E(NR_RRC, "resourcesForChannelMeasurement is for SSB measurement but doesn't point to an SSB resource set\n");
       return false;
-    } else {
-      if (!res->csi_RS_ResourceSetList.choice.nzp_CSI_RS_SSB
-          || (!res->csi_RS_ResourceSetList.choice.nzp_CSI_RS_SSB->nzp_CSI_RS_ResourceSetList
-              && (quantity.present != NR_CSI_ReportConfig__reportQuantity_PR_ssb_Index_RSRP
-                  && quantity.present != NR_CSI_ReportConfig__reportQuantity_PR_NOTHING
-                  && quantity.present != NR_CSI_ReportConfig__reportQuantity_PR_none))) {
-        LOG_E(NR_RRC, "resourcesForChannelMeasurement is for CRI measurement but doesn't point to a CSI-RS resource\n");
-        return false;
+    }
+    const NR_CSI_SSB_ResourceSetId_t ssb_set_id = *sets->csi_SSB_ResourceSetList->list.array[0];
+    bool found_set = false;
+    for (int i = 0; i < meas->csi_SSB_ResourceSetToAddModList->list.count; i++) {
+      const NR_CSI_SSB_ResourceSet_t *s = meas->csi_SSB_ResourceSetToAddModList->list.array[i];
+      if (s->csi_SSB_ResourceSetId == ssb_set_id && s->csi_SSB_ResourceList.list.count > 0) {
+        found_set = true;
+        break;
       }
     }
+    if (!found_set) {
+      LOG_E(NR_RRC, "No matching non-empty CSI-SSB-ResourceSet for resourceSetId %ld\n", ssb_set_id);
+      return false;
+    }
+  } else if ((csirep->reportQuantity.present != NR_CSI_ReportConfig__reportQuantity_PR_NOTHING
+              && csirep->reportQuantity.present != NR_CSI_ReportConfig__reportQuantity_PR_none)
+             || qty_r16 != NR_CSI_ReportConfig__ext2__reportQuantity_r16_PR_NOTHING) {
+    if (!sets->nzp_CSI_RS_ResourceSetList || sets->nzp_CSI_RS_ResourceSetList->list.count == 0
+        || !meas->nzp_CSI_RS_ResourceSetToAddModList) {
+      LOG_E(NR_RRC, "resourcesForChannelMeasurement is for CRI measurement but doesn't point to a CSI-RS resource\n");
+      return false;
+    }
+    const NR_NZP_CSI_RS_ResourceSetId_t nzp_set_id = *sets->nzp_CSI_RS_ResourceSetList->list.array[0];
+    bool found_set = false;
+    for (int i = 0; i < meas->nzp_CSI_RS_ResourceSetToAddModList->list.count; i++) {
+      if (meas->nzp_CSI_RS_ResourceSetToAddModList->list.array[i]->nzp_CSI_ResourceSetId == nzp_set_id) {
+        found_set = true;
+        break;
+      }
+    }
+    if (!found_set) {
+      LOG_E(NR_RRC, "No matching NZP-CSI-RS-ResourceSet for resourceSetId %ld\n", nzp_set_id);
+      return false;
+    }
+  } else {
+    LOG_E(NR_RRC, "CSI-ReportConfig has no supported reportQuantity\n");
+    return false;
   }
   return true;
 }
@@ -199,7 +243,7 @@ bool check_csi_report_consistency(const NR_CSI_MeasConfig_t *meas)
     return true;
   for (int i = 0; i < meas->csi_ReportConfigToAddModList->list.count; i++) {
     NR_CSI_ReportConfig_t *csirep = meas->csi_ReportConfigToAddModList->list.array[i];
-    if (!check_resourcesForChannelMeasurement(meas, csirep->resourcesForChannelMeasurement, csirep->reportQuantity))
+    if (!check_resourcesForChannelMeasurement(meas, csirep))
       return false;
     if (csirep->csi_IM_ResourcesForInterference) {
       if (!check_resourcesForInterference(meas, *csirep->csi_IM_ResourcesForInterference, true))
