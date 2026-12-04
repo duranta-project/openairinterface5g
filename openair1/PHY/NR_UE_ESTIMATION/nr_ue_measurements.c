@@ -312,6 +312,53 @@ static double nr_compute_normalized_dmrs(const NR_DL_FRAME_PARMS *frame_parms,
   return (total_norm_energy > 0) ? (total_corr_energy / total_norm_energy) : 0.0;
 }
 
+// Rejects PSS/SSS candidates without a matching PBCH DM-RS: with the serving PCI excluded, SSS detection on the
+// serving cell's PSS still returns its best remaining N_ID1, i.e. a false PCI
+static bool neighbor_pbch_dmrs_check(const nr_ssb_search_params_t *params, void *arg)
+{
+  const NR_DL_FRAME_PARMS *frame_parms = arg;
+  c16_t(*rxdataF)[frame_parms->nb_antennas_rx][frame_parms->ofdm_symbol_size] = params->rxdataF;
+  const int nid_cell = params->sss_res.nid_cell;
+  const int pbch_initial_symbol = 1;
+  const int N_L = (frame_parms->Lmax == 4) ? 4 : 8;
+  const int N_hf = (frame_parms->Lmax == 4) ? 2 : 1;
+  double metric = 0;
+  const uint32_t *best_gold = NULL;
+  // loops over possible pbch dmrs cases to retrieve best estimated i_ssb (and n_hf for Lmax=4) for multiple ssb detection
+  for (int hf = 0; hf < N_hf; hf++) {
+    for (int l = 0; l < N_L; l++) {
+      // computing correlation between received DMRS symbols and transmitted sequence for current i_ssb and n_hf
+      cd_t cumul = {0};
+      const uint32_t *gold = nr_gold_pbch(frame_parms->Lmax, nid_cell, hf, l);
+      for (int i = pbch_initial_symbol; i < pbch_initial_symbol + 3; i++) {
+        c32_t meas = nr_pbch_dmrs_correlation(frame_parms,
+                                              i,
+                                              i - pbch_initial_symbol,
+                                              nid_cell,
+                                              params->ssb_start_subcarrier,
+                                              gold,
+                                              rxdataF[i]);
+        csum(cumul, cumul, meas);
+      }
+      double tmp = squaredMod(cumul);
+      if (metric < tmp) {
+        metric = tmp;
+        best_gold = gold;
+      }
+    }
+  }
+  double norm_dmrs = 0;
+  if (metric > NR_PBCH_DMRS_METRIC_FLOOR && best_gold != NULL)
+    norm_dmrs = nr_compute_normalized_dmrs(frame_parms, nid_cell, params->ssb_start_subcarrier, best_gold, rxdataF);
+  LOG_D(NR_PHY,
+        "Neighbor candidate PCI %d (PSS pos %d): PBCH DM-RS metric %g, normalized %g\n",
+        nid_cell,
+        params->pss_res.pos,
+        metric,
+        norm_dmrs);
+  return norm_dmrs > NR_PBCH_DMRS_NORM_METRIC_FLOOR;
+}
+
 static bool search_neighboring_cell(UE_nr_rxtx_proc_t *proc,
                                     NR_DL_FRAME_PARMS *frame_parms,
                                     fapi_nr_neighboring_cell_t *nr_neighboring_cell,
@@ -348,47 +395,11 @@ static bool search_neighboring_cell(UE_nr_rxtx_proc_t *proc,
       .fo_flag = false,
       .rxdataF = rxdataF,
       .pssTime = pssTime,
+      .validate_candidate = neighbor_pbch_dmrs_check,
+      .validate_arg = frame_parms,
   };
 
-  bool cell_detected = false;
-  if (nr_search_ssb_common(&search_params)) {
-    int pbch_initial_symbol = 1;
-    const int N_L = (frame_parms->Lmax == 4) ? 4 : 8;
-    const int N_hf = (frame_parms->Lmax == 4) ? 2 : 1;
-    double metric = 0;
-    const uint32_t *best_gold = NULL;
-    // loops over possible pbch dmrs cases to retrieve best estimated i_ssb (and n_hf for Lmax=4) for multiple ssb detection
-    for (int hf = 0; hf < N_hf; hf++) {
-      for (int l = 0; l < N_L; l++) {
-        // computing correlation between received DMRS symbols and transmitted sequence for current i_ssb and n_hf
-        cd_t cumul = {0};
-        const uint32_t *gold = nr_gold_pbch(frame_parms->Lmax, search_params.sss_res.nid_cell, hf, l);
-        for (int i = pbch_initial_symbol; i < pbch_initial_symbol + 3; i++) {
-          c32_t meas = nr_pbch_dmrs_correlation(frame_parms,
-                                                i,
-                                                i - pbch_initial_symbol,
-                                                search_params.sss_res.nid_cell,
-                                                search_params.ssb_start_subcarrier,
-                                                gold,
-                                                rxdataF[i]);
-          csum(cumul, cumul, meas);
-        }
-        double tmp = squaredMod(cumul);
-        if (metric < tmp) {
-          metric = tmp;
-          best_gold = gold;
-        }
-      }
-    }
-    if (metric > NR_PBCH_DMRS_METRIC_FLOOR && best_gold != NULL) {
-      double norm_dmrs = nr_compute_normalized_dmrs(frame_parms,
-                                                    search_params.sss_res.nid_cell,
-                                                    search_params.ssb_start_subcarrier,
-                                                    best_gold,
-                                                    rxdataF);
-      cell_detected = norm_dmrs > NR_PBCH_DMRS_NORM_METRIC_FLOOR;
-    }
-  }
+  bool cell_detected = nr_search_ssb_common(&search_params);
 
   if (cell_detected) {
     nr_neighboring_cell->Nid_cell = search_params.sss_res.nid_cell;

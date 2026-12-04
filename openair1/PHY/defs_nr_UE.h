@@ -575,7 +575,7 @@ typedef struct {
 } sss_detection_result_t;
 
 // Common SSB search parameters - used by both initial sync and neighbor cell search
-typedef struct {
+typedef struct nr_ssb_search_params_s {
   uint64_t dl_CarrierFreq;
   uint sampling_rate;
   int slots_per_frame;
@@ -600,6 +600,10 @@ typedef struct {
   bool fo_flag; // frequency offset estimation flag for pss_synchro_nr()
   void *rxdataF; // Pre-allocated rxdataF buffer
   void *pssTime; // Pre-generated PSS time sequences
+  // Neighbor cell search only (NULL in initial sync): PBCH DM-RS check of a PSS/SSS candidate (pss_res, sss_res and
+  // rxdataF are set) to reject false PCIs; if it fails, the search moves on to the next PSS candidate
+  bool (*validate_candidate)(const struct nr_ssb_search_params_s *params, void *arg);
+  void *validate_arg;
   // Output parameters
   pss_detection_result_t pss_res;
   sss_detection_result_t sss_res;
