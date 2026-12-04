@@ -229,8 +229,9 @@ void nr_csi_meas_reporting(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, frame_t f
       AssertFatal(csirep->reportConfigType.choice.periodic,
                   "Only periodic CSI reporting is implemented currently\n");
 
+      DevAssert(csirep->reportConfigType.choice.periodic->pucch_CSI_ResourceList.list.count == 1);
       const NR_PUCCH_CSI_Resource_t *pucchcsires = csirep->reportConfigType.choice.periodic->pucch_CSI_ResourceList.list.array[0];
-      if(pucchcsires->uplinkBandwidthPartId > 1) {
+      if (pucchcsires->uplinkBandwidthPartId > 1) {
         LOG_E(NR_MAC, "Invalid PUCCH BWP ID %ld, we only configure BWP up to 1\n", pucchcsires->uplinkBandwidthPartId);
         continue;
       }
@@ -241,6 +242,15 @@ void nr_csi_meas_reporting(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, frame_t f
       // prepare to schedule csi measurement reception according to 5.2.1.4 in 38.214
       if (!is_periodic_occasion(sched.f, sched.s, n_slots_frame, period, offset))
         continue;
+
+      if (pucchcsires->uplinkBandwidthPartId != ul_bwp->bwp_id) {
+        LOG_W(NR_MAC,
+              "UE %04x:CSI measurements PUCCH BWP %ld not matching with current BWP %ld\n",
+              UE->rnti,
+              pucchcsires->uplinkBandwidthPartId,
+              ul_bwp->bwp_id);
+        continue;
+      }
 
       AssertFatal(is_ul_slot(sched.s, &cell->frame_structure), "CSI reporting slot %d is not set for an uplink slot\n", sched.s);
       LOG_D(NR_MAC, "CSI reporting in frame %d slot %d CSI report ID %ld\n", sched.f, sched.s, csirep->reportConfigId);
