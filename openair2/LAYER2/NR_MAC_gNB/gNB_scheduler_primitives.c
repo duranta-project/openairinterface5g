@@ -2973,6 +2973,9 @@ void configure_UE_BWP(nr_cell_sched_t *cell,
   // as described in 5.15 of 38.321
   if (is_RA && !UL_BWP->rach_ConfigCommon) {
     LOG_I(NR_MAC, "Cannot perform RA in current BWP, switching to initial BWP\n");
+    UE->dbg_bwp_restore = 600;
+    LOG_A(NR_MAC, "[BWPDBG] UE %04x: RA parking: DL/UL BWP %d/%d -> 0, local_bwp_id %ld, pending_restore %d, reconfigCellGroup %s\n",
+          UE->rnti, old_dl_bwp_id, old_ul_bwp_id, (long)UE->local_bwp_id, UE->pending_bwp_restore, UE->reconfigCellGroup ? "set" : "NULL");
     UE->local_bwp_id = 0;
     /* Move the UE back to its dedicated BWP once RA/reconfiguration completes */
     UE->pending_bwp_restore = true;
@@ -4378,8 +4381,12 @@ void nr_mac_trigger_reconfiguration(const gNB_MAC_INST *nrmac, nr_cell_sched_t *
                                                            ssb_index);
   } else if (new_bwp_id >= 0) {
     AssertFatal(UE->current_DL_BWP.bwp_id == UE->current_UL_BWP.bwp_id, "We only support same BWP for UL and DL\n");
-    if (!verify_bwp_switch(UE, &cell->radio_config, new_bwp_id))
+    if (!verify_bwp_switch(UE, &cell->radio_config, new_bwp_id)) {
+      if (UE->dbg_bwp_restore > 0)
+        LOG_A(NR_MAC, "[BWPDBG] UE %04x: trigger_reconfiguration: verify_bwp_switch to BWP %d FAILED (cur DL BWP %ld), nothing sent\n",
+              UE->rnti, new_bwp_id, (long)UE->current_DL_BWP.bwp_id);
       return;
+    }
     else {
       UE->cm_info.trigger_info = BWP_SWITCH;
       UE->cm_info.new_state = new_bwp_id;
@@ -4419,6 +4426,10 @@ void nr_mac_trigger_reconfiguration(const gNB_MAC_INST *nrmac, nr_cell_sched_t *
     .cause = F1AP_CAUSE_RADIO_NETWORK,
     .cause_value = F1AP_CauseRadioNetwork_action_desirable_for_radio_reasons,
   };
+  if (UE->dbg_bwp_restore > 0)
+    LOG_A(NR_MAC, "[BWPDBG] UE %04x: trigger_reconfiguration: new_bwp %d new_beam %d trigger %d new_state %d cur DL/UL BWP %ld/%ld local_bwp_id %ld, CellGroup %ld bytes, reconfigCellGroup %s -> UE Context Modification Required\n",
+          UE->rnti, new_bwp_id, new_beam, (int)UE->cm_info.trigger_info, UE->cm_info.new_state, (long)UE->current_DL_BWP.bwp_id,
+          (long)UE->current_UL_BWP.bwp_id, (long)UE->local_bwp_id, (long)((enc_rval.encoded + 7) >> 3), UE->reconfigCellGroup ? "set" : "NULL");
   nrmac->mac_rrc.ue_context_modification_required(&required);
 }
 

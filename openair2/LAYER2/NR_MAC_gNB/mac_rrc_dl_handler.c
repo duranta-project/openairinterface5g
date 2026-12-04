@@ -939,6 +939,10 @@ void ue_context_modification_request(const f1ap_ue_context_mod_req_t *req)
           "RRC reconfiguration outcome unsuccessful, but no rollback mechanism implemented to come back to old configuration\n");
   } else if (req->reconfig_compl) {
     LOG_I(NR_MAC, "DU received confirmation of successful RRC Reconfiguration\n");
+    if (UE->dbg_bwp_restore > 0)
+      LOG_A(NR_MAC, "[BWPDBG] UE %04x: ReconfigurationComplete at DU: reconfigCellGroup %s, pending_restore %d, cur DL/UL BWP %ld/%ld, local_bwp_id %ld, trigger %d\n",
+            UE->rnti, UE->reconfigCellGroup ? "set" : "NULL", UE->pending_bwp_restore, (long)UE->current_DL_BWP.bwp_id,
+            (long)UE->current_UL_BWP.bwp_id, (long)UE->local_bwp_id, (int)UE->cm_info.trigger_info);
     if (UE->reconfigCellGroup) {
       /** During handover, target DU never sends RRC Reconfiguration (source DU does),
        * so ack_reconfig is never called on target DU - this warning is expected.
@@ -969,6 +973,8 @@ void ue_context_modification_request(const f1ap_ue_context_mod_req_t *req)
       LOG_A(NR_MAC, "UE %04x: Restoring dedicated BWP %d after RA parking on BWP0 by RRCReconfiguration(nr_mac_trigger_reconfiguration)\n", UE->rnti, bwp_id);
       // BWP switch (beam arg = -1); UE->local_bwp_id is updated on UE Context Modification Confirm
       nr_mac_trigger_reconfiguration(mac, cell, UE, bwp_id, -1);
+      LOG_A(NR_MAC, "[BWPDBG] UE %04x: after restore trigger: reconfigCellGroup %s, trigger %d, cur DL BWP %ld, local_bwp_id %ld\n",
+            UE->rnti, UE->reconfigCellGroup ? "set" : "NULL", (int)UE->cm_info.trigger_info, (long)UE->current_DL_BWP.bwp_id, (long)UE->local_bwp_id);
     }
   }
 
@@ -1058,6 +1064,10 @@ void ue_context_modification_confirm(const f1ap_ue_context_modif_confirm_t *conf
     NR_SCHED_UNLOCK(&mac->sched_lock);
     return;
   }
+  if (UE->dbg_bwp_restore > 0)
+    LOG_A(NR_MAC, "[BWPDBG] UE %04x: Modification Confirm: trigger %d new_state %d local_bwp_id %ld (cur DL BWP %ld), RRC container %d bytes, reconfigCellGroup %s\n",
+          UE->rnti, (int)UE->cm_info.trigger_info, UE->cm_info.new_state, (long)UE->local_bwp_id, (long)UE->current_DL_BWP.bwp_id,
+          (int)confirm->rrc_container_length, UE->reconfigCellGroup ? "set" : "NULL");
   if (UE->cm_info.trigger_info == BEAM_SWITCH) {
     LOG_I(NR_MAC, "[UE %x] Switching to beam with ID %d (from %d)\n", UE->rnti, UE->cm_info.new_state, UE->UE_beam_index);
     UE->UE_beam_index = UE->cm_info.new_state;

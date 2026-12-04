@@ -370,6 +370,12 @@ static void handle_dl_harq(nr_cell_sched_t *cell, NR_UE_info_t * UE, int8_t harq
 {
   NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
   NR_UE_harq_t *harq = &sched_ctrl->harq_processes[harq_pid];
+  if (UE->dbg_bwp_restore > 0) {
+    UE->dbg_bwp_restore--;
+    LOG_A(NR_MAC, "[BWPDBG] UE %04x: DL HARQ pid %d feedback (expected %4d.%2d) %s round %d action %s%s\n",
+          UE->rnti, harq_pid, harq->feedback_frame, harq->feedback_slot, cell ? (success ? "ACK" : "NACK/DTX") : "MISSED", harq->round,
+          harq->sched_pdsch.action ? "set" : "none", !success && harq->round >= harq_round_max - 1 ? " -> ABORT (max rounds)" : "");
+  }
   harq->feedback_slot = -1;
   harq->is_waiting = false;
   if (success) {
@@ -965,6 +971,15 @@ void handle_nr_uci_pucch_0_1(gNB_MAC_INST *nrmac,
     }
   }
   NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
+  if (UE->dbg_bwp_restore > 0 && ((uci_01->pduBitmap >> 1) & 0x01)) {
+    UE->dbg_bwp_restore--;
+    LOG_A(NR_MAC, "[BWPDBG] %4d.%2d UE %04x: PUCCH F%d UCI: %d HARQ bits first %d conf %d, SR %d, ul_cqi %d, cur UL BWP %ld, next expected pid %d at %4d.%2d\n",
+          frame, slot, UE->rnti, uci_01->pucch_format, uci_01->harq.num_harq, uci_01->harq.num_harq > 0 ? uci_01->harq.harq_list[0].harq_value : -1,
+          uci_01->harq.harq_confidence_level, (uci_01->pduBitmap & 0x01) ? uci_01->sr.sr_indication : -1, uci_01->ul_cqi,
+          (long)UE->current_UL_BWP.bwp_id, sched_ctrl->feedback_dl_harq.head,
+          sched_ctrl->feedback_dl_harq.head >= 0 ? sched_ctrl->harq_processes[sched_ctrl->feedback_dl_harq.head].feedback_frame : -1,
+          sched_ctrl->feedback_dl_harq.head >= 0 ? sched_ctrl->harq_processes[sched_ctrl->feedback_dl_harq.head].feedback_slot : -1);
+  }
   if (((uci_01->pduBitmap >> 1) & 0x01)) {
     // iterate over received harq bits
     for (int harq_bit = 0; harq_bit < uci_01->harq.num_harq; harq_bit++) {

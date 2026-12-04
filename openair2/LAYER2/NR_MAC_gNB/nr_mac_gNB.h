@@ -900,6 +900,8 @@ typedef struct NR_UE_info {
   bool reestablish_rlc;
   /// set when UE is moved to BWP0 for RA, switch back to first_active_bwp after next RRCReconfigurationComplete
   bool pending_bwp_restore;
+  /// [BWPDBG] remaining debug log lines for the BWP park/restore investigation (0 = off)
+  int dbg_bwp_restore;
   NR_RA_t *ra;
   // 3GPP mandates that BWPs are enumerated consecutively, but we only send one (dedicated)
   // BWP to the UE (and modify that BWP on reconfiguration); consequently, the BWP ID for a

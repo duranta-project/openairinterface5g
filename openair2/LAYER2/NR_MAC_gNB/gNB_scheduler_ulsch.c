@@ -927,6 +927,11 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
     // Only trigger RRCReconfiguration if UE is not performing RRCReestablishment
     // The RRCReconfiguration will be triggered by the RRCReestablishmentComplete
     // reconfigCellGroup: same-DU re-establishment, reestablish_rlc: cross-DU re-establishment
+    if (old_UE->dbg_bwp_restore > 0)
+      LOG_A(NR_MAC, "[BWPDBG] UE %04x: RA with C-RNTI: reconfigCellGroup %s reestablish_rlc %d pending_restore %d cur DL/UL BWP %ld/%ld local_bwp_id %ld trigger %d -> %s\n",
+            crnti, old_UE->reconfigCellGroup ? "set" : "NULL", old_UE->reestablish_rlc, old_UE->pending_bwp_restore,
+            (long)old_UE->current_DL_BWP.bwp_id, (long)old_UE->current_UL_BWP.bwp_id, (long)old_UE->local_bwp_id, (int)old_UE->cm_info.trigger_info,
+            !old_UE->reconfigCellGroup && !old_UE->reestablish_rlc ? "trigger reconfiguration" : "NO reconfiguration");
     if (!old_UE->reconfigCellGroup && !old_UE->reestablish_rlc) {
       LOG_I(NR_MAC, "Received UL_SCH_LCID_C_RNTI with C-RNTI 0x%04x, triggering RRC Reconfiguration\n", crnti);
       // Trigger RRCReconfiguration

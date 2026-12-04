@@ -404,8 +404,14 @@ static void ack_reconfig(nr_cell_sched_t *cell, NR_UE_info_t *UE)
 {
   if (!UE->reconfigCellGroup) {
     LOG_W(NR_MAC, "Received ACK for RRCReconfiguration, but nothing to apply!\n");
+    if (UE->dbg_bwp_restore > 0)
+      LOG_A(NR_MAC, "[BWPDBG] UE %04x: ack_reconfig with NULL reconfigCellGroup (cur DL BWP %ld, local_bwp_id %ld)\n",
+            UE->rnti, (long)UE->current_DL_BWP.bwp_id, (long)UE->local_bwp_id);
     return;
   }
+  if (UE->dbg_bwp_restore > 0)
+    LOG_A(NR_MAC, "[BWPDBG] UE %04x: ack_reconfig: applying reconfigCellGroup, cur DL BWP %ld, local_bwp_id %ld\n",
+          UE->rnti, (long)UE->current_DL_BWP.bwp_id, (long)UE->local_bwp_id);
   ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, UE->CellGroup);
   UE->CellGroup = UE->reconfigCellGroup;
   UE->reconfigCellGroup = NULL;
@@ -1281,6 +1287,17 @@ void post_process_dlsch(gNB_MAC_INST *nr_mac,
         pucch ? pucch->ul_slot : 0,
         sched_pdsch->pucch_allocation,
         tpc);
+  if (UE->dbg_bwp_restore > 0) {
+    UE->dbg_bwp_restore--;
+    LOG_A(NR_MAC, "[BWPDBG] %4d.%2d UE %04x: PDSCH pid %d round %d ndi %d TBS %u MCS %d RBs %d@%d BWP %ld action %s reconfigCellGroup %s srb1 %u total %u bytes, ACK at %4d.%2d PRI %d K1 %d, SS %ld (%s) CORESET %ld DCI %d\n",
+          frame, slot, rnti, current_harq_pid, harq->round, harq->ndi, (unsigned)TBS, sched_pdsch->mcs, sched_pdsch->rbSize, sched_pdsch->rbStart,
+          (long)current_BWP->bwp_id, sched_pdsch->action == ack_reconfig ? "ack_reconfig" : (sched_pdsch->action ? "other" : "none"),
+          UE->reconfigCellGroup ? "set" : "NULL", (unsigned)sched_ctrl->rlc_status[1].bytes_in_buffer, (unsigned)sched_ctrl->num_total_bytes,
+          pucch ? pucch->frame : -1, pucch ? pucch->ul_slot : -1, pucch ? pucch->resource_indicator : -1, pucch ? pucch->timing_indicator : -1,
+          (long)sched_ctrl->search_space->searchSpaceId,
+          sched_ctrl->search_space->searchSpaceType && sched_ctrl->search_space->searchSpaceType->present == NR_SearchSpace__searchSpaceType_PR_ue_Specific ? "USS" : "CSS",
+          (long)sched_ctrl->coreset->controlResourceSetId, (int)current_BWP->dci_format);
+  }
   DevAssert(sched_pdsch->rbSize > 0);
 
   DevAssert(nrOfLayers >= 1 && nrOfLayers <= NR_KPM_MAX_LAYERS);
