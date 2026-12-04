@@ -482,37 +482,56 @@ static void nr_rrc_send_sib1_to_mac(NR_UE_RRC_INST_t *rrc, NR_SIB1_t *sib1, bool
   nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
 }
 
-static void nr_rrc_process_sib1(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *SI_info, NR_SIB1_t *sib1, bool is_dedicatedSIB1)
+static int plmn_digits_value(NR_MCC_MNC_Digit_t *const *digits, int count)
 {
-  if(g_log->log_component[NR_RRC].level >= OAILOG_DEBUG)
-    xer_fprint(stdout, &asn_DEF_NR_SIB1, (const void *) sib1);
+  int value = 0;
+  for (int i = 0; i < count; ++i) {
+    value = 10 * value + *digits[i];
+  }
+  return value;
+}
+
+static bool get_sib1_selected_plmn(const NR_PLMN_IdentityInfo_t *plmn_info, long selected, plmn_id_t *result)
+{
+  if (selected < 1 || selected > plmn_info->plmn_IdentityList.list.count)
+    return false;
+
+  NR_PLMN_Identity_t *const *ids = plmn_info->plmn_IdentityList.list.array;
+  /* TS 38.331 clause 6.3.2 (PLMN-Identity) lets an entry inherit the preceding MCC. */
+  const NR_MCC_t *mcc = NULL;
+  for (long i = selected - 1; i >= 0 && !mcc; --i)
+    mcc = ids[i]->mcc;
+  if (!mcc)
+    return false;
+
+  const NR_MNC_t *mnc = &ids[selected - 1]->mnc;
+  *result = (plmn_id_t){.mcc = plmn_digits_value(mcc->list.array, mcc->list.count),
+                        .mnc = plmn_digits_value(mnc->list.array, mnc->list.count),
+                        .mnc_digit_length = mnc->list.count};
+  return true;
+}
+
+static bool nr_rrc_process_sib1(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *SI_info, NR_SIB1_t *sib1, bool is_dedicatedSIB1)
+{
+  if (g_log->log_component[NR_RRC].level >= OAILOG_DEBUG)
+    xer_fprint(stdout, &asn_DEF_NR_SIB1, (const void *)sib1);
+
+  /* This UE currently selects within the first PLMN-IdentityInfo. */
+  const NR_PLMN_IdentityInfo_t *plmn_info = sib1->cellAccessRelatedInfo.plmn_IdentityInfoList.list.array[0];
+  plmn_id_t selected;
+  if (!get_sib1_selected_plmn(plmn_info, rrc->selected_plmn_identity, &selected)) {
+    RRCLOG_W("Ignoring SIB1: cannot read selected PLMN at index %ld\n", rrc->selected_plmn_identity);
+    return false;
+  }
   RRCLOG_A("SIB1 decoded\n");
 
-  plmn_id_t *plmn_id = malloc_or_fail(sizeof(plmn_id_t));
-
-  /* selected_plmn_identity is one-indexed */
-  AssertFatal(rrc->selected_plmn_identity > 0, "No PLMN selected");
-  /* only one PLMN info block is currently supported*/
-  NR_PLMN_Identity_t *plmn = sib1->cellAccessRelatedInfo.plmn_IdentityInfoList.list.array[0]
-                                 ->plmn_IdentityList.list.array[rrc->selected_plmn_identity - 1];
-
-  /* Convert MCC */
-  plmn_id->mcc = (*plmn->mcc->list.array[0]) * 100 + (*plmn->mcc->list.array[1]) * 10 + (*plmn->mcc->list.array[2]);
-
-  plmn_id->mnc_digit_length = plmn->mnc.list.count;
-
-  /* Convert MNC (2 or 3 digits) */
-  if (plmn->mnc.list.count == 3) {
-    plmn_id->mnc = (*plmn->mnc.list.array[0]) * 100 + (*plmn->mnc.list.array[1]) * 10 + (*plmn->mnc.list.array[2]);
-  } else {
-    plmn_id->mnc = (*plmn->mnc.list.array[0]) * 10 + (*plmn->mnc.list.array[1]);
-  }
-
+  plmn_id_t *plmn_id = malloc_or_fail(sizeof(*plmn_id));
+  *plmn_id = selected;
   nr_ue_nas_t *nas = get_ue_nas_info(rrc->ue_id);
   nas->sn_id = plmn_id;
 
   /* Extract 36-bit NR Cell Identity */
-  const NR_CellIdentity_t *ci = &sib1->cellAccessRelatedInfo.plmn_IdentityInfoList.list.array[0]->cellIdentity;
+  const NR_CellIdentity_t *ci = &plmn_info->cellIdentity;
   rrc->cell_identity = BIT_STRING_to_uint64(ci);
 
   nr_timer_start(&SI_info->sib1_timer);
@@ -549,6 +568,7 @@ static void nr_rrc_process_sib1(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *SI_inf
   AssertFatal(copy_result == 0, "unable to copy NR_SIB1_t\n");
 
   nr_rrc_send_sib1_to_mac(rrc, sib1, !rrc->is_NTN_UE, is_dedicatedSIB1);
+  return true;
 }
 
 /** @brief Synchronize NH chain based on nextHopChainingCount
@@ -1247,9 +1267,8 @@ static bool nr_rrc_process_reconfiguration_v1530(NR_UE_RRC_INST_t *rrc, NR_RRCRe
     if ((dec_rval.code != RC_OK) && (dec_rval.consumed == 0)) {
       RRCLOG_E("dedicatedSIB1-Delivery decode error\n");
       SEQUENCE_free(&asn_DEF_NR_SIB1, sib1, 1);
-    } else {
-      // mac layer will free sib1
-      nr_rrc_process_sib1(rrc, SI_info, sib1, reconf_with_sync_scc);
+    } else if (!nr_rrc_process_sib1(rrc, SI_info, sib1, reconf_with_sync_scc)) {
+      asn1cFreeStruc(asn_DEF_NR_SIB1, sib1);
     }
   }
   if (rec_1530->dedicatedSystemInformationDelivery) {
@@ -2340,9 +2359,10 @@ static void nr_rrc_ue_decode_NR_BCCH_DL_SCH_Message(NR_UE_RRC_INST_t *rrc,
   if (bcch_message->message.present == NR_BCCH_DL_SCH_MessageType_PR_c1) {
     switch (bcch_message->message.choice.c1->present) {
       case NR_BCCH_DL_SCH_MessageType__c1_PR_systemInformationBlockType1:
-        nr_rrc_process_sib1(rrc, SI_info, bcch_message->message.choice.c1->choice.systemInformationBlockType1, false);
-        // mac layer will free after usage the sib1
-        bcch_message->message.choice.c1->choice.systemInformationBlockType1 = NULL;
+        if (nr_rrc_process_sib1(rrc, SI_info, bcch_message->message.choice.c1->choice.systemInformationBlockType1, false)) {
+          // MAC now owns the accepted SIB1.
+          bcch_message->message.choice.c1->choice.systemInformationBlockType1 = NULL;
+        }
         break;
       case NR_BCCH_DL_SCH_MessageType__c1_PR_systemInformation:
         RRCLOG_I("%d:%d Decoding SI\n", frame, slot);
