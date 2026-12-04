@@ -66,7 +66,7 @@ typedef struct {
   /// - first index: rx antenna [0..nb_antennas_rx[
   /// - second index: ? [0..samples_per_frame[
   int32_t **txdata;
-  /// \brief holds the transmit data after beamforming in the frequency domain (1 slot).
+  /// \brief LTE only: holds the transmit data after beamforming in the frequency domain (1 slot).
   /// - first index: tx antenna [0..nb_antennas_tx[
   /// - second index: sample [0..samples_per_slot_woCP]
   int32_t **txdataF_BF;

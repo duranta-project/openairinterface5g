@@ -136,17 +136,6 @@ static int trx_oran_get_stats(oran_eth_state_t *s)
   return (0);
 }
 
-static void oran_prec_bf(struct PHY_VARS_gNB_s *gNB, int frame, int slot)
-{
-  split7_config_t *s7cfg = &gNB->fhi72_transport->s7cfg;
-  const uint32_t samples_per_slot_wCP = gNB->frame_parms.samples_per_slot_wCP;
-  START_MEAS_FULL_SLOT(&s7cfg->prec_bf, s7cfg->slot_dir[slot], NR_DOWNLINK_SLOT);
-  // L1 already applied any digital beamforming: txdataF holds the baseband ports
-  for (int i = 0; i < gNB->common_vars.num_tx_bb; ++i)
-    memcpy(s7cfg->txdataF_BF[i], gNB->common_vars.txdataF[i], samples_per_slot_wCP * sizeof(int32_t));
-  STOP_MEAS_FULL_SLOT(&s7cfg->prec_bf, s7cfg->slot_dir[slot], NR_DOWNLINK_SLOT);
-}
-
 static void oran_cp(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int slot)
 {
   int ret;
@@ -195,7 +184,7 @@ static void oran_cp(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int s
 typedef struct {
   task_ans_t *ans;
   int fft_size;
-  int32_t *txdataF_ant;
+  c16_t *txdataF_ant;
   struct xran_buffer_list *srccp, *src; // of this antenna and slot
 } dl_up_job_t;
 
@@ -207,7 +196,7 @@ static void dl_up_task(void *arg)
 }
 
 /* one task per (xran port, antenna) on the RU thread pool, the last one on this thread */
-static void oran_dl_up(split7_config_t *s7cfg, int frame, int slot)
+static void oran_dl_up(split7_config_t *s7cfg, c16_t **txdataF, int frame, int slot)
 {
   const struct xran_fh_init *fh_init = get_xran_fh_init();
   const int buf_id = (s7cfg->slots_per_frame * frame + slot) % XRAN_N_FE_BUF_LEN;
@@ -223,7 +212,7 @@ static void oran_dl_up(split7_config_t *s7cfg, int frame, int slot)
     for (int ant_id = 0; ant_id < fh_cfg->neAxc; ant_id++)
       jobs[num_jobs++] = (dl_up_job_t){.srccp = &bufs->srccp[ant_id][buf_id],
                                        .src = &bufs->src[ant_id][buf_id],
-                                       .txdataF_ant = s7cfg->txdataF_BF[ant_id + xran_port * fh_cfg->neAxc],
+                                       .txdataF_ant = txdataF[ant_id + xran_port * fh_cfg->neAxc],
                                        .fft_size = fft_size};
   }
 
@@ -479,7 +468,6 @@ __attribute__((__visibility__("default"))) int oran_fhi72_init(struct PHY_VARS_g
 {
   oran_eth_state_t *eth = oran_fhi72_configure(&gNB->fhi72_transport->s7cfg);
 
-  gNB->fhi72_transport->prec_bf = oran_prec_bf;
   gNB->fhi72_transport->dl_up = oran_dl_up;
   gNB->fhi72_transport->cp = oran_cp;
 

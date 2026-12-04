@@ -440,19 +440,17 @@ void fill_split7_2_config(const RU_t *ru)
 
   split7->duplex_mode = fp->frame_type == TDD ? duplex_mode_TDD : duplex_mode_FDD;
   split7->num_rb_dl = fp->N_RB_DL;
-  split7->tx_num_channels = ru->nb_tx;
-  split7->rx_num_channels = ru->nb_rx;
+  split7->num_tx_bb = nr_get_num_tx_bb(config);
+  AssertFatal(split7->num_tx_bb <= ru->nb_tx, "%d L1 TX ports, but the RU has %d TX antennas\n", split7->num_tx_bb, ru->nb_tx);
+  split7->num_rx_bb = nr_get_num_rx_bb(config);
+  AssertFatal(split7->num_rx_bb <= ru->nb_rx, "%d L1 RX ports, but the RU has %d RX antennas\n", split7->num_rx_bb, ru->nb_rx);
   split7->num_distributed_ru = 1;
   double sample_rate;
   get_samplerate_and_bw(fp->numerology_index, fp->N_RB_DL, fp->threequarter_fs, &sample_rate, &split7->tx_bw, &split7->rx_bw);
-  for (int i = 0; i < ru->nb_tx; i++) {
-    split7->tx_freq[i] = fp->dl_CarrierFreq;
-    split7->tx_gain[i] = ru->att_tx;
-  }
-  for (int i = 0; i < ru->nb_rx; i++)
-    split7->rx_freq[i] = fp->ul_CarrierFreq;
+  split7->tx_freq = fp->dl_CarrierFreq;
+  split7->tx_gain = ru->att_tx;
+  split7->rx_freq = fp->ul_CarrierFreq;
   split7->rxdataF = ru->common.rxdataF;
-  split7->txdataF_BF = ru->common.txdataF_BF;
   split7->tpool = ru->threadPool;
 
   const nfapi_nr_prach_config_t *prach_config = &config->prach_config;

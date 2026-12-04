@@ -917,7 +917,7 @@ static bool set_fh_per_mu_cfg(void *mplane_api, int ru_idx, int num_rus, split7_
 
   perMu->nDLBandwidth = 0; // Carrier bandwidth for in MHz. Value: 5->400. Not used in K release
   perMu->nULBandwidth = 0; // Carrier bandwidth for in MHz. Value: 5->400. Not used in K release
-  if (!set_fh_prach_config(mplane_api, s7cfg, RTE_MAX(s7cfg->tx_num_channels / num_rus, s7cfg->rx_num_channels / num_rus), prachp, nprach, &perMu->prach_conf))
+  if (!set_fh_prach_config(mplane_api, s7cfg, RTE_MAX(s7cfg->num_tx_bb / num_rus, s7cfg->num_rx_bb / num_rus), prachp, nprach, &perMu->prach_conf))
     return false;
   perMu->freqOffset = 0;
 
@@ -968,14 +968,9 @@ static bool set_fh_config(void *mplane_api, int ru_idx, int num_rus, enum xran_c
 {
   AssertFatal(num_rus == 1 || num_rus == 2, "only support 1 or 2 RUs as of now\n");
   AssertFatal(ru_idx < num_rus, "illegal ru_idx %d: must be < %d\n", ru_idx, num_rus);
-  DevAssert(s7cfg->tx_num_channels > 0 && s7cfg->rx_num_channels > 0 && s7cfg->num_distributed_ru > 0);
+  DevAssert(s7cfg->num_tx_bb > 0 && s7cfg->num_rx_bb > 0 && s7cfg->num_distributed_ru > 0);
   DevAssert(s7cfg->tx_bw > 0 && s7cfg->rx_bw > 0);
-  DevAssert(s7cfg->tx_freq[0] > 0);
-  for (int i = 1; i < s7cfg->tx_num_channels; ++i)
-    DevAssert(s7cfg->tx_freq[0] == s7cfg->tx_freq[i]);
-  DevAssert(s7cfg->rx_freq[0] > 0);
-  for (int i = 1; i < s7cfg->rx_num_channels; ++i)
-    DevAssert(s7cfg->rx_freq[0] == s7cfg->rx_freq[i]);
+  DevAssert(s7cfg->tx_freq > 0 && s7cfg->rx_freq > 0);
   paramdef_t FHconfigs[] = ORAN_FH_DESC;
   paramlist_def_t FH_ConfigList = {CONFIG_STRING_ORAN_FH};
   char aprefix[MAX_OPTNAME_SIZE] = {0};
@@ -996,22 +991,14 @@ static bool set_fh_config(void *mplane_api, int ru_idx, int num_rus, enum xran_c
     printf("No configuration section \"%s\": cannot initialize fhi_lib!\n", aprefix);
     return false;
   }
-  paramdef_t prachp[] = ORAN_PRACH_DESC;
-  int nprach = sizeofArray(prachp);
-  sprintf(aprefix, "%s.%s.[%d].%s", CONFIG_STRING_ORAN, CONFIG_STRING_ORAN_FH, ru_idx, CONFIG_STRING_ORAN_PRACH);
-  ret = config_get(config_get_if(), prachp, nprach, aprefix);
-  if (ret < 0) {
-    printf("No configuration section \"%s\": cannot initialize fhi_lib!\n", aprefix);
-    return false;
-  }
 
   memset(fh_config, 0, sizeof(*fh_config));
 
   fh_config->dpdk_port = ru_idx; // DPDK port number used for FH
   fh_config->sector_id = 0; // Band sector ID for FH; not used in xran
   fh_config->nCC = 1; // number of Component carriers supported on FH; M-plane info
-  fh_config->neAxc = RTE_MAX(s7cfg->tx_num_channels / num_rus, s7cfg->rx_num_channels / num_rus); // number of eAxc supported on one CC = max(PDSCH, PUSCH)
-  fh_config->neAxcUl = s7cfg->rx_num_channels / num_rus; // number of eAxc supported on one CC for UL direction = PUSCH
+  fh_config->neAxc = s7cfg->num_tx_bb / num_rus; // number of eAxc supported on one CC for DL direction = PDSCH
+  fh_config->neAxcUl = s7cfg->num_rx_bb / num_rus; // number of eAxc supported on one CC for UL direction = PUSCH
   fh_config->nAntElmTRx = 0; // number of antenna elements for TX and RX = SRS; used only if XRAN_CATEGORY_B
   fh_config->nDLAbsFrePointA = 0; // Abs Freq Point A of the Carrier Center Frequency for in KHz Value; not used in xran
   fh_config->nULAbsFrePointA = 0; // Abs Freq Point A of the Carrier Center Frequency for in KHz Value; not used in xran

@@ -40,7 +40,7 @@ documentation.
 
 During normal operation, `split7_thread()` reads PUSCH and PRACH through
 `process_ul_data()`, and OAI calls into the driver through `fhi72_transport_t`:
-`oran_prec_bf()` for precoding, `oran_dl_up()` for PDSCH
+`oran_dl_up()` for PDSCH
 and `oran_cp()` for CP UL/DL.
 
 For PDSCH, `oran_dl_up()` calls `xran_fh_tx_send_slot_ant()` for each xran port
