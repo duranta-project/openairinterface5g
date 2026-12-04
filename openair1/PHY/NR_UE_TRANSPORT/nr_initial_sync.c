@@ -238,7 +238,7 @@ bool nr_search_ssb_common(nr_ssb_search_params_t *params)
     const int ssb_time_offset = sync_pos - params->nb_prefix_samples;
 
 #ifdef DEBUG_INITIAL_SYNCH
-    LOG_I(PHY, "Initial sync : Estimated PSS position %d, Nid2 %d, ssb time offset %d\n", sync_pos, p, ssb_time_offset);
+    LOG_I(PHY, "Initial sync : Estimated PSS position %d, Nid2 %d, ssb time offset %d\n", sync_pos, pss_res->nid2, ssb_time_offset);
 #endif
 
     // Check that SSB fits within buffer
@@ -280,6 +280,8 @@ bool nr_search_ssb_common(nr_ssb_search_params_t *params)
     }
 
     params->pss_res = *pss_res;
+    if (params->validate_candidate && !params->validate_candidate(params, params->validate_arg))
+      continue;
     return true;
   }
 
