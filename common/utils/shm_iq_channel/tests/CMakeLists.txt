@@ -5,3 +5,8 @@ target_link_libraries(test_shm_td_iq_channel shm_td_iq_channel minimal_lib pthre
 add_dependencies(tests test_shm_td_iq_channel)
 # Commented out due to issues with ASAN in the unit test docker container
 #add_test(test_shm_td_iq_channel ./test_shm_td_iq_channel)
+
+add_executable(test_shm_td_iq_channel_rx_add test_shm_td_iq_channel_rx_add.cpp)
+target_link_libraries(test_shm_td_iq_channel_rx_add PRIVATE shm_td_iq_channel minimal_lib GTest::gtest)
+add_dependencies(tests test_shm_td_iq_channel_rx_add)
+add_test(NAME test_shm_td_iq_channel_rx_add COMMAND ./test_shm_td_iq_channel_rx_add)

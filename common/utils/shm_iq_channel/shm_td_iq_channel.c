@@ -19,6 +19,7 @@
 #include "assertions.h"
 #include "utils.h"
 #include "common/utils/threadPool/pthread_utils.h"
+#include "simde/x86/avx2.h"
 
 #define CIRCULAR_BUFFER_SIZE (30720 * 20)
 
@@ -236,6 +237,49 @@ IQChannelErrorType shm_td_iq_channel_rx(ShmTDIQChannel *channel,
   } else {
     memcpy(tx_iq_data, base_ptr + first_sample, num_samples * sizeof(sample_t));
     memset(base_ptr + first_sample, 0, num_samples * sizeof(sample_t));
+  }
+  return CHANNEL_NO_ERROR;
+}
+
+// out[i] += in[i], saturating, then in[i] = 0, for n int16 values (SIMDE: AVX2 on x86, NEON on Arm).
+static void add_sat_and_clear(int16_t *out, int16_t *in, size_t n)
+{
+  size_t i = 0;
+  for (; i + 16 <= n; i += 16) {
+    const simde__m256i v = simde_mm256_loadu_si256((const simde__m256i *)(in + i));
+    simde_mm256_storeu_si256((simde__m256i *)(in + i), simde_mm256_setzero_si256());
+    simde_mm256_storeu_si256((simde__m256i *)(out + i),
+                             simde_mm256_adds_epi16(simde_mm256_loadu_si256((const simde__m256i *)(out + i)), v));
+  }
+  for (; i < n; i++) {
+    const int32_t sum = (int32_t)out[i] + in[i];
+    out[i] = (int16_t)(sum > 32767 ? 32767 : sum < -32768 ? -32768 : sum);
+    in[i] = 0;
+  }
+}
+
+IQChannelErrorType shm_td_iq_channel_rx_add(ShmTDIQChannel *channel,
+                                            uint64_t timestamp,
+                                            uint64_t num_samples,
+                                            int antenna,
+                                            sample_t *rx_iq_data)
+{
+  AssertFatal(antenna < channel->nb_rx_ant, "Invalid antenna index %d num_antennas %d\n", antenna, channel->nb_rx_ant);
+  ShmTDIQChannelData *data = channel->data;
+  uint64_t current_time = atomic_load_explicit(&data->timestamp, memory_order_relaxed);
+  if (timestamp > current_time) {
+    return CHANNEL_ERROR_TOO_EARLY;
+  }
+  if (current_time - timestamp >= CIRCULAR_BUFFER_SIZE) {
+    return CHANNEL_ERROR_TOO_LATE;
+  }
+
+  sample_t *base_ptr = channel->rx_iq_data + antenna * CIRCULAR_BUFFER_SIZE;
+  uint64_t first_sample = timestamp % CIRCULAR_BUFFER_SIZE;
+  uint64_t first_part = CIRCULAR_BUFFER_SIZE - first_sample < num_samples ? CIRCULAR_BUFFER_SIZE - first_sample : num_samples;
+  add_sat_and_clear((int16_t *)rx_iq_data, (int16_t *)(base_ptr + first_sample), 2 * first_part);
+  if (first_part < num_samples) {
+    add_sat_and_clear((int16_t *)(rx_iq_data + first_part), (int16_t *)base_ptr, 2 * (num_samples - first_part));
   }
   return CHANNEL_NO_ERROR;
 }
