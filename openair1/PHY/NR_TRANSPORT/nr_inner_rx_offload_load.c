@@ -11,10 +11,13 @@
 #include "common/utils/load_module_shlib.h"
 
 // The module is loaded once per process, at its first use: the RU allocates rxdataF (nr_irx_alloc_rx_buffer) before the gNB
-// knows the sizes it initializes the module with (load_nr_irx_interface, from phy_init_nr_gNB).
+// knows the sizes it initializes the module with (load_nr_irx_interface, from phy_init_nr_gNB; the UE's from
+// init_nr_ue_transport).
 static nr_irx_interface_t lib;
 static int lib_state; // 0 not tried, 1 loaded, -1 none configured or failed
 static bool lib_init;
+static uint32_t init_re; // the sizes the module was initialized with
+static int init_rx, init_ctx;
 
 static int irx_dlopen(void)
 {
@@ -59,12 +62,23 @@ int load_nr_irx_interface(nr_irx_interface_t *itf, uint32_t max_re_per_symbol, i
   memset(itf, 0, sizeof(*itf));
   if (irx_dlopen() < 0)
     return -1;
-  if (!lib_init) {
+  if (!lib_init || max_re_per_symbol > init_re || max_nb_rx > init_rx || nb_ctx > init_ctx) {
+    // the largest of all requests (a simulator's gNB and UE); the modules keep alloc_host memory across shutdown
+    if (lib_init) {
+      lib.shutdown();
+      lib_init = false;
+      max_re_per_symbol = max(max_re_per_symbol, init_re);
+      max_nb_rx = max(max_nb_rx, init_rx);
+      nb_ctx = max(nb_ctx, init_ctx);
+    }
     if (lib.init(max_re_per_symbol, max_nb_rx, nb_ctx) != 0) {
       LOG_E(PHY, "inner RX offload library failed to initialize, inner RX on the CPU\n");
       return -1;
     }
     lib_init = true;
+    init_re = max_re_per_symbol;
+    init_rx = max_nb_rx;
+    init_ctx = nb_ctx;
     LOG_I(PHY, "inner RX offload: %d contexts, %u REs x %d Rx\n", nb_ctx, max_re_per_symbol, max_nb_rx);
   }
   *itf = lib;

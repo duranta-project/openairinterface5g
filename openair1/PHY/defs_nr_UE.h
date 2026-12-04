@@ -71,6 +71,7 @@
 #include <pthread.h>
 #include <string.h>
 #include "NR_UE_PHY_INTERFACE/NR_IF_Module.h"
+#include "PHY/nr_phy_common/inc/nr_inner_rx_offload.h"
 
 /// Context data structure for gNB subframe processing
 typedef struct {
@@ -468,6 +469,8 @@ typedef struct PHY_VARS_NR_UE_s {
     uint32_t llr_buf_max;
   } *pdsch_scratch;
   int pdsch_num_actors;
+  /// inner-RX offload module (loader.inner_rx.shlibversion) of the PDSCH; entry points NULL when none is loaded
+  nr_irx_interface_t irx;
 } PHY_VARS_NR_UE;
 typedef struct pdsch_scratch_s pdsch_scratch_t;
 

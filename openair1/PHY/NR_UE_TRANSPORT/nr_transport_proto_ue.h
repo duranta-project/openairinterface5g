@@ -261,6 +261,23 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
                      uint16_t ptrs_symb_pos,
                      const int16_t *scramble);
 
+/// PDSCH inner RX of the slot on the inner-RX offload module (ue->irx), in place of nr_rx_pdsch() on each symbol: 0 when
+/// the module wrote the descrambled codeword LLRs into llr, 1 when it does not take this PDSCH, -1 when its run failed
+int nr_pdsch_irx_offload(PHY_VARS_NR_UE *ue,
+                         const UE_nr_rxtx_proc_t *proc,
+                         const NR_UE_DLSCH_t *dlsch,
+                         const freq_alloc_bitmap_t *freq_alloc,
+                         const fapi_nr_dl_config_dlsch_pdu_rel15_t *dlsch_config,
+                         uint32_t pdsch_est_size,
+                         int32_t dl_ch_estimates[][pdsch_est_size],
+                         c16_t (*rxdataF)[ue->frame_parms.samples_per_slot_wCP],
+                         int16_t *llr,
+                         const c16_t *cpe,
+                         uint16_t ptrs_symb_pos,
+                         uint ptrs_re_symbol,
+                         uint32_t nvar,
+                         int first_symbol_with_data);
+
 int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t slot, int16_t tx_amp, c16_t **txData);
 void apply_ntn_config(PHY_VARS_NR_UE *UE,
                       const NR_DL_FRAME_PARMS *fp,
