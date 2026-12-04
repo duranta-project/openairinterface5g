@@ -843,6 +843,49 @@ void free_ng_path_switch_req_ack(ngap_path_switch_req_ack_t *msg)
   }
 }
 
+/** @brief Decode NGAP Path Switch Request Failure (9.2.3.10 3GPP TS 38.413) */
+int decode_ng_path_switch_request_failure(ngap_path_switch_req_failure_t *msg, NGAP_NGAP_PDU_t *pdu)
+{
+  DevAssert(msg != NULL);
+  DevAssert(pdu != NULL);
+  NGAP_PathSwitchRequestFailureIEs_t *ie;
+  NGAP_PathSwitchRequestFailure_t *container = &pdu->choice.unsuccessfulOutcome->value.choice.PathSwitchRequestFailure;
+
+  // AMF UE NGAP ID (M)
+  NGAP_FIND_PROTOCOLIE_BY_ID(NGAP_PathSwitchRequestFailureIEs_t, ie, container, NGAP_ProtocolIE_ID_id_AMF_UE_NGAP_ID, true);
+  asn_INTEGER2ulong(&(ie->value.choice.AMF_UE_NGAP_ID), &msg->amf_ue_ngap_id);
+
+  // RAN UE NGAP ID (M)
+  NGAP_FIND_PROTOCOLIE_BY_ID(NGAP_PathSwitchRequestFailureIEs_t, ie, container, NGAP_ProtocolIE_ID_id_RAN_UE_NGAP_ID, true);
+  msg->gNB_ue_ngap_id = ie->value.choice.RAN_UE_NGAP_ID;
+
+  // PDU Session Resource Released List (M): PDU sessions the 5GC regards as released
+  NGAP_FIND_PROTOCOLIE_BY_ID(NGAP_PathSwitchRequestFailureIEs_t,
+                             ie,
+                             container,
+                             NGAP_ProtocolIE_ID_id_PDUSessionResourceReleasedListPSFail,
+                             true);
+  msg->nb_of_pdusessions_released = ie->value.choice.PDUSessionResourceReleasedListPSFail.list.count;
+  for (int i = 0; i < msg->nb_of_pdusessions_released; i++) {
+    NGAP_PDUSessionResourceReleasedItemPSFail_t *item = ie->value.choice.PDUSessionResourceReleasedListPSFail.list.array[i];
+    path_switch_request_failure_pdusession_t *released = &msg->pdusessions_released[i];
+    released->pdusession_id = item->pDUSessionID;
+
+    void *decoded = decode_pdusession_transfer(&asn_DEF_NGAP_PathSwitchRequestUnsuccessfulTransfer,
+                                               item->pathSwitchRequestUnsuccessfulTransfer);
+    if (!decoded) {
+      NGAP_ERROR("Failed to decode PathSwitchRequestUnsuccessfulTransfer for PDU session %d\n", released->pdusession_id);
+      return -1;
+    }
+    NGAP_PathSwitchRequestUnsuccessfulTransfer_t *transfer = decoded;
+    released->cause = decode_ngap_cause(&transfer->cause);
+    ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_NGAP_PathSwitchRequestUnsuccessfulTransfer, transfer);
+    free(transfer);
+  }
+
+  return 0;
+}
+
 /** @brief Decode NGAP Path Switch Request Acknowledge (9.2.3.9 3GPP TS 38.413) */
 int decode_ng_path_switch_request_acknowledge(ngap_path_switch_req_ack_t *msg, NGAP_NGAP_PDU_t *pdu)
 {

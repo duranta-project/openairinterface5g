@@ -2236,7 +2236,10 @@ int rrc_gNB_process_NGAP_PATH_SWITCH_REQUEST_ACKNOWLEDGE(gNB_RRC_INST *rrc,
   memcpy(UE->nh, msg->next_security_key, SECURITY_KEY_LENGTH);
   LOG_I(NR_RRC, "UE %u: security context updated — nh_ncc=%d\n", UE->rrc_ue_id, UE->nh_ncc);
 
-  /* Update N3 incoming tunnel per PDU session */
+  /* Update N3 incoming tunnel per PDU session, and push the change to the CU-UP */
+  e1ap_bearer_mod_req_t req = {0};
+  if (msg->nb_of_pdusessions > 0)
+    req.pduSessionMod = calloc_or_fail(msg->nb_of_pdusessions, sizeof(*req.pduSessionMod));
   for (int i = 0; i < msg->nb_of_pdusessions; ++i) {
     const path_switch_request_ack_pdusession_t *sw = &msg->pdusessions_switched[i];
     bool found = false;
@@ -2244,20 +2247,25 @@ int rrc_gNB_process_NGAP_PATH_SWITCH_REQUEST_ACKNOWLEDGE(gNB_RRC_INST *rrc,
       if (session->param.pdusession_id != sw->pdusession_id)
         continue;
       found = true;
-      /* the UL NG-U UP TNL Information is present if the core changed it (TS 38.413 9.3.4.9);
-       * kept for a later handover, but the E1 path to update the CU-UP does not exist yet */
+      /* the UL NG-U UP TNL Information is present if the core changed it (TS 38.413 9.3.4.9) */
       const gtpu_tunnel_t *n3 = sw->pathSwitchReqAckTransfer.n3_incoming;
       gtpu_tunnel_t *cur = &session->param.n3_incoming;
       if (n3 != NULL
           && (n3->teid != cur->teid || n3->addr.length != cur->addr.length
               || memcmp(n3->addr.buffer, cur->addr.buffer, n3->addr.length) != 0)) {
         LOG_W(NR_RRC,
-              "UE %u: PDU session %d: UL NG-U tunnel changed by the core (TEID 0x%08x -> 0x%08x), CU-UP not updated\n",
+              "UE %u: PDU session %d: UL NG-U tunnel changed by the core (TEID 0x%08x -> 0x%08x), updating CU-UP\n",
               UE->rrc_ue_id,
               sw->pdusession_id,
               cur->teid,
               n3->teid);
         *cur = *n3;
+
+        pdu_session_to_mod_t *mod = &req.pduSessionMod[req.numPDUSessionsMod++];
+        mod->sessionId = sw->pdusession_id;
+        mod->UP_TL_information = calloc_or_fail(1, sizeof(*mod->UP_TL_information));
+        mod->UP_TL_information->teId = n3->teid;
+        memcpy(&mod->UP_TL_information->tlAddress, n3->addr.buffer, sizeof(in_addr_t));
       }
       break;
     }
@@ -2266,7 +2274,66 @@ int rrc_gNB_process_NGAP_PATH_SWITCH_REQUEST_ACKNOWLEDGE(gNB_RRC_INST *rrc,
             UE->rrc_ue_id, sw->pdusession_id);
   }
 
+  if (req.numPDUSessionsMod > 0) {
+    if (!ue_associated_to_cuup(UE)) {
+      LOG_E(NR_RRC, "UE %u: UL NG-U tunnel changed by the core but UE is not associated to a CU-UP\n", UE->rrc_ue_id);
+    } else {
+      req.gNB_cu_cp_ue_id = UE->rrc_ue_id;
+      req.gNB_cu_up_ue_id = UE->rrc_ue_id;
+      sctp_assoc_t assoc_id = get_existing_cuup_for_ue(UE);
+      rrc->cucp_cuup.bearer_context_mod(assoc_id, &req);
+    }
+  }
+  free_e1ap_context_mod_request(&req);
+
   rrc_gNB_send_XNAP_UE_CONTEXT_RELEASE(rrc, UE);
 
+  return 0;
+}
+
+/** @brief The 5GC failed to switch the downlink termination point for all PDU sessions
+ *  (TS 38.413 §8.4.4.3, TS 23.502 §4.9.1.2.2 step 7): the PDU sessions are released and the
+ *  target cannot serve the UE. Release it locally, without AMF signalling, as the Xn HO
+ *  source does once the target takes over (rrc_gNB_process_XNAP_UE_CONTEXT_RELEASE). */
+int rrc_gNB_process_NGAP_PATH_SWITCH_REQUEST_FAILURE(gNB_RRC_INST *rrc, const ngap_path_switch_req_failure_t *msg)
+{
+  rrc_gNB_ue_context_t *ue_ctx = rrc_gNB_get_ue_context(rrc, msg->gNB_ue_ngap_id);
+  if (ue_ctx == NULL) {
+    LOG_E(NR_RRC, "Path Switch Request Failure: no UE context for gNB_ue_ngap_id %u\n", msg->gNB_ue_ngap_id);
+    return -1;
+  }
+  gNB_RRC_UE_t *UE = &ue_ctx->ue_context;
+  LOG_E(NR_RRC, "UE %u: NGAP Path Switch Request Failure, releasing UE\n", UE->rrc_ue_id);
+  for (int i = 0; i < msg->nb_of_pdusessions_released; i++) {
+    const path_switch_request_failure_pdusession_t *rel = &msg->pdusessions_released[i];
+    LOG_W(NR_RRC,
+          "UE %u: PDU session %d released by the core (cause type=%d value=%d)\n",
+          UE->rrc_ue_id,
+          rel->pdusession_id,
+          rel->cause.type,
+          rel->cause.value);
+  }
+
+  if (ue_associated_to_cuup(UE)) {
+    sctp_assoc_t assoc_id = get_existing_cuup_for_ue(UE);
+    e1ap_cause_t cause = {.type = E1AP_CAUSE_RADIO_NETWORK, .value = E1AP_RADIO_CAUSE_NORMAL_RELEASE};
+    e1ap_bearer_release_cmd_t cmd = {
+        .gNB_cu_cp_ue_id = UE->rrc_ue_id,
+        .gNB_cu_up_ue_id = UE->rrc_ue_id,
+        .cause = cause,
+    };
+    rrc->cucp_cuup.bearer_context_release(assoc_id, &cmd);
+  }
+
+  /* special case: the DU might be offline, in which case the f1_ue_data exists
+   * but is set to 0 */
+  if (cu_exists_f1_ue_data(UE->rrc_ue_id) && cu_get_f1_ue_data(UE->rrc_ue_id).du_assoc_id != 0) {
+    /* detached locally, without AMF signalling, on the F1 UE Context Release Complete */
+    UE->xn_released = true;
+    rrc_gNB_generate_RRCRelease(rrc, UE);
+  } else {
+    rrc_gNB_send_NGAP_UE_CONTEXT_LOCAL_RELEASE(UE->rrc_ue_id);
+    rrc_remove_ue(rrc, ue_ctx);
+  }
   return 0;
 }
