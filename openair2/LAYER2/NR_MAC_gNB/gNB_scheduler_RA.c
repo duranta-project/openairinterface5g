@@ -678,12 +678,84 @@ static NR_UE_info_t *get_existing_ra(gNB_MAC_INST *nr_mac, const nr_cell_sched_t
       continue;
     }
     NR_RA_t *ra = UE->ra;
-    for (int i = 0; i < ra->preambles.num_preambles; ++i) {
+    // Dedicated preambles are stored by active SSB index. Unassigned entries are zero.
+    const int ssb_count = ra->cfra && preamble_index != 0 ? cell->common_channels.num_active_ssb : ra->preambles.num_preambles;
+    for (int i = 0; i < ssb_count; ++i) {
       if (ra->preambles.preamble_list[i] == preamble_index)
         return UE;
     }
   }
   return NULL;
+}
+
+static int slots_since(const nr_cell_sched_t *cell, frame_t start_frame, slot_t start_slot, frame_t frame, slot_t slot)
+{
+  const int slots_per_frame = cell->frame_structure.numb_slots_frame;
+  const int cycle = MAX_FRAME_NUMBER * slots_per_frame;
+  return ((frame - start_frame) * slots_per_frame + slot - start_slot + cycle) % cycle;
+}
+
+static int cfra_elapsed(const nr_cell_sched_t *cell, const NR_RA_t *ra, frame_t frame, slot_t slot)
+{
+  return slots_since(cell, ra->cfra_first_preamble_frame, ra->cfra_first_preamble_slot, frame, slot);
+}
+
+static NR_ra_sched_config_t get_ra_sched_config(const NR_UE_info_t *UE)
+{
+  return (NR_ra_sched_config_t){.dl_bwp = UE->current_DL_BWP,
+                                .ul_bwp = UE->current_UL_BWP,
+                                .sc_info = UE->sc_info,
+                                .search_space = UE->UE_sched_ctrl.search_space,
+                                .coreset = UE->UE_sched_ctrl.coreset,
+                                .sched_pdcch = UE->UE_sched_ctrl.sched_pdcch};
+}
+
+static void set_ra_sched_config(NR_UE_info_t *UE, const NR_ra_sched_config_t *config)
+{
+  UE->current_DL_BWP = config->dl_bwp;
+  UE->current_UL_BWP = config->ul_bwp;
+  UE->sc_info = config->sc_info;
+  UE->UE_sched_ctrl.search_space = config->search_space;
+  UE->UE_sched_ctrl.coreset = config->coreset;
+  UE->UE_sched_ctrl.sched_pdcch = config->sched_pdcch;
+}
+
+void nr_prepare_cfra_retry(nr_cell_sched_t *cell, NR_UE_info_t *UE, frame_t frame, slot_t slot)
+{
+  NR_RA_t *ra = UE->ra;
+  if (!ra->cfra_first_preamble_seen || UE->UE_sched_ctrl.release_timer)
+    return;
+
+  const nr_rapid_check_t rapid = check_rapid_for_prach_occasion(cell, ra->preamble_index);
+  if (!rapid.checked || rapid.valid)
+    return;
+
+  const NR_SpCellConfig_t *sp_cell = UE->CellGroup ? UE->CellGroup->spCellConfig : NULL;
+  const NR_ReconfigurationWithSync_t *sync = sp_cell ? sp_cell->reconfigurationWithSync : NULL;
+  // ReconfigurationWithSync.t304 values in ASN.1 enumeration order (TS 38.331).
+  static const int t304_ms[] = {50, 100, 150, 200, 500, 1000, 2000, 10000};
+  if (!sync || (unsigned long)sync->t304 >= sizeofArray(t304_ms))
+    return;
+
+  // The target first observes PRACH after the UE has started T304.
+  const int retry_slots = t304_ms[sync->t304] * cell->frame_structure.numb_slots_frame / 10;
+  if (cfra_elapsed(cell, ra, frame, slot) >= retry_slots)
+    return;
+
+  // The common search space and BWP borrow storage from the active cell group.
+  ra->cfra_ra_config = get_ra_sched_config(UE);
+  ra->cfra_retry_slots = retry_slots;
+}
+
+void nr_stop_cfra_retry(NR_UE_info_t *UE)
+{
+  NR_RA_t *ra = UE->cfra_retry;
+  if (!ra)
+    return;
+  ra->cfra_retry_slots = 0;
+  // A grant already sent still reserves its PUSCH reception occasion.
+  if (ra->ra_state == nrRA_Msg2)
+    ra->ra_state = nrRA_gNB_IDLE;
 }
 
 static bool find_rnti(const void *search, const void *current)
@@ -775,6 +847,27 @@ void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
 {
   /* check if preamble exists (NSA, HO cases) */
   NR_UE_info_t *UE = get_existing_ra(nr_mac, cell, preamble_index);
+  int ssb = -1;
+  if (cell->has_cfra_retries && !check_rapid_for_prach_occasion(cell, preamble_index).valid) {
+    ssb = ssb_index_from_prach(cell, frame, slot, preamble_index, freq_index, symbol);
+    FOR_EACH_CONNECTED_UE (&nr_mac->UE_info, connected) {
+      const NR_RA_t *ra = connected->cfra_retry;
+      if (connected->pcell != cell || !ra || connected->UE_sched_ctrl.release_timer
+          || cfra_elapsed(cell, ra, frame, slot) >= ra->cfra_retry_slots)
+        continue;
+      if (ssb < 0 || ssb >= cell->common_channels.num_active_ssb || ra->preambles.preamble_list[ssb] != preamble_index)
+        continue;
+      if (UE) // Two UEs could own this preamble.
+        return;
+      UE = connected;
+    }
+    if (UE && UE->cfra_retry) {
+      const NR_RA_t *ra = UE->cfra_retry;
+      if (ra->ra_state == nrRA_WAIT_Msg3
+          || cfra_elapsed(cell, ra, frame, slot) <= cfra_elapsed(cell, ra, ra->preamble_frame, ra->preamble_slot))
+        return;
+    }
+  }
   if ((get_softmodem_params()->nsa || get_softmodem_params()->do_ra) && !UE) {
     /* we are in NSA, but no UE has been configured => we ignore it */
     LOG_W(NR_MAC, "random access with preamble %d: no pre-configured RA process found\n", preamble_index);
@@ -805,7 +898,6 @@ void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
             symbol,
             freq_index,
             rapid_check.num_valid_rapids);
-      NR_SCHED_UNLOCK(&nr_mac->sched_lock);
       return;
     } else {
       LOG_D(NR_MAC,
@@ -837,7 +929,7 @@ void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
     }
   }
 
-  NR_RA_t *ra = UE->ra;
+  NR_RA_t *ra = UE->ra ? UE->ra : UE->cfra_retry;
   ra->preamble_frame = frame;
   ra->preamble_slot = slot;
   ra->preamble_index = preamble_index;
@@ -862,6 +954,11 @@ void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
   } else {
     ra->ra_type = RA_4_STEP;
     ra->ra_state = nrRA_Msg2;
+    if (ra->cfra && !ra->cfra_first_preamble_seen && IS_SA_MODE(get_softmodem_params()) && !UE->nrdc_mode) {
+      ra->cfra_first_preamble_seen = true;
+      ra->cfra_first_preamble_frame = frame;
+      ra->cfra_first_preamble_slot = slot;
+    }
   }
 
   LOG_A(NR_MAC,
@@ -874,8 +971,15 @@ void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
         timing_offset);
 
   // return current SSB order in the list of tranmitted SSBs
-  int n_ssb = ssb_index_from_prach(cell, frame, slot, preamble_index, freq_index, symbol);
-  UE->UE_beam_index = get_beam_from_ssbidx(cell, cc->ssb_index[n_ssb]);
+  if (ssb < 0)
+    ssb = ssb_index_from_prach(cell, frame, slot, preamble_index, freq_index, symbol);
+  const int beam = get_beam_from_ssbidx(cell, cc->ssb_index[ssb]);
+  if (ra == UE->cfra_retry) {
+    ra->cfra_retry_beam = beam;
+    nr_mac_reset_link_failure(&UE->UE_sched_ctrl);
+    return;
+  }
+  UE->UE_beam_index = beam;
   LOG_I(NR_MAC, "UE %04x: Sync beam index %d\n", UE->rnti, UE->UE_beam_index);
 
   // Configure RA BWP
@@ -1194,9 +1298,14 @@ static bool get_feasible_msg3_tda(const NR_ServingCellConfigCommon_t *scc,
 // - sending only 1 RAR subPDU
 // - UL Grant: hardcoded CSI, TPC, time alloc
 // - padding
+static NR_RA_t *msg2_ra(const NR_UE_info_t *UE)
+{
+  return UE->ra ? UE->ra : UE->cfra_retry;
+}
+
 static void nr_fill_rar(NR_UE_info_t *UE, uint8_t *dlsch_buffer, nfapi_nr_pusch_pdu_t *pusch_pdu)
 {
-  NR_RA_t *ra = UE->ra;
+  NR_RA_t *ra = msg2_ra(UE);
   LOG_D(NR_MAC,
         "[gNB] Generate RAR MAC PDU frame %d slot %d preamble index %u TA command %d \n",
         ra->Msg2_frame,
@@ -1290,7 +1399,7 @@ static void nr_fill_rar(NR_UE_info_t *UE, uint8_t *dlsch_buffer, nfapi_nr_pusch_
 
 static bool nr_get_Msg3alloc(nr_cell_sched_t *cell, int current_slot, frame_t current_frame, NR_UE_info_t *UE)
 {
-  NR_RA_t *ra = UE->ra;
+  NR_RA_t *ra = msg2_ra(UE);
   DevAssert(ra->Msg3_tda_id >= 0 && ra->Msg3_tda_id < 16);
 
   uint16_t msg3_nb_rb = max(8, cell->min_grant_prb); // sdu has 6 or 8 bytes
@@ -1342,14 +1451,13 @@ static bool nr_get_Msg3alloc(nr_cell_sched_t *cell, int current_slot, frame_t cu
   return true;
 }
 
-static void
-nr_add_msg3(nr_cell_sched_t *cell, frame_t frameP, slot_t slotP, NR_UE_info_t *UE, uint8_t *RAR_pdu, int beam_number)
+static void nr_add_msg3(nr_cell_sched_t *cell, frame_t frameP, slot_t slotP, NR_UE_info_t *UE, uint8_t *RAR_pdu, int beam_number)
 {
   NR_COMMON_channels_t *cc = &cell->common_channels;
   NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
   NR_UE_UL_BWP_t *ul_bwp = &UE->current_UL_BWP;
   NR_UE_ServingCell_Info_t *sc_info = &UE->sc_info;
-  NR_RA_t *ra = UE->ra;
+  NR_RA_t *ra = msg2_ra(UE);
   if (ra->ra_state == nrRA_gNB_IDLE) {
     LOG_W(NR_MAC,"RA is not active for RA %X. skipping msg3 scheduling\n", UE->rnti);
     return;
@@ -1437,6 +1545,12 @@ nr_add_msg3(nr_cell_sched_t *cell, frame_t frameP, slot_t slotP, NR_UE_info_t *U
                                                       ul_bwp->pusch_Config && ul_bwp->pusch_Config->frequencyHopping,
                                                       UE->rnti,
                                                       &cell->beam_info);
+  if (ra == UE->cfra_retry) {
+    pusch_pdu->handle = CFRA_RETRY_PUSCH_HANDLE_BIT | ++cell->cfra_retry_pusch_handle;
+    ra->cfra_retry_grant_handle = pusch_pdu->handle;
+    ra->cfra_retry_grant_frame = ra->Msg3_frame;
+    ra->cfra_retry_grant_slot = ra->Msg3_slot;
+  }
   future_ul_tti_req->n_pdus += 1;
 
   // calling function to fill rar message
@@ -1652,7 +1766,26 @@ static void prepare_dl_pdus(nr_cell_sched_t *cell,
   LOG_D(NR_MAC, "numDlDci: %i\n", pdcch_pdu_rel15->numDlDci);
 }
 
-// returns true if the UE must be released by the caller
+static bool cfra_retry_can_schedule_pusch(const nr_cell_sched_t *cell, const NR_UE_info_t *UE, const NR_RA_t *ra)
+{
+  // The RAR PUSCH uses PHY HARQ process 0. Keep pending connected retransmissions intact.
+  const NR_UE_ul_harq_t *harq = &UE->UE_sched_ctrl.ul_harq_processes[0];
+  if (harq->is_waiting || harq->round)
+    return false;
+
+  const int index =
+      ul_buffer_index(ra->Msg3_frame, ra->Msg3_slot, cell->frame_structure.numb_slots_frame, cell->UL_tti_req_ahead_size);
+  const nfapi_nr_ul_tti_request_t *req = &cell->UL_tti_req_ahead[index];
+  if (req->SFN != ra->Msg3_frame || req->Slot != ra->Msg3_slot || req->n_pdus >= sizeofArray(req->pdus_list))
+    return false;
+  for (int i = 0; i < req->n_pdus; i++) {
+    if (req->pdus_list[i].pdu_type == NFAPI_NR_UL_CONFIG_PUSCH_PDU_TYPE && req->pdus_list[i].pusch_pdu.rnti == UE->rnti)
+      return false;
+  }
+  return true;
+}
+
+// returns true when the response window expires
 static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
                              nr_cell_sched_t *cell,
                              frame_t frameP,
@@ -1669,7 +1802,7 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
   NR_COMMON_channels_t *cc = &cell->common_channels;
   NR_UE_DL_BWP_t *dl_bwp = &UE->current_DL_BWP;
   NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
-  NR_RA_t *ra = UE->ra;
+  NR_RA_t *ra = msg2_ra(UE);
   long rrc_ra_ResponseWindow =
       scc->uplinkConfigCommon->initialUplinkBWP->rach_ConfigCommon->choice.setup->rach_ConfigGeneric.ra_ResponseWindow;
   const int n_slots_frame = cell->frame_structure.numb_slots_frame;
@@ -1710,6 +1843,8 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
                                    &cell->frame_structure);
   if (!ret || ra->Msg3_tda_id > 15) {
     LOG_D(NR_MAC, "UE RNTI %04x %d.%d: infeasible Msg3 TDA\n", UE->rnti, frameP, slotP);
+    if (ret)
+      reset_beam_status(&cell->beam_info, ra->Msg3_frame, ra->Msg3_slot, UE->UE_beam_index, n_slots_frame, ra->Msg3_beam.new_beam);
     reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
     return false;
   }
@@ -1730,8 +1865,11 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
                                            TYPE_RA_RNTI_,
                                            coresetid,
                                            false);
-  if (!tda_info.valid_tda)
+  if (!tda_info.valid_tda) {
+    reset_beam_status(&cell->beam_info, ra->Msg3_frame, ra->Msg3_slot, UE->UE_beam_index, n_slots_frame, ra->Msg3_beam.new_beam);
+    reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
     return false;
+  }
 
   int rbStart = 0;
   int rbSize = 0;
@@ -1765,8 +1903,9 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
     return false;
   }
 
-  // get an actual Msg3 allocation in CBRA
-  bool msg3_ret = nr_get_Msg3alloc(cell, slotP, frameP, UE);
+  // A connected UE may already have a C-RNTI grant for this occasion.
+  const bool pusch_available = ra != UE->cfra_retry || cfra_retry_can_schedule_pusch(cell, UE, ra);
+  bool msg3_ret = pusch_available && nr_get_Msg3alloc(cell, slotP, frameP, UE);
   if (!msg3_ret) {
     reset_beam_status(&cell->beam_info, ra->Msg3_frame, ra->Msg3_slot, UE->UE_beam_index, n_slots_frame, ra->Msg3_beam.new_beam);
     reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
@@ -1862,7 +2001,9 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
   // but required Msg3. Also, "if RAR includes a MAC subPDU with RAPID: [...]
   // indicate the reception of an acknowledgement for SI request to upper
   // layers." which is not the case here.
-  nr_add_msg3(cell, frameP, slotP, UE, (uint8_t *)&tx_req->TLVs[0].value.direct[0], beam.idx);
+  ra->Msg2_frame = frameP;
+  ra->Msg2_slot = slotP;
+  nr_add_msg3(cell, frameP, slotP, UE, (uint8_t *)&tx_req->TLVs[0].value.direct[0], ra->Msg3_beam.idx);
 
   if (!ra->cfra) {
     LOG_D(NR_MAC,
@@ -1907,7 +2048,6 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
     vrb_map[bwp_info.bwpStart + rb + rbStart] |= msg2_mask;
   }
 
-  // In CFRA: in Msg3 handling, will unconditionally mark succeeded
   ra->ra_state = nrRA_WAIT_Msg3;
   return false;
 }
@@ -2244,6 +2384,46 @@ bool nr_check_Msg4_MsgB_Ack(gNB_MAC_INST *nr_mac, nr_cell_sched_t *cell, frame_t
   return false;
 }
 
+static void schedule_cfra_retry(gNB_MAC_INST *mac,
+                                nr_cell_sched_t *cell,
+                                NR_UE_info_t *UE,
+                                frame_t frame,
+                                slot_t slot,
+                                nfapi_nr_dl_tti_request_t *dl_req,
+                                nfapi_nr_tx_data_request_t *tx_req)
+{
+  NR_RA_t *ra = UE->cfra_retry;
+  if (ra->cfra_retry_slots && (UE->UE_sched_ctrl.release_timer || cfra_elapsed(cell, ra, frame, slot) >= ra->cfra_retry_slots))
+    nr_stop_cfra_retry(UE);
+
+  if (ra->cfra_retry_grant_handle) {
+    const int elapsed = slots_since(cell, ra->Msg2_frame, ra->Msg2_slot, frame, slot);
+    const int pusch_delay = slots_since(cell, ra->Msg2_frame, ra->Msg2_slot, ra->cfra_retry_grant_frame, ra->cfra_retry_grant_slot);
+    if (ra->ra_state == nrRA_WAIT_Msg3 && elapsed > pusch_delay)
+      ra->ra_state = nrRA_gNB_IDLE;
+    // Keep an already-issued grant identifiable for delayed CRC and RX indications.
+    if (elapsed >= pusch_delay + 2 * cell->frame_structure.numb_slots_frame)
+      ra->cfra_retry_grant_handle = 0;
+  }
+  if (ra->ra_state != nrRA_Msg2)
+    return;
+  if (get_existing_ra(mac, cell, ra->preamble_index)) {
+    ra->ra_state = nrRA_gNB_IDLE;
+    return;
+  }
+
+  // The RAR uses the original common search space. Connected scheduling keeps its own BWP and HARQ.
+  const NR_ra_sched_config_t connected_config = get_ra_sched_config(UE);
+  const uint16_t connected_beam = UE->UE_beam_index;
+  set_ra_sched_config(UE, &ra->cfra_ra_config);
+  UE->UE_beam_index = ra->cfra_retry_beam;
+  if (nr_generate_Msg2(mac, cell, frame, slot, UE, dl_req, tx_req))
+    ra->ra_state = nrRA_gNB_IDLE;
+  set_ra_sched_config(UE, &connected_config);
+  if (ra->ra_state != nrRA_WAIT_Msg3)
+    UE->UE_beam_index = connected_beam;
+}
+
 void nr_schedule_RA(gNB_MAC_INST *mac,
                     nr_cell_sched_t *cell,
                     frame_t frameP,
@@ -2297,6 +2477,15 @@ void nr_schedule_RA(gNB_MAC_INST *mac,
     NR_UE_info_t *UE = remove_ra_ue(&mac->UE_info, to_release[i]);
     DevAssert(UE); // must exist, otherwise would not be handled here
     release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
+  }
+  if (cell->has_cfra_retries) {
+    cell->has_cfra_retries = false;
+    FOR_EACH_CONNECTED_UE (&mac->UE_info, UE) {
+      if (UE->pcell != cell || !UE->cfra_retry)
+        continue;
+      schedule_cfra_retry(mac, cell, UE, frameP, slotP, DL_req, TX_req);
+      cell->has_cfra_retries |= UE->cfra_retry->cfra_retry_slots || UE->cfra_retry->cfra_retry_grant_handle;
+    }
   }
   stop_meas(&cell->schedule_ra);
 }

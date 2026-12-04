@@ -485,6 +485,8 @@ static int nr_process_mac_pdu(gNB_MAC_INST *nrmac,
       case UL_SCH_LCID_CCCH_64_BITS:
       case UL_SCH_LCID_CCCH_48_BITS_REDCAP:
       case UL_SCH_LCID_CCCH_48_BITS:
+        if (harq_pid < 0)
+          break; // The RAR grant belongs to an existing UE.
         if (lcid == UL_SCH_LCID_CCCH_64_BITS) {
           // Check if it is a valid CCCH1 message, we get all 00's messages very often
           bool valid_pdu = false;
@@ -591,6 +593,8 @@ static int nr_process_mac_pdu(gNB_MAC_INST *nrmac,
         break;
 
       case UL_SCH_LCID_SINGLE_ENTRY_PHR:
+        if (harq_pid < 0)
+          break; // No connected PUSCH allocation is available to normalize the headroom.
         /* Extract SINGLE ENTRY PHR elements for PHR calculation */
         ce_ptr = &pduP[mac_subheader_len];
         NR_SINGLE_ENTRY_PHR_MAC_CE *phr = (NR_SINGLE_ENTRY_PHR_MAC_CE *)ce_ptr;
@@ -781,7 +785,11 @@ static void handle_msg3_failed_rx(gNB_MAC_INST *mac, NR_RA_t *ra, rnti_t rnti, i
   ra->ra_state = nrRA_Msg3_retransmission;
 }
 
-static NR_UE_info_t *get_ra_UE_waiting_pusch(gNB_MAC_INST *mac, rnti_t rnti)
+static NR_UE_info_t *get_ra_UE_waiting_pusch(gNB_MAC_INST *mac,
+                                             const nr_cell_sched_t *cell,
+                                             frame_t frame,
+                                             slot_t slot,
+                                             rnti_t rnti)
 {
   NR_UE_info_t *UE = find_ra_ue(&mac->UE_info, rnti);
   if (!UE) {
@@ -794,12 +802,14 @@ static NR_UE_info_t *get_ra_UE_waiting_pusch(gNB_MAC_INST *mac, rnti_t rnti)
     LOG_W(NR_MAC, "UL SDU discarded for RNTI %04x RA state not waiting for PUSCH\n", rnti);
     return NULL;
   }
+  if (ra->cfra_first_preamble_seen && (UE->pcell != cell || ra->Msg3_frame != frame || ra->Msg3_slot != slot))
+    return NULL;
   return UE;
 }
 
-static void nr_rx_ra_sdu_crc(gNB_MAC_INST *mac, const nfapi_nr_crc_t *crc)
+static void nr_rx_ra_sdu_crc(gNB_MAC_INST *mac, const nr_cell_sched_t *cell, frame_t frame, slot_t slot, const nfapi_nr_crc_t *crc)
 {
-  NR_UE_info_t *UE = get_ra_UE_waiting_pusch(mac, crc->rnti);
+  NR_UE_info_t *UE = get_ra_UE_waiting_pusch(mac, cell, frame, slot, crc->rnti);
   if (!UE)
     return;
 
@@ -814,6 +824,15 @@ static void nr_rx_ra_sdu_crc(gNB_MAC_INST *mac, const nfapi_nr_crc_t *crc)
     UE->UE_sched_ctrl.ta_update = crc->timing_advance;
 }
 
+static bool has_pusch_data(const nfapi_nr_rx_data_pdu_t *rx)
+{
+  for (uint32_t k = 0; rx->pdu && k < rx->pdu_length; k++) {
+    if (rx->pdu[k] != 0)
+      return true;
+  }
+  return false;
+}
+
 static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
                             nr_cell_sched_t *cell,
                             const frame_t frame,
@@ -823,21 +842,21 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
                             int *num_data_ind,
                             rnti_t *rlc_rnti)
 {
-  NR_UE_info_t *UE = get_ra_UE_waiting_pusch(mac, rx->rnti);
+  NR_UE_info_t *UE = get_ra_UE_waiting_pusch(mac, cell, frame, slot, rx->rnti);
   if (!UE)
     return;
 
   NR_ServingCellConfigCommon_t *scc = cell->common_channels.ServingCellConfigCommon;
   NR_RA_t *ra = UE->ra;
 
-  // CFRA: we scheduled Msg3 (which does not exist in CFRA, see also
-  // nr_generate_Msg2()). We did not mark RA as complete right away, as the
-  // DLSCH scheduler might schedule in the same slot as Msg2 if RLC has data
-  // (which can only happen in do-ra), so we mark it as complete now.
-  // RA is free and zero when CFRA, store values before free for later usage
+  const bool has_data = has_pusch_data(rx);
   bool cfra = ra->cfra;
   int ra_type = ra->ra_type;
   if (cfra) {
+    // The UE can skip the RAR's UL grant, so start connected scheduling even on DTX.
+    // Keep the assignment available if the UE missed the RAR and repeats its preamble.
+    if (!has_data)
+      nr_prepare_cfra_retry(cell, UE, frame, slot);
     NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
     reset_dl_harq_list(sched_ctrl);
     reset_ul_harq_list(sched_ctrl);
@@ -851,6 +870,8 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
       LOG_E(NR_MAC, "cannot add UE %04x: list is full\n", UE->rnti);
       release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
       return;
+    } else if (UE->cfra_retry) {
+      LOG_A(NR_MAC, "(rnti 0x%04x) Starting connected scheduling while CFRA RAR reception is unconfirmed\n", UE->rnti);
     } else {
       LOG_A(NR_MAC, "(rnti 0x%04x) CFRA procedure succeeded!\n", UE->rnti);
     }
@@ -874,20 +895,11 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
   }
 
 
-  bool no_sig = true;
-  for (uint32_t k = 0; k < rx->pdu_length; k++) {
-    if (rx->pdu[k] != 0) {
-      no_sig = false;
-      break;
-    }
-  }
-
   T(T_GNB_MAC_UL_PDU_WITH_DATA, T_INT(mac->Mod_id), T_INT(cell->nr_cellid),
     T_INT(UE->rnti), T_INT(frame), T_INT(slot), T_INT(-1) /* harq_pid */,
     T_BUFFER(rx->pdu, rx->pdu_length));
 
-
-  if (no_sig) {
+  if (!has_data) {
     LOG_W(NR_MAC, "%s ULSCH with no signal\n", ra_type == RA_2_STEP ? "MsgA-PUSCH" : "MSG3");
     if (!cfra)
       handle_msg3_failed_rx(mac, ra, UE->rnti, cell->ul_bler.harq_round_max);
@@ -937,6 +949,7 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
       return;
     }
     // in case UE beam has changed
+    nr_stop_cfra_retry(old_UE);
     old_UE->UE_beam_index = UE->UE_beam_index;
     // Reset link failure for old UE
     nr_mac_reset_link_failure(&old_UE->UE_sched_ctrl);
@@ -1139,6 +1152,18 @@ static void _nr_rx_sdu_rx(gNB_MAC_INST *gNB_mac,
   handle_nr_ul_harq(cell, UE, UE->rnti, rx->harq_id, !crc_ok);
 }
 
+static NR_RA_t *get_cfra_retry_grant(const NR_UE_info_t *UE,
+                                     const nr_cell_sched_t *cell,
+                                     frame_t frame,
+                                     slot_t slot,
+                                     uint32_t handle)
+{
+  NR_RA_t *ra = UE && UE->pcell == cell && !UE->UE_sched_ctrl.release_timer ? UE->cfra_retry : NULL;
+  if (!ra || ra->cfra_retry_grant_handle != handle || ra->cfra_retry_grant_frame != frame || ra->cfra_retry_grant_slot != slot)
+    return NULL;
+  return ra;
+}
+
 void nr_rx_sdu_crc(gNB_MAC_INST *mac,
                    nr_cell_sched_t *cell,
                    const frame_t frameP,
@@ -1146,11 +1171,26 @@ void nr_rx_sdu_crc(gNB_MAC_INST *mac,
                    const nfapi_nr_crc_t *crc)
 {
   NR_UE_info_t *UE = find_connected_nr_ue(&mac->UE_info, crc->rnti);
+  if (crc->handle & CFRA_RETRY_PUSCH_HANDLE_BIT) {
+    if (crc->tb_crc_status == 0 && get_cfra_retry_grant(UE, cell, frameP, slotP, crc->handle)) {
+      if (crc->ul_cqi != 0xff)
+        nr_mac_pc_reset_snr(&UE->UE_sched_ctrl.pusch_pc, crc->ul_cqi * 5 - 640, crc->rssi);
+      if (crc->timing_advance != 0xffff)
+        UE->UE_sched_ctrl.ta_update = crc->timing_advance;
+      nr_stop_cfra_retry(UE);
+    }
+    return;
+  }
   if (UE) {
     DevAssert(UE->rnti == crc->rnti);
+    if (UE->pcell == cell && UE->cfra_retry && crc->tb_crc_status == 0 && crc->harq_id < NR_MAX_HARQ_PROCESSES) {
+      const NR_UE_ul_harq_t *harq = &UE->UE_sched_ctrl.ul_harq_processes[crc->harq_id];
+      if (harq->is_waiting && harq->feedback_frame == frameP && harq->feedback_slot == slotP)
+        nr_stop_cfra_retry(UE);
+    }
     _nr_rx_sdu_crc(mac, cell, frameP, slotP, UE, crc);
   } else {
-    nr_rx_ra_sdu_crc(mac, crc);
+    nr_rx_ra_sdu_crc(mac, cell, frameP, slotP, crc);
   }
 }
 
@@ -1164,6 +1204,21 @@ rnti_t nr_rx_sdu_rx(gNB_MAC_INST *mac,
 {
   rnti_t rlc_rnti = 0;
   NR_UE_info_t *UE = find_connected_nr_ue(&mac->UE_info, rx->rnti);
+  if (rx->handle & CFRA_RETRY_PUSCH_HANDLE_BIT) {
+    NR_RA_t *ra = get_cfra_retry_grant(UE, cell, frameP, slotP, rx->handle);
+    if (!ra)
+      return 0;
+    ra->cfra_retry_grant_handle = 0;
+    if (ra->ra_state == nrRA_WAIT_Msg3)
+      ra->ra_state = nrRA_gNB_IDLE;
+    if (!has_pusch_data(rx))
+      return 0;
+
+    nr_stop_cfra_retry(UE);
+    UE->mac_stats.ul.total_bytes += rx->pdu_length;
+    nr_process_mac_pdu(mac, cell, UE, frameP, slotP, rx->pdu, rx->pdu_length, -1, data_ind, num_data_ind);
+    return UE->rnti;
+  }
   if (UE) {
     DevAssert(UE->rnti == rx->rnti);
     _nr_rx_sdu_rx(mac, cell, frameP, slotP, UE, rx, data_ind, num_data_ind, &rlc_rnti);
@@ -2779,6 +2834,9 @@ static int collect_ul_candidates(gNB_MAC_INST *mac,
     NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
     if (!nr_mac_ue_is_active(UE))
       continue;
+    const NR_RA_t *retry = UE->cfra_retry;
+    if (retry && retry->ra_state == nrRA_WAIT_Msg3)
+      continue;
 
     LOG_D(NR_MAC, "collect_ul_candidates: preparing UL scheduling for UE %04x\n", UE->rnti);
     NR_UE_UL_BWP_t *current_BWP = &UE->current_UL_BWP;
@@ -2840,6 +2898,8 @@ static int collect_ul_candidates(gNB_MAC_INST *mac,
     }
 
     /* Skip UE if no free HARQ processes */
+    if (retry && retry->ra_state == nrRA_Msg2)
+      continue;
     if (sched_ctrl->available_ul_harq.head < 0) {
       LOG_D(NR_MAC, "[UE %04x][%4d.%2d] has no free UL HARQ process, skipping\n", UE->rnti, frame, slot);
       continue;
