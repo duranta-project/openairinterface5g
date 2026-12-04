@@ -551,11 +551,20 @@ void nr_csi_meas_reporting(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, frame_t f
     for (int csi_report_id = 0; csi_report_id < csi_measconfig->csi_ReportConfigToAddModList->list.count; csi_report_id++) {
       NR_CSI_ReportConfig_t *csirep = csi_measconfig->csi_ReportConfigToAddModList->list.array[csi_report_id];
 
-      AssertFatal(csirep->reportConfigType.choice.periodic,
-                  "Only periodic CSI reporting is implemented currently\n");
-
-      const NR_PUCCH_CSI_Resource_t *pucchcsires = csirep->reportConfigType.choice.periodic->pucch_CSI_ResourceList.list.array[0];
-      if(pucchcsires->uplinkBandwidthPartId > 1) {
+      AssertFatal(csirep->reportConfigType.choice.periodic, "Only periodic CSI reporting is implemented currently\n");
+      NR_PUCCH_CSI_Resource_t *pucchcsires = NULL;
+      for (int p = 0; p < csirep->reportConfigType.choice.periodic->pucch_CSI_ResourceList.list.count; p++) {
+        if (csirep->reportConfigType.choice.periodic->pucch_CSI_ResourceList.list.array[p]->uplinkBandwidthPartId == ul_bwp->bwp_id)
+          pucchcsires = csirep->reportConfigType.choice.periodic->pucch_CSI_ResourceList.list.array[p];
+      }
+      if (!pucchcsires) {
+        LOG_E(NR_MAC,
+              "UE %04x: CSI measurements, couldn't find PUCCH CSI resource for current BWP %ld\n",
+              UE->rnti,
+              ul_bwp->bwp_id);
+        continue;
+      }
+      if (pucchcsires->uplinkBandwidthPartId > 1) {
         LOG_E(NR_MAC, "Invalid PUCCH BWP ID %ld, we only configure BWP up to 1\n", pucchcsires->uplinkBandwidthPartId);
         continue;
       }
