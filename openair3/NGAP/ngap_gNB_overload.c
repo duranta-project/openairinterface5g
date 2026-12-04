@@ -13,7 +13,7 @@
 #include "ngap_gNB_defs.h"
 #include "ngap_gNB_management_procedures.h"
 
-int ngap_gNB_handle_overload_stop(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+int ngap_gNB_handle_overload_stop(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 {
     /* We received Overload stop message, meaning that the AMF is no more
      * overloaded. This is an empty message, with only message header and no
