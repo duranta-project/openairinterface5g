@@ -280,7 +280,7 @@ int ngap_gNB_handle_nas_first_req(instance_t instance, ngap_nas_first_req_t *UEf
 }
 
 //------------------------------------------------------------------------------
-int ngap_gNB_handle_nas_downlink(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+int ngap_gNB_handle_nas_downlink(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 //------------------------------------------------------------------------------
 {
 
@@ -327,7 +327,7 @@ int ngap_gNB_handle_nas_downlink(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NG
   if (0 == ue_desc_p->rx_stream) {
     ue_desc_p->rx_stream = stream;
   } else if (stream != ue_desc_p->rx_stream) {
-    NGAP_ERROR("[SCTP %u] Received UE-related procedure on stream %u, expecting %d\n",
+    NGAP_ERROR("[SCTP %u] Received UE-related procedure on stream %u, expecting %u\n",
                assoc_id, stream, ue_desc_p->rx_stream);
     return -1;
   }

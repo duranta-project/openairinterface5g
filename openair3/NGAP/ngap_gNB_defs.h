@@ -94,7 +94,7 @@ typedef struct ngap_gNB_amf_data_s {
   ngap_gNB_state_t state;
 
   /* Next usable stream for UE signalling */
-  int32_t nextstream;
+  uint16_t nextstream;
 
   /* Number of input/ouput streams */
   uint16_t in_streams;
