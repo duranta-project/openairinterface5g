@@ -344,7 +344,8 @@ int main(int argc, char **argv)
   const nr_mac_config_t conf = {
       .pdsch_AntennaPorts = pdsch_AntennaPorts,
       .pusch_AntennaPorts = 1,
-      .minRXTXTIME = 6,
+      .min_k1 = 6,
+      .min_k2 = 6,
       .do_CSIRS = 0,
       .do_SRS = 0,
       .num_dlharq = 16,

@@ -789,7 +789,8 @@ int main(int argc, char **argv)
   pdsch_AntennaPorts.XP = n_tx > 1 ? 2 : 1;
   const nr_mac_config_t conf = {.pdsch_AntennaPorts = pdsch_AntennaPorts,
                                 .pusch_AntennaPorts = n_tx,
-                                .minRXTXTIME = 6,
+                                .min_k1 = 6,
+                                .min_k2 = 6,
                                 .do_CSIRS = 0,
                                 .do_SRS = 0,
                                 .num_dlharq = 16,
