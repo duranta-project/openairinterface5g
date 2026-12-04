@@ -18,6 +18,6 @@ void ngap_handle_ng_setup_message(ngap_gNB_amf_data_t *amf_desc_p, int sctp_shut
 
 int ngap_gNB_send_error_indication(sctp_assoc_t assoc_id, uint16_t stream, const struct ngap_error_indication_s *msg);
 
-int ngap_gNB_handle_message(sctp_assoc_t assoc_id, int32_t stream, const uint8_t *const data, const uint32_t data_length);
+int ngap_gNB_handle_message(sctp_assoc_t assoc_id, uint16_t stream, const uint8_t *const data, const uint32_t data_length);
 
 #endif /* NGAP_GNB_HANDLERS_H_ */

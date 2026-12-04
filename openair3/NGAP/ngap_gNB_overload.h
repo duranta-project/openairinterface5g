@@ -17,6 +17,6 @@
 /**
  * \brief Handle an overload stop message
  **/
-int ngap_gNB_handle_overload_stop(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu);
+int ngap_gNB_handle_overload_stop(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu);
 
 #endif /* NGAP_GNB_OVERLOAD_H_ */

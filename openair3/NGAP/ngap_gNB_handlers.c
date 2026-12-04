@@ -128,7 +128,7 @@ void ngap_handle_ng_setup_message(ngap_gNB_amf_data_t *amf_desc_p, int sctp_shut
   }
 }
 
-static int ngap_gNB_handle_ng_setup_failure(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+static int ngap_gNB_handle_ng_setup_failure(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 {
   NGAP_NGSetupFailure_t      *container;
   NGAP_NGSetupFailureIEs_t   *ie;
@@ -183,7 +183,7 @@ static void ngap_dump_served_guami(const ngap_gNB_amf_data_t *amf_desc_p)
   }
 }
 
-static int ngap_gNB_handle_ng_setup_response(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+static int ngap_gNB_handle_ng_setup_response(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 {
   NGAP_NGSetupResponse_t    *container;
   NGAP_NGSetupResponseIEs_t *ie;
@@ -321,7 +321,7 @@ int ngap_gNB_send_error_indication(sctp_assoc_t assoc_id, uint16_t stream, const
 /** @brief Handler for NGAP Error Indication message, initiated by a node
  *  to report detected errors in one incoming message, provided they cannot be reported by
  *  an appropriate failure message. */
-static int ngap_gNB_handle_error_indication(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+static int ngap_gNB_handle_error_indication(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 {
   DevAssert(pdu != NULL);
 
@@ -347,7 +347,7 @@ static int ngap_gNB_handle_error_indication(sctp_assoc_t assoc_id, uint32_t stre
     if (ue_desc_p == NULL) {
       NGAP_WARN("[SCTP %u] Error indication: UE context not found for RAN UE NGAP ID 0x%x\n", assoc_id, msg.ran_ue_ngap_id);
     } else if (ue_desc_p->rx_stream != 0 && stream != ue_desc_p->rx_stream) {
-      NGAP_WARN("[SCTP %u] Error Indication on stream %u, expecting %d\n", assoc_id, stream, ue_desc_p->rx_stream);
+      NGAP_WARN("[SCTP %u] Error Indication on stream %u, expecting %u\n", assoc_id, stream, ue_desc_p->rx_stream);
     }
     if (msg.has_amf_ue_ngap_id) {
       NGAP_DEBUG("[SCTP %u] Received NG Error indication AMF UE NGAP ID 0x%lx\n", assoc_id, msg.amf_ue_ngap_id);
@@ -375,7 +375,7 @@ static int ngap_gNB_handle_error_indication(sctp_assoc_t assoc_id, uint32_t stre
 
 /** @brief Handler for NGAP Handover Request message (AMF -> target NG-RAN)
  *        Decode the NGAP message and transfer to RRC */
-static int ngap_gNB_handle_handover_request(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+static int ngap_gNB_handle_handover_request(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 {
   UNUSED(stream);
   DevAssert(pdu != NULL);
@@ -409,7 +409,7 @@ static int ngap_gNB_handle_handover_request(sctp_assoc_t assoc_id, uint32_t stre
   return 0;
 }
 
-static int ngap_gNB_handle_initial_context_request(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+static int ngap_gNB_handle_initial_context_request(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 {
   int i;
   ngap_gNB_amf_data_t *amf_desc_p = NULL;
@@ -572,7 +572,7 @@ static int ngap_gNB_handle_initial_context_request(sctp_assoc_t assoc_id, uint32
   return 0;
 }
 
-static int ngap_gNB_handle_ue_context_release_command(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+static int ngap_gNB_handle_ue_context_release_command(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 {
   UNUSED(stream);
   ngap_gNB_amf_data_t *amf_desc_p = NULL;
@@ -651,7 +651,7 @@ static int ngap_gNB_handle_ue_context_release_command(sctp_assoc_t assoc_id, uin
   return 0;
 }
 
-static int ngap_gNB_handle_pdusession_setup_request(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+static int ngap_gNB_handle_pdusession_setup_request(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 {
   //  NGAP_AMF_UE_NGAP_ID_t       amf_ue_ngap_id;
   uint64_t                      amf_ue_ngap_id;
@@ -734,7 +734,7 @@ static int ngap_gNB_handle_pdusession_setup_request(sctp_assoc_t assoc_id, uint3
 
 /** @brief Handler for the NG Handover Command
  *         AMF -> source NG-RAN */
-static int ngap_gNB_handle_handover_command(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+static int ngap_gNB_handle_handover_command(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 {
   NGAP_INFO("Received NG Handover Command\n");
   ngap_gNB_amf_data_t *amf_desc_p = NULL;
@@ -786,7 +786,7 @@ static int ngap_gNB_handle_handover_command(sctp_assoc_t assoc_id, uint32_t stre
 }
 
 /** @brief Handler for NG Handover Cancel Acknowledge */
-static int ngap_gNB_handle_handover_cancel_ack(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+static int ngap_gNB_handle_handover_cancel_ack(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 {
   NGAP_INFO("Received NG Handover Cancel Acknowledge\n");
   ngap_gNB_amf_data_t *amf_desc_p = NULL;
@@ -827,7 +827,7 @@ static int ngap_gNB_handle_handover_cancel_ack(sctp_assoc_t assoc_id, uint32_t s
 
 /** @brief Handler for NGAP Path Switch Request Acknowledge
  *   AMF -> NG-RAN Node */
-static int ngap_gNB_handle_ng_path_switch_request_ack(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+static int ngap_gNB_handle_ng_path_switch_request_ack(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 {
   NGAP_INFO("Received NG Path Switch Request Acknowledge\n");
   ngap_gNB_amf_data_t *amf_desc_p = NULL;
@@ -879,7 +879,7 @@ static int ngap_gNB_handle_ng_path_switch_request_ack(sctp_assoc_t assoc_id, uin
  * @param stream SCTP stream ID (must be 0 for paging per TS 38.412 Clause 7)
  * @param pdu NGAP PDU containing Paging message
  * @return 0 on success, -1 on failure */
-static int ngap_gNB_handle_paging(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+static int ngap_gNB_handle_paging(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 {
   ngap_gNB_amf_data_t   *amf_desc_p        = NULL;
   ngap_gNB_instance_t   *ngap_gNB_instance = NULL;
@@ -1013,7 +1013,7 @@ static bool decodePDUSessionResourceModify(pdusession_mod_req_transfer_t *out, c
   return true;
 }
 
-static int ngap_gNB_handle_pdusession_modify_request(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+static int ngap_gNB_handle_pdusession_modify_request(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 {
   ngap_gNB_amf_data_t *amf_desc_p = NULL;
   NGAP_PDUSessionResourceModifyRequest_t     *container;
@@ -1109,7 +1109,7 @@ static int ngap_gNB_handle_pdusession_modify_request(sctp_assoc_t assoc_id, uint
 }
 
 // handle pdu session release command and send it to rrc_end
-static int ngap_gNB_handle_pdusession_release_command(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+static int ngap_gNB_handle_pdusession_release_command(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 {
   int i;
   ngap_gNB_amf_data_t *amf_desc_p = NULL;
@@ -1210,7 +1210,7 @@ static int ngap_gNB_handle_pdusession_release_command(sctp_assoc_t assoc_id, uin
   return 0;
 }
 
-static int ngap_gNB_handle_dl_ran_status_transfer(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu)
+static int ngap_gNB_handle_dl_ran_status_transfer(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu)
 {
   DevAssert(pdu != NULL);
 
@@ -1303,7 +1303,7 @@ static int ngap_gNB_handle_dl_ran_status_transfer(sctp_assoc_t assoc_id, uint32_
   return 0;
 }
 
-typedef int (*ngap_message_decoded_callback)(sctp_assoc_t assoc_id, uint32_t stream, NGAP_NGAP_PDU_t *pdu);
+typedef int (*ngap_message_decoded_callback)(sctp_assoc_t assoc_id, uint16_t stream, NGAP_NGAP_PDU_t *pdu);
 
 /* Handlers matrix. Only gNB related procedure present here */
 const ngap_message_decoded_callback ngap_messages_callback[][3] = {
@@ -1386,7 +1386,7 @@ static int ngap_gNB_decode_pdu(NGAP_NGAP_PDU_t *pdu, const uint8_t *const buffer
   return 0;
 }
 
-int ngap_gNB_handle_message(sctp_assoc_t assoc_id, int32_t stream, const uint8_t *const data, const uint32_t data_length)
+int ngap_gNB_handle_message(sctp_assoc_t assoc_id, uint16_t stream, const uint8_t *const data, const uint32_t data_length)
 {
   NGAP_NGAP_PDU_t pdu;
   int ret;
