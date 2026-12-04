@@ -52,6 +52,8 @@ class pdcp_link {
   nr_pdcp_entity_t *rx;
   std::vector<bytes_t> sdus;
   std::vector<nr_pdcp_integrity_data_t> integrity;
+  /* SDU delivered from the PDU given to recv_pdu, not from a copy */
+  std::vector<bool> from_pdu;
 
   pdcp_link(nr_pdcp_entity_type_t type, int nea, int nia, int sn_size = 12)
   {
@@ -96,7 +98,9 @@ class pdcp_link {
   /* recv_pdu works in place: it gets a copy so a PDU can be sent again */
   void send(bytes_t pdu)
   {
+    rx_pdu = &pdu;
     rx->recv_pdu(rx, (char *)pdu.data(), pdu.size());
+    rx_pdu = NULL;
   }
 
   void advance(int ms)
@@ -116,10 +120,12 @@ class pdcp_link {
   {
     sdus.clear();
     integrity.clear();
+    from_pdu.clear();
   }
 
  private:
   uint64_t now = 0;
+  const bytes_t *rx_pdu = NULL;
 
   static void deliver_sdu(void *data, nr_pdcp_entity_t *entity, char *buf, int size, const nr_pdcp_integrity_data_t *msg_integrity)
   {
@@ -127,6 +133,9 @@ class pdcp_link {
     pdcp_link *l = (pdcp_link *)data;
     l->sdus.emplace_back((uint8_t *)buf, (uint8_t *)buf + size);
     l->integrity.push_back(*msg_integrity);
+    /* NULL when delivered on t-Reordering expiry */
+    const bytes_t *pdu = l->rx_pdu;
+    l->from_pdu.push_back(pdu && (uint8_t *)buf >= pdu->data() && (uint8_t *)buf + size <= pdu->data() + pdu->size());
   }
 };
 
@@ -147,6 +156,7 @@ TEST_P(nr_pdcp_rx_entity_in_order, delivered_at_once)
     l.send(pdus[c]);
     ASSERT_EQ(l.sdus.size(), (size_t)c + 1) << "COUNT " << c << " not delivered at once";
     EXPECT_EQ(l.sdus[c], sdu_of(c));
+    EXPECT_TRUE(l.from_pdu[c]) << "COUNT " << c << " delivered from a copy";
     const nr_pdcp_integrity_data_t &mi = l.integrity[c];
     if (cfg.type == NR_PDCP_SRB || cfg.nia != 0) {
       EXPECT_EQ(mi.count, (uint32_t)c);
@@ -262,6 +272,7 @@ TEST_P(nr_pdcp_rx_entity_count_wrap, gap_across_wrap)
     }
     ASSERT_EQ(l.sdus.size(), 1u) << "COUNT " << c << " not delivered at once";
     ASSERT_EQ(l.sdus[0], sdu_of(c));
+    ASSERT_TRUE(l.from_pdu[0]) << "COUNT " << c << " delivered from a copy";
   }
   EXPECT_EQ(l.stats().txsdu_pkts, (uint32_t)wrap + 3);
   EXPECT_EQ(l.stats().rxpdu_dd_pkts, 0u);
