@@ -853,11 +853,6 @@ static rate_match_info_uci_t get_uci_on_pusch_info(const nfapi_nr_pusch_pdu_t *p
   return uci_info;
 }
 
-static int irx_detector(nr_mimo_rx_t rx)
-{
-  return rx == NR_MIMO_RX_MMSE ? NR_IRX_DET_MMSE : rx == NR_MIMO_RX_ML ? NR_IRX_DET_ML : NR_IRX_DET_LBEST;
-}
-
 // Allocation REs (channel-estimate indices) that nr_ulsch_extract_rbs keeps on a symbol, in its order; returns their
 // count, or 0 when it keeps them all (the identity)
 static int pusch_data_re_map(const nfapi_nr_pusch_pdu_t *p, int symbol, uint16_t ptrs_symb_pos, uint16_t *map)
@@ -1032,7 +1027,7 @@ static int pusch_irx_offload(PHY_VARS_gNB *gNB,
   const nr_irx_params_t p = {.nb_layers = nl,
                              .nb_rx = nb_rx,
                              .mod_order = qm,
-                             .detector = irx_detector(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, qm, nb_rx)),
+                             .detector = nr_irx_detector(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, qm, nb_rx)),
                              .output_shift = output_shift,
                              .lambda = nr_2layer_seed_lambda(nvar, output_shift)};
   return irx->run(ctx, sym, n, &p);
@@ -1411,7 +1406,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
       && gNB->irx.supported(irx_nl,
                             nb_rx_ref,
                             rel15_ul_ref->qam_mod_order,
-                            irx_detector(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, rel15_ul_ref->qam_mod_order, nb_rx_ref)))
+                            nr_irx_detector(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, rel15_ul_ref->qam_mod_order, nb_rx_ref)))
       && (irx_ctx = gNB->irx.acquire())) {
     for (int s = rel15_ul_ref->start_symbol_index; s < end_symbol; s++)
       irx_off[s] = joint_pv->ul_valid_re_per_slot[s] && !map_uci[0].d_ack[s] && !map_uci[0].d_csi1[s] && !map_uci[0].d_csi2[s];

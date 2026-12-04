@@ -604,9 +604,29 @@ static int nr_ue_pdsch_procedures(PHY_VARS_NR_UE *ue,
     scope_req.copy_rxdataF_comp_to_scope = UETryLockScopeData(ue, pdschRxdataF_comp, sizeof(c16_t), 1, total_re, &mt);
   }
 
+  // the inner-RX offload module takes the whole slot, unless the scope taps the per-symbol data it does not produce
+  int irx_ret = 1;
+  if (!scope_req.copy_chanest_to_scope && !scope_req.copy_rxdataF_to_scope && !scope_req.copy_rxdataF_comp_to_scope) {
+    irx_ret = nr_pdsch_irx_offload(ue,
+                                   proc,
+                                   dlsch,
+                                   freq_alloc,
+                                   dlschCfg,
+                                   pdsch_est_size,
+                                   pdsch_dl_ch_estimates,
+                                   rxdataF,
+                                   llr,
+                                   cpe,
+                                   ptrs_symb_pos,
+                                   ptrs_re_symbol,
+                                   nvar,
+                                   first_symbol_with_data);
+    if (irx_ret < 0)
+      LOG_E(NR_PHY, "%d.%d PDSCH inner RX offload failed, symbols processed on the CPU\n", frame_rx, nr_slot_rx);
+  }
   int16_t *llr_out = llr;
   const int16_t *scramble_out = scramble; // this symbol's slice of the codeword descrambling sequence
-  for (int m = dlschCfg->start_symbol; m < (dlschCfg->number_symbols + dlschCfg->start_symbol); m++) {
+  for (int m = dlschCfg->start_symbol; irx_ret != 0 && m < (dlschCfg->number_symbols + dlschCfg->start_symbol); m++) {
     // Symbol fully occupied by DMRS with no multiplexed data (e.g. DMRS Type 1 with
     // n_dmrs_cdm_groups == 2): skip the call entirely, nr_rx_pdsch would just report 0 REs.
     if (dmrs_data_re == 0 && (dlschCfg->dlDmrsSymbPos & (1 << m)))

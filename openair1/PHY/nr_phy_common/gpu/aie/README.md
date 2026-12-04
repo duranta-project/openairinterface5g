@@ -1,6 +1,6 @@
-# PUSCH inner RX on the AMD XDNA NPU (AIE2P)
+# Inner RX on the AMD XDNA NPU (AIE2P)
 
-`libinner_rx_aie.so` runs the gNB PUSCH inner receiver on the NPU of AMD Ryzen AI processors:
+`libinner_rx_aie.so` runs the inner receiver of the gNB's PUSCH and the UE's PDSCH on the NPU of AMD Ryzen AI processors:
 - matched filter with the PTRS phase correction;
 - LLRs;
 - layer demapping;
@@ -8,13 +8,17 @@
 
 It plugs into the PHY through the generic inner-RX offload interface (`openair1/PHY/nr_phy_common/inc/nr_inner_rx_offload.h`), the same one the CUDA/HIP (`_gpu`) and OpenCL (`_cl`) modules use. It is selected at run time with `--loader.inner_rx.shlibversion _aie`.
 
-**gNB only, for now.** Only the gNB PUSCH path (`NR_TRANSPORT/nr_ulsch_demodulation.c`) calls the offload interface. The receivers it reproduces (`nr_inner_rx` and the functions under it) are shared with the UE's PDSCH path, so the UE can use the same module once its PDSCH demodulation is connected to the interface (§8).
+**gNB and UE.** Both call the offload interface with a slot's batch of symbols:
+- **gNB PUSCH** (`NR_TRANSPORT/nr_ulsch_demodulation.c`, `pusch_irx_offload`): the symbols of a single-UE PUSCH without UCI; it can read `rxdataF` in place (§6.4).
+- **UE PDSCH** (`NR_UE_TRANSPORT/nr_dlsch_demodulation.c`, `nr_pdsch_irx_offload`): all data symbols of a PDSCH on a contiguous allocation (type 1), DMRS, PTRS and CSI-RS REs excluded through the RE maps. The UE's `rxdataF` is a per-slot stack array, so the PHY gathers each symbol into the module's staging. The CPU path runs instead while the UE scope is open, for non-contiguous allocations, and for what the module declines.
+
+Both use the CPU receivers' output shift and settings, so the module computes what `nr_inner_rx` would.
 
 **Goal:** offload the CPU, not beat it. The target is the Ryzen AI P185 Embedded: same NPU, slower CPU cores.
-- **Slot budgets:** for a gNB, 2.5 ms per slot is acceptable; a UE, once connected, would need the inner RX done in about 500–625 µs.
+- **Slot budgets:** for a gNB, 2.5 ms per slot is acceptable; a UE needs the inner RX done in about 500–625 µs.
 - **Validation:** BLER is the criterion that matters.
 
-**Status (2026-12-03):** working and validated, but not committed. The sources are only in Raymond's working tree (`dl-inner-rx-pr356`) and the hafnium build tree (`~knopp/claude-scratch/oai-aie`).
+**Status (2026-12-03):** working and validated, on branch `inner-rx-offload` of duranta-project/openairinterface5g.
 
 ## Contents
 
@@ -119,6 +123,19 @@ taskset -c 6,7 ./nr_ulsim -n 300 -s 40 -S 40 -R 273 -r 273 -q 1 -z 4 -P -Y 7 -m 
 Drop `--loader.inner_rx.shlibversion _aie` for the CPU baseline. `-P` prints the timing table: "RX PUSCH Symbol Processing time" is the inner RX, which the module replaces. `-Y 7` gives the PHY one thread-pool worker on core 7, with the main thread on core 6.
 
 The module prints one line at start-up, e.g. `[inner_rx_aie] RyzenAI-npu5: single layer and 2-layer QPSK / 16QAM, 4 x 4 cores, 4 Rx design, chunks of 256 REs; RX from rxdataF in alloc_host memory`. If it can't run a case, the PHY logs it and falls back to the CPU.
+
+### In nr_dlsim (UE)
+
+```bash
+cd build
+export NR_IRX_AIE_DIR=$PWD/nr_irx_aie
+# 1 layer, 4 Rx, 273 PRB, 256QAM (MCS table 2, MCS 25)
+taskset -c 6,7 ./nr_dlsim -n 200 -R 273 -b 273 -q 1 -e 25 -x 1 -y 1 -z 4 -s 40 -S 40.1 -P --loader.inner_rx.shlibversion _aie
+# 2 layers, 16QAM
+taskset -c 6,7 ./nr_dlsim -n 200 -R 273 -b 273 -q 1 -e 9 -x 2 -y 2 -z 4 -s 40 -S 40.1 -P --loader.inner_rx.shlibversion _aie
+```
+
+"RX_PDSCH_STATS" is the inner RX of the slot. The UE's CPU stages (`DLSCH_LLR_STATS` and the others under it) show 0 trials when the module takes the slots. With `-n 1`, `nr_dlsim` writes the codeword LLRs to `rxF_llr.m`, so comparing that file with and without the module checks bit-exactness. `nr_dlsim` and `nr_ulsim` run a gNB and a UE in one process: the module is initialized for the larger of their sizes.
 
 ### BLER validation
 
@@ -266,6 +283,17 @@ Measured on hafnium on 2026-12-03: default power mode, keep-alive on unless note
 
 All runs had 0 block errors. The NPU's main value is taking work off the CPU, but per slot it is also faster than one Zen 5 core for 2-layer 16QAM. 1-layer 64QAM is an outlier (§8).
 
+### nr_dlsim (UE, 200 slots, PDSCH inner RX per slot)
+
+| Case | CPU | NPU |
+|---|---|---|
+| 1 layer 256QAM (MCS 25) | 182 µs | 287 µs |
+| 1 layer 64QAM (MCS 19) | 176 µs | **1051 µs** |
+| 2 layers 16QAM (MCS 9) | 503 µs | 621 µs |
+| 2 layers QPSK (MCS 4) | 310 µs | 327 µs |
+
+The UE gathers every symbol into the staging on the CPU (no in-place `rxdataF`), so its host CPU time doesn't drop yet (§8). The codeword LLRs are identical to the CPU path's in 14 `nr_dlsim` configurations: 1/2 layers, QPSK–256QAM, 1/2/4 Rx, PTRS, 3 DMRS symbols, DMRS type 2, offset and 5-PRB allocations. Seeded waterfalls match point for point.
+
 ### Module test (`test_irx_aie`, 5 symbols per run, 4 Rx, amplitude 12000, best of 20)
 
 | Case | Staging: run (host CPU) | In place: run (host CPU) |
@@ -313,10 +341,11 @@ These are the open points, roughly by expected payoff. None has been tried unles
 3. **Only 16 of 32 compute tiles are used.** Columns 4–7 only split windows and do the loopback copy. Moving those jobs into columns 0–3, which have spare DMA channels for some streams, would free 16 cores for 2-layer 16QAM.
 4. **One design per layer count.** A single xclbin containing both kernels would remove the context switch. It is also needed for several PUSCHs or cells per run: batching them into one transaction is the preferred multi-cell design.
 5. **2-layer 64/256QAM** needs a fixed-point (or bf16) L-best seed, validated by BLER.
-6. **UE support.** Connect the UE's PDSCH demodulation (`NR_UE_TRANSPORT`) to the offload interface, as `nr_ulsch_demodulation.c` does for PUSCH. On the UE side:
-   - the RE maps add CSI-RS and other reserved REs;
-   - 2-layer 64/256QAM (item 5) and up to 4 layers matter more in downlink;
-   - the slot budget is 500–625 µs.
+6. **UE side:**
+   - allocate the UE's `rxdataF` with `nr_irx_alloc_rx_buffer`, as the gNB's RU does, so the module reads it in place instead of the PHY gathering every symbol;
+   - non-contiguous (type 0) allocations: RE maps across the RB blocks;
+   - 2-layer 64/256QAM (item 5) and 3–4 layers matter more in downlink;
+   - the CSI-RS exclusion in the RE maps is only covered by the softmodems: `nr_dlsim` has no CSI-RS option.
 7. **Keep-alive costs power.** Measuring the NPU's power with and without it, on the P185 or via `xrt-smi`, would tell whether an alternative is needed: for example keep-alive only while slots are scheduled.
 
 ## 9. Gotchas

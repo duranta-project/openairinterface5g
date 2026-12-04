@@ -7,6 +7,7 @@
  */
 
 #include "PHY/NR_REFSIG/ptrs_nr.h"
+#include "PHY/NR_REFSIG/nr_refsig.h"
 #include "common/platform_constants.h"
 #include "nr_phy_common.h"
 #include "nr_channel_compensation.h"
@@ -626,6 +627,110 @@ static void nr_dlsch_descramble_symbol(int16_t *llr, const int16_t *scramble, in
     llr[i] = llr[i] * scramble[i];
 }
 
+// REs of the symbol the CSI-RS for rate matching occupy, per RB (build_csi_overlap_bitmap)
+static uint32_t pdsch_csi_bitmap(const fapi_nr_dl_config_dlsch_pdu_rel15_t *dlsch_config, int symbol)
+{
+  uint32_t bitmap = 0;
+  for (int i = 0; i < dlsch_config->numCsiRsForRateMatching; i++) {
+    const fapi_nr_dl_config_csirs_pdu_rel15_t *c = &dlsch_config->csiRsForRateMatching[i];
+    bitmap |= build_csi_overlap_bitmap(c->row, c->symb_l0, c->symb_l1, c->freq_density, c->freq_domain, symbol);
+  }
+  return bitmap;
+}
+
+// data REs of the symbol in the allocation: without DMRS, PTRS (ptrs_re_per_symbol) and CSI-RS REs
+static uint32_t pdsch_nb_re(const fapi_nr_dl_config_dlsch_pdu_rel15_t *dlsch_config,
+                            const freq_alloc_bitmap_t *freq_alloc,
+                            int symbol,
+                            uint32_t csi_res_bitmap,
+                            uint ptrs_re_per_symbol)
+{
+  const int nb_rb_pdsch = freq_alloc->num_rbs;
+  const uint8_t pilots = (dlsch_config->dlDmrsSymbPos >> symbol) & 1;
+  uint32_t nb_re_pdsch =
+      pilots == 1 ? (dlsch_config->dmrsConfigType == NFAPI_NR_DMRS_TYPE1 ? nb_rb_pdsch * (12 - 6 * dlsch_config->n_dmrs_cdm_groups)
+                                                                         : nb_rb_pdsch * (12 - 4 * dlsch_config->n_dmrs_cdm_groups))
+                  : nb_rb_pdsch * 12;
+  nb_re_pdsch -= ptrs_re_per_symbol;
+  // Subtract CSI-RS REs from PDSCH RE count
+  if (csi_res_bitmap != 0) {
+    uint32_t csi_re_count = 0;
+    uint32_t csi_res_even = csi_res_bitmap & 0xfff;
+    uint32_t csi_res_odd = (csi_res_bitmap >> 16) & 0xfff;
+    uint32_t count_even = count_bits(&csi_res_even, 1);
+    uint32_t count_odd = count_bits(&csi_res_odd, 1);
+    int start = freq_alloc->first_rb + dlsch_config->BWPStart;
+    int end = freq_alloc->last_rb + 1;
+    for (int rb = start; rb < end; rb++) {
+      if ((freq_alloc->bitmap[rb / 32] >> (rb % 32)) & 0x01)
+        csi_re_count += (rb % 2 == 0) ? count_even : count_odd;
+    }
+    nb_re_pdsch = (nb_re_pdsch > csi_re_count) ? (nb_re_pdsch - csi_re_count) : 0;
+    if (csi_re_count > 0)
+      LOG_D(NR_PHY, "[CSI OVERLAP] symbol %d: %d CSI-RS REs skipped, %d data REs extracted\n", symbol, csi_re_count, nb_re_pdsch);
+  }
+  return nb_re_pdsch;
+}
+
+// Output shift of the LLRs (log2_maxh) from the extracted channel estimates of the first data symbol
+static int32_t pdsch_log2_maxh(const UE_nr_rxtx_proc_t *proc,
+                               const NR_UE_DLSCH_t *dlsch,
+                               nr_mimo_rx_t mimo_rx,
+                               bool window,
+                               int nbRx,
+                               uint32_t rx_size_symbol,
+                               c16_t dl_ch_estimates_ext[][rx_size_symbol],
+                               uint32_t nb_re_pdsch)
+{
+  const int nl = dlsch->cw_info.Nl;
+  c16_t(*chFext)[nbRx][rx_size_symbol] = (void *)dl_ch_estimates_ext;
+  int32_t avg[nl][nbRx];
+  for (int i = 0; i < nl; i++)
+    nr_channel_level(0, rx_size_symbol, chFext[i], nbRx, avg[i], nb_re_pdsch);
+  int avgs = 0;
+  int32_t median[MAX_ANT][MAX_ANT];
+  for (int l = 0; l < nl; l++)
+    for (int aarx = 0; aarx < nbRx; aarx++) {
+      avgs = cmax(avgs, avg[l][aarx]);
+      LOG_D(PHY, "avg_%d_%d Power per SC is %d\n", aarx, l, avg[l][aarx]);
+      median[l][aarx] = avg[l][aarx];
+    }
+
+  if (nl > 1) {
+    nr_dlsch_channel_level_median(rx_size_symbol, dl_ch_estimates_ext, median, nl, nbRx, nb_re_pdsch);
+    for (int l = 0; l < nl; l++) {
+      for (int aarx = 0; aarx < nbRx; aarx++) {
+        avgs = cmax(avgs, median[l][aarx]);
+      }
+    }
+  }
+  // Output shift: half channel energy (log2|h|^2/2) + MRC antenna gain.
+  // Single-layer adds +1 guard bit (raw peak); multi-layer uses median so no guard needed.
+  // 2-layer receivers (ML, L-best and the MMSE = L-best at L = 1): the input level is capped
+  // (nr_2layer_log2_maxh) so a hot input cannot overflow the quadratic metrics, and the offset is
+  // mod-order-dependent (nr_ml_llr_maxh_off) so the LLRs don't saturate at low mod orders. The 3/4-layer
+  // linear MMSE (nr_dlsch_mmse) normalizes in its matrix inverse and keeps the plain level.
+  int32_t log2_maxh;
+  if (nl == 1)
+    log2_maxh = (log2_approx(avgs) >> 1) + 1 + log2_approx(nbRx >> 1);
+  else if (mimo_rx == NR_MIMO_RX_MMSE && nl > 2)
+    log2_maxh = (log2_approx(avgs) >> 1) + log2_approx(nbRx >> 1);
+  else
+    log2_maxh = nr_2layer_log2_maxh(avgs) + nr_ml_llr_maxh_off(dlsch->cw_info.qamModOrder, window) + log2_approx(nbRx >> 1);
+  LOG_D(PHY, "[DLSCH] AbsSubframe %d.%d log2_maxh = %d (%d)\n", proc->frame_rx % 1024, proc->nr_slot_rx, log2_maxh, avgs);
+#if T_TRACER
+  T(T_UE_PHY_PDSCH_ENERGY,
+    T_INT(proc->gNB_id),
+    T_INT(proc->frame_rx % 1024),
+    T_INT(proc->nr_slot_rx),
+    T_INT(avg[0][0]), // layer 0, antenna 0
+    T_INT(nbRx > 1 ? avg[0][1] : 0), // layer 0, antenna 1
+    T_INT(nl > 1 ? avg[1][0] : 0), // layer 1, antenna 0
+    T_INT(nl > 1 && nbRx > 1 ? avg[1][1] : 0)); // layer 1, antenna 1
+#endif
+  return log2_maxh;
+}
+
 /* Main Function */
 
 uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
@@ -687,53 +792,16 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
     slot = 1;
 
   uint8_t pilots = (dlsch_config->dlDmrsSymbPos >> symbol) & 1;
-  uint8_t config_type = dlsch_config->dmrsConfigType;
 
   // rho = full nl x nl Gram (H^H H): every multi-layer receiver (ML / L-best search and the
   // linear MMSE) reads it. Single-layer (MRC) needs no rho.
   const bool need_rho = (nl >= 2);
 
   int nb_rb_pdsch = freq_alloc->num_rbs;
-  uint32_t csi_res_bitmap = 0;
-  for (int i = 0; i < dlsch_config->numCsiRsForRateMatching; i++) {
-    fapi_nr_dl_config_csirs_pdu_rel15_t *csi_pdu = &dlsch_config->csiRsForRateMatching[i];
-    csi_res_bitmap |= build_csi_overlap_bitmap(csi_pdu->row,
-                                               csi_pdu->symb_l0,
-                                               csi_pdu->symb_l1,
-                                               csi_pdu->freq_density,
-                                               csi_pdu->freq_domain,
-                                               symbol);
-  }
+  const uint32_t csi_res_bitmap = pdsch_csi_bitmap(dlsch_config, symbol);
   LOG_D(PHY, "%d.%d symbol %d csi overlap bitmap %d\n", frame, nr_slot_rx, symbol, csi_res_bitmap);
 
-  nb_re_pdsch = (pilots == 1) ? ((config_type == NFAPI_NR_DMRS_TYPE1) ? nb_rb_pdsch * (12 - 6 * dlsch_config->n_dmrs_cdm_groups)
-                                                                      : nb_rb_pdsch * (12 - 4 * dlsch_config->n_dmrs_cdm_groups))
-                              : (nb_rb_pdsch * 12);
-  nb_re_pdsch -= ptrs_re_per_symbol;
-  // Subtract CSI-RS REs from PDSCH RE count
-  if (csi_res_bitmap != 0) {
-    uint32_t csi_re_count = 0;
-    uint32_t csi_res_even = csi_res_bitmap & 0xfff;
-    uint32_t csi_res_odd = (csi_res_bitmap >> 16) & 0xfff;
-    uint32_t count_even = count_bits(&csi_res_even, 1);
-    uint32_t count_odd = count_bits(&csi_res_odd, 1);
-    int start = freq_alloc->first_rb + dlsch_config->BWPStart;
-    int end = freq_alloc->last_rb + 1;
-    for (int rb = start; rb < end; rb++) {
-      if ((freq_alloc->bitmap[rb / 32] >> (rb % 32)) & 0x01)
-        csi_re_count += (rb % 2 == 0) ? count_even : count_odd;
-    }
-    nb_re_pdsch = (nb_re_pdsch > csi_re_count) ? (nb_re_pdsch - csi_re_count) : 0;
-    if (csi_re_count > 0) {
-      LOG_D(NR_PHY,
-            "[CSI OVERLAP] Frame/Slot %d.%d Symbol %d: CSI-RS overlapping PDSCH - %d CSI-RS REs skipped, %d data REs extracted\n",
-            frame,
-            nr_slot_rx,
-            symbol,
-            csi_re_count,
-            nb_re_pdsch);
-    }
-  }
+  nb_re_pdsch = pdsch_nb_re(dlsch_config, freq_alloc, symbol, csi_res_bitmap, ptrs_re_per_symbol);
 
   if (nb_re_pdsch == 0) {
     // Symbol fully occupied by DMRS with no multiplexed data (e.g. DMRS Type 1 with
@@ -797,52 +865,8 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
   //--------------------- Channel Level Calc. ----------------
   //----------------------------------------------------------
   start_meas_nr_ue_phy(ue, DLSCH_CHANNEL_LEVEL_STATS);
-  if (first_symbol_flag) {
-    int32_t avg[nl][nbRx];
-    for (int i = 0; i < nl; i++)
-      nr_channel_level(0, rx_size_symbol, chFext[i], nbRx, avg[i], nb_re_pdsch);
-    int avgs = 0;
-    int32_t median[MAX_ANT][MAX_ANT];
-    for (int l = 0; l < nl; l++)
-      for (int aarx = 0; aarx < nbRx; aarx++) {
-        avgs = cmax(avgs, avg[l][aarx]);
-        LOG_D(PHY, "nb_rb %d avg_%d_%d Power per SC is %d\n", nb_rb_pdsch, aarx, l, avg[l][aarx]);
-        LOG_D(PHY, "avgs Power per SC is %d\n", avgs);
-        median[l][aarx] = avg[l][aarx];
-      }
-
-    if (nl > 1) {
-      nr_dlsch_channel_level_median(rx_size_symbol, dl_ch_estimates_ext, median, nl, nbRx, nb_re_pdsch);
-      for (int l = 0; l < nl; l++) {
-        for (int aarx = 0; aarx < nbRx; aarx++) {
-          avgs = cmax(avgs, median[l][aarx]);
-        }
-      }
-    }
-    // Output shift: half channel energy (log2|h|^2/2) + MRC antenna gain.
-    // Single-layer adds +1 guard bit (raw peak); multi-layer uses median so no guard needed.
-    // 2-layer receivers (ML, L-best and the MMSE = L-best at L = 1): the input level is capped
-    // (nr_2layer_log2_maxh) so a hot input cannot overflow the quadratic metrics, and the offset is
-    // mod-order-dependent (nr_ml_llr_maxh_off) so the LLRs don't saturate at low mod orders. The 3/4-layer
-    // linear MMSE (nr_dlsch_mmse) normalizes in its matrix inverse and keeps the plain level.
-    if (nl == 1)
-      *log2_maxh = (log2_approx(avgs) >> 1) + 1 + log2_approx(nbRx >> 1);
-    else if (mimo_rx == NR_MIMO_RX_MMSE && nl > 2)
-      *log2_maxh = (log2_approx(avgs) >> 1) + log2_approx(nbRx >> 1);
-    else
-      *log2_maxh = nr_2layer_log2_maxh(avgs) + nr_ml_llr_maxh_off(dlsch->cw_info.qamModOrder, window) + log2_approx(nbRx >> 1);
-    LOG_D(PHY, "[DLSCH] AbsSubframe %d.%d log2_maxh = %d (%d)\n", frame % 1024, nr_slot_rx, *log2_maxh, avgs);
-#if T_TRACER
-    T(T_UE_PHY_PDSCH_ENERGY,
-      T_INT(proc->gNB_id),
-      T_INT(frame % 1024),
-      T_INT(nr_slot_rx),
-      T_INT(avg[0][0]), // layer 0, antenna 0
-      T_INT(nbRx > 1 ? avg[0][1] : 0), // layer 0, antenna 1
-      T_INT(nl > 1 ? avg[1][0] : 0), // layer 1, antenna 0
-      T_INT(nl > 1 && nbRx > 1 ? avg[1][1] : 0)); // layer 1, antenna 1
-#endif
-  }
+  if (first_symbol_flag)
+    *log2_maxh = pdsch_log2_maxh(proc, dlsch, mimo_rx, window, nbRx, rx_size_symbol, dl_ch_estimates_ext, nb_re_pdsch);
   stop_meas_nr_ue_phy(ue, DLSCH_CHANNEL_LEVEL_STATS);
   if (meas_enabled) {
     LOG_D(PHY,
@@ -1066,4 +1090,191 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
            dl_ch_estimates_ext,
            sizeof(dl_ch_estimates_ext));
   return nb_re_pdsch;
+}
+
+// Allocation REs (channel-estimate indices) that nr_dlsch_extract_rbs keeps on the symbol of a contiguous allocation, in
+// its order (without DMRS, PTRS and CSI-RS REs); returns their count, or 0 when it keeps them all (the identity)
+static int pdsch_data_re_map(const fapi_nr_dl_config_dlsch_pdu_rel15_t *dlsch_config,
+                             const freq_alloc_bitmap_t *freq_alloc,
+                             int symbol,
+                             uint32_t csi_res_bitmap,
+                             bool is_ptrs,
+                             uint16_t rnti,
+                             uint16_t *map)
+{
+  const bool pilots = (dlsch_config->dlDmrsSymbPos >> symbol) & 1;
+  if (!is_ptrs && !pilots && csi_res_bitmap == 0)
+    return 0;
+  const int config_type = dlsch_config->dmrsConfigType, n_cdm = dlsch_config->n_dmrs_cdm_groups;
+  uint32_t dmrs_rb_bitmap = 0;
+  if (pilots) {
+    dmrs_rb_bitmap = 0xfff;
+    if (config_type == NFAPI_NR_DMRS_TYPE1 && n_cdm == 1)
+      dmrs_rb_bitmap = 0x555;
+    if (config_type == NFAPI_NR_DMRS_TYPE2 && n_cdm == 1)
+      dmrs_rb_bitmap = 0xc3;
+    if (config_type == NFAPI_NR_DMRS_TYPE2 && n_cdm == 2)
+      dmrs_rb_bitmap = 0x3cf;
+  }
+  const uint32_t overlap_even = (csi_res_bitmap & 0xfff) | dmrs_rb_bitmap;
+  const uint32_t overlap_odd = ((csi_res_bitmap >> 16) & 0xfff) | dmrs_rb_bitmap;
+  const uint k_rb_ref = is_ptrs ? get_ptrs_k_RB(freq_alloc->num_rbs, dlsch_config->PTRSFreqDensity, rnti) : 0;
+  const int start_rb = freq_alloc->first_rb + dlsch_config->BWPStart;
+  int n = 0;
+  for (int rb = start_rb; rb < start_rb + freq_alloc->num_rbs; rb++) {
+    const uint16_t ptrs_re_map =
+        is_ptrs ? get_ptrs_re_bitmap(rb - start_rb, dlsch_config->PTRSReOffset, dlsch_config->PTRSFreqDensity, k_rb_ref) : 0;
+    const uint32_t overlap_map = (ptrs_re_map & 0xfff) | (rb % 2 ? overlap_odd : overlap_even);
+    for (int re = 0; re < NR_NB_SC_PER_RB; re++)
+      if (!((overlap_map >> re) & 1))
+        map[n++] = (rb - start_rb) * NR_NB_SC_PER_RB + re;
+  }
+  return n;
+}
+
+/* PDSCH inner RX of the slot on the inner-RX offload module (nr_inner_rx_offload.h), as the CPU path of
+ * nr_ue_pdsch_procedures() would run it symbol by symbol with nr_rx_pdsch(): 1 or 2 layers on a contiguous allocation,
+ * all data symbols in one batch. The output shift is the CPU path's (the first data symbol's channel level); the RX of
+ * each symbol is gathered into the module's staging (rxdataF is per slot on the UE), the channel estimates staged once
+ * per DMRS symbol, the descrambling bits packed from the codeword's Gold sequence. Returns 0 when the module wrote the
+ * codeword LLRs, 1 when it does not take this PDSCH, -1 when its run failed (the CPU path then runs). */
+int nr_pdsch_irx_offload(PHY_VARS_NR_UE *ue,
+                         const UE_nr_rxtx_proc_t *proc,
+                         const NR_UE_DLSCH_t *dlsch,
+                         const freq_alloc_bitmap_t *freq_alloc,
+                         const fapi_nr_dl_config_dlsch_pdu_rel15_t *dlsch_config,
+                         uint32_t pdsch_est_size,
+                         int32_t dl_ch_estimates[][pdsch_est_size],
+                         c16_t (*rxdataF)[ue->frame_parms.samples_per_slot_wCP],
+                         int16_t *llr,
+                         const c16_t *cpe,
+                         uint16_t ptrs_symb_pos,
+                         uint ptrs_re_symbol,
+                         uint32_t nvar,
+                         int first_symbol_with_data)
+{
+  const nr_irx_interface_t *irx = &ue->irx;
+  const NR_DL_FRAME_PARMS *fp = &ue->frame_parms;
+  const int nl = dlsch->cw_info.Nl, qm = dlsch->cw_info.qamModOrder, nbRx = fp->nb_antennas_rx;
+  const nr_mimo_rx_t mimo_rx = nr_mimo_rx_resolve(ue->pdsch_mimo_rx, qm, nbRx);
+  const int nb_rb = freq_alloc->num_rbs, nb_re_alloc = nb_rb * NR_NB_SC_PER_RB;
+  if (!irx->run || nl > 2 || nbRx > NR_IRX_MAX_RX || freq_alloc->last_rb - freq_alloc->first_rb + 1 != nb_rb
+      || !irx->supported(nl, nbRx, qm, nr_irx_detector(mimo_rx)))
+    return 1;
+  nr_irx_ctx_t *ctx = irx->acquire();
+  if (!ctx)
+    return 1;
+
+  // the CPU path's output shift: the channel level of the first data symbol's extracted estimates
+  const uint32_t rx_size_symbol = ceil_mod(nb_re_alloc, 16);
+  const int symb0 = first_symbol_with_data;
+  const bool ptrs0 = IS_BIT_SET(ptrs_symb_pos, symb0);
+  const uint32_t csi0 = pdsch_csi_bitmap(dlsch_config, symb0);
+  int32_t log2_maxh;
+  {
+    __attribute__((aligned(64))) c16_t rx_ext[nbRx][rx_size_symbol];
+    __attribute__((aligned(64))) c16_t ch_ext[nl * nbRx][rx_size_symbol];
+    memset(rx_ext, 0, sizeof(rx_ext));
+    nr_dlsch_extract_rbs(fp->samples_per_slot_wCP,
+                         rxdataF,
+                         rx_size_symbol,
+                         pdsch_est_size,
+                         dl_ch_estimates,
+                         rx_ext,
+                         ch_ext,
+                         symb0,
+                         (dlsch_config->dlDmrsSymbPos >> symb0) & 1,
+                         dlsch_config,
+                         freq_alloc,
+                         nl,
+                         (NR_DL_FRAME_PARMS *)fp,
+                         csi0,
+                         ue->chest_time,
+                         dlsch->rnti,
+                         ptrs0);
+    const int lbest = nr_mimo_rx_lbest(mimo_rx, ue->pdsch_mimo_hires);
+    log2_maxh = pdsch_log2_maxh(proc,
+                                dlsch,
+                                mimo_rx,
+                                lbest == NR_LBEST_WINDOW || lbest == NR_LBEST_WINDOW_HIRES,
+                                nbRx,
+                                rx_size_symbol,
+                                ch_ext,
+                                pdsch_nb_re(dlsch_config, freq_alloc, symb0, csi0, ptrs0 ? ptrs_re_symbol : 0));
+  }
+
+  const int start_re = (freq_alloc->first_rb + dlsch_config->BWPStart) * NR_NB_SC_PER_RB;
+  nr_irx_sym_t sym[NR_IRX_MAX_SYM];
+  int ch_symbol[NR_IRX_MAX_CH], nb_ch = 0, n = 0;
+  uint32_t bit0 = 0;
+  int ret = 0;
+  for (int m = dlsch_config->start_symbol; m < dlsch_config->start_symbol + dlsch_config->number_symbols; m++) {
+    const bool ptrs = IS_BIT_SET(ptrs_symb_pos, m);
+    const uint32_t csi = pdsch_csi_bitmap(dlsch_config, m);
+    const uint32_t len = pdsch_nb_re(dlsch_config, freq_alloc, m, csi, ptrs ? ptrs_re_symbol : 0);
+    if (len == 0) // DMRS only
+      continue;
+    uint16_t *re_map = irx->staging(ctx, n, NR_IRX_STAGING_REMAP);
+    const int nb_map = pdsch_data_re_map(dlsch_config, freq_alloc, m, csi, ptrs, dlsch->rnti, re_map);
+    if ((nb_map ? (uint32_t)nb_map : (uint32_t)nb_re_alloc) != len) { // the RE count and the extraction disagree
+      ret = 1;
+      break;
+    }
+    // the channel estimate of the symbol: staged once per DMRS symbol, [layer][rx]
+    const int dmrs = ue->chest_time == 0 ? get_valid_dmrs_idx_for_channel_est(dlsch_config->dlDmrsSymbPos, m)
+                                         : get_next_dmrs_symbol_in_slot(dlsch_config->dlDmrsSymbPos, 0, 14);
+    int c = 0;
+    while (c < nb_ch && ch_symbol[c] != dmrs)
+      c++;
+    if (c == nb_ch) {
+      if (nb_ch == NR_IRX_MAX_CH) {
+        ret = 1;
+        break;
+      }
+      ch_symbol[nb_ch++] = dmrs;
+      c16_t *ch = irx->staging(ctx, c, NR_IRX_STAGING_CH);
+      for (int r = 0; r < nl * nbRx; r++)
+        memcpy(ch + (size_t)r * rx_size_symbol,
+               (const c16_t *)dl_ch_estimates[r] + dmrs * fp->ofdm_symbol_size,
+               sizeof(*ch) * nb_re_alloc);
+    }
+    // the data REs of each antenna, gathered into the RX staging
+    c16_t *rx = irx->staging(ctx, n, NR_IRX_STAGING_RX);
+    for (int a = 0; a < nbRx; a++) {
+      const c16_t *src = rxdataF[a] + m * fp->ofdm_symbol_size + start_re;
+      c16_t *dst = rx + (size_t)a * rx_size_symbol;
+      if (!nb_map)
+        memcpy(dst, src, sizeof(*dst) * len);
+      else
+        for (uint32_t i = 0; i < len; i++)
+          dst[i] = src[re_map[i]];
+    }
+    sym[n++] = (nr_irx_sym_t){.rxF = rx,
+                              .chF = irx->staging(ctx, c, NR_IRX_STAGING_CH),
+                              .re_map = nb_map ? re_map : NULL,
+                              .scramble = irx->staging(ctx, 0, NR_IRX_STAGING_SCRAMBLE),
+                              .scramble_offset = bit0,
+                              .llr_cw = llr + bit0,
+                              .length = len,
+                              .stride = rx_size_symbol,
+                              .ch_stride = rx_size_symbol,
+                              .cpe = cpe[m]};
+    bit0 += len * nl * qm;
+  }
+  if (ret == 0 && n > 0) {
+    // packed Gold sequence of the codeword (nr_codeword_unscrambling_init, q = 0), bit n = codeword bit n
+    const uint32_t nb_words = (bit0 + 31) / 32;
+    memcpy(irx->staging(ctx, 0, NR_IRX_STAGING_SCRAMBLE),
+           gold_cache((dlsch->rnti << 15) + dlsch_config->dlDataScramblingId, nb_words),
+           sizeof(uint32_t) * nb_words);
+    const nr_irx_params_t p = {.nb_layers = nl,
+                               .nb_rx = nbRx,
+                               .mod_order = qm,
+                               .detector = nr_irx_detector(mimo_rx),
+                               .output_shift = log2_maxh,
+                               .lambda = nl == 2 ? nr_2layer_seed_lambda(nvar, log2_maxh) : 0};
+    ret = irx->run(ctx, sym, n, &p) == 0 ? 0 : -1;
+  }
+  irx->release(ctx);
+  return ret;
 }
