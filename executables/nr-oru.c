@@ -17,6 +17,7 @@
 #include "openair1/SCHED_NR/sched_nr.h"
 #include "openair1/PHY/MODULATION/phy_ofdm_mod.h"
 #include "openair2/LAYER2/NR_MAC_COMMON/nr_mac_common.h"
+#include "noise_device.h"
 
 #define CONFIG_SECTION_ORU "ORUs.[0]"
 
@@ -38,6 +39,7 @@
 #define CONFIG_STRING_CODEBOOK_WEIGHTS "codebook_weights"
 #define CONFIG_STRING_UL_CODEBOOK_WEIGHTS "ul_codebook_weights"
 #define CONFIG_STRING_ORU_TX_CORE "tx_core"
+#define CONFIG_STRING_ORU_UL_NOISE "ul_noise_dBFS"
 
 #define HLP_ORU_TX_BW "set the TX bandwidth list per component carrier"
 #define HLP_ORU_RX_BW "set the RX bandwidth list per component carrier"
@@ -61,6 +63,9 @@
   "optional UL Rx combine weights, same layout as codebook_weights (one weight per RX antenna); unset: use codebook_weights." \
   " Lets DL fan one stream out to all antennas while UL keeps one stream per antenna"
 #define HLP_ORU_THREEQUARTER_FS "set the 3/4 sampling frequency"
+#define HLP_ORU_UL_NOISE                                                                                      \
+  "UL thermal noise added to every received sample: standard deviation of each of I and Q, in dB relative to" \
+  " int16 full scale (as channelmod.noise_power_dBFS); 0 adds none"
 
 // clang-format off
 #define CMDLINE_PARAMS_DESC_ORU \
@@ -83,6 +88,7 @@
   {CONFIG_STRING_CODEBOOK_WEIGHTS,              HLP_CODEBOOK_WEIGHTS,               0,    .iptr=NULL,       .defintarrayval=NULL,          TYPE_INTARRAY,     0}, \
   {CONFIG_STRING_UL_CODEBOOK_WEIGHTS,           HLP_UL_CODEBOOK_WEIGHTS,            0,    .iptr=NULL,       .defintarrayval=NULL,          TYPE_INTARRAY,     0}, \
   {CONFIG_STRING_ORU_TX_CORE,                   "The CPU core to be used to deploy south write thread for O-RU.", 0, .iptr=NULL, .defintval=-1, TYPE_INT, 0}, \
+  {CONFIG_STRING_ORU_UL_NOISE,                  HLP_ORU_UL_NOISE,                   0,    .dblptr=NULL,     .defdblval=0,                 TYPE_DOUBLE,       0}, \
 }
 
 #define CMDLINE_PARAMS_DESC_ORU_COMMON \
@@ -464,6 +470,8 @@ int get_oru_options(ORU_t *oru)
   oru->num_UL_slots = *gpd(param, nump, CONFIG_STRING_ORU_NUM_UL_SLOTS)->iptr;
   oru->num_DL_symbols = *gpd(param, nump, CONFIG_STRING_ORU_NUM_DL_SYMBOLS)->iptr;
   oru->num_UL_symbols = *gpd(param, nump, CONFIG_STRING_ORU_NUM_UL_SYMBOLS)->iptr;
+  oru->ul_noise_dBFS = *gpd(param, nump, CONFIG_STRING_ORU_UL_NOISE)->dblptr;
+  AssertFatal(oru->ul_noise_dBFS <= 0, "%s %.1f must be negative, or 0 for none\n", CONFIG_STRING_ORU_UL_NOISE, oru->ul_noise_dBFS);
   oru->codebook.nb_fh_streams = *gpd(param, nump, CONFIG_STRING_NB_FH_STREAMS)->iptr;
   oru->codebook.nb_beams = *gpd(param, nump, CONFIG_STRING_CODEBOOK_NB_BEAMS)->iptr;
   AssertFatal(oru->codebook.nb_fh_streams >= 0, "nb_fh_streams %d must be non-negative\n", oru->codebook.nb_fh_streams);
@@ -1414,6 +1422,14 @@ void *oru_south_read_thread(void *arg)
       openair0_timestamp_t timestamp;
       int num_samples_read = ru->rfdevice.trx_read_func(&ru->rfdevice, &timestamp, (void **)rxp, samples_to_read, ru->nb_rx);
       AssertFatal(num_samples_read == samples_to_read, "Unexpected number of samples received\n");
+      // The receiver's own noise, added once to what the radio delivers. An emulated radio (rfsimulator,
+      // vrtsim) has none, and noise from their channel models comes per transmitter: the floor would grow
+      // with the number of UEs and vanish wherever no UE transmits. DL symbols get it too, since an UL
+      // symbol's FFT window starts N_TA_offset into the symbol before it.
+      if (oru->ul_noise) {
+        for (int aarx = 0; aarx < ru->nb_rx; aarx++)
+          add_noise_vector_c16(oru->ul_noise, rxp[aarx], samples_to_read);
+      }
       LOG_D(PHY,
             "[ORU south] read data: frame %d, slot %d, symbol %d, timestamp %ld num_symbols %d, samples %d\n",
             frame,
