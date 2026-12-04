@@ -179,18 +179,31 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
     return;
   }
 
-  sdu = nr_pdcp_new_sdu(rcvd_count,
-                        (char *)buffer + header_size,
-                        size - header_size - integrity_size,
-                        &msg_integrity);
-  rx_list_add(entity, sdu);
-  entity->rx_size += size-header_size;
-
   if (rcvd_count >= entity->rx_next) {
     entity->rx_next = rcvd_count + 1;
   }
 
   /* TODO(?): out of order delivery */
+
+  if (rcvd_count == entity->rx_deliv && entity->rx_list == NULL) {
+    /* in order and nothing stored: deliver from the PDU, without storing a copy */
+    int sdu_size = size - header_size - integrity_size;
+    entity->deliver_sdu(entity->deliver_sdu_data, entity, (char *)buffer + header_size, sdu_size, &msg_integrity);
+    entity->stats.txsdu_pkts++;
+    entity->stats.txsdu_bytes += sdu_size;
+    entity->rx_deliv = rcvd_count + 1;
+    LOG_D(PDCP,
+          "%s: entity (%s) %d - rx_deliv = %d, rcvd_sn = %d\n",
+          __func__,
+          entity->type == NR_PDCP_DRB_AM ? "DRB" : "SRB",
+          entity->rb_id,
+          entity->rx_deliv,
+          rcvd_sn);
+  } else {
+    sdu = nr_pdcp_new_sdu(rcvd_count, (char *)buffer + header_size, size - header_size - integrity_size, &msg_integrity);
+    rx_list_add(entity, sdu);
+    entity->rx_size += sdu->size;
+  }
 
   if (rcvd_count == entity->rx_deliv) {
     /* deliver all SDUs starting from rx_deliv up to discontinuity or end of list */
