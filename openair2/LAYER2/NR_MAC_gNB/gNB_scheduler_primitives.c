@@ -3641,6 +3641,15 @@ void nr_csirs_scheduling(gNB_MAC_INST *gNB_mac, nr_cell_sched_t *cell, frame_t f
           if (!is_periodic_occasion(frame, slot, n_slots_frame, period, offset))
             continue;
 
+          if (csires->bwp_Id != dl_bwp->bwp_id) {
+            LOG_W(NR_MAC,
+                  "UE %04x: CSI-RS BWP %ld doesn't match current DL BWP %ld, skipping\n",
+                  UE->rnti,
+                  csires->bwp_Id,
+                  dl_bwp->bwp_id);
+            continue;
+          }
+
           LOG_D(NR_MAC,"Scheduling CSI-RS in frame %d slot %d Resource ID %ld\n", frame, slot, nzpcsi->nzp_CSI_RS_ResourceId);
           NR_beam_alloc_t beam_csi = beam_allocation_procedure(&cell->beam_info, frame, slot, UE->UE_beam_index, n_slots_frame);
           AssertFatal(beam_csi.idx >= 0, "Cannot allocate CSI-RS in any available beam\n");
