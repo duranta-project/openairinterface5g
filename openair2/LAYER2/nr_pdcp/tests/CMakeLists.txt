@@ -5,3 +5,9 @@ target_link_libraries(snow3g_tests PRIVATE nr_pdcp_snow3g minimal_lib SECURITY)
 add_test(NAME snow3g_tests
          COMMAND snow3g_tests)
 add_dependencies(tests snow3g_tests)
+
+add_executable(nea2_tests nea2_tests.c ../nr_pdcp_security_nea2.c)
+target_link_libraries(nea2_tests PRIVATE minimal_lib SECURITY)
+add_test(NAME nea2_tests
+         COMMAND nea2_tests)
+add_dependencies(tests nea2_tests)
