@@ -4941,10 +4941,11 @@ void compute_csi_bitlen(const NR_CSI_MeasConfig_t *csi_MeasConfig, nr_csi_report
   NR_CSI_ResourceConfigId_t csi_ResourceConfigId;
   NR_CSI_ResourceConfig_t *csi_resourceconfig;
 
-  if (!csi_MeasConfig->csi_ReportConfigToAddModList) {
+  if (!csi_MeasConfig || !csi_MeasConfig->csi_ReportConfigToAddModList) {
     LOG_E(NR_MAC, "csi_ReportConfigToAddModList is NULL, not expected\n");
     return;
   }
+  AssertFatal(csi_MeasConfig->csi_ResourceConfigToAddModList != NULL, "csi_ResourceConfigToAddModList is NULL\n");
   // for each CSI measurement report configuration (list of CSI-ReportConfig)
   LOG_D(NR_MAC,"Searching %d csi_reports\n",csi_MeasConfig->csi_ReportConfigToAddModList->list.count);
   for (csi_report_id = 0; csi_report_id < csi_MeasConfig->csi_ReportConfigToAddModList->list.count; csi_report_id++) {
@@ -4975,12 +4976,23 @@ void compute_csi_bitlen(const NR_CSI_MeasConfig_t *csi_MeasConfig, nr_csi_report
     if (csi_reportconfig->ext2 != NULL && csi_reportconfig->ext2->reportQuantity_r16)
       csi_report->reportQuantity_type_r16 = csi_reportconfig->ext2->reportQuantity_r16->present;
 
+    AssertFatal(csi_resourceconfig->csi_RS_ResourceSetList.present == NR_CSI_ResourceConfig__csi_RS_ResourceSetList_PR_nzp_CSI_RS_SSB
+                    && csi_resourceconfig->csi_RS_ResourceSetList.choice.nzp_CSI_RS_SSB != NULL,
+                "Invalid csi_RS_ResourceSetList in CSI-ResourceConfigId %ld\n",
+                csi_ResourceConfigId);
+    const struct NR_CSI_ResourceConfig__csi_RS_ResourceSetList__nzp_CSI_RS_SSB *sets =
+        csi_resourceconfig->csi_RS_ResourceSetList.choice.nzp_CSI_RS_SSB;
+
     // setting the CSI or SSB index list
     if (NR_CSI_ReportConfig__reportQuantity_PR_ssb_Index_RSRP == csi_report->reportQuantity_type
         || NR_CSI_ReportConfig__ext2__reportQuantity_r16_PR_ssb_Index_SINR_r16 == csi_report->reportQuantity_type_r16) {
+      AssertFatal(sets->csi_SSB_ResourceSetList != NULL && sets->csi_SSB_ResourceSetList->list.count > 0
+                      && csi_MeasConfig->csi_SSB_ResourceSetToAddModList != NULL,
+                  "Invalid SSB resource set configuration for CSI report %d\n",
+                  csi_report_id);
+      const NR_CSI_SSB_ResourceSetId_t ssb_res_set_id = *sets->csi_SSB_ResourceSetList->list.array[0];
       for (int csi_idx = 0; csi_idx < csi_MeasConfig->csi_SSB_ResourceSetToAddModList->list.count; csi_idx++) {
-        if (csi_MeasConfig->csi_SSB_ResourceSetToAddModList->list.array[csi_idx]->csi_SSB_ResourceSetId ==
-            *(csi_resourceconfig->csi_RS_ResourceSetList.choice.nzp_CSI_RS_SSB->csi_SSB_ResourceSetList->list.array[0])){
+        if (csi_MeasConfig->csi_SSB_ResourceSetToAddModList->list.array[csi_idx]->csi_SSB_ResourceSetId == ssb_res_set_id) {
           //We can configure only one SSB resource set from spec 38.331 IE CSI-ResourceConfig
           nb_resources = csi_MeasConfig->csi_SSB_ResourceSetToAddModList->list.array[csi_idx]->csi_SSB_ResourceList.list.count;
           csi_report->SSB_Index_list = csi_MeasConfig->csi_SSB_ResourceSetToAddModList->list.array[csi_idx]->csi_SSB_ResourceList.list.array;
@@ -4990,11 +5002,12 @@ void compute_csi_bitlen(const NR_CSI_MeasConfig_t *csi_MeasConfig, nr_csi_report
       }
     } else {
       if (resourceType == NR_CSI_ResourceConfig__resourceType_periodic) {
-        AssertFatal(csi_MeasConfig->nzp_CSI_RS_ResourceSetToAddModList != NULL,
-                    "Wrong settings! Report quantity requires CSI-RS but csi_MeasConfig->nzp_CSI_RS_ResourceSetToAddModList is NULL\n");
+        AssertFatal(sets->nzp_CSI_RS_ResourceSetList != NULL && sets->nzp_CSI_RS_ResourceSetList->list.count > 0
+                        && csi_MeasConfig->nzp_CSI_RS_ResourceSetToAddModList != NULL,
+                    "Wrong settings! Report quantity requires CSI-RS but resource set list is NULL or empty\n");
+        const NR_NZP_CSI_RS_ResourceSetId_t nzp_res_set_id = *sets->nzp_CSI_RS_ResourceSetList->list.array[0];
         for (int csi_idx = 0; csi_idx < csi_MeasConfig->nzp_CSI_RS_ResourceSetToAddModList->list.count; csi_idx++) {
-          if (csi_MeasConfig->nzp_CSI_RS_ResourceSetToAddModList->list.array[csi_idx]->nzp_CSI_ResourceSetId ==
-              *(csi_resourceconfig->csi_RS_ResourceSetList.choice.nzp_CSI_RS_SSB->nzp_CSI_RS_ResourceSetList->list.array[0])) {
+          if (csi_MeasConfig->nzp_CSI_RS_ResourceSetToAddModList->list.array[csi_idx]->nzp_CSI_ResourceSetId == nzp_res_set_id) {
             //For periodic and semi-persistent CSI Resource Settings, the number of CSI-RS Resource Sets configured is limited to S=1 for spec 38.212
             nb_resources = csi_MeasConfig->nzp_CSI_RS_ResourceSetToAddModList->list.array[csi_idx]->nzp_CSI_RS_Resources.list.count;
             csi_report->CSI_Index_list = csi_MeasConfig->nzp_CSI_RS_ResourceSetToAddModList->list.array[csi_idx]->nzp_CSI_RS_Resources.list.array;
