@@ -364,12 +364,6 @@ void term_nr_ue_signal(PHY_VARS_NR_UE *ue)
 
 void free_nr_ue_dl_harq(NR_DL_UE_HARQ_t harq_list[2][NR_MAX_HARQ_PROCESSES], int number_of_processes, int num_rb)
 {
-  uint16_t a_segments = MAX_NUM_NR_DLSCH_SEGMENTS;
-  if (num_rb != 273) {
-    a_segments = a_segments*num_rb;
-    a_segments = (a_segments/273)+1;
-  }
-
   for (int j=0; j < 2; j++) {
     for (int i = 0; i < number_of_processes; i++) {
 #ifdef LDPC_CUDA
@@ -385,7 +379,7 @@ void free_nr_ue_dl_harq(NR_DL_UE_HARQ_t harq_list[2][NR_MAX_HARQ_PROCESSES], int
 void free_nr_ue_ul_harq(NR_UL_UE_HARQ_t harq_list[NR_MAX_HARQ_PROCESSES], int number_of_processes, int num_rb, int num_ant_tx)
 {
   int max_layers = min(num_ant_tx, NR_MAX_NB_LAYERS);
-  uint16_t a_segments = MAX_NUM_NR_ULSCH_SEGMENTS_PER_LAYER*max_layers;  //number of segments to be allocated
+  uint16_t a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers;  //number of segments to be allocated
 
   if (num_rb != 273) {
     a_segments = a_segments*num_rb;
@@ -456,7 +450,7 @@ void term_nr_ue_sl_transport(PHY_VARS_NR_UE *ue)
  * by less than N_info / 64, and the TBS with its CRC fits in ceil((N' + 24) / 8424) code blocks of BG1. */
 static int nr_max_ldpc_segments(int num_rb, int layers)
 {
-  int64_t n_info = (int64_t)156 * num_rb * 8 * layers * 948 / 1024;
+  int64_t n_info = (int64_t)156 * num_rb * NR_MAX_QM * layers * 948 / 1024;
   n_info += n_info / 64;
   return (n_info + 24 + 8423) / 8424;
 }
@@ -470,7 +464,7 @@ void nr_init_dl_harq_processes(NR_DL_UE_HARQ_t harq_list[2][NR_MAX_HARQ_PROCESSE
   int a_segments = 1;
   if (max_layers > 0) {
     // Keep the existing decoder limit; larger TBs are rejected by nr_dlsch_decoding().
-    a_segments = min(nr_max_ldpc_segments(num_rb, max_layers), MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * max_layers);
+    a_segments = min(nr_max_ldpc_segments(num_rb, max_layers), MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers);
   }
   // the second codeword only exists above 4 layers (TS 38.211 Table 7.3.1.3-1)
   const int num_cw = NR_MAX_NB_LAYERS > 4 ? 2 : 1;
@@ -498,7 +492,7 @@ void nr_init_ul_harq_processes(NR_UL_UE_HARQ_t harq_list[NR_MAX_HARQ_PROCESSES],
   const int max_layers = max(1, min(num_ant_tx, NR_MAX_NB_LAYERS));
   // the largest TB with its 24-bit CRC fits in these code blocks of 1056 bytes; keep the existing encoder limit,
   // nr_ulsch_pre_encoding() rejects larger TBs
-  uint16_t a_segments = MAX_NUM_NR_ULSCH_SEGMENTS_PER_LAYER * max_layers;
+  uint16_t a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers;
   const int ulsch_bytes = min(nr_max_ldpc_segments(num_rb, max_layers), a_segments) * 1056;
 
   if (num_rb != 273) {
@@ -513,7 +507,7 @@ void nr_init_ul_harq_processes(NR_UL_UE_HARQ_t harq_list[NR_MAX_HARQ_PROCESSES],
     harq_list[i].payload_AB_size = ulsch_bytes;
 
 #ifdef LDPC_CUDA
-    size_t total_c_size = a_segments * 8448;
+    size_t total_c_size = a_segments * NR_MAX_BLOCK_LENGTH;
 
     uint8_t *tmp_c = gpuHostAlloc_or_fail(total_c_size, gpuHostAllocMapped);
     memset(tmp_c, 0, total_c_size);
@@ -521,18 +515,19 @@ void nr_init_ul_harq_processes(NR_UL_UE_HARQ_t harq_list[NR_MAX_HARQ_PROCESSES],
     harq_list[i].c = gpuHostAlloc_or_fail(a_segments * sizeof(uint8_t *), gpuHostAllocMapped);
 
     for (int r = 0; r < a_segments; r++) {
-      harq_list[i].c[r] = tmp_c + (r * 8448);
+      harq_list[i].c[r] = tmp_c + (r * NR_MAX_BLOCK_LENGTH);
     }
 
 #else
     harq_list[i].c = malloc16(a_segments * sizeof(uint8_t *));
 
     for (int r = 0; r < a_segments; r++) {
-      harq_list[i].c[r] = malloc16_clear(8448);
+      harq_list[i].c[r] = malloc16_clear(NR_MAX_BLOCK_LENGTH);
     }
 #endif
 
-    uint32_t f_size = 14 * num_rb * 12 * 16;
+    // coded bits, packed 8 per byte: G_max / 8 bytes
+    int f_size = nr_max_coded_bits(num_rb, NR_SYMBOLS_PER_SLOT, max_layers) / 8 + 8;
     harq_list[i].f = malloc16_clear(f_size);
     harq_list[i].round = 0;
   }
@@ -547,7 +542,7 @@ void nr_init_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors, const NR_DL
    * right-size all per-actor scratch buffers, reducing the PDSCH working
    * set and easing L2 cache pressure. */
   const int max_layers = min(fp->nb_antennas_rx, NR_MAX_NB_LAYERS);
-  const uint32_t llr_buf_max = NR_NB_SC_PER_RB * NR_SYMBOLS_PER_SLOT * fp->N_RB_DL * 8 * max_layers;
+  const uint32_t llr_buf_max = nr_max_coded_bits(fp->N_RB_DL, NR_SYMBOLS_PER_SLOT, max_layers);
   /* Buffers are now 1-symbol-wide: channel compensation writes into them and
    * LLR+demapping consumes them within the same nr_rx_pdsch() call, so there
    * is no need to keep slot-wide storage. */
@@ -572,10 +567,10 @@ void nr_init_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors, const NR_DL
      * NR_MAX_NB_LAYERS == 4, so llr[1] is never needed. */
     for (int c = 0; c < 1; c++) {
 #ifdef LDPC_CUDA
-      buffers[i].llr[c] = gpuHostAlloc_or_fail((66 * 3 * 8448) * sizeof(int16_t), gpuHostAllocMapped);
+      buffers[i].llr[c] = gpuHostAlloc_or_fail((66 * 3 * NR_MAX_BLOCK_LENGTH) * sizeof(int16_t), gpuHostAllocMapped);
       buffers[i].llr_dev[c] = gpuHostGetDevicePointer_or_fail(buffers[i].llr[c]);
 #else
-      buffers[i].llr[c]              = malloc16(llr_buf_max * sizeof(int16_t));
+      buffers[i].llr[c] = malloc16(llr_buf_max * sizeof(int16_t));
 #endif
     }
     buffers[i].llr[1] = NULL;
@@ -710,7 +705,7 @@ void sl_ue_phy_init(PHY_VARS_NR_UE *UE)
       pssch->ul_ch_estimates[i] = malloc16_clear(sizeof(int32_t) * sl_fp->ofdm_symbol_size * sl_fp->symbols_per_slot);
       pssch->rxdataF_comp[i] = malloc16_clear(sizeof(int32_t) * nb_re_pusch2 * sl_fp->symbols_per_slot);
     }
-    pssch->ulsch_llrs = malloc16_clear((8 * ((3 * 8 * 6144) + 12)) * sizeof(int16_t));
+    pssch->ulsch_llrs = malloc16_clear(nr_max_coded_bits(N_RB_UL, sl_fp->symbols_per_slot, NR_MAX_NB_LAYERS) * sizeof(int16_t));
     pssch->ul_valid_re_per_slot = malloc16_clear(sizeof(int16_t) * sl_fp->symbols_per_slot);
   }
 
