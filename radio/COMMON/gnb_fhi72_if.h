@@ -9,6 +9,7 @@
 #include "radio/COMMON/common_lib.h" // duplex_mode_t
 #include "common/utils/threadPool/thread-pool.h" // tpool_t
 #include "openair1/PHY/impl_defs_nr.h" // NR_DOWNLINK_SLOT, NR_UPLINK_SLOT, NR_MIXED_SLOT
+#include "common/platform_types.h" // c16_t
 
 struct PHY_VARS_gNB_s;
 
@@ -42,8 +43,6 @@ typedef struct split7_config {
   uint8_t slot_dir[160];
   /*! frequency-domain RX buffers, index: [0..num_rx_bb[; points to RU_t common.rxdataF */
   int32_t **rxdataF;
-  /*! precoded frequency-domain TX buffers, index: [0..num_tx_bb[; points to RU_t common.txdataF_BF */
-  int32_t **txdataF_BF;
   /*! RU thread pool for per-antenna U-plane (de)compression; NULL: inline. Points to RU_t threadPool */
   tpool_t *tpool;
   /*! PRACH index used for PRACH */
@@ -69,7 +68,6 @@ typedef struct split7_config {
   uint16_t cp_prefix0;
   uint16_t cp_prefix_other;
 
-  time_stats_t prec_bf;
   time_stats_t dl_cp;
   time_stats_t dl_up;
   time_stats_t ul_cp;
@@ -81,8 +79,7 @@ typedef struct split7_config {
 typedef struct fhi72_transport_s {
   split7_config_t s7cfg;
   pthread_t pthread;
-  void (*prec_bf)(struct PHY_VARS_gNB_s *gNB, int frame, int slot);
-  void (*dl_up)(split7_config_t *s7cfg, int frame, int slot);
+  void (*dl_up)(split7_config_t *s7cfg, c16_t **txdataF, int frame, int slot);
   void (*cp)(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int slot);
 } fhi72_transport_t;
 

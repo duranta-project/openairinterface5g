@@ -49,20 +49,18 @@
 #define L1STATSSTRLEN 16384
 static void rx_func(processingData_L1_t *param);
 
-/* split 7.2: precoding and BF, C-plane and DL U-plane through the fhi_72 library */
+/* split 7.2: C-plane and DL U-plane through the fhi_72 library */
 static void tx_split72(PHY_VARS_gNB *gNB, int slot_type, int frame_tx, int slot_tx)
 {
   const bool dl_slot = slot_type & NR_DOWNLINK_SLOT;
   fhi72_transport_t *t = gNB->fhi72_transport;
-  if (dl_slot) {
-    t->prec_bf(gNB, frame_tx, slot_tx);
+  if (dl_slot)
     STOP_MEAS_FULL_SLOT(&gNB->phy_proc_tx, slot_type, NR_DOWNLINK_SLOT);
-  }
   // beam API - fill TX and/or RX beam IDs
   if (gNB->common_vars.analog_bf)
     t->cp(&t->s7cfg, gNB->common_vars.beam_id, frame_tx, slot_tx);
   if (dl_slot) // xran sends DL U-plane only in DL/mixed slots
-    t->dl_up(&t->s7cfg, frame_tx, slot_tx);
+    t->dl_up(&t->s7cfg, gNB->common_vars.txdataF, frame_tx, slot_tx);
 }
 
 /* other splits: precoding, BF and IDFT, control and TX through the RU */
@@ -287,7 +285,6 @@ static void nrL1_stats_reset(PHY_VARS_gNB *gNB, RU_t *ru)
   reset_meas(&gNB->rx_pusch_stats);
   reset_meas(&gNB->rx_prach);
   if (gNB->fhi72_transport) {
-    reset_meas(&gNB->fhi72_transport->s7cfg.prec_bf);
     reset_meas(&gNB->fhi72_transport->s7cfg.dl_cp);
     reset_meas(&gNB->fhi72_transport->s7cfg.dl_up);
     reset_meas(&gNB->fhi72_transport->s7cfg.ul_cp);
@@ -295,10 +292,8 @@ static void nrL1_stats_reset(PHY_VARS_gNB *gNB, RU_t *ru)
   } else {
     reset_meas(&ru->precoding_stats);
     reset_meas(&ru->ofdm_demod_stats);
-    reset_meas(&ru->txdataF_copy_stats);
     reset_meas(&ru->ofdm_mod_stats);
     reset_meas(&ru->ofdm_total_stats);
-    reset_meas(&ru->txdataF_copy_stats);
     reset_meas(&ru->tx_fhaul);
     reset_meas(&ru->rx_fhaul);
   }
@@ -334,7 +329,6 @@ static size_t dump_L1_meas_stats(PHY_VARS_gNB *gNB, RU_t *ru, char *output, size
   output += print_meas_log(&gNB->rx_prach, "PRACH RX", NULL, NULL, output, end - output);
 
   if (gNB->fhi72_transport) {
-    output += print_meas_log(&gNB->fhi72_transport->s7cfg.prec_bf,"prec_bf",NULL,NULL, output, end - output);
     output += print_meas_log(&gNB->fhi72_transport->s7cfg.dl_cp,"dl_cp",NULL,NULL, output, end - output);
     output += print_meas_log(&gNB->fhi72_transport->s7cfg.dl_up,"dl_up",NULL,NULL, output, end - output);
     output += print_meas_log(&gNB->fhi72_transport->s7cfg.ul_cp,"ul_cp",NULL,NULL, output, end - output);
@@ -348,7 +342,6 @@ static size_t dump_L1_meas_stats(PHY_VARS_gNB *gNB, RU_t *ru, char *output, size
                              NULL,
                              output,
                              end - output);
-    output += print_meas_log(&ru->txdataF_copy_stats,"txdataF_copy",NULL,NULL, output, end - output);
     output += print_meas_log(&ru->ofdm_mod_stats,
                              full_slot ? "feptx_ofdm (per port)" : "feptx_ofdm (per port, half_slot)",
                              NULL,
@@ -356,7 +349,6 @@ static size_t dump_L1_meas_stats(PHY_VARS_gNB *gNB, RU_t *ru, char *output, size
                              output,
                              end - output);
     output += print_meas_log(&ru->ofdm_total_stats,"feptx_total",NULL,NULL, output, end - output);
-    output += print_meas_log(&ru->txdataF_copy_stats, "txdataF_copy", NULL, NULL, output, end - output);
 
     output += print_meas_log(&ru->tx_fhaul,"tx_fhaul",NULL,NULL, output, end - output);
     output += print_meas_log(&ru->rx_fhaul,"rx_fhaul",NULL,NULL, output, end - output);
