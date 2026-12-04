@@ -317,7 +317,6 @@ typedef struct {
   fhi72_transport_t *transport;
   PHY_VARS_gNB *gNB; // for prach_ru_queue/prach_l1rx_queue/ru_push_tx_job
   oran_eth_state_t *eth;
-  task_ans_t *xran_ready; // completed once xran (and its DPDK EAL) is initialized
 } split7_thread_arg_t;
 
 typedef struct {
@@ -407,8 +406,8 @@ static void process_ul_data(int tti, int frame, int slot, PHY_VARS_gNB *gNB, str
   }
 }
 
-/* @brief split 7.2 FH thread: starts xran, then per slot reads UL data and pushes the TX job.
- * Stops xran on exit. */
+/* @brief split 7.2 FH thread: starts xran, loads the LDPC coding library, then per slot reads UL data and
+ * pushes the TX job. An LDPC offload (AAL) uses the DPDK EAL that xran initializes and tears down. */
 static void *split7_thread(void *param)
 {
   split7_thread_arg_t *arg = param;
@@ -416,15 +415,15 @@ static void *split7_thread(void *param)
   split7_config_t *s7cfg = &transport->s7cfg;
   PHY_VARS_gNB *gNB = arg->gNB;
   oran_eth_state_t *eth = arg->eth;
-  task_ans_t *xran_ready = arg->xran_ready;
   free(arg);
 
   // fatal: the loop below blocks on slots signalled by xran
   AssertFatal(trx_oran_start(eth) == 0, "Could not start the O-RAN 7.2 fronthaul\n");
-  // before wait_sync(): main syncs only after init_eNB_afterRU(), which needs xran initialized
-  completed_task_ans(xran_ready);
 
   wait_sync("split7_thread");
+
+  int ret_loader = load_nrLDPC_coding_interface(NULL, &gNB->nrLDPC_coding_interface, 16 * gNB->max_nb_pusch);
+  AssertFatal(ret_loader == 0, "error loading LDPC library\n");
 
   // xran accepts U-plane and sends C-plane only from an SFN wrap on (tti_to_phy_cb()): drop slots until frame 0, slot 0
   oai_xran_slot_t w;
@@ -466,6 +465,14 @@ static void *split7_thread(void *param)
   }
 
   trx_oran_stop(eth);
+
+  // wait until the L1 threads have stopped, then free LDPC
+  notifiedFIFO_elt_t *res;
+  while ((res = pullNotifiedFIFO(&gNB->L1_rx_out)) != NULL)
+    delNotifiedFIFO_elt(res);
+  free_nrLDPC_coding_interface(&gNB->nrLDPC_coding_interface);
+  gNB->nrLDPC_coding_interface = (nrLDPC_coding_interface_t){0}; // phy_free_nr_gNB(): nothing left to shut down
+
   trx_oran_end(eth);
   trx_oran_get_stats(eth);
 
@@ -487,12 +494,7 @@ __attribute__((__visibility__("default"))) int oran_fhi72_init(struct PHY_VARS_g
   arg->transport = gNB->fhi72_transport;
   arg->gNB = gNB;
   arg->eth = eth;
-  task_ans_t xran_ready;
-  init_task_ans(&xran_ready, 1);
-  arg->xran_ready = &xran_ready;
   threadCreate(&gNB->fhi72_transport->pthread, split7_thread, arg, "split7_thread", eth->fh_init.io_cfg.system_core, OAI_PRIORITY_RT_MAX);
-
-  join_task_ans(&xran_ready);
 
   return 0;
 }
