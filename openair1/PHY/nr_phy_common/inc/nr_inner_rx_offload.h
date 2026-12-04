@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "common/platform_types.h"
+#include "nr_mimo_rx.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -16,8 +17,8 @@ extern "C" {
 
 /**
  * Inner-RX offload modules: lib inner_rx<version>.so, selected with --loader.inner_rx.shlibversion <version> (_gpu:
- * CUDA/HIP; other accelerators implement the same entry points). A module runs the single-layer or 2-layer PUSCH inner
- * RX of a batch of symbols: matched filter with the PTRS common phase error, then the single-layer LLRs or the Gram,
+ * CUDA/HIP; other accelerators implement the same entry points). A module runs the single-layer or 2-layer inner RX of a
+ * batch of symbols (gNB PUSCH, UE PDSCH): matched filter with the PTRS common phase error, then the single-layer LLRs or the Gram,
  * detector and layer demap, and descrambling into the codeword LLRs. The PHY extracts each symbol into staging buffers the module hands out, so the module chooses their
  * memory (pinned, buffer objects, ...); what supported() declines stays on the CPU.
  */
@@ -47,6 +48,12 @@ typedef struct {
 /// receiver with pusch_mimo_hires) whatever pusch_mimo_hires says, as fp32 costs it nothing extra, so it decodes 256QAM
 /// ~0.2-0.6 dB better than the default CPU receiver.
 enum { NR_IRX_DET_MMSE = 0, NR_IRX_DET_LBEST = 1, NR_IRX_DET_ML = 3 };
+/// detector of a resolved 2-layer receiver (nr_mimo_rx_resolve)
+static inline int nr_irx_detector(nr_mimo_rx_t rx)
+{
+  return rx == NR_MIMO_RX_MMSE ? NR_IRX_DET_MMSE : rx == NR_MIMO_RX_ML ? NR_IRX_DET_ML : NR_IRX_DET_LBEST;
+}
+
 /// staging buffers, index k: RX of batch symbol k [nb_rx][stride] (k < NR_IRX_MAX_SYM), CH estimate k
 /// [nb_layers][nb_rx][stride] (k < NR_IRX_MAX_CH), REMAP of symbol k [stride] uint16, SCRAMBLE packed bits of the batch (k = 0,
 /// NR_IRX_MAX_SYM * stride * 16 bits)
@@ -98,8 +105,9 @@ typedef struct {
   nr_irx_free_host_t *free_host;
 } nr_irx_interface_t;
 
-/// Initializes the module named by loader.inner_rx.shlibversion (loaded at its first use, once per process); 0 if
-/// loaded, -1 (itf zeroed) if none is configured or it fails to load.
+/// Initializes the module named by loader.inner_rx.shlibversion (loaded at its first use, once per process) for at least
+/// these sizes; 0 if loaded, -1 (itf zeroed) if none is configured or it fails to load. The gNB and the UE of one process
+/// (the simulators) share the module: a larger request re-initializes it, so all requests come before the first run.
 int load_nr_irx_interface(nr_irx_interface_t *itf, uint32_t max_re_per_symbol, int max_nb_rx, int nb_ctx);
 void free_nr_irx_interface(nr_irx_interface_t *itf);
 /// Allocation of the buffers an inner-RX module may access in place (rxdataF, ulsch_llrs): the module's alloc_host when it
