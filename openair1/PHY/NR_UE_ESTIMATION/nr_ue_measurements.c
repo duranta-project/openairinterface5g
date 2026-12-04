@@ -473,16 +473,15 @@ static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
   }
 
   __attribute__((aligned(32))) c16_t rxdataF_tmp[frame_parms->nb_antennas_rx][frame_parms->samples_per_slot_wCP];
-  uint8_t sss_symbol = SSS_SYMBOL_NB - PSS_SYMBOL_NB;
-  nr_slot_fep(NULL, frame_parms, 0, 0, 0, rxdataF_tmp, link_type_dl, ssb_time_offset, (c16_t **)rxdata);
-  nr_slot_fep(NULL, frame_parms, 0, 0, sss_symbol, rxdataF_tmp, link_type_dl, ssb_time_offset, (c16_t **)rxdata);
-  /* TODO: Once symbol based PDSCH proc is implemented, nr_slot_fep() will use
-  the new rxdataF buffer format so the following memcpy can be removed. */
-  for (int aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++) {
-    memcpy(rxdataF[0][aarx], &rxdataF_tmp[aarx][0], sizeof(c16_t) * frame_parms->ofdm_symbol_size);
-    memcpy(rxdataF[sss_symbol][aarx],
-           &rxdataF_tmp[aarx][sss_symbol * frame_parms->ofdm_symbol_size],
-           sizeof(c16_t) * frame_parms->ofdm_symbol_size);
+  // All SSB symbols: PBCH (1..3) is needed for the DM-RS check below
+  for (int symb = 0; symb < NR_N_SYMBOLS_SSB; symb++) {
+    nr_slot_fep(NULL, frame_parms, 0, 0, symb, rxdataF_tmp, link_type_dl, ssb_time_offset, (c16_t **)rxdata);
+    /* TODO: Once symbol based PDSCH proc is implemented, nr_slot_fep() will use
+    the new rxdataF buffer format so the following memcpy can be removed. */
+    for (int aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++)
+      memcpy(rxdataF[symb][aarx],
+             &rxdataF_tmp[aarx][symb * frame_parms->ofdm_symbol_size],
+             sizeof(c16_t) * frame_parms->ofdm_symbol_size);
   }
 
   nr_sss_params_t p_sss = (nr_sss_params_t){.nb_antennas_rx = frame_parms->nb_antennas_rx,
@@ -498,6 +497,18 @@ static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
     if (neighboring_cell_info->valid_meas)
       neighboring_cell_info->consec_fail++;
     LOG_D(NR_PHY, "Known PCI validation failed for PCI=%d, consec_fail=%d\n", known_pci, neighboring_cell_info->consec_fail);
+    return false;
+  }
+
+  // PSS/SSS of a known PCI also match on another cell's SSB (e.g. the serving one) when that PCI is absent
+  const nr_ssb_search_params_t dmrs_params = {.ssb_start_subcarrier = frame_parms->ssb_start_subcarrier,
+                                              .rxdataF = rxdataF,
+                                              .pss_res = pss_res,
+                                              .sss_res = res};
+  if (!neighbor_pbch_dmrs_check(&dmrs_params, frame_parms)) {
+    if (neighboring_cell_info->valid_meas)
+      neighboring_cell_info->consec_fail++;
+    LOG_D(NR_PHY, "Known PCI PBCH DM-RS check failed for PCI=%d, consec_fail=%d\n", known_pci, neighboring_cell_info->consec_fail);
     return false;
   }
 
