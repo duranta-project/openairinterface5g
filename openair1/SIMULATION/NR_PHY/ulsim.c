@@ -480,9 +480,8 @@ int main(int argc, char *argv[])
       break;
 
     case 'Y':
-      threadCnt = sizeof(gNBthreads)-1;
-      strncpy(gNBthreads, optarg, threadCnt);
-      gNBthreads[threadCnt]=0;
+      strncpy(gNBthreads, optarg, sizeof(gNBthreads) - 1);
+      gNBthreads[sizeof(gNBthreads) - 1] = 0;
       setAffinity=true;
       break;
 
