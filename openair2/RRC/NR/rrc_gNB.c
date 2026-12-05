@@ -4415,6 +4415,11 @@ void rrc_gNB_generate_SecurityModeCommand(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue_p)
 */
 void rrc_gNB_generate_RRCRelease(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
 {
+  /* Last chance to send the waiting NAS PDUs. RRCRelease follows the ones in an outstanding
+   * RRCReconfiguration on SRB1: do not wait for its completion */
+  rrc_gNB_free_sent_nas(UE);
+  rrc_forward_ue_nas_message(rrc, UE);
+
   uint8_t buffer[NR_RRC_BUF_SIZE] = {0};
   int size = do_NR_RRCRelease(buffer, NR_RRC_BUF_SIZE, rrc_gNB_get_next_transaction_identifier(rrc->module_id));
 
