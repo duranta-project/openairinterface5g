@@ -1033,16 +1033,19 @@ int main(int argc, char **argv)
   int ret = 1;
   initNamedTpool(gNBthreads, &gNB->threadPool, true, "gNB-tpool");
 
-  // Buffers to store internal memory of slot process
+  // Buffers to store internal memory of slot process. The LLRs count the bit errors of every trial; the others are only
+  // dumped by single-trial runs, and the PDSCH receiver copies into them on every symbol (megabytes per slot, which
+  // would weigh on its timing), so they are allocated for those runs only.
   int rx_size = (((14 * UE->frame_parms.N_RB_DL * 12 * sizeof(int32_t)) + 15) >> 4) << 4;
-  UE->phy_sim_rxdataF = calloc_or_fail(sizeof(int32_t *) * UE->frame_parms.nb_antennas_rx * g_nrOfLayers,
-                                       UE->frame_parms.samples_per_slot_wCP * sizeof(int32_t));
   UE->phy_sim_pdsch_llr = calloc_or_fail(1, (8 * (3 * 8 * 8448)) * sizeof(int16_t)); // Max length
-  UE->phy_sim_pdsch_rxdataF_ext = calloc_or_fail(sizeof(int32_t *) * UE->frame_parms.nb_antennas_rx * g_nrOfLayers, rx_size);
-  UE->phy_sim_pdsch_rxdataF_comp = calloc_or_fail(sizeof(int32_t *) * UE->frame_parms.nb_antennas_rx * g_nrOfLayers, rx_size);
-  UE->phy_sim_pdsch_dl_ch_estimates = calloc_or_fail(sizeof(int32_t *) * UE->frame_parms.nb_antennas_rx * g_nrOfLayers, rx_size);
-  UE->phy_sim_pdsch_dl_ch_estimates_ext =
-      calloc_or_fail(sizeof(int32_t *) * UE->frame_parms.nb_antennas_rx * g_nrOfLayers, rx_size);
+  if (n_trials == 1) {
+    const int nb_rx_layers = UE->frame_parms.nb_antennas_rx * g_nrOfLayers;
+    UE->phy_sim_rxdataF = calloc_or_fail(sizeof(int32_t *) * nb_rx_layers, UE->frame_parms.samples_per_slot_wCP * sizeof(int32_t));
+    UE->phy_sim_pdsch_rxdataF_ext = calloc_or_fail(sizeof(int32_t *) * nb_rx_layers, rx_size);
+    UE->phy_sim_pdsch_rxdataF_comp = calloc_or_fail(sizeof(int32_t *) * nb_rx_layers, rx_size);
+    UE->phy_sim_pdsch_dl_ch_estimates = calloc_or_fail(sizeof(int32_t *) * nb_rx_layers, rx_size);
+    UE->phy_sim_pdsch_dl_ch_estimates_ext = calloc_or_fail(sizeof(int32_t *) * nb_rx_layers, rx_size);
+  }
   int a_segments = MAX_NUM_NR_DLSCH_SEGMENTS; // number of segments to be allocated
   if (g_rbSize != 273) {
     a_segments = a_segments*g_rbSize;
