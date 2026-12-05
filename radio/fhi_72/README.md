@@ -31,6 +31,10 @@ It calls various helper function in the same file to set up DPDK memory buffer
   completed the slot (PUSCH and PRACH data of that slot are then complete).
 - `oai_xran_fh_rx_prach_callback()` through `xran_5g_prach_req()`: callback for
   PRACH data; clears the PRACH packet counters of the previous slot.
+- `oai_xran_fh_rx_srs_callback()` through `xran_5g_srs_req()`, registered only
+  if SRS uses its own eAxC IDs (`srs_config.num_ant_elem > 0`): clears the SRS
+  packet counters of the previous slot. xran calls it right after the PUSCH
+  callback of the same slot, so SRS data is complete when the slot is signalled.
 - `oai_physide_dl_tti_call_back()` through `xran_timingsource_reg_tticb()`:
   empty, but must be registered: xran only enables U-plane RX and C-plane from
   the first SFN wrap on if a TTI callback exists.
@@ -38,7 +42,7 @@ It calls various helper function in the same file to set up DPDK memory buffer
 More detailed information about the xran callbacks can be taken from the xran
 documentation.
 
-During normal operation, `split7_thread()` reads PUSCH and PRACH through
+During normal operation, `split7_thread()` reads PUSCH, SRS and PRACH through
 `process_ul_data()`, and OAI calls into the driver through `fhi72_transport_t`:
 `oran_prec_bf()` for precoding, `oran_dl_up()` for PDSCH
 and `oran_cp()` for CP UL/DL.

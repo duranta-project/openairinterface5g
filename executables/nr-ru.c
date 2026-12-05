@@ -48,6 +48,7 @@ static int DEFRUTPCORES[] = {-1,-1,-1,-1};
 #include "executables/nr-softmodem-common.h"
 #include "executables/nr-softmodem.h"
 #include "radio/COMMON/gnb_fhi72_if.h"
+#include "openair2/LAYER2/NR_MAC_COMMON/nr_srs_config.h"
 
 /*************************************************************/
 /* Southbound Fronthaul functions, RCC/RAU                   */
@@ -472,6 +473,9 @@ void fill_split7_2_config(const RU_t *ru)
   AssertFatal(prach_config->num_prach_fd_occasions.value >= 1, "must have at least one PRACH occasion\n");
   split7->prach_freq_start = prach_config->num_prach_fd_occasions_list[0].k1.value;
   split7->prach_kbar = 2 * get_PRACH_k_bar(prach_config->prach_sub_c_spacing.value, fp->numerology_index);
+  // SRS on l0 .. l0 + N_symb_SRS - 1 with l0 = N_symb_slot - 1 - startPosition (TS 38.211 §6.4.1.4.1)
+  const nr_srs_resource_mapping_t srs_map = get_nr_srs_resource_mapping();
+  split7->srs_symb_mask = SL_to_bitmap(NR_SYMBOLS_PER_SLOT - 1 - srs_map.start_position, srs_map.num_symbols);
 
   DevAssert(cell_config->frame_duplex_type.tl.tag == NFAPI_NR_CONFIG_FRAME_DUPLEX_TYPE_TAG);
   if (cell_config->frame_duplex_type.value == 1 /* TDD */) {

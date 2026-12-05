@@ -323,6 +323,7 @@ typedef struct {
 typedef struct {
   task_ans_t *ans;
   struct xran_buffer_list *dstcp, *prachdstdecomp; // of this antenna and slot
+  struct xran_buffer_list *srsdstdecomp; // of this antenna and slot; NULL if SRS shares the PUSCH eAxC IDs
   int fft_size, ant_idx; // ant_idx: antenna index over all xran ports
   int32_t *rxdataF_ant; // slot position of this antenna in rxdataF
   const struct xran_ru_config *ru_conf;
@@ -335,6 +336,10 @@ typedef struct {
 static void ul_up_task(void *arg)
 {
   ul_up_job_t *j = arg;
+  /* SRS and PUxCH share rxdataF buffer. If SRS eAxC IDs are configured, first extract SRS symbols,
+   * then PUxCH symbols. Otherwise, read all symbols. */
+  if (j->srsdstdecomp)
+    xran_fh_rx_read_slot_ant(j->fft_size, j->srsdstdecomp, j->rxdataF_ant);
   xran_fh_rx_read_slot_ant(j->fft_size, j->dstcp, j->rxdataF_ant);
   // hardcoded to use only the first PRACH occasion
   for (int i = 0; i < j->num_prach; i++) {
@@ -348,7 +353,7 @@ static void ul_up_task(void *arg)
   completed_task_ans(j->ans);
 }
 
-/* Reads PUSCH and PRACH with one task per (xran port, antenna) on the RU thread pool, the last one
+/* Reads PUSCH, SRS and PRACH with one task per (xran port, antenna) on the RU thread pool, the last one
  * on this thread, then hands PRACH to L1. Only this thread consumes prach_ru_queue and produces
  * prach_l1rx_queue. */
 static void process_ul_data(int tti, int frame, int slot, PHY_VARS_gNB *gNB, struct xran_fh_init fh_init, struct xran_fh_config *fh_cfg, split7_config_t *s7cfg)
@@ -382,6 +387,7 @@ static void process_ul_data(int tti, int frame, int slot, PHY_VARS_gNB *gNB, str
     for (int ant_id = 0; ant_id < nb_ant; ant_id++)
       jobs[num_jobs++] = (ul_up_job_t){.dstcp = &bufs->dstcp[ant_id][buf_id],
                                        .prachdstdecomp = &bufs->prachdstdecomp[ant_id][buf_id],
+                                       .srsdstdecomp = fh_cfg[xran_port].srsEnable ? &bufs->srsdstdecomp[ant_id][buf_id] : NULL,
                                        .fft_size = fft_size,
                                        .ant_idx = ant_id + xran_port * nb_ant,
                                        .rxdataF_ant = s7cfg->rxdataF[ant_id + xran_port * nb_ant] + slot_offset,
