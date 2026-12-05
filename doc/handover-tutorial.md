@@ -19,6 +19,18 @@ the CU and the associated DUs.
 
 [[_TOC_]]
 
+## Target cell handover timer (T304)
+
+Set `t304` in the target cell's `TIMERS` group under `gNBs` on the target
+DU or monolithic gNB. The target cell signals this duration to the UE in
+`ReconfigurationWithSync` for incoming NR SA handovers. The default is
+2000 ms. Allowed values in milliseconds are 50, 100, 150, 200, 500, 1000,
+2000, and 10000.
+
+For example, add `t304 = 10000;` to the target cell's libconfig `TIMERS`
+group, or launch the target with `'--gNBs.[0].TIMERS.t304' 10000` for the
+first cell.
+
 ## Considered setup for F1 handover
 
 We consider one CU and two DUs, connected over F1. The UE is initially

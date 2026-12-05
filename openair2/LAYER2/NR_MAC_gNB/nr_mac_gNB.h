@@ -120,6 +120,7 @@ typedef struct nr_mac_timers {
   int sr_ProhibitTimer_v1700;
   int t300;
   int t301;
+  int t304;
   int t310;
   int n310;
   int t311;

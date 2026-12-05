@@ -1676,6 +1676,7 @@ static nr_mac_config_t get_mac_config(configmodule_interface_t *cfg,
   config.timer_config.sr_ProhibitTimer_v1700 = *timer_p[GNB_TIMERS_SR_PROHIBIT_TIMER_V1700_IDX].iptr;
   config.timer_config.t300 = *timer_p[GNB_TIMERS_T300_IDX].iptr;
   config.timer_config.t301 = *timer_p[GNB_TIMERS_T301_IDX].iptr;
+  config.timer_config.t304 = *timer_p[GNB_TIMERS_T304_IDX].iptr;
   config.timer_config.t310 = *timer_p[GNB_TIMERS_T310_IDX].iptr;
   config.timer_config.n310 = *timer_p[GNB_TIMERS_N310_IDX].iptr;
   config.timer_config.t311 = *timer_p[GNB_TIMERS_T311_IDX].iptr;
@@ -1683,12 +1684,13 @@ static nr_mac_config_t get_mac_config(configmodule_interface_t *cfg,
   config.timer_config.t319 = *timer_p[GNB_TIMERS_T319_IDX].iptr;
   LOG_I(GNB_APP,
         "sr_ProhibitTimer %d, sr_TransMax %d, sr_ProhibitTimer_v1700 %d, "
-        "t300 %d, t301 %d, t310 %d, n310 %d, t311 %d, n311 %d, t319 %d\n",
+        "t300 %d, t301 %d, t304 %d, t310 %d, n310 %d, t311 %d, n311 %d, t319 %d\n",
         config.timer_config.sr_ProhibitTimer,
         config.timer_config.sr_TransMax,
         config.timer_config.sr_ProhibitTimer_v1700,
         config.timer_config.t300,
         config.timer_config.t301,
+        config.timer_config.t304,
         config.timer_config.t310,
         config.timer_config.n310,
         config.timer_config.t311,
