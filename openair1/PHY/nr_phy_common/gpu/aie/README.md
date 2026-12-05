@@ -287,12 +287,12 @@ All runs had 0 block errors. The NPU's main value is taking work off the CPU, bu
 
 | Case | CPU | NPU |
 |---|---|---|
-| 1 layer 256QAM (MCS 25) | 182 µs | 287 µs |
-| 1 layer 64QAM (MCS 19) | 176 µs | **1051 µs** |
-| 2 layers 16QAM (MCS 9) | 503 µs | 621 µs |
-| 2 layers QPSK (MCS 4) | 310 µs | 327 µs |
+| 1 layer 256QAM (MCS 25) | 79 µs | 286 µs |
+| 1 layer 64QAM (MCS 19) | 69 µs | **949 µs** |
+| 2 layers 16QAM (MCS 9) | 373 µs | 620 µs |
+| 2 layers QPSK (MCS 4) | 177 µs | 336 µs |
 
-The UE gathers every symbol into the staging on the CPU (no in-place `rxdataF`), so its host CPU time doesn't drop yet (§8). The codeword LLRs are identical to the CPU path's in 14 `nr_dlsim` configurations: 1/2 layers, QPSK–256QAM, 1/2/4 Rx, PTRS, 3 DMRS symbols, DMRS type 2, offset and 5-PRB allocations. Seeded waterfalls match point for point.
+The UE demodulates a slot on one thread, so these CPU times are for one Zen 5 core, against the gNB's pool. The UE gathers every symbol into the staging on the CPU (no in-place `rxdataF`), so its host CPU time doesn't drop yet (§8). The codeword LLRs are identical to the CPU path's in 14 `nr_dlsim` configurations: 1/2 layers, QPSK–256QAM, 1/2/4 Rx, PTRS, 3 DMRS symbols, DMRS type 2, offset and 5-PRB allocations. Seeded waterfalls match point for point.
 
 ### Module test (`test_irx_aie`, 5 symbols per run, 4 Rx, amplitude 12000, best of 20)
 
