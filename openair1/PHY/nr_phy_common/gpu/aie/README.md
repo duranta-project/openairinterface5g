@@ -9,7 +9,7 @@
 It plugs into the PHY through the generic inner-RX offload interface (`openair1/PHY/nr_phy_common/inc/nr_inner_rx_offload.h`), the same one the CUDA/HIP (`_gpu`) and OpenCL (`_cl`) modules use. It is selected at run time with `--loader.inner_rx.shlibversion _aie`.
 
 **gNB and UE.** Both call the offload interface with a slot's batch of symbols:
-- **gNB PUSCH** (`NR_TRANSPORT/nr_ulsch_demodulation.c`, `pusch_irx_offload`): the symbols of a single-UE PUSCH without UCI; it can read `rxdataF` in place (§6.4).
+- **gNB PUSCH** (`NR_TRANSPORT/nr_ulsch_demodulation.c`, `pusch_irx_offload`): the symbols of a single-UE PUSCH without UCI; the PHY's `rxdataF` is gathered into the module's staging (in place reads are an option, §6.4).
 - **UE PDSCH** (`NR_UE_TRANSPORT/nr_dlsch_demodulation.c`, `nr_pdsch_irx_offload`): all data symbols of a PDSCH on a contiguous allocation (type 1), DMRS, PTRS and CSI-RS REs excluded through the RE maps. The UE's `rxdataF` is a per-slot stack array, so the PHY gathers each symbol into the module's staging. The CPU path runs instead while the UE scope is open, for non-contiguous allocations, and for what the module declines.
 
 Both use the CPU receivers' output shift and settings, so the module computes what `nr_inner_rx` would.
@@ -86,7 +86,7 @@ The full NPU build takes a few minutes. To try another array size, add it to `AI
 |---|---|---|
 | `NR_IRX_AIE_DIR` | `nr_irx_aie/` next to the module | directory of the `.xclbin` / `_insts.bin` files |
 | `NR_IRX_AIE_COLS`, `NR_IRX_AIE_ROWS` | 4, 4 | which design to load (it must have been built) |
-| `NR_IRX_AIE_ARENA_MB` | 256 | host-only buffer serving `alloc_host` (the PHY's `rxdataF` lives in it, §6.4); 0 or 1 forces staging copies |
+| `NR_IRX_AIE_ARENA_MB` | 0 | size of a host-only buffer serving `alloc_host`, so that the NPU reads the PHY's `rxdataF` in place (§6.4); 0: none, staging copies |
 | `NR_IRX_AIE_KEEPALIVE_US` | 500 | an empty NPU run after that much idle time keeps the NPU awake (§6.6); 0 disables it |
 | `NR_IRX_AIE_COMBINED` | 1 | use the combined design (both receivers, §6.6) when its xclbin is there; 0 loads a design per layer count |
 
@@ -123,7 +123,7 @@ taskset -c 6,7 ./nr_ulsim -n 300 -s 40 -S 40 -R 273 -r 273 -q 1 -z 4 -P -Y 7 -m 
 
 Drop `--loader.inner_rx.shlibversion _aie` for the CPU baseline. `-P` prints the timing table: "RX PUSCH Symbol Processing time" is the inner RX, which the module replaces. `-Y 7` gives the PHY one thread-pool worker on core 7, with the main thread on core 6.
 
-The module prints one line at start-up, e.g. `[inner_rx_aie] RyzenAI-npu5: single layer and 2-layer QPSK / 16QAM, 4 x 4 cores, 4 Rx design, chunks of 256 REs; RX from rxdataF in alloc_host memory`. If it can't run a case, the PHY logs it and falls back to the CPU.
+The module prints one line at start-up, e.g. `[inner_rx_aie] RyzenAI-npu5: single layer and 2-layer QPSK / 16QAM, 4 x 4 cores, 4 Rx design, chunks of 256 REs; RX staged by the host` (`RX from rxdataF in alloc_host memory` with `NR_IRX_AIE_ARENA_MB`). If it can't run a case, the PHY logs it and falls back to the CPU.
 
 ### In nr_dlsim (UE)
 
@@ -251,9 +251,13 @@ Buffers are XRT buffer objects of type host-only, mapped into the process:
 | output (`out`, arg 4) | chunk LLRs, copied into the codeword on return |
 | arena (arg 5) | `alloc_host` memory: the PHY allocates `rxdataF` (and could the codeword) there |
 
-**Direct `rxdataF`:**
+**Direct `rxdataF` (only with `NR_IRX_AIE_ARENA_MB`):**
 - symbols **without** RE map are copied from `rxdataF` into the staging by the NPU's own DMA, a loopback through shims 4–7 and their memtiles, at the start of the run;
 - symbols **with** a map are gathered by the host.
+
+By default there is no arena and the host gathers every symbol. That is faster at every PUSCH size, and it costs no more process CPU (§7, PUSCH size), because the loopback copy adds a DMA phase in front of the run and the arena ranges still have to be flushed.
+
+**Small PUSCHs:** each symbol is spread over `cols = min(C, length / (rows · 96))` columns, at least 96 REs per core, so that a 5-PRB PUSCH doesn't pay for 16 nearly empty chunks. The cores past the symbol's REs receive empty records (`n = 0`), so every core of every column still sees one record per symbol. Unit symbols (several short symbols sharing a task) are spread over the free columns in blocks.
 
 **Cache coherence:** the NPU's DMA is **not** cache-coherent with the CPU. Every range the host wrote is flushed (`bo.sync(TO_DEVICE, size, offset)`) before the run, and the output is synced back after. Without the flush, every LLR is garbage.
 
@@ -301,7 +305,22 @@ All runs had 0 block errors. The NPU's main value is taking work off the CPU, bu
 | 2 layers 16QAM (MCS 9) | 373 µs | 620 µs |
 | 2 layers QPSK (MCS 4) | 177 µs | 336 µs |
 
-The UE demodulates a slot on one thread, so these CPU times are for one Zen 5 core, against the gNB's pool. The UE gathers every symbol into the staging on the CPU (no in-place `rxdataF`), so its host CPU time doesn't drop yet (§8). The codeword LLRs are identical to the CPU path's in 14 `nr_dlsim` configurations: 1/2 layers, QPSK–256QAM, 1/2/4 Rx, PTRS, 3 DMRS symbols, DMRS type 2, offset and 5-PRB allocations. Seeded waterfalls match point for point.
+The UE demodulates a slot on one thread, so these CPU times are for one Zen 5 core, against the gNB's pool. The UE gathers every symbol into the staging on the CPU (no in-place `rxdataF`), as the gNB's does by default. The codeword LLRs are identical to the CPU path's in 14 `nr_dlsim` configurations: 1/2 layers, QPSK–256QAM, 1/2/4 Rx, PTRS, 3 DMRS symbols, DMRS type 2, offset and 5-PRB allocations. Seeded waterfalls match point for point.
+
+### PUSCH size (nr_ulsim, 4 Rx, 300 slots, 0 block errors, measured 2026-12-05)
+
+Symbol processing per slot, CPU (1 pool thread) against NPU (staging, the default); process CPU time (user + system) of the whole 300-slot run in brackets:
+
+| PRB | 1 layer 256QAM: CPU | NPU | 2 layers 16QAM: CPU | NPU |
+|---|---|---|---|---|
+| 5 | 16 µs (0.87 + 0.05 s) | 116 µs (0.75 + 0.07 s) | 23 µs (0.80 + 0.05 s) | 145 µs (0.79 + 0.07 s) |
+| 25 | 27 µs (0.79 + 0.05 s) | 129 µs (0.81 + 0.06 s) | 72 µs (0.85 + 0.05 s) | 178 µs (0.82 + 0.07 s) |
+| 106 | 62 µs (1.01 + 0.04 s) | 217 µs (0.95 + 0.06 s) | 284 µs (1.11 + 0.05 s) | 382 µs (0.97 + 0.07 s) |
+| 273 | 155 µs (1.42 + 0.04 s) | 273 µs (1.26 + 0.07 s) | 682 µs (1.49 + 0.05 s) | **589 µs** (1.27 + 0.07 s) |
+
+With direct `rxdataF` (`NR_IRX_AIE_ARENA_MB=256`) the NPU column is 60–80 µs slower: 1 layer 196 / 198 / 271 / 335 µs, 2 layers 221 / 243 / 438 / 682 µs at 5 / 25 / 106 / 273 PRB, with equal or higher process CPU (0.87 + 0.14 s at 5 PRB 1 layer). Before the small-PUSCH split (§6.4), 5 PRB took 229 µs (1 layer) and 106 PRB 657 µs (2 layers), direct.
+
+A run costs ~100–150 µs whatever its size, so one Zen 5 thread beats the NPU on latency except for large 2-layer PUSCHs; the CPU the NPU saves grows with the size. Small PUSCHs are worth offloading only together: batching all PUSCHs of a slot into one run is the next step (§8, item 4).
 
 ### Module test (`test_irx_aie`, 5 symbols per run, 4 Rx, amplitude 12000, best of 20)
 
@@ -362,7 +381,6 @@ These are the open points, roughly by expected payoff. None has been tried unles
 4. **Several PUSCHs or cells per run.** The combined design removes the context switch; batching the symbols of several PUSCHs (or cells) into one transaction is the next step for multi-cell use. Mind the combined design's 98 bytes of program memory headroom (§6.6) when changing the kernels.
 5. **2-layer 64/256QAM** needs a fixed-point (or bf16) L-best seed, validated by BLER.
 6. **UE side:**
-   - allocate the UE's `rxdataF` with `nr_irx_alloc_rx_buffer`, as the gNB's RU does, so the module reads it in place instead of the PHY gathering every symbol;
    - non-contiguous (type 0) allocations: RE maps across the RB blocks;
    - 2-layer 64/256QAM (item 5) and 3–4 layers matter more in downlink;
    - the CSI-RS exclusion in the RE maps is only covered by the softmodems: `nr_dlsim` has no CSI-RS option.
