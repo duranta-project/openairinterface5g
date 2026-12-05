@@ -617,6 +617,21 @@ pipeline {
             }
           }
         }
+        stage ("SA-Celeos-NTN") {
+          when { expression {do5Gtest || do5GUeTest} }
+          steps {
+            script {
+              triggerDownstreamJob ('RAN-SA-Celeos-NTN')
+            }
+          }
+          post {
+            always {
+              script {
+                finalizeDownstreamJob('RAN-SA-Celeos-NTN')
+              }
+            }
+          }
+        }
         stage ("SA-AERIAL-OAIUE-CN5G") {
           when { expression {do5Gtest || do5GUeTest} }
           steps {
