@@ -315,6 +315,49 @@ int main(void)
         // 2-layer 16QAM: the module's metrics avoid the CPU's intermediate saturation (BLER-validated, see nr_irx_aie_kernel.cc)
         fails += r != 0 || (approx ? flip * 1000 > (long)nllr : diff != 0);
       }
+  // alternating layer counts, as two PUSCHs (or cells) of a slot: the per-run time of each (with a design per layer count,
+  // every run swaps the hardware context); timing only, on the staging as the last case left it
+  {
+    nr_irx_ctx_t *x = nr_irx_acquire();
+    if (!x)
+      return 1;
+    nr_irx_sym_t sym[NS];
+    for (int k = 0; k < NS; k++) {
+      uint16_t *map = nr_irx_staging(x, k, NR_IRX_STAGING_REMAP);
+      uint32_t len = 0;
+      for (uint32_t i = 0; i < NRE && len < lens[k]; i++)
+        if (k == 2 ? i % 25 != 3 : k == 3 ? (i & 1) == 1 : 1)
+          map[len++] = i;
+      sym[k] = (nr_irx_sym_t){.rxF = nr_irx_staging(x, k, NR_IRX_STAGING_RX),
+                              .chF = nr_irx_staging(x, 0, NR_IRX_STAGING_CH),
+                              .re_map = k < 2 ? NULL : map,
+                              .scramble = nr_irx_staging(x, 0, NR_IRX_STAGING_SCRAMBLE),
+                              .scramble_offset = 0,
+                              .llr_cw = cw + k * llr_max,
+                              .length = len,
+                              .stride = stride,
+                              .ch_stride = stride,
+                              .cpe = cpes[k]};
+    }
+    const nr_irx_params_t pp[2] = {{.nb_layers = 1, .nb_rx = 4, .mod_order = 8, .detector = NR_IRX_DET_LBEST, .output_shift = 8},
+                                   {.nb_layers = 2, .nb_rx = 4, .mod_order = 4, .detector = NR_IRX_DET_LBEST, .output_shift = 14}};
+    double tm[2][NRUN];
+    int r = 0;
+    for (int it = 0; it < NRUN && r == 0; it++)
+      for (int l = 0; l < 2 && r == 0; l++) {
+        const double t0 = now();
+        r = nr_irx_run(x, sym, NS, &pp[l]);
+        tm[l][it] = now() - t0;
+      }
+    nr_irx_release(x);
+    qsort(tm[0], NRUN, sizeof(double), cmpd);
+    qsort(tm[1], NRUN, sizeof(double), cmpd);
+    printf("alternating 1 layer 256QAM / 2 layers 16QAM, 4 rx: %srun median %.0f / %.0f us\n",
+           r ? "RUN FAILED " : "",
+           tm[0][NRUN / 2] * 1e6,
+           tm[1][NRUN / 2] * 1e6);
+    fails += r != 0;
+  }
   nr_irx_shutdown();
   printf("%s\n", fails ? "FAILED" : "PASSED");
   return fails ? 1 : 0;

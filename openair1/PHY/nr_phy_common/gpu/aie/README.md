@@ -73,8 +73,8 @@ ninja nr_ulsim inner_rx_aie test_irx_aie
 
 The CMake code is in `openair1/PHY/nr_phy_common/CMakeLists.txt` (`ENABLE_PHY_AIE`). Besides the host module, it builds the NPU binaries into `build/nr_irx_aie/`:
 
-- **Kernel objects:** Peano compiles `nr_irx_aie_kernel.cc` twice, with `-DNRX=4 -DNL=1|2`, into `nr_irx_aie_kernel_4l{1,2}.o`.
-- **Designs:** for each layer count (1, 2) and array size (`1x1 4x1 4x4`), `python3 nr_irx_aie.py 4 <layers> <cols> <rows>` writes `irx4l<L>c<C>r<R>.mlir`. `aiecc.py --dynamic-objFifos` compiles it to `irx4l<L>c<C>r<R>.xclbin` and `irx4l<L>c<C>r<R>_insts.bin`, with logs in `irx4l*.log`.
+- **Kernel objects:** Peano compiles `nr_irx_aie_kernel.cc` three times, with `-DNRX=4 -DNL=1|2|12`, into `nr_irx_aie_kernel_4l{1,2,12}.o`. `NL=12` is both receivers in one object (the combined design, §6.6), compiled with `-Os` to fit the program memory.
+- **Designs:** for each layer count (1, 2, 12) and array size (`1x1 4x1 4x4`), `python3 nr_irx_aie.py 4 <layers> <cols> <rows>` writes `irx4l<L>c<C>r<R>.mlir`. `aiecc.py --dynamic-objFifos` compiles it to `irx4l<L>c<C>r<R>.xclbin` and `irx4l<L>c<C>r<R>_insts.bin`, with logs in `irx4l*.log`.
 
 The full NPU build takes a few minutes. To try another array size, add it to `AIE_ARRAYS` in the CMake file. Other values of `NRX` would need the host side changed too: it is a compile-time constant there.
 
@@ -88,6 +88,7 @@ The full NPU build takes a few minutes. To try another array size, add it to `AI
 | `NR_IRX_AIE_COLS`, `NR_IRX_AIE_ROWS` | 4, 4 | which design to load (it must have been built) |
 | `NR_IRX_AIE_ARENA_MB` | 256 | host-only buffer serving `alloc_host` (the PHY's `rxdataF` lives in it, §6.4); 0 or 1 forces staging copies |
 | `NR_IRX_AIE_KEEPALIVE_US` | 500 | an empty NPU run after that much idle time keeps the NPU awake (§6.6); 0 disables it |
+| `NR_IRX_AIE_COMBINED` | 1 | use the combined design (both receivers, §6.6) when its xclbin is there; 0 loads a design per layer count |
 
 ### Module test
 
@@ -265,7 +266,15 @@ Buffers are XRT buffer objects of type host-only, mapped into the process:
 
 ### 6.6 Designs, contexts, keep-alive
 
-- **One xclbin per layer count.** Switching between the 1-layer and 2-layer design destroys and re-creates the hardware context (`use_design`), which takes milliseconds. A slot mix of 1- and 2-layer PUSCHs pays that each time.
+- **The combined design** (`irx4l12c<C>r<R>`, the default when present) runs both receivers: every core holds both kernels, and `nr_irx_aie_kernel` picks one per chunk from the header flag `NR_IRX_AIE_2L`. Its channel windows are sized for 2 layers, so the host sends 1-layer windows at that size too. Nothing reloads when the layer count changes, which several PUSCHs or cells per slot need.
+- **A design per layer count** (`irx4l1…`, `irx4l2…`, or `NR_IRX_AIE_COMBINED=0`): switching between them destroys and re-creates the hardware context (`use_design`), about **2.4 ms** per switch (§7).
+- **Program memory is the constraint of the combined design: 16 KB per core** (the register map's `Program_Memory`; aiecc's linker script claims 128 KB, but the NPU loader rejects more than 16 KB with "Overflow of program memory"). To fit both receivers:
+  - the antenna count and, in the shared front ends, the modulation are run-time loops instead of template variants (the 1-layer kernel went from 14.9 to 6.2 KB);
+  - the channel gather, descrambling and the four 2-layer QPSK hypotheses are single out-of-line copies;
+  - the 1-layer scratch and the 2-layer 16QAM scratch share one buffer (data memory);
+  - the combined kernel is compiled with `-Os` (`-O2` overflows by ~600 bytes).
+
+  The linked core image is 16,286 of 16,384 bytes: **98 bytes of headroom**. Check `llvm-size build/nr_irx_aie/irx4l12c4r4.mlir.prj/main_core_0_2.elf` after any kernel change. None of these changes costs measurable time in the separate designs.
 - **Keep-alive:** a background thread submits an empty transaction when the NPU has been idle for `NR_IRX_AIE_KEEPALIVE_US`. It is stopped by an `atexit` handler before XRT's static objects are destroyed (`nr_ulsim` never calls `nr_irx_shutdown`).
 
 ## 7. Current results
@@ -305,6 +314,17 @@ The UE demodulates a slot on one thread, so these CPU times are for one Zen 5 co
 | 2 layers QPSK | 154 µs (33 µs) | 181 µs (47 µs) |
 | 2 layers 16QAM | 253 µs (40 µs) | 276 µs (54 µs) |
 
+### Combined design (module test, 4 Rx, in place)
+
+| Case | Design per layer count | Combined design |
+|---|---|---|
+| 1 layer QPSK / 16QAM | 137 / 143 µs | 150 / 155 µs |
+| 1 layer 64QAM / 256QAM | 346 / 162 µs | 349 / 163 µs |
+| 2 layers QPSK / 16QAM | 168 / 264 µs | 174 / 281 µs |
+| **Alternating 1 layer 256QAM / 2 layers 16QAM** (median per run) | **2568 / 2691 µs** | **146 / 262 µs** |
+
+The combined design costs 2–10% (the `-Os` build, the 1-layer windows sent at the 2-layer size); with alternating layer counts it avoids a 2.4 ms context switch per run. In `nr_ulsim` (300 slots): 1 layer 256QAM 337 µs, 2 layers 16QAM 720 µs.
+
 ### Core scaling (module test, 4 Rx, in place)
 
 | Design | 1 layer 256QAM | 2 layers 16QAM |
@@ -339,7 +359,7 @@ These are the open points, roughly by expected payoff. None has been tried unles
    - avoid the staging copy for RE-mapped symbols (DMRS/PTRS) with a shim BD per run of contiguous REs;
    - write LLRs directly into the codeword (would save ~15 µs of host copy; needs care at element boundaries).
 3. **Only 16 of 32 compute tiles are used.** Columns 4–7 only split windows and do the loopback copy. Moving those jobs into columns 0–3, which have spare DMA channels for some streams, would free 16 cores for 2-layer 16QAM.
-4. **One design per layer count.** A single xclbin containing both kernels would remove the context switch. It is also needed for several PUSCHs or cells per run: batching them into one transaction is the preferred multi-cell design.
+4. **Several PUSCHs or cells per run.** The combined design removes the context switch; batching the symbols of several PUSCHs (or cells) into one transaction is the next step for multi-cell use. Mind the combined design's 98 bytes of program memory headroom (§6.6) when changing the kernels.
 5. **2-layer 64/256QAM** needs a fixed-point (or bf16) L-best seed, validated by BLER.
 6. **UE side:**
    - allocate the UE's `rxdataF` with `nr_irx_alloc_rx_buffer`, as the gNB's RU does, so the module reads it in place instead of the PHY gathering every symbol;
@@ -350,8 +370,8 @@ These are the open points, roughly by expected payoff. None has been tried unles
 
 ## 9. Gotchas
 
-- **Peano register allocator:** it crashes ("ran out of registers", "Register not in mBMm") on saturating adds through accumulators. Workarounds: select-based saturation, or splitting the kernel into `noinline` phases.
-- **Program memory is ~16 KB per core.** Each templated kernel variant costs ~1 KB; past about 12 variants the link fails. Make antenna counts run-time values where possible.
+- **Peano register allocator:** it crashes ("ran out of registers", "Register not in mBMm") on saturating adds through accumulators, and on the 2-layer QPSK detector when the saturating add/subtract are out-of-line functions. Workarounds: select-based saturation, or splitting the kernel into `noinline` phases with few live vectors across calls.
+- **Program memory is 16 KB per core**, whatever the linker script says (§6.6). Template variants cost ~1 KB each; prefer run-time loops. The failure shows only when aiecc generates the CDO ("Overflow of program memory").
 - **Data memory is 64 KB per core,** shared by the FIFO buffers (double-buffered), the stack and statics. The kernel stack frame is ~3 KB for 1 layer and 0x1380 for 2 layers. The design sets 0x1000 / 0x1A00; with the default 0x800 the stack overflows into the input buffers and **the NPU hangs** (XRT reports "unexpected command state").
 - **Hangs:** a run that doesn't complete within 2 s disables the module for the rest of the process (`[inner_rx_aie] run did not complete`). After a hang, check `xrt-smi examine`; reloading the driver may be needed.
 - **DMA:** strided shim reads and writes with small (4-byte) elements are much slower than whole windows. `aie::interleave_custom_static` is very slow (no hardware shuffle); keep data planar.

@@ -24,10 +24,13 @@
  * Environment: NR_IRX_AIE_DIR, directory of irx<nrx>l<layers>c<cols>r<rows>.xclbin and its _insts.bin (default:
  * nr_irx_aie/ next to the module); NR_IRX_AIE_COLS, NR_IRX_AIE_ROWS: the design (default 4 x 4); NR_IRX_AIE_ARENA_MB: the
  * alloc_host arena (default 256); NR_IRX_AIE_KEEPALIVE_US: idle time after which an empty run keeps the NPU awake
- * (default 500, 0: none; a run after a few milliseconds idle otherwise starts ~300 us late).
+ * (default 500, 0: none; a run after a few milliseconds idle otherwise starts ~300 us late); NR_IRX_AIE_COMBINED: 0 to load
+ * the 1-layer and 2-layer designs separately (one hardware context, swapped when the layer count changes) even where the
+ * combined design irx<nrx>l12c<cols>r<rows> (both receivers, chosen per chunk) is there.
  */
 
 #include <dlfcn.h>
+#include <unistd.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -151,8 +154,9 @@ struct nr_irx_ctx {
 
 static struct {
   xrt::device dev;
-  design dsg[3]; // per layer count; one hardware context at a time (a design takes the 8 columns)
-  int cur; // layers of the design with a context, 0: none
+  design dsg[4]; // per layer count, 3: the combined one; one hardware context at a time (a design takes the 8 columns)
+  int cur; // the design with a context (index in dsg), 0: none
+  bool combined; // the combined design serves both layer counts
   int cols, rows;
   nr_irx_ctx_t *ctx;
   int n;
@@ -239,14 +243,20 @@ static bool parse_template(const std::vector<uint32_t> &v, design &d)
   return s == n && d.ctrl_id != 0;
 }
 
-// the design of nl layers with the hardware context (the other one's released first); under dev_lock
+static std::string design_base(int layers) // layers 12: the combined design
+{
+  return art_dir() + "/irx" + std::to_string(NRX) + "l" + std::to_string(layers) + "c" + std::to_string(g.cols) + "r"
+         + std::to_string(g.rows);
+}
+
+// the design for nl layers with the hardware context (the other one's released first); under dev_lock
 static design *use_design(int nl)
 {
-  design &d = g.dsg[nl];
-  if (g.cur == nl)
+  const int i = g.combined ? 3 : nl;
+  design &d = g.dsg[i];
+  if (g.cur == i)
     return &d;
-  d.base = art_dir() + "/irx" + std::to_string(NRX) + "l" + std::to_string(nl) + "c" + std::to_string(g.cols) + "r"
-           + std::to_string(g.rows);
+  d.base = design_base(i == 3 ? 12 : nl);
   if (!d.parsed) {
     std::vector<uint32_t> tmpl;
     if (!read_file(d.base + "_insts.bin", tmpl) || !parse_template(tmpl, d)) {
@@ -269,7 +279,7 @@ static design *use_design(int nl)
     fprintf(stderr, "[inner_rx_aie] %s.xclbin: %s\n", d.base.c_str(), e.what());
     return NULL;
   }
-  g.cur = nl;
+  g.cur = i;
   return &d;
 }
 
@@ -295,6 +305,7 @@ static design *open_device(void)
     return NULL;
   }
   g.dev_open = true;
+  g.combined = env_int("NR_IRX_AIE_COMBINED", 1) && access((design_base(12) + ".xclbin").c_str(), R_OK) == 0;
   return use_design(1);
 }
 
@@ -412,9 +423,10 @@ int nr_irx_init(uint32_t max_re_per_symbol, int max_nb_rx, int nb_ctx)
     }
   }
   fprintf(stderr,
-          "[inner_rx_aie] %s: single layer and 2-layer QPSK / 16QAM, %d x %d cores, %d Rx design, chunks of %d REs; RX "
+          "[inner_rx_aie] %s: single layer and 2-layer QPSK / 16QAM (%s), %d x %d cores, %d Rx design, chunks of %d REs; RX "
           "from rxdataF in alloc_host memory\n",
           g.dev.get_info<xrt::info::device::name>().c_str(),
+          g.combined ? "one design" : "a design each",
           g.cols,
           g.rows,
           NRX,
@@ -428,7 +440,7 @@ int nr_irx_shutdown(void)
   delete[] g.ctx;
   g.ctx = NULL;
   g.n = 0;
-  for (int l = 1; l <= 2; l++) {
+  for (int l = 1; l <= 3; l++) {
     g.dsg[l].k = xrt::kernel();
     g.dsg[l].hw.reset();
     g.dsg[l].parsed = false;
@@ -695,6 +707,7 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
   if (nsym < 1 || nsym > NR_IRX_MAX_SYM || !nr_irx_supported(p->nb_layers, p->nb_rx, p->mod_order, p->detector))
     return -1;
   const int qm = p->mod_order, nl = p->nb_layers, C = g.cols;
+  const int wl = g.combined ? 2 : nl; // layers of the design's channel windows (the combined design: 2 whatever nl)
   const uint32_t *scr_h = (const uint32_t *)(x->stage_h + (size_t)g.o_scr * 4);
   std::vector<task> &v = x->tasks;
   v.clear();
@@ -748,7 +761,7 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
     h->n = n;
     h->i0 = i0;
     h->length = s->length;
-    h->flags = flags | (s->scramble ? NR_IRX_AIE_SCR : 0);
+    h->flags = flags | (s->scramble ? NR_IRX_AIE_SCR : 0) | (nl == 2 ? NR_IRX_AIE_2L : 0);
     const uint32_t b0 = (s->scramble ? s->scramble_offset : 0) + i0 * nl * qm;
     h->scr_shift = b0 & 31;
     h->qm = qm;
@@ -799,7 +812,7 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
         }
         // the column's windows, once; its records, a group per symbol
         v.push_back({col, S_CH, cnt[col], cnt[col] + u * g.rows, 0, (uint32_t)(c0 + (e.step2 ? 2 : 1) * a0),
-                     (uint32_t)g.rows * nl * NRX * W, W, (uint32_t)(nl * NRX), s->ch_stride, cstep});
+                     (uint32_t)g.rows * wl * NRX * W, W, (uint32_t)(wl * NRX), s->ch_stride, cstep});
         v.push_back({col, S_RX, cnt[col], cnt[col] + u * g.rows, 0, (uint32_t)(e.rx + a0), (uint32_t)g.rows * REC, T,
                      NRX + 1, s->stride, n, (uint32_t)u, g.rx_sz});
         cnt[col] += u * g.rows;
@@ -866,16 +879,16 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
                          cnt[col] + ub - a,
                          0,
                          (uint32_t)(e.ch + runs[u].s0 + (ua - runs[u].a) * runs[u].d),
-                         (uint32_t)(ub - ua) * nl * NRX * W,
+                         (uint32_t)(ub - ua) * wl * NRX * W,
                          W,
-                         (uint32_t)(nl * NRX),
+                         (uint32_t)(wl * NRX),
                          s->ch_stride,
                          (uint32_t)runs[u].d});
         }
         cnt[col] += m;
         const int f = (g.rows - m % g.rows) % g.rows;
         if (f) {
-          v.push_back({col, S_CH, cnt[col], cnt[col] + f, 0, g.o_zero, (uint32_t)f * nl * NRX * W, W, (uint32_t)(nl * NRX), W, 1});
+          v.push_back({col, S_CH, cnt[col], cnt[col] + f, 0, g.o_zero, (uint32_t)f * wl * NRX * W, W, (uint32_t)(wl * NRX), W, 1});
           v.push_back({col, S_RX, cnt[col], cnt[col] + f, 0, g.o_zero, (uint32_t)f * REC, T, NRX + 1, T, 1});
           cnt[col] += f;
         }
