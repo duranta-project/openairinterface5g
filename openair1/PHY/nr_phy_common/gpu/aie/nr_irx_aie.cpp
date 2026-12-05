@@ -17,13 +17,14 @@
  * of its chunks: header, the RE map where the kernel gathers through it, the scrambling words, written here), the CH,
  * REMAP and SCRAMBLE staging, a zero area for the filler chunks that complete the columns' groups, and the padding the
  * DMA windows read past; the chunk LLRs come back in a second one and are copied into the codeword. alloc_host serves an
- * arena, a third host-only buffer object (rxdataF, for which register_host returns 0): the symbols without an RE map are
- * then copied into the RX staging by the NPU's DMA (the loopback paths of nr_irx_aie.py) at the start of the run, those
- * with one gathered here.
+ * arena, a third host-only buffer object (rxdataF, for which register_host returns 0), when NR_IRX_AIE_ARENA_MB asks for
+ * one: the symbols without an RE map are then copied into the RX staging by the NPU's DMA (the loopback paths of
+ * nr_irx_aie.py) at the start of the run, those with one gathered here. Without it (the default) every symbol is gathered
+ * here, which costs less CPU and latency than the loopback copy.
  *
  * Environment: NR_IRX_AIE_DIR, directory of irx<nrx>l<layers>c<cols>r<rows>.xclbin and its _insts.bin (default:
  * nr_irx_aie/ next to the module); NR_IRX_AIE_COLS, NR_IRX_AIE_ROWS: the design (default 4 x 4); NR_IRX_AIE_ARENA_MB: the
- * alloc_host arena (default 256); NR_IRX_AIE_KEEPALIVE_US: idle time after which an empty run keeps the NPU awake
+ * alloc_host arena (default 0: none); NR_IRX_AIE_KEEPALIVE_US: idle time after which an empty run keeps the NPU awake
  * (default 500, 0: none; a run after a few milliseconds idle otherwise starts ~300 us late); NR_IRX_AIE_COMBINED: 0 to load
  * the 1-layer and 2-layer designs separately (one hardware context, swapped when the layer count changes) even where the
  * combined design irx<nrx>l12c<cols>r<rows> (both receivers, chosen per chunk) is there.
@@ -309,6 +310,14 @@ static design *open_device(void)
   return use_design(1);
 }
 
+// none by default: staging copies cost less than the loopback copy (README §6.4)
+static size_t arena_size(void)
+{
+  if (!g.arena_h)
+    g.arena_bytes = (size_t)env_int("NR_IRX_AIE_ARENA_MB", 0) << 20;
+  return g.arena_bytes;
+}
+
 // word offset of [p, p + bytes) in the arena, -1 if outside
 static long arena_off(const void *p, size_t bytes)
 {
@@ -424,13 +433,14 @@ int nr_irx_init(uint32_t max_re_per_symbol, int max_nb_rx, int nb_ctx)
   }
   fprintf(stderr,
           "[inner_rx_aie] %s: single layer and 2-layer QPSK / 16QAM (%s), %d x %d cores, %d Rx design, chunks of %d REs; RX "
-          "from rxdataF in alloc_host memory\n",
+          "%s\n",
           g.dev.get_info<xrt::info::device::name>().c_str(),
           g.combined ? "one design" : "a design each",
           g.cols,
           g.rows,
           NRX,
-          T);
+          T,
+          arena_size() ? "from rxdataF in alloc_host memory" : "staged by the host");
   return 0;
 }
 
@@ -509,8 +519,7 @@ void *nr_irx_alloc_host(size_t bytes)
   pthread_mutex_lock(&g.dev_lock);
   design *d = open_device();
   try {
-    if (d && !g.arena_h) {
-      g.arena_bytes = (size_t)env_int("NR_IRX_AIE_ARENA_MB", 256) << 20;
+    if (d && !g.arena_h && arena_size()) {
       g.arena = xrt::bo(g.dev, g.arena_bytes, XRT_BO_FLAGS_HOST_ONLY, d->k.group_id(5));
       g.arena_h = g.arena.map<char *>();
       g.arena_used = 0;
@@ -723,8 +732,9 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
     long rx, ch; // staging words
     bool step2; // a DMRS symbol of type 1 (every other RE)
     uint32_t n; // fixed partition: the REs of each core (0: chunks dealt per symbol)
+    int cols; // fixed partition: the columns used (their cores past the symbol's REs get empty records)
   } geo[NR_IRX_MAX_SYM];
-  const int P = C * g.rows; // cores
+  constexpr uint32_t NMIN = 96; // REs per core of the fixed partition, at least: its control record in its share
   for (int k = 0; k < nsym; k++) {
     const nr_irx_sym_t *s = &sym[k];
     geo_t &e = geo[k];
@@ -742,9 +752,16 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
     for (uint32_t i = 1; i < s->length && e.step2; i++)
       e.step2 = s->re_map[i] == s->re_map[0] + 2 * i;
     // the fixed partition: each core the same REs of every symbol (its window loaded once for the symbols of a channel
-    // estimate), where the control record fits a core's share (n >= 96) and its channel a window (DMRS: 2 n <= T / 2)
-    const uint32_t n = (s->length + P - 1) / P;
-    e.n = n >= 96 && n <= T && (P - 1) * n < s->length && (!s->re_map || (e.step2 && n <= T / 2)) ? n : 0;
+    // estimate), where the control record fits a core's share (n >= 96, records in the control row at each core's first
+    // RE) and its channel a window (DMRS: 2 n <= T / 2). A small symbol uses fewer columns, whose cores past its REs get
+    // empty records (n 0): a few tasks per unit of symbols instead of a chunk and its fillers per symbol.
+    {
+      const int rows = g.rows, cols = std::max(1, std::min(C, (int)(s->length / (rows * NMIN))));
+      const uint32_t n = std::max((uint32_t)NMIN, (s->length + cols * rows - 1) / (cols * rows));
+      const bool fits = NRX * s->stride + cols * rows * n + T <= g.rx_sz; // the empty records in the symbol's staging
+      e.cols = cols;
+      e.n = fits && n <= T && (!s->re_map || (e.step2 && n <= T / 2)) ? n : 0;
+    }
     // the staging rows the host wrote (the PHY, or rx_copy): to flush for the NPU
     const int host_rows = direct ? rx_copy(x, k, s, p->nb_rx, e.rx) : 1;
     if (host_rows < 0)
@@ -787,38 +804,65 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
     if (e.n) {
       // a unit: the symbols from k without RE map that share its channel estimate and partition (one symbol with)
       int u = 1;
-      while (!s->re_map && k + u < nsym && u < 64 && geo[k + u].n == e.n && !sym[k + u].re_map && geo[k + u].ch == e.ch
-             && sym[k + u].length == s->length && sym[k + u].stride == s->stride && sym[k + u].ch_stride == s->ch_stride
-             && geo[k + u].rx == e.rx + u * (long)g.rx_sz)
+      while (!s->re_map && k + u < nsym && u < 64 && geo[k + u].n == e.n && geo[k + u].cols == e.cols && !sym[k + u].re_map
+             && geo[k + u].ch == e.ch && sym[k + u].length == s->length && sym[k + u].stride == s->stride
+             && sym[k + u].ch_stride == s->ch_stride && geo[k + u].rx == e.rx + u * (long)g.rx_sz)
         u++;
       const uint32_t n = e.n, cstep = e.step2 ? 2 * n : n;
       const long c0 = e.ch + (e.step2 ? s->re_map[0] : 0);
-      for (int col = 0; col < C; col++) {
-        const uint32_t a0 = col * g.rows * n; // the column's first core's REs
-        for (int j = 0; j < u; j++) {
-          int32_t *cr = (int32_t *)x->stage_h + geo[k + j].rx + NRX * s->stride;
-          for (int r = 0; r < g.rows; r++) {
-            const uint32_t i0 = a0 + r * n;
-            nr_irx_aie_hdr_t *h = chunk(k + j,
-                                        cr + i0,
-                                        i0,
-                                        std::min(n, s->length - i0),
-                                        e.step2 ? NR_IRX_AIE_STEP2 : NR_IRX_AIE_CONTIG,
-                                        i0,
-                                        HDRW,
-                                        col * g.max_col + cnt[col] + j * g.rows + r);
-            h->extra = j ? 0 : u - 1;
+      // a symbol on fewer columns than there are: the unit's symbols in consecutive blocks, a block per group of e.cols
+      // columns (a core processes its records one after the other: spread over the columns, the blocks run in parallel)
+      const int G = std::max(1, C / e.cols), ub = (u + G - 1) / G;
+      for (int b = 0; b * ub < u; b++) {
+        const int j0 = b * ub, ue = std::min(ub, u - j0);
+        for (int cc = 0; cc < e.cols; cc++) {
+          const int col = b * e.cols + cc;
+          const uint32_t a0 = cc * g.rows * n; // the column's first core's REs
+          for (int j = 0; j < ue; j++) {
+            int32_t *cr = (int32_t *)x->stage_h + geo[k + j0 + j].rx + NRX * s->stride;
+            for (int r = 0; r < g.rows; r++) {
+              const uint32_t i0 = a0 + r * n;
+              nr_irx_aie_hdr_t *h = chunk(k + j0 + j,
+                                          cr + i0,
+                                          i0,
+                                          i0 < s->length ? std::min(n, s->length - i0) : 0,
+                                          e.step2 ? NR_IRX_AIE_STEP2 : NR_IRX_AIE_CONTIG,
+                                          i0,
+                                          HDRW,
+                                          col * g.max_col + cnt[col] + j * g.rows + r);
+              h->extra = j ? 0 : ue - 1;
+            }
           }
+          // the column's windows, once; its records, a group per symbol
+          v.push_back({col,
+                       S_CH,
+                       cnt[col],
+                       cnt[col] + ue * g.rows,
+                       0,
+                       (uint32_t)(c0 + (e.step2 ? 2 : 1) * a0),
+                       (uint32_t)g.rows * wl * NRX * W,
+                       W,
+                       (uint32_t)(wl * NRX),
+                       s->ch_stride,
+                       cstep});
+          v.push_back({col,
+                       S_RX,
+                       cnt[col],
+                       cnt[col] + ue * g.rows,
+                       0,
+                       (uint32_t)(geo[k + j0].rx + a0),
+                       (uint32_t)g.rows * REC,
+                       T,
+                       NRX + 1,
+                       s->stride,
+                       n,
+                       (uint32_t)ue,
+                       g.rx_sz});
+          cnt[col] += ue * g.rows;
         }
-        // the column's windows, once; its records, a group per symbol
-        v.push_back({col, S_CH, cnt[col], cnt[col] + u * g.rows, 0, (uint32_t)(c0 + (e.step2 ? 2 : 1) * a0),
-                     (uint32_t)g.rows * wl * NRX * W, W, (uint32_t)(wl * NRX), s->ch_stride, cstep});
-        v.push_back({col, S_RX, cnt[col], cnt[col] + u * g.rows, 0, (uint32_t)(e.rx + a0), (uint32_t)g.rows * REC, T,
-                     NRX + 1, s->stride, n, (uint32_t)u, g.rx_sz});
-        cnt[col] += u * g.rows;
       }
       for (int j = 0; j < u; j++)
-        x->flush_stage.push_back({(uint32_t)(geo[k + j].rx + NRX * s->stride), (uint32_t)(P * n)});
+        x->flush_stage.push_back({(uint32_t)(geo[k + j].rx + NRX * s->stride), (uint32_t)(e.cols * g.rows * n)});
       k += u;
       continue;
     }
