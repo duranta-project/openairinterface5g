@@ -153,10 +153,11 @@ if (ENABLE_PHY_AIE)
   set(AIE_SRC ${CMAKE_CURRENT_SOURCE_DIR}/gpu/aie)
   set(AIE_OUT ${CMAKE_BINARY_DIR}/nr_irx_aie)
   set(AIE_NRX 4)
-  # one design per number of layers and per array of cores: columns x rows (NR_IRX_AIE_COLS / ROWS)
+  # one design per number of layers (12: both receivers in one design, chosen per chunk) and per array of cores: columns x
+  # rows (NR_IRX_AIE_COLS / ROWS)
   set(AIE_ARRAYS 1x1 4x1 4x4)
   set(AIE_BIN)
-  foreach(l 1 2)
+  foreach(l 1 2 12)
     foreach(a ${AIE_ARRAYS})
       string(REPLACE "x" "r" ar ${a})
       set(d irx${AIE_NRX}l${l}c${ar})
@@ -168,7 +169,8 @@ if (ENABLE_PHY_AIE)
                      COMMAND ${CMAKE_COMMAND} -E make_directory ${AIE_OUT}
                      COMMAND bash -c "set -e; source ${AIE_MLIR_AIE_DIR}/ironenv/bin/activate; \
 source ${AIE_MLIR_AIE_DIR}/utils/env_setup.sh > /dev/null; cd ${AIE_OUT}; \
-for l in 1 2; do $PEANO_INSTALL_DIR/bin/clang++ -O2 --target=aie2p-none-unknown-elf -std=c++20 -DNRX=${AIE_NRX} -DNL=$l \
+for l in 1 2 12; do opt=-O2; [ $l = 12 ] && opt=-Os; \
+$PEANO_INSTALL_DIR/bin/clang++ $opt --target=aie2p-none-unknown-elf -std=c++20 -DNRX=${AIE_NRX} -DNL=$l \
 -I${AIE_SRC} -I$MLIR_AIE_INSTALL_DIR/include -I$MLIR_AIE_INSTALL_DIR/aie_runtime_lib/AIE2P -Wno-attributes \
 -c ${AIE_SRC}/nr_irx_aie_kernel.cc -o nr_irx_aie_kernel_${AIE_NRX}l$l.o; \
 for a in ${AIE_ARRAYS_ARG}; do c=$(echo $a | cut -dx -f1); r=$(echo $a | cut -dx -f2); d=irx${AIE_NRX}l$l''c$c''r$r; \
