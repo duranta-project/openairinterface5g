@@ -907,9 +907,11 @@ static void irx_gather_symbol(void *arg)
 // through the symbol's RE map, from rxdataF itself (registered once) or, if it reads staged RX faster, from the RX
 // staging gathered here (one thread-pool task per symbol, the last one inline). Staged as well: the RE maps, the channel
 // estimate of each DMRS symbol once, and the packed descrambling bits once. The module then writes the layer-demapped,
-// descrambled LLRs into ulsch_llrs, as the CPU path does for these symbols.
+// descrambled LLRs into ulsch_llrs, as the CPU path does for these symbols: then (0), or with defer at the slot's
+// nr_pusch_irx_flush (1, the batch submitted).
 static int pusch_irx_offload(PHY_VARS_gNB *gNB,
                              nr_irx_ctx_t *ctx,
+                             bool defer,
                              const bool *off,
                              NR_DL_FRAME_PARMS *frame_parms,
                              NR_gNB_PUSCH *pusch_vars,
@@ -1030,7 +1032,38 @@ static int pusch_irx_offload(PHY_VARS_gNB *gNB,
                              .detector = nr_irx_detector(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, qm, nb_rx)),
                              .output_shift = output_shift,
                              .lambda = nr_2layer_seed_lambda(nvar, output_shift)};
+  if (defer)
+    return irx->submit(ctx, sym, n, &p) == 0 ? 1 : -1;
   return irx->run(ctx, sym, n, &p);
+}
+
+void nr_pusch_irx_flush(PHY_VARS_gNB *gNB, uint32_t frame, uint8_t slot)
+{
+  const int n = gNB->irx_pending.n;
+  gNB->irx_pending.defer = false;
+  if (n == 0)
+    return;
+  int ret[n];
+  start_meas(&gNB->rx_pusch_irx_flush_stats);
+  gNB->irx.flush(gNB->irx_pending.ctx, n, ret);
+  stop_meas(&gNB->rx_pusch_irx_flush_stats);
+  gNB->irx_pending.n = 0;
+  for (int i = 0; i < n; i++) {
+    gNB->irx.release(gNB->irx_pending.ctx[i]);
+    if (ret[i] == 0)
+      continue;
+    // the whole PUSCH again on the CPU: its CPU symbols' state is gone with nr_rx_pusch_group_tp's frame
+    LOG_E(PHY, "%d.%d inner RX offload failed (%d), PUSCH processed again on the CPU\n", frame, slot, ret[i]);
+    gNB->irx_pending.cpu_only = true;
+    nr_rx_pusch_group_tp(gNB,
+                         &gNB->irx_pending.pusch_vars[i],
+                         &gNB->irx_pending.pdu[i],
+                         &gNB->irx_pending.unav_res[i],
+                         1,
+                         frame,
+                         slot);
+    gNB->irx_pending.cpu_only = false;
+  }
 }
 
 int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
@@ -1402,7 +1435,8 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   nr_irx_ctx_t *irx_ctx = NULL;
   const int nb_rx_ref = rel15_ul_ref->param_v4.numSpatialStreamIndices;
   const int irx_nl = rel15_ul_ref->nrOfLayers;
-  if (gNB->irx.run && group_size == 1 && (irx_nl == 2 || (irx_nl == 1 && rel15_ul_ref->transform_precoding != transformPrecoder_enabled))
+  if (gNB->irx.run && !gNB->irx_pending.cpu_only && group_size == 1
+      && (irx_nl == 2 || (irx_nl == 1 && rel15_ul_ref->transform_precoding != transformPrecoder_enabled))
       && gNB->irx.supported(irx_nl,
                             nb_rx_ref,
                             rel15_ul_ref->qam_mod_order,
@@ -1478,8 +1512,11 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   } // symbol loop
 
   if (irx_ctx) {
+    // deferred to the slot's flush, with the other PUSCHs' batches; not while the scope shows this PUSCH's LLRs below
+    const bool defer = gNB->irx_pending.defer && gNB->irx.submit && gNB->irx_pending.n < NR_IRX_MAX_PENDING && !gNB->scopeData;
     const int ret = pusch_irx_offload(gNB,
                                       irx_ctx,
+                                      defer,
                                       irx_off,
                                       frame_parms,
                                       joint_pv,
@@ -1493,8 +1530,16 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
                                       nvar,
                                       joint_pv->log2_maxh + layers_attenuation,
                                       rxFext_slot_mem);
-    gNB->irx.release(irx_ctx);
-    if (ret != 0) { // the offloaded symbols on the CPU after all
+    if (ret == 1) {
+      const int i = gNB->irx_pending.n++;
+      gNB->irx_pending.ctx[i] = irx_ctx;
+      gNB->irx_pending.pusch_vars[i] = pusch_vars_group[0];
+      gNB->irx_pending.pdu[i] = rel15_ul_group[0];
+      gNB->irx_pending.unav_res[i] = ret_unav_res_group[0];
+    } else {
+      gNB->irx.release(irx_ctx);
+    }
+    if (ret < 0) { // the offloaded symbols on the CPU after all
       LOG_E(PHY, "%d.%d inner RX offload failed (%d), symbols processed on the CPU\n", frame, slot, ret);
       bool cpu_only[NR_SYMBOLS_PER_SLOT];
       for (int s = 0; s < NR_SYMBOLS_PER_SLOT; s++)

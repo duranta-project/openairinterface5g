@@ -105,6 +105,7 @@ NR_IRX_AIE_DIR=$PWD/nr_irx_aie ./openair1/PHY/nr_phy_common/tests/test_irx_aie
   - one DMRS type-1 symbol (every other RE);
   - a 3-RE one.
 - **Cases:** amplitudes from normal to clipped, 1/2/4 Rx, QPSK–256QAM for 1 layer, QPSK/16QAM for 2 layers.
+- **Batch:** four PUSCHs of different layers, modulations, Rx and sizes in four contexts, submitted and flushed in one run, against each context's own run.
 - **RX paths:** "staging" (RX copied into the module's buffer) and "in place" (RX read from `alloc_host` memory, like the PHY's `rxdataF`).
 - **Pass criterion:** every LLR equal to the CPU's, except 2-layer 16QAM, which passes if fewer than 0.1% of the bits the CPU is confident about (|LLR| ≥ 16) change sign.
 - **Output:** each line gives the best and median wall time of 20 runs and, in brackets, the host process CPU time (best / median).
@@ -182,7 +183,9 @@ The PHY calls the module once per PUSCH and slot with a **batch of symbols**, at
 - **CPE** (PTRS phase);
 - the output slice of the codeword (`llr_cw`).
 
-Parameters per batch: layers, Rx, Qm, detector, output shift, and λ (2-layer seed). The call is synchronous.
+Parameters per batch: layers, Rx, Qm, detector, output shift, and λ (2-layer seed). `run` is synchronous.
+
+**Batches of a slot:** a module may also export `nr_irx_submit` (keep the batch in its context) and `nr_irx_flush` (run the batches of several contexts, then return). The gNB then submits each eligible PUSCH from `nr_rx_pusch_group_tp` and calls `nr_pusch_irx_flush` once per slot, after all PUSCHs and before decoding (`phy_procedures_gNB_uespec_RX`). A PUSCH whose batch fails is processed again entirely on the CPU. The PHY doesn't defer while the scope is open (it shows the LLRs right away), and modules without these entry points keep the synchronous `run`. `nr_ulsim -P` prints the flush as "RX PUSCH inner-RX offload flush", next to the symbol processing that now only prepares the batch.
 
 ### 6.2 Chunks and records
 
@@ -247,9 +250,11 @@ Buffers are XRT buffer objects of type host-only, mapped into the process:
 
 | Buffer | Content |
 |---|---|
-| staging (`stage`, kernel arg 3) | RX rows + control rows per symbol, channel estimates, RE maps, scrambling bits, zero area |
-| output (`out`, arg 4) | chunk LLRs, copied into the codeword on return |
+| staging (`stage`, kernel arg 3) | per context: RX rows + control rows per symbol, channel estimates, RE maps, scrambling bits, zero area |
+| output (`out`, arg 4) | per context and column: chunk LLRs, copied into the codeword on return |
 | arena (arg 5) | `alloc_host` memory: the PHY allocates `rxdataF` (and could the codeword) there |
+
+The contexts are slices of one staging and one output buffer object, so a run can read and write any of them: a flush plans each submitted batch after the previous ones in every column (`plan_add`), with an LLR task per context and column, and runs the transaction once (`execute`).
 
 **Direct `rxdataF` (only with `NR_IRX_AIE_ARENA_MB`):**
 - symbols **without** RE map are copied from `rxdataF` into the staging by the NPU's own DMA, a loopback through shims 4–7 and their memtiles, at the start of the run;
@@ -320,7 +325,18 @@ Symbol processing per slot, CPU (1 pool thread) against NPU (staging, the defaul
 
 With direct `rxdataF` (`NR_IRX_AIE_ARENA_MB=256`) the NPU column is 60–80 µs slower: 1 layer 196 / 198 / 271 / 335 µs, 2 layers 221 / 243 / 438 / 682 µs at 5 / 25 / 106 / 273 PRB, with equal or higher process CPU (0.87 + 0.14 s at 5 PRB 1 layer). Before the small-PUSCH split (§6.4), 5 PRB took 229 µs (1 layer) and 106 PRB 657 µs (2 layers), direct.
 
-A run costs ~100–150 µs whatever its size, so one Zen 5 thread beats the NPU on latency except for large 2-layer PUSCHs; the CPU the NPU saves grows with the size. Small PUSCHs are worth offloading only together: batching all PUSCHs of a slot into one run is the next step (§8, item 4).
+A run costs ~100–150 µs whatever its size, so one Zen 5 thread beats the NPU on latency except for large 2-layer PUSCHs; the CPU the NPU saves grows with the size. Small PUSCHs are worth offloading only together: see the batch below.
+
+### Batches of a slot (module test, 2026-12-05)
+
+Four PUSCHs, a context each: 1 layer 256QAM 273 PRB 4 Rx, 2 layers 16QAM 106 PRB 4 Rx, 1 layer 64QAM 5 PRB 2 Rx, 2 layers QPSK 25 PRB 2 Rx. LLRs identical to each context's own run.
+
+| | median |
+|---|---|
+| four runs, one by one | 666 µs |
+| one flush | **403 µs** |
+
+With a design per layer count (`NR_IRX_AIE_COMBINED=0`) the flush runs each batch on its own (10.6 ms with the context swaps). In `nr_ulsim` (one PUSCH per slot) the deferred path costs what the direct run did (e.g. 273 PRB, 2 layers: 23 µs preparation + 561 µs flush), with seeded BLER identical to the CPU's.
 
 ### Module test (`test_irx_aie`, 5 symbols per run, 4 Rx, amplitude 12000, best of 20)
 
@@ -378,7 +394,7 @@ These are the open points, roughly by expected payoff. None has been tried unles
    - avoid the staging copy for RE-mapped symbols (DMRS/PTRS) with a shim BD per run of contiguous REs;
    - write LLRs directly into the codeword (would save ~15 µs of host copy; needs care at element boundaries).
 3. **Only 16 of 32 compute tiles are used.** Columns 4–7 only split windows and do the loopback copy. Moving those jobs into columns 0–3, which have spare DMA channels for some streams, would free 16 cores for 2-layer 16QAM.
-4. **Several PUSCHs or cells per run.** The combined design removes the context switch; batching the symbols of several PUSCHs (or cells) into one transaction is the next step for multi-cell use. Mind the combined design's 98 bytes of program memory headroom (§6.6) when changing the kernels.
+4. **Several cells per run.** The PUSCHs of one gNB slot share a run (§6.1, §7). Several cells (several gNB instances in one process, or processes) would need a flush across them: a slot barrier, or a module-side collector that waits a bounded time for the other cells' batches. The multi-PUSCH case is only covered by the module test: `nr_ulsim` has one UE, and grouped (MU-MIMO) PUSCHs stay on the CPU.
 5. **2-layer 64/256QAM** needs a fixed-point (or bf16) L-best seed, validated by BLER.
 6. **UE side:**
    - non-contiguous (type 0) allocations: RE maps across the RB blocks;

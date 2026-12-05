@@ -1566,6 +1566,7 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB,
 
   // Group the jobs using group index
   NR_MU_MIMO_job_groups_t pusch_groups = group_pusch_jobs(gNB, pusch, n_pusch_jobs);
+  gNB->irx_pending.defer = true; // the offloaded inner RX of all PUSCHs in one run, before decoding
 
   for (int i = 0; i < pusch_groups.n_active_groups; i++) {
     int g = pusch_groups.active_groups[i];
@@ -1603,6 +1604,8 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB,
       }
     }
   }
+
+  nr_pusch_irx_flush(gNB, frame_rx, slot_rx);
 
   if (num_pusch > 0) {
     START_MEAS_FULL_SLOT(&gNB->ulsch_decoding_stats, slot_type, NR_UPLINK_SLOT);

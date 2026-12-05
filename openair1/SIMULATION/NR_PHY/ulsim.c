@@ -1063,6 +1063,7 @@ int main(int argc, char *argv[])
     reset_meas(&gNB->rx_pusch_stats);
     reset_meas(&gNB->rx_pusch_init_stats);
     reset_meas(&gNB->rx_pusch_symbol_processing_stats);
+    reset_meas(&gNB->rx_pusch_irx_flush_stats);
     reset_meas(&gNB->pusch_extraction_stats);
     reset_meas(&gNB->pusch_channel_compensation_stats);
     reset_meas(&gNB->ulsch_llr_stats);
@@ -1778,6 +1779,7 @@ int main(int argc, char *argv[])
       printStatIndent3(&gNB->pusch_channel_estimation_antenna_processing_stats, "Antenna Processing time");
       printStatIndent2(&gNB->rx_pusch_init_stats, "RX PUSCH Initialization time");
       printStatIndent2(&gNB->rx_pusch_symbol_processing_stats, "RX PUSCH Symbol Processing time");
+      printStatIndent2(&gNB->rx_pusch_irx_flush_stats, "RX PUSCH inner-RX offload flush");
       gNB->pusch_extraction_stats.trials = gNB->rx_pusch_symbol_processing_stats.trials;
       printStatIndent3(&gNB->pusch_extraction_stats, "RX PUSCH extraction");
       gNB->pusch_channel_compensation_stats.trials = gNB->rx_pusch_symbol_processing_stats.trials;

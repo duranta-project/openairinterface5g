@@ -104,6 +104,10 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
                          uint32_t frame,
                          uint8_t slot);
 
+/// runs the inner RX the slot's PUSCHs deferred to the offload module (gNB->irx_pending), in one accelerator run where the
+/// module can; a PUSCH whose batch fails is processed again on the CPU
+void nr_pusch_irx_flush(PHY_VARS_gNB *gNB, uint32_t frame, uint8_t slot);
+
 /*!
 \brief This function implements the idft transform precoding in PUSCH
 \param z Pointer to input in frequnecy domain, and it is also the output in time domain

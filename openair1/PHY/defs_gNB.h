@@ -426,6 +426,16 @@ typedef struct PHY_VARS_gNB_s {
   nrLDPC_coding_interface_t nrLDPC_coding_interface;
   /// inner-RX offload module (loader.inner_rx.shlibversion); entry points NULL when none is loaded
   nr_irx_interface_t irx;
+  /// the PUSCHs of the slot whose offloaded symbols wait for nr_pusch_irx_flush (modules with submit / flush)
+  struct {
+    bool defer; ///< set by the slot's RX for its PUSCHs
+    bool cpu_only; ///< no offload (the CPU re-run of a PUSCH whose batch failed)
+    int n;
+    nr_irx_ctx_t *ctx[NR_IRX_MAX_PENDING];
+    NR_gNB_PUSCH *pusch_vars[NR_IRX_MAX_PENDING];
+    const nfapi_nr_pusch_pdu_t *pdu[NR_IRX_MAX_PENDING];
+    uint32_t *unav_res[NR_IRX_MAX_PENDING];
+  } irx_pending;
   int max_ldpc_iterations;
 
   /// indicate the channel estimation technique in time domain
@@ -473,6 +483,7 @@ typedef struct PHY_VARS_gNB_s {
   time_stats_t rx_pusch_stats;
   time_stats_t rx_pusch_init_stats;
   time_stats_t rx_pusch_symbol_processing_stats;
+  time_stats_t rx_pusch_irx_flush_stats;
   time_stats_t slot_indication_stats;
   time_stats_t ulsch_decoding_stats;
   time_stats_t ts_ldpc_decode;
