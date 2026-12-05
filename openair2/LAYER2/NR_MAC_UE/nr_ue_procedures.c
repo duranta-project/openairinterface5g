@@ -4039,6 +4039,12 @@ nr_dci_format_t nr_ue_process_dci_indication_pdu(NR_UE_MAC_INST_t *mac, frame_t 
       nr_extract_dci_info(mac, dci->dci_format, dci->payloadSize, dci->rnti, dci->ss_type, dci->payloadBits, slot);
   if (format == NR_DCI_NONE)
     return NR_DCI_NONE;
+
+  // TS 38.321 clause 5.2: ordinary UL grants require valid uplink time alignment.
+  if (rnti_type == TYPE_C_RNTI_ && (format == NR_UL_DCI_FORMAT_0_0 || format == NR_UL_DCI_FORMAT_0_1)
+      && !nr_timer_is_active(&mac->time_alignment_timer) && !get_softmodem_params()->phy_test)
+    return NR_DCI_NONE;
+
   int ret = nr_ue_process_dci(mac, frame, slot, mac->def_dci_pdu_rel15[slot] + format, dci, format);
   if (ret < 0) {
     mac->stats.bad_dci++;
