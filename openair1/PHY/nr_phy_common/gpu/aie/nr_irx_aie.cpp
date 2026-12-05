@@ -138,19 +138,46 @@ struct design {
   chan c[MAX_COL][S_N];
 };
 
+// one NPU run: the tasks of one batch, or of the batches of several contexts
+struct plan {
+  txn t;
+  std::vector<task> tasks; // the RX copies out of rxdataF first, then the others
+  std::vector<task> copies;
+  struct ret {
+    int16_t *dst;
+    size_t src, n; // int16 in the output buffer
+  };
+  std::vector<ret> chunks; // the LLRs of the chunks (not the fillers) back into the codewords
+  std::vector<std::pair<uint32_t, uint32_t>> flush_stage, read_out; // words the host wrote, words of LLRs to read back
+  uint64_t flush[NR_IRX_MAX_RX][2]; // per antenna, the words of the arena they read
+  int cnt[MAX_COL]; // chunks per column
+  unsigned layers; // bit nl: a batch of nl layers
+  void clear()
+  {
+    tasks.clear();
+    copies.clear();
+    chunks.clear();
+    flush_stage.clear();
+    read_out.clear();
+    for (int a = 0; a < NR_IRX_MAX_RX; a++)
+      flush[a][0] = flush[a][1] = 0;
+    std::fill(cnt, cnt + MAX_COL, 0);
+    layers = 0;
+  }
+};
+
 } // namespace
 
+// a context: its slices of the staging and output buffer objects, a batch submitted for flush
 struct nr_irx_ctx {
-  xrt::bo instr, stage, out;
+  uint32_t base, obase; // words of its staging in g.stage, chunks before its output elements in g.out
   char *stage_h;
-  int16_t *out_h;
-  txn t;
-  std::vector<task> tasks;
-  std::vector<const nr_irx_aie_hdr_t *> chunks; // the batch's chunks (not the fillers)
-  std::vector<task> copies; // the RX copies out of rxdataF (before the other tasks)
-  std::vector<std::pair<uint32_t, uint32_t>> flush_stage; // the staging the host wrote (word offset, words)
-  uint64_t flush[NR_IRX_MAX_RX][2]; // per antenna, the words of the arena they read
+  xrt::bo instr;
+  plan pl;
   bool busy;
+  int nsym; // submitted, 0: none
+  nr_irx_sym_t sym[NR_IRX_MAX_SYM];
+  nr_irx_params_t p;
 };
 
 static struct {
@@ -167,6 +194,9 @@ static struct {
   // staging regions (words) in the stage buffer
   uint32_t rx_sz, ch_sz, map_sz, scr_sz; // per symbol (RX and control rows, REMAP), per estimate (CH), per batch (SCRAMBLE)
   uint32_t o_rx, o_ch, o_map, o_scr, o_zero, o_sink, stage_words;
+  // the contexts' staging and output, one buffer object each (kernel arguments 3 and 4), sliced per context
+  xrt::bo stage, out;
+  int16_t *out_h;
   // alloc_host arena
   bool dev_open;
   xrt::bo arena;
@@ -396,15 +426,18 @@ int nr_irx_init(uint32_t max_re_per_symbol, int max_nb_rx, int nb_ctx)
     return -1;
   g.n = nb_ctx;
   try {
+    g.stage = xrt::bo(g.dev, (size_t)nb_ctx * g.stage_words * 4, XRT_BO_FLAGS_HOST_ONLY, d->k.group_id(3));
+    g.out = xrt::bo(g.dev, (size_t)nb_ctx * g.cols * g.max_col * OUTW * 4, XRT_BO_FLAGS_HOST_ONLY, d->k.group_id(4));
+    char *stage_h = g.stage.map<char *>();
+    g.out_h = g.out.map<int16_t *>();
+    memset(stage_h, 0, (size_t)nb_ctx * g.stage_words * 4);
     for (int c = 0; c < nb_ctx; c++) {
       nr_irx_ctx_t *x = &g.ctx[c];
-      x->instr = xrt::bo(g.dev, 1 << 18, XCL_BO_FLAGS_CACHEABLE, d->k.group_id(1));
-      x->stage = xrt::bo(g.dev, (size_t)g.stage_words * 4, XRT_BO_FLAGS_HOST_ONLY, d->k.group_id(3));
-      x->out = xrt::bo(g.dev, (size_t)g.cols * g.max_col * OUTW * 4, XRT_BO_FLAGS_HOST_ONLY, d->k.group_id(4));
-      x->stage_h = x->stage.map<char *>();
-      x->out_h = x->out.map<int16_t *>();
-      memset(x->stage_h, 0, (size_t)g.stage_words * 4);
-      x->stage.sync(XCL_BO_SYNC_BO_TO_DEVICE, (size_t)ZERO * 4, (size_t)g.o_zero * 4);
+      x->instr = xrt::bo(g.dev, 1 << 20, XCL_BO_FLAGS_CACHEABLE, d->k.group_id(1));
+      x->base = c * g.stage_words;
+      x->obase = c * g.cols * g.max_col;
+      x->stage_h = stage_h + (size_t)x->base * 4;
+      g.stage.sync(XCL_BO_SYNC_BO_TO_DEVICE, (size_t)ZERO * 4, (size_t)(x->base + g.o_zero) * 4);
     }
   } catch (const std::exception &e) {
     fprintf(stderr, "[inner_rx_aie] buffers: %s\n", e.what());
@@ -449,6 +482,8 @@ int nr_irx_shutdown(void)
   keepalive_end();
   delete[] g.ctx;
   g.ctx = NULL;
+  g.stage = xrt::bo();
+  g.out = xrt::bo();
   g.n = 0;
   for (int l = 1; l <= 3; l++) {
     g.dsg[l].k = xrt::kernel();
@@ -487,6 +522,7 @@ void nr_irx_release(nr_irx_ctx_t *ctx)
 {
   pthread_mutex_lock(&g.lock);
   ctx->busy = false;
+  ctx->nsym = 0;
   pthread_mutex_unlock(&g.lock);
 }
 
@@ -574,18 +610,18 @@ static int ch_run(const uint16_t *map, uint32_t len, uint32_t tc, int a, int nch
   return -1;
 }
 
-// the transaction of a batch: the RX copies (ncopy tasks, complete before the rest: a copy's tasks into the staging,
-// then out of rxdataF, so syncing the oldest task of a channel cannot wait on an unqueued one), the whole-batch tasks
-// (nwhole, the LLRs), then the others in the order of their first chunk; at most 4 queued per channel and 16 BDs per
-// shim tile. A BD is recycled after a sync on a task whose chunks precede the next task's: the tasks of a shim tile all
-// feed its column, so every task feeding its cores up to them is queued by then, and the sync cannot wait on an
-// unqueued input.
-static int build_txn(const design &d, nr_irx_ctx_t *x, int ncopy, int nwhole)
+// the transaction of a run: the RX copies (ncopy tasks, complete before the rest: a copy's tasks into the staging, then
+// out of rxdataF, so syncing the oldest task of a channel cannot wait on an unqueued one), then the others in the order
+// of their first chunk, a column's LLR task ahead of the inputs of its first chunk; at most 4 queued per channel and 16
+// BDs per shim tile. A BD is recycled after a sync on a task whose chunks precede the next task's: the tasks of a shim
+// tile all feed or drain its column, so every task feeding its cores up to them is queued by then, and the sync cannot
+// wait on an unqueued input.
+static int build_txn(const design &d, plan &P, size_t cap, int ncopy)
 {
-  txn &t = x->t;
+  txn &t = P.t;
   t.start(d.h0, d.h1);
-  std::vector<task> &v = x->tasks;
-  std::stable_sort(v.begin() + ncopy + nwhole, v.end(), [](const task &a, const task &b) { return a.c0 < b.c0; });
+  std::vector<task> &v = P.tasks;
+  std::stable_sort(v.begin() + ncopy, v.end(), [](const task &a, const task &b) { return a.c0 < b.c0; });
   struct q_t {
     std::vector<std::pair<int, int>> q; // (task, bd)
     bool used = false;
@@ -663,13 +699,13 @@ static int build_txn(const design &d, nr_irx_ctx_t *x, int ncopy, int nwhole)
           while (!qref(d.c[col][s]).q.empty())
             sync_oldest(d.c[col][s]);
   t.finish();
-  return t.w.size() * 4 <= x->instr.size() ? 0 : -1;
+  return t.w.size() * 4 <= cap ? 0 : -1;
 }
 
 // the RX of batch symbol k (direct: s->rx_ant into rxdataF in the arena) into its staging rows at word rx: without RE map,
 // by the NPU (loopback k % COLS: the rows in runs of 12 words, the stream padded to whole copy elements, out of the zero
 // area and into the sink); otherwise gathered here. Returns 1 if gathered here (the rows to flush), 0 if by the NPU.
-static int rx_copy(nr_irx_ctx_t *x, int k, const nr_irx_sym_t *s, int nb_rx, long rx)
+static int rx_copy(nr_irx_ctx_t *x, plan &P, int k, const nr_irx_sym_t *s, int nb_rx, long rx)
 {
   const uint32_t L = s->length, span = s->re_map ? s->re_map[L - 1] + 1 : L;
   long o[NR_IRX_MAX_RX];
@@ -689,8 +725,8 @@ static int rx_copy(nr_irx_ctx_t *x, int k, const nr_irx_sym_t *s, int nb_rx, lon
     return 1;
   }
   for (int a = 0; a < nb_rx; a++) { // the rows of the arena to flush for the NPU
-    x->flush[a][0] = x->flush[a][1] > x->flush[a][0] ? std::min<uint64_t>(x->flush[a][0], o[a]) : o[a];
-    x->flush[a][1] = std::max<uint64_t>(x->flush[a][1], o[a] + L);
+    P.flush[a][0] = P.flush[a][1] > P.flush[a][0] ? std::min<uint64_t>(P.flush[a][0], o[a]) : o[a];
+    P.flush[a][1] = std::max<uint64_t>(P.flush[a][1], o[a] + L);
   }
   const long a0 = o[0];
   const int l = k % g.cols;
@@ -698,35 +734,45 @@ static int rx_copy(nr_irx_ctx_t *x, int k, const nr_irx_sym_t *s, int nb_rx, lon
   // the copy tasks have no chunks: c0 = c1 = -1. Into the staging first (they wait for the data), so a sync on the copy
   // out of rxdataF never waits on an unqueued drain. The antennas in one task when evenly spaced within the BD's stride
   // field.
-  x->copies.push_back({l, S_LBO, -1, -1, 0, (uint32_t)rx, n, 12, L / 12, 12, s->stride});
+  P.copies.push_back({l, S_LBO, -1, -1, 0, (uint32_t)(x->base + rx), n, 12, L / 12, 12, s->stride});
   if (pad)
-    x->copies.push_back({l, S_LBO, -1, -1, 0, g.o_sink, pad, 0, 0, 0, 0});
+    P.copies.push_back({l, S_LBO, -1, -1, 0, x->base + g.o_sink, pad, 0, 0, 0, 0});
   if (even && D <= (1 << 20))
-    x->copies.push_back({l, S_LBI, -1, -1, 2, (uint32_t)a0, n, 12, L / 12, 12, (uint32_t)D});
+    P.copies.push_back({l, S_LBI, -1, -1, 2, (uint32_t)a0, n, 12, L / 12, 12, (uint32_t)D});
   else
     for (int a = 0; a < nb_rx; a++)
-      x->copies.push_back({l, S_LBI, -1, -1, 2, (uint32_t)o[a], L, 12, L / 12, 12, 1});
+      P.copies.push_back({l, S_LBI, -1, -1, 2, (uint32_t)o[a], L, 12, L / 12, 12, 1});
   if (pad)
-    x->copies.push_back({l, S_LBI, -1, -1, 0, g.o_zero, pad, 0, 0, 0, 0});
+    P.copies.push_back({l, S_LBI, -1, -1, 0, x->base + g.o_zero, pad, 0, 0, 0, 0});
   return 0;
 }
 
-extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, const nr_irx_params_t *p)
+// the batch of context x appended to the run P: its chunks after P's in each column, its LLRs into its slice of the
+// output. On failure, P is left as it was.
+static int plan_add(nr_irx_ctx_t *x, plan &P, const nr_irx_sym_t *sym, int nsym, const nr_irx_params_t *p)
 {
   if (nsym < 1 || nsym > NR_IRX_MAX_SYM || !nr_irx_supported(p->nb_layers, p->nb_rx, p->mod_order, p->detector))
     return -1;
   const int qm = p->mod_order, nl = p->nb_layers, C = g.cols;
   const int wl = g.combined ? 2 : nl; // layers of the design's channel windows (the combined design: 2 whatever nl)
   const uint32_t *scr_h = (const uint32_t *)(x->stage_h + (size_t)g.o_scr * 4);
-  std::vector<task> &v = x->tasks;
-  v.clear();
-  x->chunks.clear();
-  x->copies.clear();
-  x->flush_stage.clear();
+  std::vector<task> v; // this batch's tasks; offsets into the stage buffer object: x->base + staging words
+  const size_t ncp = P.copies.size(), nchunk = P.chunks.size(), nfl = P.flush_stage.size(), nro = P.read_out.size();
+  uint64_t flush0[NR_IRX_MAX_RX][2];
+  memcpy(flush0, P.flush, sizeof(flush0));
+  int *cnt = P.cnt, cst[MAX_COL]; // chunks per column, P's before this batch
+  std::copy(cnt, cnt + MAX_COL, cst);
+  const auto undo = [&]() {
+    P.copies.resize(ncp);
+    P.chunks.resize(nchunk);
+    P.flush_stage.resize(nfl);
+    P.read_out.resize(nro);
+    memcpy(P.flush, flush0, sizeof(flush0));
+    std::copy(cst, cst + MAX_COL, cnt);
+    return -1;
+  };
+  const auto flush_stage = [&](long w, uint32_t n) { P.flush_stage.push_back({(uint32_t)(x->base + w), n}); };
   unsigned ch_used = 0; // the channel estimates the batch reads
-  for (int a = 0; a < NR_IRX_MAX_RX; a++)
-    x->flush[a][0] = x->flush[a][1] = 0;
-  int cnt[MAX_COL] = {0}; // chunks per column
   // the symbols: validated, their RX staged (rx_copy), their geometry
   struct geo_t {
     long rx, ch; // staging words
@@ -747,7 +793,7 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
     if (e.rx < 0 || (e.rx - g.o_rx) % g.rx_sz || e.ch < 0 || map < 0 || scr != g.o_scr || s->length == 0
         || s->length > s->stride || s->stride > g.stride || s->ch_stride > g.stride
         || (s->scramble && s->scramble_offset + s->length * nl * qm > g.scr_sz * 32))
-      return -1;
+      return undo();
     e.step2 = s->re_map != NULL;
     for (uint32_t i = 1; i < s->length && e.step2; i++)
       e.step2 = s->re_map[i] == s->re_map[0] + 2 * i;
@@ -763,14 +809,15 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
       e.n = fits && n <= T && (!s->re_map || (e.step2 && n <= T / 2)) ? n : 0;
     }
     // the staging rows the host wrote (the PHY, or rx_copy): to flush for the NPU
-    const int host_rows = direct ? rx_copy(x, k, s, p->nb_rx, e.rx) : 1;
+    const int host_rows = direct ? rx_copy(x, P, k, s, p->nb_rx, e.rx) : 1;
     if (host_rows < 0)
-      return -1;
+      return undo();
     if (host_rows)
-      x->flush_stage.push_back({(uint32_t)e.rx, (uint32_t)(p->nb_rx * s->stride)});
+      flush_stage(e.rx, p->nb_rx * s->stride);
     ch_used |= 1u << (e.ch - g.o_ch) / g.ch_sz;
   }
-  // the control record of a chunk: REs [i0, i0 + n) of symbol k, at word r of the staging, its output element
+  // the control record of a chunk: REs [i0, i0 + n) of symbol k, at word r of the staging, its output element in the
+  // context's slice
   const auto chunk = [&](int k, int32_t *r, uint32_t i0, uint32_t n, int flags, long ch_base, uint32_t scr_off, int out) {
     const nr_irx_sym_t *s = &sym[k];
     nr_irx_aie_hdr_t *h = (nr_irx_aie_hdr_t *)r;
@@ -794,7 +841,8 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
       memcpy(r + NR_IRX_AIE_OFF_MAP, s->re_map + i0, (size_t)n * sizeof(uint16_t));
     if (s->scramble)
       memcpy(r + scr_off, scr_h + b0 / 32, ((h->scr_shift + n * nl * qm) / 32 + 2) * 4);
-    x->chunks.push_back(h);
+    if (n)
+      P.chunks.push_back({s->llr_cw + (size_t)i0 * nl * qm, (size_t)(x->obase + out) * OUTW * 2, (size_t)n * nl * qm});
     return h;
   };
   for (int k = 0; k < nsym;) {
@@ -829,7 +877,7 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
                                           e.step2 ? NR_IRX_AIE_STEP2 : NR_IRX_AIE_CONTIG,
                                           i0,
                                           HDRW,
-                                          col * g.max_col + cnt[col] + j * g.rows + r);
+                                          col * g.max_col + cnt[col] - cst[col] + j * g.rows + r);
               h->extra = j ? 0 : ue - 1;
             }
           }
@@ -839,7 +887,7 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
                        cnt[col],
                        cnt[col] + ue * g.rows,
                        0,
-                       (uint32_t)(c0 + (e.step2 ? 2 : 1) * a0),
+                       (uint32_t)(x->base + c0 + (e.step2 ? 2 : 1) * a0),
                        (uint32_t)g.rows * wl * NRX * W,
                        W,
                        (uint32_t)(wl * NRX),
@@ -850,7 +898,7 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
                        cnt[col],
                        cnt[col] + ue * g.rows,
                        0,
-                       (uint32_t)(geo[k + j0].rx + a0),
+                       (uint32_t)(x->base + geo[k + j0].rx + a0),
                        (uint32_t)g.rows * REC,
                        T,
                        NRX + 1,
@@ -862,7 +910,7 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
         }
       }
       for (int j = 0; j < u; j++)
-        x->flush_stage.push_back({(uint32_t)(geo[k + j].rx + NRX * s->stride), (uint32_t)(e.cols * g.rows * n)});
+        flush_stage(geo[k + j].rx + NRX * s->stride, e.cols * g.rows * n);
       k += u;
       continue;
     }
@@ -888,7 +936,7 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
         if (nrun && runs[nrun - 1].b == n)
           break;
         if (pass)
-          return -1;
+          return undo();
       }
     const int nch = (s->length + tc - 1) / tc;
     if (!s->re_map || e.step2)
@@ -906,14 +954,26 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
               crow + c * tc,
               c * tc,
               std::min(tc, s->length - c * tc),
-              !s->re_map ? NR_IRX_AIE_CONTIG : e.step2 ? NR_IRX_AIE_STEP2 : 0,
+              !s->re_map ? NR_IRX_AIE_CONTIG
+              : e.step2  ? NR_IRX_AIE_STEP2
+                         : 0,
               ch_base,
               HDRW + tc / 2,
-              col * g.max_col + cnt[col] + (c - a));
+              col * g.max_col + cnt[col] - cst[col] + (c - a));
       }
       if (m) {
         // the records: the antenna rows and the control row, rows of the PUSCH stride
-        v.push_back({col, S_RX, cnt[col], cnt[col] + m, 0, (uint32_t)e.rx + a * tc, (uint32_t)m * REC, T, NRX + 1, s->stride, tc});
+        v.push_back({col,
+                     S_RX,
+                     cnt[col],
+                     cnt[col] + m,
+                     0,
+                     (uint32_t)(x->base + e.rx + a * tc),
+                     (uint32_t)m * REC,
+                     T,
+                     NRX + 1,
+                     s->stride,
+                     tc});
         for (int u = 0; u < nrun; u++) { // the windows, per run of windows
           const int ua = std::max(a, runs[u].a), ub = std::min(b, runs[u].b);
           if (ua < ub)
@@ -922,7 +982,7 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
                          cnt[col] + ua - a,
                          cnt[col] + ub - a,
                          0,
-                         (uint32_t)(e.ch + runs[u].s0 + (ua - runs[u].a) * runs[u].d),
+                         (uint32_t)(x->base + e.ch + runs[u].s0 + (ua - runs[u].a) * runs[u].d),
                          (uint32_t)(ub - ua) * wl * NRX * W,
                          W,
                          (uint32_t)(wl * NRX),
@@ -932,49 +992,73 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
         cnt[col] += m;
         const int f = (g.rows - m % g.rows) % g.rows;
         if (f) {
-          v.push_back({col, S_CH, cnt[col], cnt[col] + f, 0, g.o_zero, (uint32_t)f * wl * NRX * W, W, (uint32_t)(wl * NRX), W, 1});
-          v.push_back({col, S_RX, cnt[col], cnt[col] + f, 0, g.o_zero, (uint32_t)f * REC, T, NRX + 1, T, 1});
+          v.push_back({col,
+                       S_CH,
+                       cnt[col],
+                       cnt[col] + f,
+                       0,
+                       x->base + g.o_zero,
+                       (uint32_t)f * wl * NRX * W,
+                       W,
+                       (uint32_t)(wl * NRX),
+                       W,
+                       1});
+          v.push_back({col, S_RX, cnt[col], cnt[col] + f, 0, x->base + g.o_zero, (uint32_t)f * REC, T, NRX + 1, T, 1});
           cnt[col] += f;
         }
       }
       a = b;
     }
-    x->flush_stage.push_back({(uint32_t)(e.rx + NRX * s->stride), (uint32_t)(nch * tc)});
+    flush_stage(e.rx + NRX * s->stride, nch * tc);
     k++;
   }
-  // per column: the LLRs of all its chunks (single-layer 64QAM: slots of 4 LLR pairs written 3 words apart, the next RE's
-  // first pair overwriting the fourth)
-  std::vector<task> whole;
+  // per column: the LLRs of the batch's chunks into the context's slice, ahead of their inputs (single-layer 64QAM: slots
+  // of 4 LLR pairs written 3 words apart, the next RE's first pair overwriting the fourth)
+  std::vector<task> outs;
   for (int col = 0; col < C; col++) {
-    if (cnt[col] > (int)g.max_col)
-      return -1;
-    if (cnt[col])
-      whole.push_back(nl == 1 && qm == 6
-                          ? task{col, S_OUT, 0, cnt[col], 1, col * g.max_col * OUTW, cnt[col] * OUTW, 4, T, 3, OUTW}
-                          : task{col, S_OUT, 0, cnt[col], 1, col * g.max_col * OUTW, cnt[col] * OUTW, OUTW / 2, 2, OUTW / 2, OUTW});
+    const int m = cnt[col] - cst[col];
+    if (m > (int)g.max_col)
+      return undo();
+    const uint32_t off = (x->obase + col * g.max_col) * OUTW;
+    if (m)
+      outs.push_back(nl == 1 && qm == 6 ? task{col, S_OUT, cst[col], cnt[col], 1, off, m * OUTW, 4, T, 3, OUTW}
+                                        : task{col, S_OUT, cst[col], cnt[col], 1, off, m * OUTW, OUTW / 2, 2, OUTW / 2, OUTW});
+    if (m)
+      P.read_out.push_back({off, m * OUTW});
   }
-  v.insert(v.begin(), whole.begin(), whole.end());
-  v.insert(v.begin(), x->copies.begin(), x->copies.end());
+  for (int e = 0; e < NR_IRX_MAX_CH; e++)
+    if (ch_used & (1u << e))
+      flush_stage(g.o_ch + e * g.ch_sz, g.ch_sz);
+  P.tasks.insert(P.tasks.end(), outs.begin(), outs.end());
+  P.tasks.insert(P.tasks.end(), v.begin(), v.end());
+  P.layers |= 1u << nl;
+  return 0;
+}
+
+// runs P with the instruction buffer of context x, the LLRs copied into the codewords
+static int execute(plan &P, nr_irx_ctx_t *x)
+{
+  if ((P.layers & 6) == 6 && !g.combined)
+    return -1;
+  std::vector<task> &v = P.tasks;
+  v.insert(v.begin(), P.copies.begin(), P.copies.end());
   pthread_mutex_lock(&g.dev_lock);
-  design *d = use_design(nl);
-  if (!d || build_txn(*d, x, x->copies.size(), whole.size()) != 0) {
+  design *d = use_design(P.layers & 4 ? 2 : 1);
+  if (!d || build_txn(*d, P, x->instr.size(), P.copies.size()) != 0) {
     pthread_mutex_unlock(&g.dev_lock);
     return -1;
   }
   try {
-    memcpy(x->instr.map<uint32_t *>(), x->t.w.data(), x->t.w.size() * 4);
-    x->instr.sync(XCL_BO_SYNC_BO_TO_DEVICE, x->t.w.size() * 4, 0);
-    // what the host wrote and the batch reads: the rows of rxdataF the NPU copies, the staging rows and control rows, the
+    memcpy(x->instr.map<uint32_t *>(), P.t.w.data(), P.t.w.size() * 4);
+    x->instr.sync(XCL_BO_SYNC_BO_TO_DEVICE, P.t.w.size() * 4, 0);
+    // what the host wrote and the run reads: the rows of rxdataF the NPU copies, the staging rows and control rows, the
     // channel estimates
     for (int a = 0; a < NR_IRX_MAX_RX; a++)
-      if (x->flush[a][1] > x->flush[a][0])
-        g.arena.sync(XCL_BO_SYNC_BO_TO_DEVICE, (x->flush[a][1] - x->flush[a][0]) * 4, x->flush[a][0] * 4);
-    for (const auto &f : x->flush_stage)
-      x->stage.sync(XCL_BO_SYNC_BO_TO_DEVICE, (size_t)f.second * 4, (size_t)f.first * 4);
-    for (int e = 0; e < NR_IRX_MAX_CH; e++)
-      if (ch_used & (1u << e))
-        x->stage.sync(XCL_BO_SYNC_BO_TO_DEVICE, (size_t)g.ch_sz * 4, (size_t)(g.o_ch + e * g.ch_sz) * 4);
-    auto run = d->k(3, x->instr, (unsigned)(x->t.w.size() * 4), x->stage, x->out, g.arena_h ? g.arena : x->stage);
+      if (P.flush[a][1] > P.flush[a][0])
+        g.arena.sync(XCL_BO_SYNC_BO_TO_DEVICE, (P.flush[a][1] - P.flush[a][0]) * 4, P.flush[a][0] * 4);
+    for (const auto &f : P.flush_stage)
+      g.stage.sync(XCL_BO_SYNC_BO_TO_DEVICE, (size_t)f.second * 4, (size_t)f.first * 4);
+    auto run = d->k(3, x->instr, (unsigned)(P.t.w.size() * 4), g.stage, g.out, g.arena_h ? g.arena : g.stage);
     if (run.wait(std::chrono::milliseconds(2000)) != ERT_CMD_STATE_COMPLETED) {
       fprintf(stderr, "[inner_rx_aie] run did not complete: the module is disabled\n");
       g.failed = true;
@@ -983,16 +1067,74 @@ extern "C" int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, co
     }
     g.last_run_ns = now_ns();
     pthread_mutex_unlock(&g.dev_lock);
-    for (int col = 0; col < C; col++)
-      if (cnt[col])
-        x->out.sync(XCL_BO_SYNC_BO_FROM_DEVICE, (size_t)cnt[col] * OUTW * 4, (size_t)col * g.max_col * OUTW * 4);
+    for (const auto &r : P.read_out)
+      g.out.sync(XCL_BO_SYNC_BO_FROM_DEVICE, (size_t)r.second * 4, (size_t)r.first * 4);
   } catch (const std::exception &e) {
     fprintf(stderr, "[inner_rx_aie] run: %s\n", e.what());
     g.failed = true;
     pthread_mutex_unlock(&g.dev_lock);
     return -1;
   }
-  for (const nr_irx_aie_hdr_t *h : x->chunks)
-    memcpy(sym[h->sym].llr_cw + (size_t)h->i0 * nl * qm, x->out_h + (size_t)h->out * OUTW * 2, (size_t)h->n * nl * qm * 2);
+  for (const auto &c : P.chunks)
+    memcpy(c.dst, g.out_h + c.src, c.n * 2);
   return 0;
 }
+
+extern "C" {
+
+int nr_irx_run(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, const nr_irx_params_t *p)
+{
+  x->pl.clear();
+  return plan_add(x, x->pl, sym, nsym, p) == 0 ? execute(x->pl, x) : -1;
+}
+
+int nr_irx_submit(nr_irx_ctx_t *x, const nr_irx_sym_t *sym, int nsym, const nr_irx_params_t *p)
+{
+  if (nsym < 1 || nsym > NR_IRX_MAX_SYM || !nr_irx_supported(p->nb_layers, p->nb_rx, p->mod_order, p->detector))
+    return -1;
+  memcpy(x->sym, sym, nsym * sizeof(*sym));
+  x->p = *p;
+  x->nsym = nsym;
+  return 0;
+}
+
+// the submitted batches in one run (the combined design; otherwise a run per batch)
+int nr_irx_flush(nr_irx_ctx_t *const *ctx, int n, int *ret)
+{
+  int fails = 0;
+  plan *P = NULL;
+  nr_irx_ctx_t *x0 = NULL;
+  for (int i = 0; i < n; i++) {
+    nr_irx_ctx_t *x = ctx[i];
+    ret[i] = 0;
+    if (!x->nsym)
+      continue;
+    if (!g.combined) {
+      ret[i] = nr_irx_run(x, x->sym, x->nsym, &x->p);
+      fails += ret[i] != 0;
+      x->nsym = 0;
+      continue;
+    }
+    if (!P) {
+      x0 = x;
+      P = &x->pl;
+      P->clear();
+    }
+    if (plan_add(x, *P, x->sym, x->nsym, &x->p) != 0) {
+      ret[i] = -1;
+      fails++;
+      x->nsym = 0;
+    }
+  }
+  if (P && !P->tasks.empty() && execute(*P, x0) != 0)
+    for (int i = 0; i < n; i++)
+      if (ctx[i]->nsym) {
+        ret[i] = -1;
+        fails++;
+      }
+  for (int i = 0; i < n; i++)
+    ctx[i]->nsym = 0;
+  return fails ? -1 : 0;
+}
+
+} // extern "C"

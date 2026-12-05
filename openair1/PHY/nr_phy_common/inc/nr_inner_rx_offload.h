@@ -26,6 +26,7 @@ extern "C" {
 #define NR_IRX_MAX_SYM 14
 #define NR_IRX_MAX_CH 4 ///< channel estimates (DMRS symbols) per batch
 #define NR_IRX_MAX_RX 8 ///< Rx antennas of rx_ant
+#define NR_IRX_MAX_PENDING 16 ///< PUSCHs submitted per slot
 
 /// One OFDM symbol of a batch
 typedef struct {
@@ -82,6 +83,12 @@ typedef void(nr_irx_release_t)(nr_irx_ctx_t *ctx);
 typedef void *(nr_irx_staging_t)(nr_irx_ctx_t *ctx, int k, int which);
 /// synchronous: sym[] point into the context's staging (llr_cw: host pointer into the codeword buffer); 0 on success
 typedef int(nr_irx_run_t)(nr_irx_ctx_t *ctx, const nr_irx_sym_t *sym, int nsym, const nr_irx_params_t *p);
+/// optional (NULL if the module has none): run's batch kept in the context, to run with those of other contexts at flush;
+/// sym[] and what it points to must stay as they are until then. 0 if accepted
+typedef int(nr_irx_submit_t)(nr_irx_ctx_t *ctx, const nr_irx_sym_t *sym, int nsym, const nr_irx_params_t *p);
+/// optional, synchronous: the batches submitted to ctx[0..n), together where the module can (one accelerator run per slot
+/// instead of one per PUSCH); ret[i]: run's result for ctx[i] (0 also without a submitted batch). 0 if all succeeded
+typedef int(nr_irx_flush_t)(nr_irx_ctx_t *const *ctx, int n, int *ret);
 /// makes [ptr, ptr + bytes) readable by the module (rxdataF), idempotent for a registered ptr: 0 when registered (rx_ant
 /// may point into it), 1 when the module reads extracted RX in the RX staging faster, < 0 on error
 typedef int(nr_irx_register_host_t)(const void *ptr, size_t bytes);
@@ -103,6 +110,8 @@ typedef struct {
   nr_irx_register_host_t *register_host;
   nr_irx_alloc_host_t *alloc_host;
   nr_irx_free_host_t *free_host;
+  nr_irx_submit_t *submit;
+  nr_irx_flush_t *flush;
 } nr_irx_interface_t;
 
 /// Initializes the module named by loader.inner_rx.shlibversion (loaded at its first use, once per process) for at least

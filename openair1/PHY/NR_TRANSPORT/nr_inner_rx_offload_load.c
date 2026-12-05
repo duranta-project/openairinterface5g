@@ -2,6 +2,8 @@
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  */
 
+#define _GNU_SOURCE // RTLD_DEFAULT
+#include <dlfcn.h>
 #include <string.h>
 #include <stdlib.h>
 #include "nr_inner_rx_offload.h"
@@ -53,6 +55,11 @@ static int irx_dlopen(void)
                              .register_host = (nr_irx_register_host_t *)f[7].fptr,
                              .alloc_host = (nr_irx_alloc_host_t *)f[8].fptr,
                              .free_host = (nr_irx_free_host_t *)f[9].fptr};
+  // optional entry points (the library is loaded RTLD_GLOBAL)
+  lib.submit = (nr_irx_submit_t *)dlsym(RTLD_DEFAULT, "nr_irx_submit");
+  lib.flush = (nr_irx_flush_t *)dlsym(RTLD_DEFAULT, "nr_irx_flush");
+  if (!lib.submit || !lib.flush)
+    lib.submit = NULL, lib.flush = NULL;
   lib_state = 1;
   return 0;
 }
