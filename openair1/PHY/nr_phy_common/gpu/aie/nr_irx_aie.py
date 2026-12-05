@@ -12,7 +12,7 @@
 # (one group per column, the streams in this order) gives the host the shim channel aiecc assigned to each stream, from
 # the instruction stream generated with the xclbin.
 #
-# usage: nr_irx_aie.py <nb_rx> <layers> <columns> <rows>
+# usage: nr_irx_aie.py <nb_rx> <layers: 1, 2 or 12 (both)> <columns> <rows>
 
 import sys
 import numpy as np
@@ -23,7 +23,8 @@ from aie.helpers.taplib import TensorAccessPattern
 from aie.iron.controlflow import range_
 
 NRX = int(sys.argv[1])
-NL = int(sys.argv[2])
+NL = int(sys.argv[2])  # 12: both receivers (nr_irx_aie_kernel chooses per chunk)
+NLW = 2 if NL == 12 else NL  # layers of the channel window
 COLS = int(sys.argv[3])
 ROWS = int(sys.argv[4])
 assert 1 <= COLS <= 4 and 1 <= ROWS <= 4  # the window splits use the memtiles of columns COLS..2 COLS - 1
@@ -31,7 +32,7 @@ T = 256 if NRX <= 4 else 128  # REs per chunk
 W = T + 32  # channel window per chunk (the REs of the chunk and the PTRS REs between them)
 REC = (NRX + 1) * T  # chunk record (int32 words): RX rows, then the control row
 LB = 256  # loopback copy element (int32 words)
-CH = NL * NRX * W
+CH = NLW * NRX * W
 OUT = T * 8  # int16 LLRs per chunk
 
 STAGE = 1 << 20  # nominal sizes: the host's sequences address its own buffers
@@ -41,7 +42,8 @@ w32 = lambda n: np.ndarray[(n,), np.dtype[np.int32]]
 w16 = lambda n: np.ndarray[(n,), np.dtype[np.int16]]
 rec_t, ch_t, out_t = w32(REC), w32(CH), w16(OUT)
 
-kern = Kernel(f"nr_irx_aie_{NL}layer", f"nr_irx_aie_kernel_{NRX}l{NL}.o", [rec_t, ch_t, out_t])
+kern = Kernel("nr_irx_aie_kernel" if NL == 12 else f"nr_irx_aie_{NL}layer", f"nr_irx_aie_kernel_{NRX}l{NL}.o",
+              [rec_t, ch_t, out_t])
 
 
 # a unit: a channel window, then the records that share it (1 + the first record's header field extra; aiecc

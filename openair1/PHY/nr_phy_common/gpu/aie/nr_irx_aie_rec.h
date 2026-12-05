@@ -24,7 +24,12 @@
 #define NR_IRX_AIE_CH(nrx, nl) ((nl) * (nrx) * NR_IRX_AIE_W(nrx)) // channel window [nl][nrx][W] (c16)
 #define NR_IRX_AIE_OUT(nrx) (NR_IRX_AIE_T(nrx) * 8) // int16 per chunk
 
-enum { NR_IRX_AIE_CONTIG = 1, NR_IRX_AIE_SCR = 2, NR_IRX_AIE_STEP2 = 4 };
+enum {
+  NR_IRX_AIE_CONTIG = 1,
+  NR_IRX_AIE_SCR = 2,
+  NR_IRX_AIE_STEP2 = 4,
+  NR_IRX_AIE_2L = 8, // a 2-layer chunk (the combined design runs both receivers)
+};
 
 typedef struct {
   int32_t n; // REs of the chunk (up to T, or T / 2 on symbols whose channel spans two windows); 0: a filler chunk
