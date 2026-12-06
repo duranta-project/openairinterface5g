@@ -195,7 +195,7 @@ Work is cut into **chunks of T = 256 REs** of one symbol (T = 128 for more than 
 record  (int32 words, (NRX+1) x T):   row 0..3   RX of antenna 0..3, c16 per word, T REs
                                       row 4      control row: header (16 words) | RE map (uint16) | scrambling words
 window  (c16, [NL][NRX][W], W = T + 32): channel estimates covering the chunk's REs (plus the PTRS gaps)
-output  (int16, T x 8):               the chunk's LLRs, [n][Qm * NL]  (1-layer 64QAM: slots of 8, last pair a filler)
+output  (int16, T x 8):               the chunk's LLRs, [n][Qm * NL]  (1-layer 64QAM: slots of 8, last pair a filler the host drops)
 ```
 
 The header (`nr_irx_aie_hdr_t`) carries:
@@ -299,7 +299,7 @@ Measured on hafnium on 2026-12-03: default power mode, keep-alive on unless note
 | 2 layers 16QAM (MCS 5) | 809 µs | 637 µs | 985 µs | 1.59 → 1.40 s |
 | 2 layers QPSK (MCS 2) | 384 µs | 360 µs | 737 µs | 1.25 → 1.17 s |
 
-All runs had 0 block errors. The NPU's main value is taking work off the CPU, but per slot it is also faster than one Zen 5 core for 2-layer 16QAM. 1-layer 64QAM is an outlier (§8).
+All runs had 0 block errors. The NPU's main value is taking work off the CPU, but per slot it is also faster than one Zen 5 core for 2-layer 16QAM. The 1-layer 64QAM row predates the host-side compaction of its LLRs (§8, item 1): it is now 268 µs in `nr_ulsim` and 321 µs in `nr_dlsim` (2026-12-06).
 
 ### nr_dlsim (UE, 200 slots, PDSCH inner RX per slot)
 
@@ -344,7 +344,7 @@ With a design per layer count (`NR_IRX_AIE_COMBINED=0`) the flush runs each batc
 |---|---|---|
 | 1 layer QPSK | 128 µs (29 µs) | 150 µs (42 µs) |
 | 1 layer 16QAM | 128 µs (34 µs) | 146 µs (46 µs) |
-| 1 layer 64QAM | **326 µs** (38 µs) | 346 µs (51 µs) |
+| 1 layer 64QAM | 148 µs (44 µs), was 326 µs (38 µs) | 168 µs (53 µs), was 346 µs (51 µs) |
 | 1 layer 256QAM | 145 µs (39 µs) | 168 µs (52 µs) |
 | 2 layers QPSK | 154 µs (33 µs) | 181 µs (47 µs) |
 | 2 layers 16QAM | 253 µs (40 µs) | 276 µs (54 µs) |
@@ -388,7 +388,7 @@ The fixed-range step only paid off once the idle wake-up, which had been hiding 
 
 These are the open points, roughly by expected payoff. None has been tried unless stated.
 
-1. **1-layer 64QAM is about 2.5× slower than 256QAM** (906 vs 320 µs in `nr_ulsim`, 326 vs 145 µs in the module test), although it moves less data. Its output is special: the kernel writes 4-pair slots and the shim S2MM BD uses 4-word elements 3 words apart (`d0 = 4`, stride 3), so the next RE overwrites the filler pair. Small-element strided DMA is known to be slow (§9), so this is the first suspect. Writing packed 3-pair LLRs in the kernel, or a dense output with the host compacting, should be measured.
+1. **1-layer 64QAM: the host drops the filler pair.** The kernel writes each RE's 6 LLRs in a slot of 4 pairs. The output DMA used to drop the filler with 4-word elements 3 words apart, which made 64QAM 2.5–3.5× slower than 256QAM (`nr_ulsim` 273 PRB: 860 µs). The output DMA is now linear and the host compacts while copying into the codeword: 268 µs (256QAM: 242 µs), `nr_dlsim` 949 → 321 µs, LLRs unchanged. The copy costs ~10 µs more host CPU per run (module test 33 → 44 µs); packed 3-pair slots written by the kernel would remove it, if the 98 bytes of program memory headroom allow (§6.6).
 2. **Data movement dominates the single-layer case.** The core-scaling table above shows it. Ideas:
    - send the channel estimates at int8/bfp16 precision, if BLER allows;
    - avoid the staging copy for RE-mapped symbols (DMRS/PTRS) with a shim BD per run of contiguous REs;
@@ -408,7 +408,7 @@ These are the open points, roughly by expected payoff. None has been tried unles
 - **Program memory is 16 KB per core**, whatever the linker script says (§6.6). Template variants cost ~1 KB each; prefer run-time loops. The failure shows only when aiecc generates the CDO ("Overflow of program memory").
 - **Data memory is 64 KB per core,** shared by the FIFO buffers (double-buffered), the stack and statics. The kernel stack frame is ~3 KB for 1 layer and 0x1380 for 2 layers. The design sets 0x1000 / 0x1A00; with the default 0x800 the stack overflows into the input buffers and **the NPU hangs** (XRT reports "unexpected command state").
 - **Hangs:** a run that doesn't complete within 2 s disables the module for the rest of the process (`[inner_rx_aie] run did not complete`). After a hang, check `xrt-smi examine`; reloading the driver may be needed.
-- **DMA:** strided shim reads and writes with small (4-byte) elements are much slower than whole windows. `aie::interleave_custom_static` is very slow (no hardware shuffle); keep data planar.
+- **DMA:** strided shim reads and writes with small (4-byte) elements are much slower than whole windows: a 64QAM output BD with 4-word elements 3 words apart made the whole run ~3.5× slower (§8, item 1). `aie::interleave_custom_static` is very slow (no hardware shuffle); keep data planar.
 - **Coherence:** always `sync` what the host wrote before a run (§6.4).
 - **AIE2P has no IEEE fp16 vectors.** It has bf16, bfp16 (MX9) and emulated fp32. The fp16 intrinsics in AMD's "AIE-ML v2" documents (AM027, UG1639) are for `aie2ps`, a different chip.
 
