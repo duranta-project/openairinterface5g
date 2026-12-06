@@ -6,7 +6,7 @@
  * of T words: header, RE map (uint16, T / 2 words), scrambling words. The host writes the control row in the RX staging,
  * after the antennas' rows, so the RX stream carries it. The channel window [nb_layers][nb_rx][W] comes on the core's
  * other input channel. The kernel writes the chunk's LLRs [n][Qm nb_layers] (single-layer 64QAM: [n][8], the last pair of
- * each RE a filler the host's output DMA overwrites) into an output element of T * 8 int16.
+ * each RE a filler the host drops) into an output element of T * 8 int16.
  */
 
 #ifndef NR_IRX_AIE_REC_H

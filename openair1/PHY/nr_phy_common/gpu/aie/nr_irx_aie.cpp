@@ -145,7 +145,8 @@ struct plan {
   std::vector<task> copies;
   struct ret {
     int16_t *dst;
-    size_t src, n; // int16 in the output buffer
+    size_t src, n; // int16 in the output buffer, int16 into dst
+    bool slot8; // single-layer 64QAM: the kernel's 4-pair slot per RE, the last pair a filler
   };
   std::vector<ret> chunks; // the LLRs of the chunks (not the fillers) back into the codewords
   std::vector<std::pair<uint32_t, uint32_t>> flush_stage, read_out; // words the host wrote, words of LLRs to read back
@@ -842,7 +843,8 @@ static int plan_add(nr_irx_ctx_t *x, plan &P, const nr_irx_sym_t *sym, int nsym,
     if (s->scramble)
       memcpy(r + scr_off, scr_h + b0 / 32, ((h->scr_shift + n * nl * qm) / 32 + 2) * 4);
     if (n)
-      P.chunks.push_back({s->llr_cw + (size_t)i0 * nl * qm, (size_t)(x->obase + out) * OUTW * 2, (size_t)n * nl * qm});
+      P.chunks.push_back(
+          {s->llr_cw + (size_t)i0 * nl * qm, (size_t)(x->obase + out) * OUTW * 2, (size_t)n * nl * qm, nl == 1 && qm == 6});
     return h;
   };
   for (int k = 0; k < nsym;) {
@@ -1012,19 +1014,19 @@ static int plan_add(nr_irx_ctx_t *x, plan &P, const nr_irx_sym_t *sym, int nsym,
     flush_stage(e.rx + NRX * s->stride, nch * tc);
     k++;
   }
-  // per column: the LLRs of the batch's chunks into the context's slice, ahead of their inputs (single-layer 64QAM: slots
-  // of 4 LLR pairs written 3 words apart, the next RE's first pair overwriting the fourth)
+  // per column: the LLRs of the batch's chunks into the context's slice, ahead of their inputs, as the kernel writes them
+  // (single-layer 64QAM: a slot of 4 LLR pairs per RE, compacted by the host; a strided output DMA dropping the filler
+  // pair made the run ~3.5x slower)
   std::vector<task> outs;
   for (int col = 0; col < C; col++) {
     const int m = cnt[col] - cst[col];
     if (m > (int)g.max_col)
       return undo();
     const uint32_t off = (x->obase + col * g.max_col) * OUTW;
-    if (m)
-      outs.push_back(nl == 1 && qm == 6 ? task{col, S_OUT, cst[col], cnt[col], 1, off, m * OUTW, 4, T, 3, OUTW}
-                                        : task{col, S_OUT, cst[col], cnt[col], 1, off, m * OUTW, OUTW / 2, 2, OUTW / 2, OUTW});
-    if (m)
+    if (m) {
+      outs.push_back(task{col, S_OUT, cst[col], cnt[col], 1, off, m * OUTW, OUTW / 2, 2, OUTW / 2, OUTW});
       P.read_out.push_back({off, m * OUTW});
+    }
   }
   for (int e = 0; e < NR_IRX_MAX_CH; e++)
     if (ch_used & (1u << e))
@@ -1075,8 +1077,15 @@ static int execute(plan &P, nr_irx_ctx_t *x)
     pthread_mutex_unlock(&g.dev_lock);
     return -1;
   }
-  for (const auto &c : P.chunks)
-    memcpy(c.dst, g.out_h + c.src, c.n * 2);
+  for (const auto &c : P.chunks) {
+    const int16_t *o = g.out_h + c.src;
+    if (!c.slot8) {
+      memcpy(c.dst, o, c.n * 2);
+      continue;
+    }
+    for (size_t i = 0, j = 0; j < c.n; i += 8, j += 6)
+      memcpy(c.dst + j, o + i, 12);
+  }
   return 0;
 }
 
