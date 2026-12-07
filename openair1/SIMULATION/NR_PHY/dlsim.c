@@ -1076,7 +1076,7 @@ int main(int argc, char **argv)
 
   for (SNR = snr0; SNR < snr1 && !stop; SNR += .2) {
 
-    reset_meas(&gNB->phy_proc_tx);
+    reset_meas(&gNB->gnb_tx_procedures_stats);
     reset_meas(&gNB->dlsch_layer_clear_stats);
     reset_meas(&gNB->dlsch_crc_stats);
     reset_meas(&gNB->dlsch_modulation_stats);
@@ -1167,9 +1167,9 @@ int main(int argc, char **argv)
           LOG_D(PHY,"[DLSIM] PTRS Symbols in a slot: %2u, RE per Symbol: %3u, RE in a slot %4d\n", ptrsSymbPerSlot, ptrsRePerSymb, ptrsSymbPerSlot * ptrsRePerSymb);
         }
 
-        start_meas(&gNB->phy_proc_tx);
+        start_meas(&gNB->gnb_tx_procedures_stats);
         phy_procedures_gNB_TX(gNB, &Sched_INFO->DL_req, &Sched_INFO->TX_req, &Sched_INFO->UL_dci_req, frame, slot);
-        stop_meas(&gNB->phy_proc_tx);
+        stop_meas(&gNB->gnb_tx_procedures_stats);
 
         if (n_trials==1) {
           LOG_M("txsigF0.m",
@@ -1473,7 +1473,7 @@ int main(int argc, char **argv)
              g_mcsIndex,
              UE->dl_harq_processes[0][slot].C,
              8 * pdsch_pdu_rel15->TBSize[0]);
-      printDistribution(&gNB->phy_proc_tx, "PHY proc tx");
+      printDistribution(&gNB->gnb_tx_procedures_stats, "PHY proc tx");
       printStatIndent2(&gNB->dci_generation_stats, "DCI encoding time");
       printStatIndent2(&gNB->dlsch_encoding_stats,"DLSCH encoding time");
       printStatIndent3(&gNB->dlsch_ldpc_encode_stats,"LDPC encoding time");
