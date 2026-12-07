@@ -190,6 +190,14 @@ These modes of operation are supported:
   - Radio bearer establishment/handling and association with PDCP entities
   - Interfaces with RRC, RLC
   - Interfaces with gtp-u (data Tx/Rx over N3 and F1-U interfaces)
+  - Data flow control via nr-up
+
+### gNB NR user plane (nr-up)
+
+- DRB flow control at the PDCP host (TS 38.425, [`nr-up.md`](../openair2/LAYER2/nr_up/nr-up.md))
+  - Per-DRB Desired Buffer Size admission
+  - Autonomous DDDS, Report Polling to refresh DBS
+  - F1-U DL USER DATA and DDDS
 
 ### gNB SDAP
 
