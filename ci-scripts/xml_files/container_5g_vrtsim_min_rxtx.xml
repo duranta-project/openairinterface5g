@@ -44,8 +44,8 @@
 
   <testCase>
     <class>Iperf</class>
-    <desc>Iperf UE (bidir/7Mbps/UDP)(20 sec)</desc>
-    <iperf_args>-i1 -t20 -u -b2M --bidir</iperf_args>
+    <desc>Iperf UE (bidir/3Mbps/UDP)(20 sec)</desc>
+    <iperf_args>-i1 -t20 -u -b4M --bidir</iperf_args>
     <id>rfsim5g_ue</id>
     <node>localhost</node>
     <svr_id>rfsim5g_ext_dn</svr_id>

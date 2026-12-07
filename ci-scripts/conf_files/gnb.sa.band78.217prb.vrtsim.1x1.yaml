@@ -16,6 +16,7 @@ gNBs:
             sd: 0xffffff
     nr_cellid: 12345678
     min_rxtxtime: 2
+    min_k1: 4
     pusch_AntennaPorts: 1
     pdsch_AntennaPorts_XP: 1
 
