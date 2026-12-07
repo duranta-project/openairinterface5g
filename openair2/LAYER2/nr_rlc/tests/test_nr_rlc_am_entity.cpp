@@ -12,6 +12,7 @@ extern "C" {
 extern configmodule_interface_t *uniqCfg;
 }
 #include <iostream>
+#include <vector>
 
 int sdu_delivered_count = 0;
 int sdu_acked_count = 0;
@@ -268,6 +269,109 @@ TEST(nr_rlc_am_entity, test_receiver_reassembly_timer)
 
   tx_entity->delete_entity(tx_entity);
   rx_entity->delete_entity(rx_entity);
+}
+
+/* SDUs delivered by the receiving entity */
+struct rx_sink {
+  std::vector<std::vector<char>> sdus;
+};
+
+static void record_sdu(void *data, nr_rlc_entity_t *entity, char *buf, int size)
+{
+  UNUSED(entity);
+  ((rx_sink *)data)->sdus.emplace_back(buf, buf + size);
+}
+
+static nr_rlc_entity_t *new_rx_entity(rx_sink *sink)
+{
+  return new_nr_rlc_entity_am(100000,
+                              100000,
+                              record_sdu,
+                              sink,
+                              sdu_successful_delivery,
+                              NULL,
+                              max_retx_reached,
+                              NULL,
+                              45,
+                              35,
+                              0,
+                              -1,
+                              -1,
+                              8,
+                              12);
+}
+
+/* AMD PDU, 12-bit SN (TS 38.322 6.2.2.4); si: 0 whole SDU, 1 first, 2 last, 3 middle segment */
+static std::vector<char> amd_pdu(int si, int sn, int so, const std::vector<char> &data)
+{
+  std::vector<char> pdu = {(char)(0x80 | si << 4 | sn >> 8), (char)(sn & 0xff)};
+  if (si >= 2) {
+    pdu.push_back(so >> 8);
+    pdu.push_back(so & 0xff);
+  }
+  pdu.insert(pdu.end(), data.begin(), data.end());
+  return pdu;
+}
+
+static void send(nr_rlc_entity_t *rx, std::vector<char> pdu)
+{
+  rx->recv_pdu(rx, pdu.data(), pdu.size());
+}
+
+static std::vector<char> sdu_of(int n, int size)
+{
+  std::vector<char> sdu(size);
+  for (int i = 0; i < size; i++)
+    sdu[i] = n * 7 + i;
+  return sdu;
+}
+
+TEST(nr_rlc_am_entity, whole_sdus)
+{
+  rx_sink sink;
+  nr_rlc_entity_t *rx = new_rx_entity(&sink);
+  /* 2 twice while 1 is missing: the second one is a duplicate within the window */
+  for (int sn : {0, 2, 2, 1, 3})
+    send(rx, amd_pdu(0, sn, 0, sdu_of(sn, 1500)));
+  EXPECT_EQ(sink.sdus, (std::vector<std::vector<char>>{sdu_of(0, 1500), sdu_of(2, 1500), sdu_of(1, 1500), sdu_of(3, 1500)}));
+  EXPECT_EQ(rx->stats.rxpdu_dup_pkts, 1u);
+  rx->delete_entity(rx);
+}
+
+TEST(nr_rlc_am_entity, segments_reassembled)
+{
+  rx_sink sink;
+  nr_rlc_entity_t *rx = new_rx_entity(&sink);
+  std::vector<char> sdu = sdu_of(1, 1000);
+  auto part = [&](int from, int to) { return std::vector<char>(sdu.begin() + from, sdu.begin() + to); };
+  send(rx, amd_pdu(2, 0, 600, part(600, 1000)));
+  send(rx, amd_pdu(1, 0, 0, part(0, 300)));
+  EXPECT_TRUE(sink.sdus.empty());
+  send(rx, amd_pdu(3, 0, 300, part(300, 600)));
+  EXPECT_EQ(sink.sdus, std::vector<std::vector<char>>{sdu});
+  rx->delete_entity(rx);
+}
+
+/* a segment, then the SDU whole (retransmitted with a larger grant) */
+TEST(nr_rlc_am_entity, whole_sdu_after_a_segment)
+{
+  std::vector<char> sdu = sdu_of(1, 1000);
+  /* first segment: stays first in the list, the SDU is reassembled;
+   * last segment: the whole SDU comes first and is delivered from its PDU */
+  for (int si : {1, 2}) {
+    rx_sink sink;
+    nr_rlc_entity_t *rx = new_rx_entity(&sink);
+    int so = si == 1 ? 0 : 600;
+    int end = si == 1 ? 300 : 1000;
+    send(rx, amd_pdu(si, 0, so, std::vector<char>(sdu.begin() + so, sdu.begin() + end)));
+    EXPECT_TRUE(sink.sdus.empty());
+    send(rx, amd_pdu(0, 0, 0, sdu));
+    EXPECT_EQ(sink.sdus, std::vector<std::vector<char>>{sdu}) << "segment si " << si;
+    /* the SN is delivered: what follows goes up at once */
+    send(rx, amd_pdu(0, 1, 0, sdu_of(2, 100)));
+    EXPECT_EQ(sink.sdus, (std::vector<std::vector<char>>{sdu, sdu_of(2, 100)})) << "segment si " << si;
+    rx->delete_entity(rx);
+  }
 }
 
 int main(int argc, char **argv)
