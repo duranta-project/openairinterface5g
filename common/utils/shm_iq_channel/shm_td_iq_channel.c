@@ -218,6 +218,12 @@ sample_t *shm_td_iq_channel_tx_ptr(ShmTDIQChannel *channel, uint64_t timestamp, 
   return channel->tx_iq_data + antenna * CIRCULAR_BUFFER_SIZE + first_sample;
 }
 
+sample_t *shm_td_iq_channel_tx_ring(ShmTDIQChannel *channel, size_t *bytes)
+{
+  *bytes = (size_t)channel->nb_tx_ant * CIRCULAR_BUFFER_SIZE * sizeof(sample_t);
+  return channel->tx_iq_data;
+}
+
 IQChannelErrorType shm_td_iq_channel_tx_commit(ShmTDIQChannel *channel, uint64_t timestamp, uint64_t num_samples, int antenna)
 {
   if (timestamp >= atomic_load_explicit(&channel->data->timestamp, memory_order_relaxed))

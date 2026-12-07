@@ -82,6 +82,11 @@ IQChannelErrorType shm_td_iq_channel_tx(ShmTDIQChannel *channel,
 sample_t *shm_td_iq_channel_tx_ptr(ShmTDIQChannel *channel, uint64_t timestamp, uint64_t num_samples, int antenna);
 
 /**
+ * The TX ring of this side (all antennas), for example to register it with a GPU. Returns its size in bytes in *bytes.
+ */
+sample_t *shm_td_iq_channel_tx_ring(ShmTDIQChannel *channel, size_t *bytes);
+
+/**
  * Call after the in-place write. TOO_LATE (span cleared) if the reader passed the span during the write.
  */
 IQChannelErrorType shm_td_iq_channel_tx_commit(ShmTDIQChannel *channel, uint64_t timestamp, uint64_t num_samples, int antenna);
