@@ -26,7 +26,7 @@
 #include "ldpc_encode_parity_check_cuda.c"
 
 // code blocks of a TB, and groups of 32 of them
-#define MAX_SEG MAX_NUM_NR_DLSCH_SEGMENTS
+#define MAX_SEG (MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * NR_MAX_NB_LAYERS)
 #define MAX_SEGx32 ((MAX_SEG + 31) / 32)
 
 uint32_t *c_dev;

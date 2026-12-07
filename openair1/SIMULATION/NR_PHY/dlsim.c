@@ -1031,18 +1031,18 @@ int main(int argc, char **argv)
   int rx_size = (((14 * UE->frame_parms.N_RB_DL * 12 * sizeof(int32_t)) + 15) >> 4) << 4;
   UE->phy_sim_rxdataF = calloc_or_fail(sizeof(int32_t *) * UE->frame_parms.nb_antennas_rx * g_nrOfLayers,
                                        UE->frame_parms.samples_per_slot_wCP * sizeof(int32_t));
-  UE->phy_sim_pdsch_llr = calloc_or_fail(1, (8 * (3 * 8 * 8448)) * sizeof(int16_t)); // Max length
+  UE->phy_sim_pdsch_llr = calloc_or_fail(1, (8 * (3 * 8 * NR_MAX_BLOCK_LENGTH)) * sizeof(int16_t)); // Max length
   UE->phy_sim_pdsch_rxdataF_ext = calloc_or_fail(sizeof(int32_t *) * UE->frame_parms.nb_antennas_rx * g_nrOfLayers, rx_size);
   UE->phy_sim_pdsch_rxdataF_comp = calloc_or_fail(sizeof(int32_t *) * UE->frame_parms.nb_antennas_rx * g_nrOfLayers, rx_size);
   UE->phy_sim_pdsch_dl_ch_estimates = calloc_or_fail(sizeof(int32_t *) * UE->frame_parms.nb_antennas_rx * g_nrOfLayers, rx_size);
   UE->phy_sim_pdsch_dl_ch_estimates_ext =
       calloc_or_fail(sizeof(int32_t *) * UE->frame_parms.nb_antennas_rx * g_nrOfLayers, rx_size);
-  int a_segments = MAX_NUM_NR_DLSCH_SEGMENTS; // number of segments to be allocated
+  int a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * g_nrOfLayers; // number of segments to be allocated
   if (g_rbSize != 273) {
-    a_segments = a_segments*g_rbSize;
-    a_segments = (a_segments/273)+1;
+    a_segments = a_segments * g_rbSize;
+    a_segments = (a_segments / 273) + 1;
   }
-  uint32_t dlsch_bytes = a_segments*1056;  // allocated bytes per segment
+  uint32_t dlsch_bytes = a_segments * 1056;  // allocated bytes per segment
   UE->phy_sim_dlsch_b = calloc_or_fail(1, dlsch_bytes);
 
   // csv file

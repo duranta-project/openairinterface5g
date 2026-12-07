@@ -882,7 +882,7 @@ typedef struct NR_UE_MAC_INST_s {
   nr_sci_pdu_t sci2_pdu;
   /* Sized like the UL-SCH scheduler's own PDU buffer, so any transport block
    * the LDPC segmentation can carry fits whatever the pool configures. */
-  uint8_t slsch_payload[MAX_NUM_NR_ULSCH_SEGMENTS * 1056];
+  uint8_t slsch_payload[MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * NR_MAX_NB_LAYERS * 1056];
   time_stats_t rlc_data_req;
   int src_id;
   bool is_synced;
