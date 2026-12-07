@@ -183,6 +183,18 @@ static void reassemble_and_deliver(nr_rlc_entity_am_t *entity, int sn)
 
   pdu = nr_rlc_rx_manager_get_pdu_from_sn(entity->rx, sn);
 
+  /* the whole SDU is in one PDU: deliver it from there, without reassembling */
+  if (pdu->so == 0 && pdu->is_last && pdu->size <= NR_SDU_MAX) {
+    entity->common.deliver_sdu(entity->common.deliver_sdu_data, (nr_rlc_entity_t *)entity, pdu->data, pdu->size);
+    entity->common.stats.txsdu_pkts++;
+    for (; pdu != NULL; pdu = pdu->next) {
+      free(pdu->data);
+      pdu->data = NULL;
+      entity->rx_size -= pdu->size;
+    }
+    return;
+  }
+
   /* reassemble - free 'data' of each segment after processing */
   while (pdu != NULL) {
     if (pdu->so > so && !bad_sdu) {
