@@ -427,7 +427,6 @@ static void deliver_sdu(void *_ue, nr_rlc_entity_t *entity, char *buf, int size)
   int is_srb;
   int rb_id;
   protocol_ctxt_t ctx;
-  uint8_t *memblock;
   int i;
 
   /* is it SRB? */
@@ -502,25 +501,23 @@ rb_found:
         return;
       }
     }
+  } else if (!is_gnb && is_srb) {
+    MessageDef *msg = itti_alloc_new_message(TASK_RLC_ENB, 0, NR_RRC_RAW_PDCP);
+    AssertFatal(msg != NULL, "OUT OF MEMORY\n");
+    uint8_t *message_buffer = itti_malloc (TASK_RLC_ENB, NR_RRC_RAW_PDCP, size);
+    memcpy (message_buffer, buf, size);
+    NR_RRC_RAW_PDCP(msg).ue_id = ctx.rntiMaybeUEid;
+    NR_RRC_RAW_PDCP(msg).rb_id = rb_id;
+    NR_RRC_RAW_PDCP(msg).buffer_size = size;
+    NR_RRC_RAW_PDCP(msg).buffer = message_buffer;
+    itti_send_msg_to_task(TASK_RRC_NRUE, 0, msg);
+    return;
   }
 
   /* DRB UL: nr-up backend (F1-U or mono/UE direct) */
   if (!is_srb) {
     nr_up_dds_user_data(&ctx, ue->ue_id, rb_id, (uint8_t *)buf, size, entity->available_tx_space(entity));
     return;
-  }
-
-  /* SRB: UE or monolithic direct RLC to local PDCP */
-  memblock = malloc16(size);
-  if (memblock == NULL) {
-    LOG_E(RLC, "%s:%d:%s: ERROR: malloc16 failed\n", __FILE__, __LINE__, __FUNCTION__);
-    exit(1);
-  }
-  memcpy(memblock, buf, size);
-  LOG_D(PDCP, "Calling PDCP layer from RLC in %s\n", __FUNCTION__);
-  if (!nr_pdcp_data_ind(&ctx, is_srb, rb_id, size, memblock)) {
-    LOG_E(RLC, "%s:%d:%s: ERROR: pdcp_data_ind failed\n", __FILE__, __LINE__, __FUNCTION__);
-    /* what to do in case of failure? for the moment: nothing */
   }
 }
 

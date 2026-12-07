@@ -239,24 +239,6 @@ bool nr_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
                       const sdu_size_t sdu_buffer_size,
                       uint8_t *const sdu_buffer)
 {
-  /* for SRB, send the raw data to RRC so that the content of the packet
-   * is fully processed (PDCP treatment + RRC treatment) before processing
-   * the next packet (PDCP treatment of the next packet could start before
-   * RRC treatment of the current packet finishes; RRC treatment may change
-   * settings of the PDCP entity - think: security keys - thay may influence
-   * PDCP treatment of the next packet)
-   */
-  if (srb_flagP) {
-    MessageDef *msg = itti_alloc_new_message(TASK_RLC_ENB, 0, NR_RRC_RAW_PDCP);
-    AssertFatal(msg != NULL, "OUT OF MEMORY\n");
-    NR_RRC_RAW_PDCP(msg).ue_id = ctxt_pP->rntiMaybeUEid;
-    NR_RRC_RAW_PDCP(msg).rb_id = rb_id;
-    NR_RRC_RAW_PDCP(msg).buffer_size = sdu_buffer_size;
-    NR_RRC_RAW_PDCP(msg).buffer = sdu_buffer;
-    itti_send_msg_to_task(ctxt_pP->enb_flag ? TASK_RRC_GNB : TASK_RRC_NRUE, 0, msg);
-    return true;
-  }
-
   enqueue_pdcp_data_ind(ctxt_pP, srb_flagP, rb_id, sdu_buffer_size, sdu_buffer);
   return true;
 }
