@@ -24,7 +24,7 @@
 #include "openair3/UTILS/conversions.h"
 #include "LAYER2/nr_rlc/nr_rlc_asn1_utils.h"
 #include "bits.h"
-
+#include "NR_asn_constant.h"
 #include "NR_MeasurementTimingConfiguration.h"
 #include "uper_decoder.h"
 #include "uper_encoder.h"
@@ -661,7 +661,7 @@ static void set_csiim_offset(struct NR_CSI_ResourcePeriodicityAndOffset *periodi
       periodicityAndOffset->choice.slots640 = target_periodicityAndOffset->choice.slots640;
       break;
     default:
-      AssertFatal(1==0,"CSI periodicity not among allowed values\n");
+      AssertFatal(false, "CSI periodicity not among allowed values\n");
   }
 
 }
@@ -716,6 +716,86 @@ static void config_csiim(int do_csirs,
 
  csi_MeasConfig->csi_IM_ResourceToReleaseList = NULL;
  csi_MeasConfig->csi_IM_ResourceSetToReleaseList = NULL;
+}
+
+// ZP CSI-RS resource covering the REs of a CSI-IM resource, so that the UE rate-matches PDSCH around it
+static NR_ZP_CSI_RS_Resource_t *get_zp_csirs_for_csiim(const NR_CSI_IM_Resource_t *imres, int id)
+{
+  AssertFatal(imres->csi_IM_ResourceElementPattern
+              && imres->csi_IM_ResourceElementPattern->present == NR_CSI_IM_Resource__csi_IM_ResourceElementPattern_PR_pattern1,
+              "Only CSI-IM pattern1 is supported for ZP CSI-RS configuration\n");
+  AssertFatal(imres->freqBand && imres->periodicityAndOffset, "Periodic CSI-IM with freqBand expected\n");
+  const struct NR_CSI_IM_Resource__csi_IM_ResourceElementPattern__pattern1 *p1 = imres->csi_IM_ResourceElementPattern->choice.pattern1;
+  NR_ZP_CSI_RS_Resource_t *zp = calloc_or_fail(1, sizeof(*zp));
+  zp->zp_CSI_RS_ResourceId = id;
+  // CSI-IM pattern1 is 4 consecutive subcarriers k_CSI-IM + {0,1,2,3} in symbol l_CSI-IM (TS 38.214 5.2.2.4)
+  // matching row 4 of TS 38.211 Table 7.4.1.5.3-1: 4 ports, density 1, fd-CDM2, k0 + {0,1}, k0 + 2 + {0,1} in l0
+  // with k0 = 4 * f(i), [b2 b1 b0]: s0 -> b0, s4 -> b1, s8 -> b2
+  NR_CSI_RS_ResourceMapping_t *rm = &zp->resourceMapping;
+  rm->frequencyDomainAllocation.present = NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_row4;
+  rm->frequencyDomainAllocation.choice.row4.buf = calloc_or_fail(1, sizeof(uint8_t));
+  rm->frequencyDomainAllocation.choice.row4.size = 1;
+  rm->frequencyDomainAllocation.choice.row4.bits_unused = 5;
+  rm->frequencyDomainAllocation.choice.row4.buf[0] = (1 << p1->subcarrierLocation_p1) << 5;
+  rm->nrofPorts = NR_CSI_RS_ResourceMapping__nrofPorts_p4;
+  rm->firstOFDMSymbolInTimeDomain = p1->symbolLocation_p1;
+  rm->firstOFDMSymbolInTimeDomain2 = NULL;
+  rm->cdm_Type = NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2;
+  rm->density.present = NR_CSI_RS_ResourceMapping__density_PR_one;
+  rm->density.choice.one = (NULL_t)0;
+  rm->freqBand = *imres->freqBand;
+  // same period and offset of the CSI-IM
+  zp->periodicityAndOffset = calloc_or_fail(1, sizeof(*zp->periodicityAndOffset));
+  zp->periodicityAndOffset->present = imres->periodicityAndOffset->present;
+  set_csiim_offset(zp->periodicityAndOffset, imres->periodicityAndOffset);
+  return zp;
+}
+
+// configure periodic ZP CSI-RS in pdsch_Config to cover the CSI-IM resources in csi_MeasConfig
+static void config_zp_csirs(NR_ServingCellConfig_t *configDedicated, int bwp_id, const NR_CSI_MeasConfig_t *csi_MeasConfig)
+{
+  NR_SetupRelease_PDSCH_Config_t *setup_pdsch_Config = NULL;
+  if (bwp_id == 0) {
+    setup_pdsch_Config = configDedicated->initialDownlinkBWP ? configDedicated->initialDownlinkBWP->pdsch_Config : NULL;
+  } else if (configDedicated->downlinkBWP_ToAddModList) {
+    for (int i = 0; i < configDedicated->downlinkBWP_ToAddModList->list.count; i++) {
+      NR_BWP_Downlink_t *bwp = configDedicated->downlinkBWP_ToAddModList->list.array[i];
+      if (bwp->bwp_Id == bwp_id && bwp->bwp_Dedicated)
+        setup_pdsch_Config = bwp->bwp_Dedicated->pdsch_Config;
+    }
+  }
+  if (!setup_pdsch_Config || setup_pdsch_Config->present != NR_SetupRelease_PDSCH_Config_PR_setup)
+    return;
+
+  NR_PDSCH_Config_t *pdsch_Config = setup_pdsch_Config->choice.setup;
+  if (pdsch_Config->zp_CSI_RS_ResourceToAddModList) {
+    for (int i = 0; i < pdsch_Config->zp_CSI_RS_ResourceToAddModList->list.count; i++)
+      ASN_STRUCT_FREE(asn_DEF_NR_ZP_CSI_RS_Resource, pdsch_Config->zp_CSI_RS_ResourceToAddModList->list.array[i]);
+    asn_sequence_empty(&pdsch_Config->zp_CSI_RS_ResourceToAddModList->list);
+    free(pdsch_Config->zp_CSI_RS_ResourceToAddModList);
+    pdsch_Config->zp_CSI_RS_ResourceToAddModList = NULL;
+  }
+  ASN_STRUCT_FREE(asn_DEF_NR_SetupRelease_ZP_CSI_RS_ResourceSet, pdsch_Config->p_ZP_CSI_RS_ResourceSet);
+  pdsch_Config->p_ZP_CSI_RS_ResourceSet = NULL;
+
+  if (!csi_MeasConfig->csi_IM_ResourceToAddModList || csi_MeasConfig->csi_IM_ResourceToAddModList->list.count == 0)
+    return;
+
+  const int n_im = csi_MeasConfig->csi_IM_ResourceToAddModList->list.count;
+  AssertFatal(n_im <= NR_maxNrofZP_CSI_RS_ResourcesPerSet, "Too many CSI-IM resources (%d) for one ZP CSI-RS resource set\n", n_im);
+  pdsch_Config->zp_CSI_RS_ResourceToAddModList = calloc_or_fail(1, sizeof(*pdsch_Config->zp_CSI_RS_ResourceToAddModList));
+  pdsch_Config->p_ZP_CSI_RS_ResourceSet = calloc_or_fail(1, sizeof(*pdsch_Config->p_ZP_CSI_RS_ResourceSet));
+  pdsch_Config->p_ZP_CSI_RS_ResourceSet->present = NR_SetupRelease_ZP_CSI_RS_ResourceSet_PR_setup;
+  NR_ZP_CSI_RS_ResourceSet_t *zp_set = calloc_or_fail(1, sizeof(*zp_set));
+  pdsch_Config->p_ZP_CSI_RS_ResourceSet->choice.setup = zp_set;
+  zp_set->zp_CSI_RS_ResourceSetId = 0;
+  for (int i = 0; i < n_im; i++) {
+    NR_ZP_CSI_RS_Resource_t *zp = get_zp_csirs_for_csiim(csi_MeasConfig->csi_IM_ResourceToAddModList->list.array[i], i);
+    asn1cSeqAdd(&pdsch_Config->zp_CSI_RS_ResourceToAddModList->list, zp);
+    NR_ZP_CSI_RS_ResourceId_t *zp_id = calloc_or_fail(1, sizeof(*zp_id));
+    *zp_id = i;
+    asn1cSeqAdd(&zp_set->zp_CSI_RS_ResourceIdList.list, zp_id);
+  }
 }
 
 
@@ -3801,6 +3881,7 @@ static NR_SpCellConfig_t *get_initial_SpCellConfig(int uid,
                                                                     first_active_bwp,
                                                                     bitmap,
                                                                     ssb_index);
+  config_zp_csirs(configDedicated, first_active_bwp, configDedicated->csi_MeasConfig->choice.setup);
 
   fill_harq_IEs(configDedicated, configuration->num_dlharq, configuration->num_ulharq, first_active_bwp);
   SpCellConfig->spCellConfigDedicated = configDedicated;
@@ -4099,6 +4180,7 @@ NR_CellGroupConfig_t *update_cellGroupConfig_for_reconfig(NR_CellGroupConfig_t *
     ASN_STRUCT_FREE(asn_DEF_NR_CSI_MeasConfig, old_csi);
   }
   clone_configDedicated->csi_MeasConfig->choice.setup = csi;
+  config_zp_csirs(clone_configDedicated, *uplinkConfig->firstActiveUplinkBWP_Id, csi);
 
   if (new_bwp >= 0)
     clean_bwp_structures(clone_cg->spCellConfig);
@@ -4463,6 +4545,7 @@ NR_CellGroupConfig_t *get_default_secondaryCellGroup(const NR_ServingCellConfigC
                                                                     firstActiveUplinkBWP_Id,
                                                                     bitmap,
                                                                     ssb_index);
+  config_zp_csirs(configDedicated, firstActiveUplinkBWP_Id, configDedicated->csi_MeasConfig->choice.setup);
 
   configDedicated->sCellDeactivationTimer = NULL;
   configDedicated->crossCarrierSchedulingConfig = NULL;
