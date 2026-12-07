@@ -82,6 +82,8 @@ void nr_mac_cell_free(nr_cell_sched_t *cell)
 {
   free_ul_vrb_map(cell);
   free(cell->radio_config.ssb_beams);
+  for (int c = 0; c < NR_NUM_BEAM_CHANNELS; c++)
+    free(cell->radio_config.beam_config.channel_beams[c].ids);
   free_beam_information(&cell->beam_info);
   nfapi_nr_config_request_scf_t *cfg = &cell->config;
   free(cfg->prach_config.num_prach_fd_occasions_list);

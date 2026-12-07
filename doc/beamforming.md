@@ -72,9 +72,12 @@ The remaining parameters are:
 - `beams_per_period` is the number of concurrent beams the RU can handle in the
   beam duration (default value is 1)
 - `ssb_beams` is a vector field containing the set of beam indices statically
-  allocated to SSB/PRACH, required for `predefined`. The number of beam indices
+  allocated to SSB/PRACH, required for `predefined`. The number of entries
   must be equal to the number of SSBs transmitted; a mismatch in either
   direction is rejected at startup.
+- `pdcch_beams`, `pdsch_beams`, `pucch_beams` and `pusch_beams` optionally give
+  the other channels their own beams, see [Beam IDs per
+  channel](#beam-ids-per-channel).
 - `dbt_file` is the path to a CSV file holding the digital beam table; the table
   can also be inlined in the same section as a `dbt` list. See [Digital beam
   table (DBT)](#digital-beam-table-dbt).
@@ -140,11 +143,10 @@ the number of logical ports and of TX antennas can differ.
   see [Beam ID encoding](#beam-id-encoding).
 
 A single CSI port is required, that is `pdsch_AntennaPorts_N1 *
-pdsch_AntennaPorts_N2 * pdsch_AntennaPorts_XP` must be 1. The scheduler signals
-one beam ID per PDU and repeats it on every FAPI beamforming port, so with more
-ports the weights of a single beam would be applied to all of them instead of
-one weight vector per port. A table configured together with more CSI ports is
-rejected at startup.
+pdsch_AntennaPorts_N2 * pdsch_AntennaPorts_XP` must be 1, unless `pdsch_beams`
+gives [one beam ID per port](#beam-ids-per-channel). Otherwise the same beam ID
+is repeated on every FAPI beamforming port, and the weights of one beam would be
+applied to all ports. Such a configuration is rejected at startup.
 
 The table can come from either of two places, checked in this order:
 
@@ -259,6 +261,41 @@ Loaded DBT: num_beams=<n> num_weights_per_beam=<m>
 ```
 
 with the individual weights available at debug log level.
+
+## Beam IDs per channel
+
+By default, all channels of a UE use the beam of its SSB (`ssb_beams`). With
+`bf_method = "predefined"`, each channel can have its own beam list, with one
+entry per SSB in the order of `ssb_beams`:
+
+| List          | Channels                          | Entry                                     |
+|---------------|-----------------------------------|-------------------------------------------|
+| `pdcch_beams` | PDCCH, PDSCH of DCI 1_0           | one beam ID                               |
+| `pdsch_beams` | PDSCH of DCI 1_1, CSI-RS          | one beam ID, or one per PDSCH port        |
+| `pucch_beams` | PUCCH                             | one beam ID, or one per PUSCH port        |
+| `pusch_beams` | PUSCH, SRS, PRACH                 | one beam ID, or one per PUSCH port        |
+
+With one beam ID per port, port p of the PDU uses the p-th beam ID. This is for
+RUs that form a beam from a different beam ID on each eAxC. Example with two
+SSBs, a 4-port PDSCH and a 2-port PUSCH:
+
+```
+  bf_method   = "predefined";
+  ssb_beams   = (1, 6);
+  pdcch_beams = (1, 6);
+  pdsch_beams = ((2, 3, 4, 5), (7, 8, 9, 10));
+  pusch_beams = ((3, 4), (8, 9));
+```
+
+In YAML: `pdsch_beams: [[2, 3, 4, 5], [7, 8, 9, 10]]`. A single beam ID and a
+list can be mixed, e.g. `((2, 3, 4, 5), 9)`.
+
+Notes:
+- one beam ID per port is only supported with Aerial: the OAI L1 uses the
+  first beam ID for all ports of CSI-RS, PUCCH, PUSCH and SRS;
+- a PDU carries at most 16 beam IDs (`NFAPI_MAX_NUM_BG_IF`);
+- with Aerial `ru_type` 1, an eAxC keeps one beam for the whole slot, so PDCCH
+  and PDSCH on different beams in the same slot need `ru_type` 2 or 3.
 
 ## Implementation in OAI scheduler
 

@@ -24,6 +24,7 @@ static void schedule_ssb(frame_t frame,
                          NR_ServingCellConfigCommon_t *scc,
                          nfapi_nr_dl_tti_request_body_t *dl_req,
                          int i_ssb,
+                         const NR_beam_info_t *beam_info,
                          int beam_index,
                          uint8_t scoffset,
                          uint16_t offset_pointa,
@@ -58,7 +59,11 @@ static void schedule_ssb(frame_t frame,
   dl_config_pdu->ssb_pdu.ssb_pdu_rel15.precoding_and_beamforming.prg_size = 20; //SSB is always 20RBs
   dl_config_pdu->ssb_pdu.ssb_pdu_rel15.precoding_and_beamforming.dig_bf_interfaces = 1;
   dl_config_pdu->ssb_pdu.ssb_pdu_rel15.precoding_and_beamforming.prgs_list[0].pm_idx = 0;
-  dl_config_pdu->ssb_pdu.ssb_pdu_rel15.precoding_and_beamforming.prgs_list[0].dig_bf_interface_list[0].beam_idx = beam_index;
+  fill_fapi_beams(beam_info,
+                  NR_BEAMS_SSB,
+                  beam_index,
+                  1,
+                  dl_config_pdu->ssb_pdu.ssb_pdu_rel15.precoding_and_beamforming.prgs_list[0].dig_bf_interface_list);
   dl_config_pdu->ssb_pdu.ssb_pdu_rel15.param_v4.spatialStreamIndexPresent = 1;
   dl_config_pdu->ssb_pdu.ssb_pdu_rel15.param_v4.spatialStreamIndex = stream_idx;
   dl_req->nPDUs++;
@@ -177,13 +182,13 @@ void schedule_nr_mib(nr_cell_sched_t *cell, frame_t frameP, slot_t slotP, nfapi_
                                                            slots_per_frame);
           AssertFatal(beam.idx >= 0, "Cannot allocate SSB %d in any available beam\n", i_ssb);
           const uint16_t alloc_beam_idx = get_allocated_beam(&cell->beam_info, frameP, slotP, slots_per_frame, beam.idx);
-          const uint16_t fapi_beam = convert_to_fapi_beam(alloc_beam_idx, &cell->beam_info);
           schedule_ssb(frameP,
                        slotP,
                        scc,
                        dl_req,
                        i_ssb,
-                       fapi_beam,
+                       &cell->beam_info,
+                       alloc_beam_idx,
                        ssbSubcarrierOffset,
                        offset_pointa,
                        mib_pdu,
@@ -281,9 +286,8 @@ static void nr_fill_nfapi_dl_SIB_pdu( nr_cell_sched_t *cell,
   dl_tti_pdsch_pdu->PDUSize = (uint16_t)(4+sizeof(nfapi_nr_dl_tti_pdsch_pdu));
   dl_req->nPDUs += 1;
 
-  const uint16_t fapi_beam = convert_to_fapi_beam(beam_index, &cell->beam_info);
   nfapi_nr_dl_tti_pdsch_pdu_rel15_t *pdsch_pdu_rel15 =
-      prepare_pdsch_pdu(dl_tti_pdsch_pdu, cell, NULL, pdsch, NULL, is_sib1, 0, SI_RNTI, fapi_beam, 1, pdu_index);
+      prepare_pdsch_pdu(dl_tti_pdsch_pdu, cell, NULL, pdsch, NULL, is_sib1, 0, SI_RNTI, beam_index, 1, pdu_index);
   LOG_D(NR_MAC,
         "OtherSI:bwpStart %d, bwpSize %d, rbStart %d, rbSize %d, dlDmrsSymbPos = 0x%x\n",
         pdsch_pdu_rel15->BWPStart,
@@ -300,7 +304,8 @@ static void nr_fill_nfapi_dl_SIB_pdu( nr_cell_sched_t *cell,
                                                    pdsch->ant_port_idx.spatialStreamIndices,
                                                    aggregation_level,
                                                    cce_index,
-                                                   fapi_beam,
+                                                   &cell->beam_info,
+                                                   beam_index,
                                                    SI_RNTI);
   pdcch_pdu_rel15->numDlDci++;
 

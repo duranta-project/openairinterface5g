@@ -304,6 +304,9 @@ In the `MACRLCs` section of the gNB/DU configuration file:
 * `ssb_beams`: beam indices statically allocated to SSB/PRACH, one per transmitted SSB
   (required for `bf_method = "predefined"`; with a digital beam table, each index
   must name one of its beams)
+* `pdcch_beams`, `pdsch_beams`, `pucch_beams`, `pusch_beams` (default: the SSB
+  beam): beams of each channel, one entry per transmitted SSB; see [Beam IDs per
+  channel](../beamforming.md#beam-ids-per-channel)
 * `dbt_file`: path to a CSV file holding the digital beam table
 * `pusch_RSSI_Threshold`: Value between -1280 and 0 which maps to range
    from -128.0 dBm/dBFS to 0.0 dBm/dBFS. This limits PUSCH TPC commands in

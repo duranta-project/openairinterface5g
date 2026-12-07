@@ -17,7 +17,8 @@
 #define NFAPI_MAX_NUM_GROUPS 8
 #define NFAPI_MAX_NUM_CB 8
 #define NFAPI_MAX_NUM_PRGS 1
-#define NFAPI_MAX_NUM_BG_IF 6
+// one beam ID per logical antenna port
+#define NFAPI_MAX_NUM_BG_IF 16
 
 // Extension to the generic structures for single tlv values
 

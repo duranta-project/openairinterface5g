@@ -923,6 +923,7 @@ nfapi_nr_dl_dci_pdu_t *prepare_dci_pdu(nfapi_nr_dl_tti_pdcch_pdu_rel15_t *pdcch_
                                        const uint16_t *spatial_stream_idx,
                                        int aggregation_level,
                                        int cce_index,
+                                       const NR_beam_info_t *beam_info,
                                        int beam_index,
                                        int rnti)
 {
@@ -960,7 +961,11 @@ nfapi_nr_dl_dci_pdu_t *prepare_dci_pdu(nfapi_nr_dl_tti_pdcch_pdu_rel15_t *pdcch_
         spatial_stream_idx[i];
   }
   dci_pdu->precodingAndBeamforming.dig_bf_interfaces = num_ant_ports_per_dci;
-  dci_pdu->precodingAndBeamforming.prgs_list[0].dig_bf_interface_list[0].beam_idx = beam_index;
+  fill_fapi_beams(beam_info,
+                  NR_BEAMS_PDCCH,
+                  beam_index,
+                  num_ant_ports_per_dci,
+                  dci_pdu->precodingAndBeamforming.prgs_list[0].dig_bf_interface_list);
   return dci_pdu;
 }
 
@@ -3271,6 +3276,14 @@ uint16_t get_fapi_csi_index(nfapi_nr_dl_tti_request_body_t *dl_req, nfapi_nr_dl_
   return csi_index;
 }
 
+/// @return number of ports of CSI-RS-ResourceMapping nrofPorts (TS 38.331 §6.3.2)
+static int get_csirs_num_ports(long nrofPorts)
+{
+  static const int num_ports[] = {1, 2, 4, 8, 12, 16, 24, 32};
+  AssertFatal(nrofPorts >= 0 && nrofPorts < sizeofArray(num_ports), "invalid CSI-RS nrofPorts %ld\n", nrofPorts);
+  return num_ports[nrofPorts];
+}
+
 void nr_csirs_scheduling(gNB_MAC_INST *gNB_mac, nr_cell_sched_t *cell, frame_t frame, slot_t slot, nfapi_nr_dl_tti_request_t *DL_req)
 {
   NR_UEs_t *UE_info = &gNB_mac->UE_info;
@@ -3361,7 +3374,6 @@ void nr_csirs_scheduling(gNB_MAC_INST *gNB_mac, nr_cell_sched_t *cell, frame_t f
           uint16_t *vrb_map = cell->common_channels.vrb_map[beam_csi.idx];
           UE_info->sched_csirs |= (1 << dl_bwp->bwp_id);
 
-          const uint16_t fapi_beam = convert_to_fapi_beam(UE->UE_beam_index, &cell->beam_info);
           const nr_pdsch_AntennaPorts_t *p = &cell->radio_config.pdsch_AntennaPorts;
           int num_max_csi_ports = p->N1 * p->N2 * p->XP;
           nfapi_nr_dl_tti_request_pdu_t *dl_tti_csirs_pdu = &dl_req->dl_tti_pdu_list[dl_req->nPDUs];
@@ -3379,7 +3391,17 @@ void nr_csirs_scheduling(gNB_MAC_INST *gNB_mac, nr_cell_sched_t *cell, frame_t f
                                                   &resourceMapping,
                                                   dl_bwp,
                                                   beam_csi.idx * num_max_csi_ports,
-                                                  fapi_beam);
+                                                  0);
+          /* CSI-RS port p goes on the beam of PDSCH port p. Aerial maps the beam IDs to the eAxCs in
+           * order, numSpatialStreamIndices stays 1 as the OAI L1 requires */
+          const int num_csirs_beams =
+              has_port_beams(&cell->beam_info, NR_BEAMS_PDSCH) ? get_csirs_num_ports(resourceMapping.nrofPorts) : 1;
+          csirs_pdu_rel15->precodingAndBeamforming.dig_bf_interfaces = num_csirs_beams;
+          fill_fapi_beams(&cell->beam_info,
+                          NR_BEAMS_PDSCH,
+                          UE->UE_beam_index,
+                          num_csirs_beams,
+                          csirs_pdu_rel15->precodingAndBeamforming.prgs_list[0].dig_bf_interface_list);
           for (int rb = csirs_pdu_rel15->start_rb; rb < (csirs_pdu_rel15->start_rb + csirs_pdu_rel15->nr_of_rbs); rb++)
             vrb_map[rb] |= sym_bitmap;
           dl_req->nPDUs++;
@@ -3706,6 +3728,14 @@ uint64_t get_ssb_bitmap_and_len(const NR_ServingCellConfigCommon_t *scc, uint8_t
   return get_ssb_bitmap(scc);
 }
 
+static const char *const beam_channel_names[NR_NUM_BEAM_CHANNELS] = {
+    [NR_BEAMS_SSB] = "SSB",
+    [NR_BEAMS_PDCCH] = "PDCCH",
+    [NR_BEAMS_PDSCH] = "PDSCH",
+    [NR_BEAMS_PUCCH] = "PUCCH",
+    [NR_BEAMS_PUSCH] = "PUSCH",
+};
+
 // TODO this is a placeholder for a possibly more complex function
 // for now the fapi beam index is the number of SSBs transmitted before ssb_index i
 void fill_beam_index_list(NR_ServingCellConfigCommon_t *scc, const nr_mac_config_t *config, nr_cell_sched_t *cell)
@@ -3766,11 +3796,46 @@ NR_beam_alloc_t beam_allocation_procedure(NR_beam_info_t *beam_info, int frame, 
   return (NR_beam_alloc_t) {.new_beam = false, .idx = -1};
 }
 
-uint16_t convert_to_fapi_beam(const uint16_t beam_idx, const NR_beam_info_t *beam_info)
+static uint16_t convert_to_fapi_beam(const uint16_t beam_idx, const NR_beam_info_t *beam_info)
 {
   AssertFatal(beam_idx < 32768, "Beam index out of range. Valid range is [0, 32767]\n");
   // MSB set: use the ID as is; MSB clear: it points into a pre-stored set of weights
   return beam_info->config.beam_id_to_ru ? SET_BIT(beam_idx, 15) : beam_idx;
+}
+
+bool has_port_beams(const NR_beam_info_t *beam_info, nr_beam_channel_t channel)
+{
+  return beam_info->config.channel_beams[channel].num_ports > 1;
+}
+
+void fill_fapi_beams(const NR_beam_info_t *beam_info,
+                     nr_beam_channel_t channel,
+                     int beam_idx,
+                     int num_ports,
+                     nfapi_nr_dig_bf_interface_t *beams)
+{
+  AssertFatal(num_ports <= NFAPI_MAX_NUM_BG_IF,
+              "%d ports, FAPI carries at most %d beam IDs\n",
+              num_ports,
+              NFAPI_MAX_NUM_BG_IF);
+  const NR_beam_config_t *bc = &beam_info->config;
+  const nr_channel_beams_t *cb = &bc->channel_beams[channel];
+  const int32_t *ids = NULL;
+  if (cb->num_ports > 0) {
+    // the row of the SSB on this beam
+    const nr_channel_beams_t *ssb = &bc->channel_beams[NR_BEAMS_SSB];
+    for (int b = 0; b < bc->num_spatial_beams && !ids; b++)
+      if (ssb->ids[b] == beam_idx)
+        ids = &cb->ids[b * cb->num_ports];
+    AssertFatal(ids, "%s: beam %d is not in ssb_beams\n", beam_channel_names[channel], beam_idx);
+    AssertFatal(cb->num_ports == 1 || num_ports <= cb->num_ports,
+                "%s: %d ports requested, beams configured for %d\n",
+                beam_channel_names[channel],
+                num_ports,
+                cb->num_ports);
+  }
+  for (int p = 0; p < num_ports; p++)
+    beams[p].beam_idx = convert_to_fapi_beam(ids ? ids[cb->num_ports == 1 ? 0 : p] : beam_idx, beam_info);
 }
 
 int16_t get_allocated_beam(const NR_beam_info_t *beam_info, int frame, int slot, int slots_per_frame, int beam_number_in_period)

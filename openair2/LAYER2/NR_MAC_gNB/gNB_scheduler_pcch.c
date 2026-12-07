@@ -129,7 +129,8 @@ static bool is_type0_occasion_paging(gNB_MAC_INST *mac, nr_cell_sched_t *cell, N
  * @param cce_index        First CCE index of the chosen candidate
  * @param dl_req           DL TTI request body to fill (PDCCH+PDSCH PDUs)
  * @param pdu_index        TX_DATA PDU index linking PDSCH grant to payload
- * @param beam_index       Internal beam index */
+ * @param beam_index       Beam ID of the paging SSB (from get_beam_from_ssbidx()),
+ *                         not the allocation slot returned by beam_allocation_procedure() */
 static void nr_fill_nfapi_dl_PCCH_pdu(nr_cell_sched_t *cell,
                                       NR_sched_pdsch_t *pdsch,
                                       NR_sched_pdcch_t *pdcch,
@@ -160,9 +161,8 @@ static void nr_fill_nfapi_dl_PCCH_pdu(nr_cell_sched_t *cell,
   dl_tti_pdsch_pdu->PDUSize = pdsch_pdu_size;
   dl_req->nPDUs += 1;
 
-  const uint16_t fapi_beam = convert_to_fapi_beam(beam_index, &cell->beam_info);
   nfapi_nr_dl_tti_pdsch_pdu_rel15_t *pdsch_pdu_rel15 =
-      prepare_pdsch_pdu(dl_tti_pdsch_pdu, cell, NULL, pdsch, NULL, false, 0, P_RNTI, fapi_beam, 1, pdu_index);
+      prepare_pdsch_pdu(dl_tti_pdsch_pdu, cell, NULL, pdsch, NULL, false, 0, P_RNTI, beam_index, 1, pdu_index);
 
   nfapi_nr_dl_dci_pdu_t *dci_pdu = prepare_dci_pdu(pdcch_pdu_rel15,
                                                    scc,
@@ -171,7 +171,8 @@ static void nr_fill_nfapi_dl_PCCH_pdu(nr_cell_sched_t *cell,
                                                    pdsch->ant_port_idx.spatialStreamIndices,
                                                    aggregation_level,
                                                    cce_index,
-                                                   fapi_beam,
+                                                   &cell->beam_info,
+                                                   beam_index,
                                                    P_RNTI);
   pdcch_pdu_rel15->numDlDci++;
 
@@ -614,7 +615,7 @@ void schedule_nr_pcch(gNB_MAC_INST *mac,
                             CCEIndex,
                             dl_req_body,
                             pdu_index,
-                            beam.idx);
+                            beam_index);
 
   const int ntx_req = TX_req->Number_of_PDUs;
   nfapi_nr_pdu_t *tx_req = &TX_req->pdu_list[ntx_req];
@@ -641,7 +642,7 @@ void schedule_nr_pcch(gNB_MAC_INST *mac,
         batch_count,
         ss->searchSpaceId,
         *ss->controlResourceSetId,
-        beam.idx,
+        beam_index,
         aggregation_level,
         CCEIndex,
         pdsch_pcch.tb_size);

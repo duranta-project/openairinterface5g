@@ -181,6 +181,7 @@ nfapi_nr_dl_dci_pdu_t *prepare_dci_pdu(nfapi_nr_dl_tti_pdcch_pdu_rel15_t *pdcch_
                                        const uint16_t *spatial_stream_idx,
                                        int aggregation_level,
                                        int cce_index,
+                                       const NR_beam_info_t *beam_info,
                                        int beam_index,
                                        int rnti);
 
@@ -510,7 +511,14 @@ uint64_t get_ssb_bitmap_and_len(const NR_ServingCellConfigCommon_t *scc, uint8_t
 void fill_beam_index_list(NR_ServingCellConfigCommon_t *scc, const nr_mac_config_t *config, nr_cell_sched_t *cell);
 int get_beam_from_ssbidx(nr_cell_sched_t *cell, int ssb_idx);
 int16_t get_allocated_beam(const NR_beam_info_t *beam_info, int frame, int slot, int slots_per_frame, int beam_number_in_period);
-uint16_t convert_to_fapi_beam(const uint16_t beam_idx, const NR_beam_info_t *beam_info);
+/// @return true if @p channel has one beam ID per port
+bool has_port_beams(const NR_beam_info_t *beam_info, nr_beam_channel_t channel);
+/// Fill the FAPI beam IDs of @p num_ports ports of a @p channel PDU on SSB beam @p beam_idx
+void fill_fapi_beams(const NR_beam_info_t *beam_info,
+                     nr_beam_channel_t channel,
+                     int beam_idx,
+                     int num_ports,
+                     nfapi_nr_dig_bf_interface_t *beams);
 NR_beam_alloc_t beam_allocation_procedure(NR_beam_info_t *beam_info, int frame, int slot, int16_t beam_index, int slots_per_frame);
 void reset_beam_status(NR_beam_info_t *beam_info, int frame, int slot, int16_t beam_index, int slots_per_frame, bool new_beam);
 int beam_selection_procedures(nr_cell_sched_t *cell, NR_UE_info_t *UE);

@@ -49,7 +49,12 @@
 #define MACRLC_BF_METHOD                     "bf_method"
 #define MACRLC_BEAM_DURATION                 "beam_duration"
 #define MACRLC_BEAMS_PERIOD                  "beams_per_period"
+/* beam lists, read by read_beam_lists() as an entry can be a list */
 #define MACRLC_SSB_BEAMS_LIST                "ssb_beams"
+#define MACRLC_PDCCH_BEAMS_LIST              "pdcch_beams"
+#define MACRLC_PDSCH_BEAMS_LIST              "pdsch_beams"
+#define MACRLC_PUCCH_BEAMS_LIST              "pucch_beams"
+#define MACRLC_PUSCH_BEAMS_LIST              "pusch_beams"
 /* removed, only kept to reject stale config files */
 #define MACRLC_ANALOG_BEAMFORMING_REMOVED    "set_analog_beamforming"
 #define MACRLC_BEAM_WEIGHTS_LIST_REMOVED     "beam_weights"
@@ -77,7 +82,6 @@
   "predefined (beam IDs signalled to L1), dynamic (SRS-based precoding)"
 #define HLP_MACRLC_BEAM_DURATION "number of consecutive slots for a given set of beams"
 #define HLP_MACRLC_BEAMS_PERIOD "set of beams that can be simultaneously allocated in a period"
-#define HLP_MACRLC_SSB_BEAMS "Beam indices statically allocated to SSB/PRACH, one per transmitted SSB"
 #define HLP_MACRLC_DBT_FILE "File path to CSV file to read digital beamforming table"
 #define HLP_MACRLC_PUSCH_RSSI_THRESHOLD "Limits PUSCH TPC commands based on RSSI to prevent ADC railing. Value range [-1280, 0], unit 0.1 dBm/dBFS"
 #define HLP_MACRLC_PUCCH_RSSI_THRESHOLD "Limits PUCCH TPC commands based on RSSI to prevent ADC railing. Value range [-1280, 0], unit 0.1 dBm/dBFS"
@@ -124,7 +128,6 @@
   {MACRLC_BF_METHOD,                   HLP_MACRLC_BF_METHOD,     0, .strptr=NULL, .defstrval="straight-wire", TYPE_STRING,  0}, \
   {MACRLC_BEAM_DURATION,               HLP_MACRLC_BEAM_DURATION, 0, .u8ptr=NULL,  .defintval=1,               TYPE_UINT8,   0}, \
   {MACRLC_BEAMS_PERIOD,                HLP_MACRLC_BEAMS_PERIOD,  0, .u8ptr=NULL,  .defintval=1,               TYPE_UINT8,   0}, \
-  {MACRLC_SSB_BEAMS_LIST,              HLP_MACRLC_SSB_BEAMS,     0, .iptr=NULL,   .defintarrayval=0,          TYPE_INTARRAY,0}, \
   {MACRLC_DBT_FILE,                    HLP_MACRLC_DBT_FILE,      0, .strptr=NULL, .defstrval=NULL,            TYPE_STRING,  0}, \
   {MACRLC_PUSCH_RSSI_THRESHOLD,        HLP_MACRLC_PUSCH_RSSI_THRESHOLD, \
                                                                                0, .iptr=NULL,   .defintval=0,               TYPE_INT,     0}, \
@@ -174,7 +177,6 @@
              {"straight-wire", "das", "predefined", "dynamic"}, \
              {BF_METHOD_STRAIGHT_WIRE, BF_METHOD_DAS, BF_METHOD_PREDEFINED, BF_METHOD_DYNAMIC}, \
              4 } }, \
-  { .s5 = { NULL } }, \
   { .s5 = { NULL } }, \
   { .s5 = { NULL } }, \
   { .s5 = { NULL } }, \

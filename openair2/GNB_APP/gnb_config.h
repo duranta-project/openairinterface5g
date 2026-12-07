@@ -17,6 +17,8 @@ void RCconfig_verify(configmodule_interface_t *cfg, ngran_node_t node_type);
 void RCconfig_nr_prs(void);
 void RCconfig_NR_L1(void);
 void RCconfig_nr_macrlc(configmodule_interface_t *cfg);
+/// Read ssb_beams and the per-channel beam lists of MACRLCs section @p prefix
+void read_beam_lists(configmodule_interface_t *cfg, const char *prefix, nr_mac_config_t *config);
 void NRRCConfig(void);
 
 gNB_RRC_INST *RCconfig_NRRRC();

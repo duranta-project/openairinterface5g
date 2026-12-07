@@ -262,9 +262,12 @@ static void nr_configure_pucch(nfapi_nr_pucch_pdu_t *pucch_pdu,
   // Beamforming
   pucch_pdu->beamforming.num_prgs = 1;
   pucch_pdu->beamforming.prg_size = pucch_pdu->prb_size;
-  pucch_pdu->beamforming.dig_bf_interface = 1;
-  const uint16_t fapi_beam = convert_to_fapi_beam(UE->UE_beam_index, beam_info);
-  pucch_pdu->beamforming.prgs_list[0].dig_bf_interface_list[0].beam_idx = fapi_beam;
+  pucch_pdu->beamforming.dig_bf_interface = has_port_beams(beam_info, NR_BEAMS_PUCCH) ? num_ant : 1;
+  fill_fapi_beams(beam_info,
+                  NR_BEAMS_PUCCH,
+                  UE->UE_beam_index,
+                  pucch_pdu->beamforming.dig_bf_interface,
+                  pucch_pdu->beamforming.prgs_list[0].dig_bf_interface_list);
   pucch_pdu->param_v4.numSpatialStreamIndices = num_ant;
   for (int i = 0; i < num_ant; i++)
     pucch_pdu->param_v4.spatialStreamIndices[i] = ssi[ant_port_start + i];

@@ -204,12 +204,32 @@ typedef enum {
   BF_METHOD_DYNAMIC,
 } nr_bf_method_e;
 
+/// Channels with their own beam list (MACRLCs <channel>_beams)
+typedef enum {
+  NR_BEAMS_SSB, // ssb_beams
+  NR_BEAMS_PDCCH, // pdcch_beams: PDCCH, PDSCH of DCI 1_0
+  NR_BEAMS_PDSCH, // pdsch_beams: PDSCH of DCI 1_1, CSI-RS
+  NR_BEAMS_PUCCH, // pucch_beams
+  NR_BEAMS_PUSCH, // pusch_beams: PUSCH, SRS, PRACH
+  NR_NUM_BEAM_CHANNELS
+} nr_beam_channel_t;
+
+/// Beam IDs of a channel, one row per SSB
+typedef struct {
+  /// IDs per row: 0 if not set (SSB beam), 1 for all ports, otherwise one per port
+  int num_ports;
+  int32_t *ids;
+} nr_channel_beams_t;
+
 typedef struct {
   int beam_duration; // in slots
   int beams_per_period;
   nr_bf_method_e bf_method;
   /// beam IDs are consumed by the RU or the fronthaul rather than resolved by L1
   bool beam_id_to_ru;
+  /// number of rows of channel_beams
+  int num_spatial_beams;
+  nr_channel_beams_t channel_beams[NR_NUM_BEAM_CHANNELS];
 } NR_beam_config_t;
 
 /// Max number of physical RU antenna ports the gNB can be configured with.
