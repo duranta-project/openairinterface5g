@@ -284,11 +284,9 @@ static void nrL1_stats_reset(PHY_VARS_gNB *gNB, RU_t *ru)
     reset_meas(&gNB->fhi72_transport->s7cfg.ul_cp);
     reset_meas(&gNB->fhi72_transport->s7cfg.ul_up);
   } else {
-    reset_meas(&ru->precoding_stats);
     reset_meas(&ru->ofdm_demod_stats);
     reset_meas(&ru->ofdm_mod_stats);
     reset_meas(&ru->ofdm_total_stats);
-    reset_meas(&ru->tx_fhaul);
     reset_meas(&ru->rx_fhaul);
   }
 }
@@ -331,12 +329,6 @@ static size_t dump_L1_meas_stats(PHY_VARS_gNB *gNB, RU_t *ru, char *output, size
   } else {
     bool full_slot = ru->half_slot_parallelization == 0;
     output += print_meas_log(&ru->ofdm_demod_stats, "feprx", NULL, NULL, output, end - output);
-    output += print_meas_log(&ru->precoding_stats,
-                             full_slot ? "feptx_prec (per port)" : "feptx_prec (per port, half_slot)",
-                             NULL,
-                             NULL,
-                             output,
-                             end - output);
     output += print_meas_log(&ru->ofdm_mod_stats,
                              full_slot ? "feptx_ofdm (per port)" : "feptx_ofdm (per port, half_slot)",
                              NULL,
@@ -344,7 +336,6 @@ static size_t dump_L1_meas_stats(PHY_VARS_gNB *gNB, RU_t *ru, char *output, size
                              output,
                              end - output);
 
-    output += print_meas_log(&ru->tx_fhaul,"tx_fhaul",NULL,NULL, output, end - output);
     output += print_meas_log(&ru->rx_fhaul,"rx_fhaul",NULL,NULL, output, end - output);
   }
 

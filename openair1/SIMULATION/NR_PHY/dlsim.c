@@ -1082,10 +1082,8 @@ int main(int argc, char **argv)
     reset_meas(&gNB->dlsch_modulation_stats);
     reset_meas(&gNB->dlsch_pdsch_generation_stats);
     reset_meas(&gNB->dlsch_precoding_stats);
-    reset_meas(&gNB->dlsch_layer_mapping_stats);
     reset_meas(&gNB->dlsch_resource_mapping_stats);
     reset_meas(&gNB->dlsch_encoding_stats);
-    reset_meas(&gNB->dci_generation_stats);
 
     uint32_t errors_scrambling[16] = {0};
     int n_errors[16] = {0};
@@ -1474,7 +1472,6 @@ int main(int argc, char **argv)
              UE->dl_harq_processes[0][slot].C,
              8 * pdsch_pdu_rel15->TBSize[0]);
       printDistribution(&gNB->gnb_tx_procedures_stats, "PHY proc tx");
-      printStatIndent2(&gNB->dci_generation_stats, "DCI encoding time");
       printStatIndent2(&gNB->dlsch_encoding_stats,"DLSCH encoding time");
       printStatIndent3(&gNB->dlsch_ldpc_encode_stats,"LDPC encoding time");
       printStatIndent3(&gNB->dlsch_crc_stats,"DLSCH Outer CRC time");

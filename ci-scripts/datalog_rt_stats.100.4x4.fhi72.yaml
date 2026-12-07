@@ -6,7 +6,6 @@ ColNames :
   - Average vs Reference Deviation (Reference Value; Acceptability Deviation Threshold)
 Ref :
   tx_fhaul : 40.2
-  feptx_prec (per port, half_slot) : 12.3
   L1 gNB TX procedures : 295.0
   DLSCH encoding : 141.0
   L1 Rx processing : 665.0
@@ -15,7 +14,6 @@ Ref :
   PUSCH inner-receiver : 421.4
 DeviationThreshold :
   tx_fhaul : 0.25
-  feptx_prec (per port, half_slot) : 0.25
   L1 gNB TX procedures : 0.25
   DLSCH encoding : 0.25
   L1 Rx processing : 0.25
