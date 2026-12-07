@@ -43,6 +43,9 @@ static bool supported_bw_comparison(int bw_mhz, const NR_SupportedBandwidth_t *s
 // id matching the SCS is used. fsd == NULL means no band combination was reported: the per-CC
 // lists of every FeatureSetDownlink are candidates, and *set_id returns the set holding the chosen
 // id (or, if the UE reports no FeatureSetDownlink, every per-CC entry is a candidate and *set_id is 0).
+// For a nonzero ID, *covers_bw tells the caller whether the entry covers the cell bandwidth.
+// If false, the caller can keep the ID as a fallback and try the next band combination.
+// Passing NULL for covers_bw makes the selector log a warning when it selects a fallback.
 static int select_dl_percc_id(const NR_FeatureSets_t *fs, const NR_FeatureSetDownlink_t *fsd, int scs, int bw_mhz, int *set_id, bool *covers_bw)
 {
   int best = 0, best_set = 0;
@@ -291,6 +294,6 @@ NR_feature_set_ids_t get_feature_set_ids(const NR_UE_NR_Capability_t *cap, int b
     LOG_W(NR_MAC, "No feature set covers %d MHz for SCS %d, using DL/UL per-CC IDs %d/%d\n",
           bw_mhz, scs, ids.dl_feature_set_percc_id, ids.ul_feature_set_percc_id);
   else
-    LOG_E(NR_MAC, "No band combination matched the input band %d\n", band);
+    LOG_E(NR_MAC, "No feature set for band %d with SCS %d\n", band, scs);
   return ids;
 }
