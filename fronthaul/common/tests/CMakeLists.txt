@@ -7,6 +7,7 @@ target_link_libraries(test_fh_timer PRIVATE fh_timer PkgConfig::dpdk)
 add_dependencies(tests test_fh_timer)
 add_test(NAME test_fh_timer COMMAND test_fh_timer ${DPDK_TEST_ARGS} "--file-prefix=test_fh_timer")
 set_property(TEST test_fh_timer PROPERTY LABELS fronthaul)
+set_property(TEST test_fh_timer PROPERTY RUN_SERIAL TRUE)
 
 add_executable(test_fh_timer_jumps test_fh_timer_jumps.c)
 target_link_libraries(test_fh_timer_jumps PRIVATE fh_timer PkgConfig::dpdk "-Wl,--wrap=clock_gettime")
