@@ -170,6 +170,18 @@ static inline uint32_t nrLDPC_cnProcPc_rot(const nrLDPC_cnEdges_t *e,
 #define NRLDPC_ROT_DEF(LM, MB)                                                                                                    \
   static inline vint8##LM##_t nrLDPC_rvv_load_rot_##LM(const int8_t *v, uint32_t p, uint32_t Z, vuint8##LM##_t vid, size_t vl)    \
   {                                                                                                                               \
+    const size_t tile = __riscv_vsetvlmax_e8##LM();                                                                               \
+    if (((uintptr_t)v & (tile - 1)) == 0 && Z % tile == 0 && vl <= tile) {                                                        \
+      const size_t start = p & ~(tile - 1);                                                                                       \
+      const size_t shift = p - start;                                                                                             \
+      if (!shift)                                                                                                                 \
+        return __riscv_vle8_v_i8##LM(v + start, vl);                                                                              \
+      const size_t next = (start + tile == Z) ? 0 : start + tile;                                                                 \
+      const vint8##LM##_t lo = __riscv_vle8_v_i8##LM(v + start, tile);                                                            \
+      const vint8##LM##_t hi = __riscv_vle8_v_i8##LM(v + next, tile);                                                             \
+      const vint8##LM##_t z = __riscv_vslidedown_vx_i8##LM(lo, shift, tile);                                                      \
+      return __riscv_vslideup_vx_i8##LM##_tu(z, hi, tile - shift, vl);                                                            \
+    }                                                                                                                             \
     const uint32_t n1 = Z - p;                                                                                                    \
     if (n1 >= vl)                                                                                                                 \
       return __riscv_vle8_v_i8##LM(v + p, vl);                                                                                    \
