@@ -576,9 +576,9 @@ int main(int argc, char **argv)
     free(d_tx_sig_batch);
 #else
     cudaFree(d_tx_sig_batch);
+#endif
     if (h_tx_sig_batch_interleaved)
       free(h_tx_sig_batch_interleaved);
-#endif
     cudaFree(d_intermediate_sig_batch);
     cudaFree(d_final_output_batch);
     cudaFree(d_channel_coeffs_batch);
