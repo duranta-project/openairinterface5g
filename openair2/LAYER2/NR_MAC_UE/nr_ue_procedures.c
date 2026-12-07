@@ -4119,11 +4119,11 @@ static int nr_ue_validate_successrar(uint8_t *pduP, int32_t pdu_len, NR_UE_MAC_I
 
         bool ra_success = check_ra_contention_resolution(cont_res_id, ra->cont_res_id);
 
+        // a successRAR for another UE does not end the procedure: keep monitoring until msgB-ResponseWindow expires,
+        // nr_rar_not_successful() then starts the backoff (TS 38.321 5.1.4a)
         if (ra->RA_active && ra_success) {
           nr_timer_stop(&ra->response_window_timer);
           nr_ra_succeeded(mac, frameP, slot);
-        } else if (!ra_success) {
-          nr_ra_backoff_setting(ra);
         }
       }
     } else { // RAPID
