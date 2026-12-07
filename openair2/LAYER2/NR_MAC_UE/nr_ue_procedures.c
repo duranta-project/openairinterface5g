@@ -4060,7 +4060,6 @@ static int nr_ue_validate_successrar(uint8_t *pduP, int32_t pdu_len, NR_UE_MAC_I
   // TS 38.321 - Figure 6.1.5a-3: SuccessRAR MAC subheader
   int n = 0;
   uint8_t E = 1;
-  uint8_t cont_res_id[6];
   RA_config_t *ra = &mac->ra;
   ra->RA_backoff_limit = 0;
 
@@ -4077,8 +4076,13 @@ static int nr_ue_validate_successrar(uint8_t *pduP, int32_t pdu_len, NR_UE_MAC_I
       } else { // S
         n++;
         // TS 38.321 - Figure 6.2.3a-2: successRAR
-        for (int i = 0; i < 6; ++i)
-          cont_res_id[i] = pduP[n + i];
+        const uint8_t *cont_res_id = &pduP[n];
+        // a successRAR for another UE does not end the procedure: keep monitoring until msgB-ResponseWindow expires,
+        // nr_rar_not_successful() then starts the backoff (TS 38.321 5.1.4a)
+        if (!ra->RA_active || !check_ra_contention_resolution(cont_res_id, ra->cont_res_id)) {
+          n += sizeof(NR_MAC_SUCCESS_RAR);
+          continue;
+        }
         n += 6;
         // Oct 7
         ra->MsgB_R = 0;
@@ -4112,14 +4116,8 @@ static int nr_ue_validate_successrar(uint8_t *pduP, int32_t pdu_len, NR_UE_MAC_I
               ra->timing_advance_command,
               ra->t_crnti);
 
-        bool ra_success = check_ra_contention_resolution(cont_res_id, ra->cont_res_id);
-
-        if (ra->RA_active && ra_success) {
-          nr_timer_stop(&ra->response_window_timer);
-          nr_ra_succeeded(mac, frameP, slot);
-        } else if (!ra_success) {
-          nr_ra_backoff_setting(ra);
-        }
+        nr_timer_stop(&ra->response_window_timer);
+        nr_ra_succeeded(mac, frameP, slot);
       }
     } else { // RAPID
       int RAPID = pduP[n] & 0x3F;
@@ -4128,6 +4126,10 @@ static int nr_ue_validate_successrar(uint8_t *pduP, int32_t pdu_len, NR_UE_MAC_I
       AssertFatal(false, "FallbackRAR not implemented yet!\n");
     }
   }
+  // without a successRAR for this UE, the timing advance and the MAC SDUs of this MsgB are for other UEs
+  if (ra->ra_state != nrRA_SUCCEEDED)
+    return pdu_len;
+
   const int ta = ((NR_MAC_CE_TA *)pduP)[1].TA_COMMAND;
 
   set_time_alignment(mac, ta, adjustment_ta, frameP, slot);
