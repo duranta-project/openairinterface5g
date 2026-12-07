@@ -1318,6 +1318,8 @@ typedef struct nr_cell_sched_s {
 
   /// TDD/FDD frame structure (slot patterns, numerology)
   frame_structure_t frame_structure;
+  /// HSFN extension of the scheduled cell SFN/slot reference
+  hsfn_t hsfn;
 
   /// Slots of UL inactivity before an autonomous UL grant is issued to a UE
   uint32_t ulsch_max_frame_inactivity;

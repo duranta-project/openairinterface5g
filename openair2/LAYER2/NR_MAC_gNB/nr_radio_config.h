@@ -71,6 +71,8 @@ NR_BCCH_DL_SCH_Message_t *get_SIB1_NR(const NR_ServingCellConfigCommon_t *scc,
                                       uint64_t cellID,
                                       int tac,
                                       const nr_mac_config_t *mac_config);
+/* Set the SIB1 H-SFN, or remove it when hsfn is -1. Return true if the encoding must be refreshed. */
+bool nr_set_sib1_hsfn(NR_BCCH_DL_SCH_Message_t *sib1, int hsfn);
 void update_SIB1_NR_SI(NR_BCCH_DL_SCH_Message_t *sib1, int num_sibs, int sibs[num_sibs]);
 int encode_sysinfo_ie(NR_SystemInformation_IEs_t *sysInfo, uint8_t *buf, int len);
 void free_SIB1_NR(NR_BCCH_DL_SCH_Message_t *sib1);
