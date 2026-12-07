@@ -14,6 +14,12 @@ add_dependencies(tests test_fh_timer_jumps)
 add_test(NAME test_fh_timer_jumps COMMAND test_fh_timer_jumps ${DPDK_TEST_ARGS} "--file-prefix=test_fh_timer_jumps")
 set_property(TEST test_fh_timer_jumps PROPERTY LABELS fronthaul)
 
+add_executable(test_fh_timer_wait test_fh_timer_wait.c)
+target_link_libraries(test_fh_timer_wait PRIVATE fh_timer PkgConfig::dpdk "-Wl,--wrap=clock_gettime,--wrap=nanosleep")
+add_dependencies(tests test_fh_timer_wait)
+add_test(NAME test_fh_timer_wait COMMAND test_fh_timer_wait)
+set_property(TEST test_fh_timer_wait PROPERTY LABELS fronthaul)
+
 add_executable(test_fh_timer_drift test_fh_timer_drift.c)
 target_link_libraries(test_fh_timer_drift PRIVATE fh_timer PkgConfig::dpdk m)
 add_dependencies(tests test_fh_timer_drift)
