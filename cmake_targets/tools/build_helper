@@ -179,8 +179,10 @@ check_install_usrp_uhd_driver(){
         boost_libs_ubuntu="libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-program-options-dev libboost-thread-dev libboost-test-dev libboost-regex-dev"
         #first we remove old installation
         $SUDO apt-get remove uhd* libuhd* -y || true
-        v=$(lsb_release -cs)
-        $SUDO apt-add-repository --remove "deb http://files.ettus.com/binaries/uhd/repo/uhd/ubuntu/$v $v main"
+        if [[ "$OS_DISTRO" == "ubuntu" ]]; then
+            v=$(lsb_release -cs)
+            $SUDO apt-add-repository --remove "deb http://files.ettus.com/binaries/uhd/repo/uhd/ubuntu/$v $v main"
+        fi
         if [[ -v BUILD_UHD_FROM_SOURCE ]] || [[ "$OS_DISTRO" == "debian" ]]; then
             $SUDO apt-get install -y $boost_libs_ubuntu libusb-1.0-0-dev doxygen python3-docutils python3-mako python3-numpy python3-requests python3-setuptools ninja-build
             # UHD 4.11 (also the default when UHD_VERSION is unset) needs gRPC/protobuf for MPM (ENABLE_MPMD)
