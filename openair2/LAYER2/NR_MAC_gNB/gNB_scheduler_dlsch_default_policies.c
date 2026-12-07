@@ -139,9 +139,17 @@ int nr_dl_beam_select_default(NR_beam_info_t *beam_info,
                               slot_t slot,
                               int slots_per_frame)
 {
-  /* Build pointer array sorted by PF priority so retx and high-priority UEs claim beams first. */
+  /* Build pointer array sorted by PF priority so retx and high-priority UEs claim beams first.
+   * Without analog beamforming every UE gets beam 0: there is nothing to claim, so no order is needed. */
   nr_dl_candidate_t *order[MAX_MOBILES_PER_GNB];
-  const int n_active = sort_dl_pf(candidates, n_candidates, false, order);
+  int n_active = 0;
+  if (beam_info->config.bf_method == BF_METHOD_STRAIGHT_WIRE) {
+    FOR_EACH_CANDIDATE(cand, candidates, n_candidates)
+      if (!cand->skipped)
+        order[n_active++] = cand;
+  } else {
+    n_active = sort_dl_pf(candidates, n_candidates, false, order);
+  }
 
   int n_valid = 0;
   for (int i = 0; i < n_active; i++) {
