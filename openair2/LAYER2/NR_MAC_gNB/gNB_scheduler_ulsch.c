@@ -804,9 +804,7 @@ static void nr_rx_ra_sdu_crc(gNB_MAC_INST *mac, const nfapi_nr_crc_t *crc)
     return;
 
   if (crc->ul_cqi != 0xff) {
-    // Msg3: reset average with first measurement. If this fails (e.g., ul_cqi == 0xff)
-    // everything starts from predetermined value
-    nr_mac_pc_reset_snr(&UE->UE_sched_ctrl.pusch_pc, crc->ul_cqi * 5 - 640, crc->rssi);
+    nr_mac_pc_snr(&UE->UE_sched_ctrl.pusch_pc, crc->ul_cqi * 5 - 640, crc->rssi);
     UE->ra->msg3_TPC = nr_mac_get_tpc(&UE->UE_sched_ctrl.pusch_pc);
   }
   DevAssert(crc->harq_id < 8);
