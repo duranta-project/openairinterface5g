@@ -3545,14 +3545,23 @@ uint16_t get_fapi_csi_index(nfapi_nr_dl_tti_request_body_t *dl_req, nfapi_nr_dl_
 {
   uint16_t csi_index = 0;
   for (int c = 0; c < dl_req->nPDUs; c++) {
-    nfapi_nr_dl_tti_request_pdu_t *c_pdu = &dl_req->dl_tti_pdu_list[c];
-    if (c_pdu->PDUType == NFAPI_NR_DL_TTI_CSI_RS_PDU_TYPE) {
-      if (pdsch_pdu) {
-        pdsch_pdu->maintenance_parms_v3.csiRSForRM[pdsch_pdu->maintenance_parms_v3.numCSIRSForRM] = csi_index;
-        pdsch_pdu->maintenance_parms_v3.numCSIRSForRM++;
-      }
-      csi_index++;
+    const nfapi_nr_dl_tti_request_pdu_t *c_pdu = &dl_req->dl_tti_pdu_list[c];
+    if (c_pdu->PDUType != NFAPI_NR_DL_TTI_CSI_RS_PDU_TYPE)
+      continue;
+    const nfapi_nr_dl_tti_csi_rs_pdu_rel15_t *csi = &c_pdu->csi_rs_pdu.csi_rs_pdu_rel15;
+    // Rate match only around NZP CSI-RS transmitted in the same BWP as the PDSCH:
+    // the UE only rate matches around CSI-RS configured for its active DL BWP.
+    // ZP CSI-RS of other UEs are excluded, the UE's own ZP CSI-RS is added by the caller.
+    if (pdsch_pdu
+        && csi->csi_type == 1
+        && csi->bwp_start == pdsch_pdu->BWPStart
+        && csi->bwp_size == pdsch_pdu->BWPSize
+        && csi->subcarrier_spacing == pdsch_pdu->SubcarrierSpacing) {
+      nfapi_v3_pdsch_maintenance_parameters_t *mp = &pdsch_pdu->maintenance_parms_v3;
+      AssertFatal(mp->numCSIRSForRM < MAX_CSI_RS_RM, "Cannot exceed MAX_CSI_RS_RM\n");
+      mp->csiRSForRM[mp->numCSIRSForRM++] = csi_index;
     }
+    csi_index++;
   }
   return csi_index;
 }
