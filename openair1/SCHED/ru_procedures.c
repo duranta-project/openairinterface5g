@@ -174,7 +174,6 @@ static void *feptx_thread(void *param)
     VCD_SIGNAL_DUMPER_DUMP_FUNCTION_BY_NAME(VCD_SIGNAL_DUMPER_FUNCTIONS_PHY_PROCEDURES_RU_FEPTX_OFDM+1 , 1 );
 
     if (oai_exit) break;
-    //stop_meas(&ru->ofdm_mod_wakeup_stats);
     feptx0(ru,proc->slot_feptx);
     VCD_SIGNAL_DUMPER_DUMP_FUNCTION_BY_NAME(VCD_SIGNAL_DUMPER_FUNCTIONS_PHY_PROCEDURES_RU_FEPTX_OFDM+1 , 0 );
 
@@ -220,7 +219,6 @@ void feptx_ofdm_2thread(RU_t *ru,
 
     ret = pthread_cond_signal(&proc->cond_feptx);
     AssertFatal(ret == 0, "pthread_cond_signal() for feptx thread: ret %d %s\n", ret, strerror(ret));
-    //start_meas(&ru->ofdm_mod_wakeup_stats);
     
     pthread_mutex_unlock( &proc->mutex_feptx );
   }
@@ -505,7 +503,6 @@ static void *fep_thread(void *param)
 
     if (wait_on_condition(&proc->mutex_fep[0],&proc->cond_fep[0],&proc->instance_cnt_fep[0],"fep thread")<0) break; 
     if (oai_exit) break;
-	//stop_meas(&ru->ofdm_demod_wakeup_stats);
 	//VCD_SIGNAL_DUMPER_DUMP_FUNCTION_BY_NAME( VCD_SIGNAL_DUMPER_FUNCTIONS_PHY_PROCEDURES_RU_FEPRX1, 1 ); 
     fep0(ru,0);
 	//VCD_SIGNAL_DUMPER_DUMP_FUNCTION_BY_NAME( VCD_SIGNAL_DUMPER_FUNCTIONS_PHY_PROCEDURES_RU_FEPRX1, 0 ); 
@@ -613,7 +610,6 @@ void ru_fep_full_2thread(RU_t *ru,
 
   ret = pthread_cond_signal(&proc->cond_fep[0]);
   AssertFatal(ret == 0, "pthread_cond_signal() for fep thread: ret %d %s\n", ret, strerror(ret));
-  //start_meas(&ru->ofdm_demod_wakeup_stats);
   
   pthread_mutex_unlock( &proc->mutex_fep[0] );
 
@@ -623,10 +619,6 @@ void ru_fep_full_2thread(RU_t *ru,
   start_meas(&ru->ofdm_demod_wait_stats);
   wait_on_busy_condition(&proc->mutex_fep[0],&proc->cond_fep[0],&proc->instance_cnt_fep[0],"fep thread");  
   stop_meas(&ru->ofdm_demod_wait_stats);
-  if (cpu_meas_enabled == 1 && ru->ofdm_demod_wakeup_stats.p_time > 30 * 3000) {
-    print_meas_now(&ru->ofdm_demod_wakeup_stats, "fep wakeup", stdout);
-    printf("delay in fep wait on condition in frame_rx: %d  subframe_rx: %d \n", proc->frame_rx, proc->tti_rx);
-  }
 
   if (proc->tti_rx/*proc->subframe_rx*/==1 && ru->is_slave==1/* && ru->state == RU_CHECK_SYNC*/)
   {
