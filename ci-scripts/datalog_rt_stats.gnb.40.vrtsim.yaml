@@ -5,7 +5,7 @@ ColNames :
   - Average; Max; Count
   - Average vs Reference Deviation (Reference Value; Acceptability Deviation Threshold)
 Ref :
-  L1 Tx processing : 95.0
+  L1 gNB TX procedures : 66.0
   DLSCH encoding : 37.2
   L1 Rx processing : 216.3
   UL segments decoding : 66
@@ -15,7 +15,7 @@ Ref :
   feptx_ofdm (per port, half_slot) : 30
   feptx_total : 29.0
 DeviationThreshold :
-  L1 Tx processing : 0.20
+  L1 gNB TX procedures : 0.20
   DLSCH encoding : 0.20
   L1 Rx processing : 0.20
   UL segments decoding : 0.20

@@ -549,7 +549,9 @@ int main(int argc, char **argv)
           n_pdsch++;
       }
 
+      start_meas(&gNB->gnb_tx_procedures_stats);
       phy_procedures_gNB_TX(gNB, &sched_rsp->DL_req, &sched_rsp->TX_req, &sched_rsp->UL_dci_req, frame, slot);
+      stop_meas(&gNB->gnb_tx_procedures_stats);
 
       clock_gettime(CLOCK_MONOTONIC, &ts2);
 
@@ -655,7 +657,7 @@ int main(int argc, char **argv)
     print_meas_row("      RLC data req", &cell->rlc_data_req, count);
 
     printf("  PHY TX:\n");
-    print_meas_row("  Total", &gNB->phy_proc_tx, count);
+    print_meas_row("  Total", &gNB->gnb_tx_procedures_stats, count);
     print_meas_row("    DCI generation", &gNB->dci_generation_stats, count);
     print_meas_row("    DLSCH encoding", &gNB->dlsch_encoding_stats, count);
     print_meas_row("      LDPC encoding", &gNB->dlsch_ldpc_encode_stats, count);

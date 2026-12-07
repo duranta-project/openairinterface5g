@@ -9,7 +9,7 @@ Ref :
   feptx_prec : 30.0
   feptx_ofdm : 50.0
   feptx_total : 120.0
-  L1 Tx processing : 343.0
+  L1 gNB TX procedures : 223.0
   DLSCH encoding : 230.0
   L1 Rx processing : 263.0
   PUSCH inner-receiver : 100.0
@@ -20,7 +20,7 @@ DeviationThreshold :
   feptx_prec : 0.25
   feptx_ofdm : 0.25
   feptx_total : 0.25
-  L1 Tx processing : 0.25
+  L1 gNB TX procedures : 0.25
   DLSCH encoding : 0.25
   L1 Rx processing : 0.25
   PUSCH inner-receiver : 0.25

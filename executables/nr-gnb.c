@@ -54,8 +54,6 @@ static void tx_split72(PHY_VARS_gNB *gNB, int slot_type, int frame_tx, int slot_
 {
   const bool dl_slot = slot_type & NR_DOWNLINK_SLOT;
   fhi72_transport_t *t = gNB->fhi72_transport;
-  if (dl_slot)
-    STOP_MEAS_FULL_SLOT(&gNB->phy_proc_tx, slot_type, NR_DOWNLINK_SLOT);
   // beam API - fill TX and/or RX beam IDs
   if (gNB->common_vars.beam_id)
     t->cp(&t->s7cfg, gNB->common_vars.beam_id, frame_tx, slot_tx);
@@ -68,10 +66,8 @@ static void tx_split8(PHY_VARS_gNB *gNB, int slot_type, int frame_tx, int slot_t
 {
   const bool dl_slot = slot_type & NR_DOWNLINK_SLOT;
   RU_t *ru = gNB->RU_list[0];
-  if (dl_slot) {
+  if (dl_slot)
     ru->feptx_ofdm(ru, frame_tx, slot_tx);
-    STOP_MEAS_FULL_SLOT(&gNB->phy_proc_tx, slot_type, NR_DOWNLINK_SLOT);
-  }
   // beam API - fill TX and/or RX beam IDs
   if (gNB->common_vars.beam_id)
     ru->fh_south_ctrl(ru, frame_tx, slot_tx, timestamp_tx);
@@ -128,7 +124,6 @@ static void tx_func(processingData_L1tx_t *info)
 
   int tx_slot_type = nr_slot_select(cfg, frame_tx, slot_tx);
   if (tx_slot_type & NR_DOWNLINK_SLOT) { // also covers NR_MIXED_SLOT
-    START_MEAS_FULL_SLOT(&gNB->phy_proc_tx, tx_slot_type, NR_DOWNLINK_SLOT);
     START_MEAS_FULL_SLOT(&gNB->gnb_tx_procedures_stats, tx_slot_type, NR_DOWNLINK_SLOT);
     phy_procedures_gNB_TX(gNB, &sched_response.DL_req, &sched_response.TX_req, &sched_response.UL_dci_req, frame_tx, slot_tx);
     STOP_MEAS_FULL_SLOT(&gNB->gnb_tx_procedures_stats, tx_slot_type, NR_DOWNLINK_SLOT);
@@ -267,7 +262,6 @@ static void nrL1_stats_reset(PHY_VARS_gNB *gNB, RU_t *ru)
 {
   reset_meas(&gNB->l1_tx_proc);
   reset_meas(&gNB->l1_rx_proc);
-  reset_meas(&gNB->phy_proc_tx);
   reset_meas(&gNB->gnb_tx_procedures_stats);
   reset_meas(&gNB->dlsch_encoding_stats);
   reset_meas(&gNB->dlsch_ldpc_encode_stats);
@@ -305,13 +299,14 @@ static size_t dump_L1_meas_stats(PHY_VARS_gNB *gNB, RU_t *ru, char *output, size
   output += print_meas_log_header(NULL, NULL, output, end - output, cpu_meas_enabled);
   output += print_meas_log(&gNB->l1_tx_proc, "L1 Tx job", NULL, NULL, output, end - output);
   output += print_meas_log(&gNB->l1_rx_proc, "L1 Rx job", NULL, NULL, output, end - output);
-  output += print_meas_log(&gNB->phy_proc_tx, "L1 Tx processing", NULL, NULL, output, end - output);
   output += print_meas_log(&gNB->gnb_tx_procedures_stats,
                            "L1 gNB TX procedures",
                            NULL,
                            NULL,
                            output,
                            end - output);
+  if (!gNB->fhi72_transport)
+    output += print_meas_log(&ru->ofdm_total_stats, "feptx_total", NULL, NULL, output, end - output);
 
   output += print_meas_log(&gNB->dlsch_encoding_stats, "DLSCH encoding", NULL, NULL, output, end - output);
   output += print_meas_log(&gNB->dlsch_ldpc_encode_stats, "LDPC encoding", NULL, NULL, output, end - output);
@@ -348,7 +343,6 @@ static size_t dump_L1_meas_stats(PHY_VARS_gNB *gNB, RU_t *ru, char *output, size
                              NULL,
                              output,
                              end - output);
-    output += print_meas_log(&ru->ofdm_total_stats,"feptx_total",NULL,NULL, output, end - output);
 
     output += print_meas_log(&ru->tx_fhaul,"tx_fhaul",NULL,NULL, output, end - output);
     output += print_meas_log(&ru->rx_fhaul,"rx_fhaul",NULL,NULL, output, end - output);
