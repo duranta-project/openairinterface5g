@@ -1068,8 +1068,7 @@ typedef int (*nr_dl_beam_select_fn)(NR_beam_info_t *beam_info,
 
 /// TDA selection: assigns tda/tda_info/slbitmap per candidate.
 /// Returns the number of candidates with a valid TDA (compacts invalids out).
-typedef int (
-    *nr_dl_tda_select_fn)(const gNB_MAC_INST *mac, const nr_cell_sched_t *cell, nr_dl_candidate_t *candidates, int n_candidates, frame_t frame, slot_t slot);
+typedef int (*nr_dl_tda_select_fn)(const nr_cell_sched_t *cell, nr_dl_candidate_t *candidates, int n_cand, frame_t frame, slot_t slot);
 
 /// Scheduling policy: decides PRB + MCS for candidates across all beams.
 /// The beam loop is inside the policy so it can do cross-beam scheduling (e.g. MU-MIMO).

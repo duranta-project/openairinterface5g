@@ -48,14 +48,14 @@ void nr_dl_ri_pmi_select_default(const nr_cell_sched_t *cell, nr_dl_candidate_t 
 // Default TDA selector: picks the slot-wide TDA index from get_dl_tda(),
 // then resolves tda_info per candidate using each UE's own BWP / search
 // space / coreset. Marks invalids with skipped=true.
-int nr_dl_tda_select_default(const gNB_MAC_INST *mac, const nr_cell_sched_t *cell, nr_dl_candidate_t *candidates, int n_candidates, frame_t frame, slot_t slot)
+int nr_dl_tda_select_default(const nr_cell_sched_t *cell, nr_dl_candidate_t *candidates, int n_cand, frame_t frame, slot_t slot)
 {
-  int tda = get_dl_tda(mac, cell, slot);
+  int tda = get_dl_tda(cell, slot);
   AssertFatal(tda >= 0, "Unable to find PDSCH time domain allocation in list\n");
   const NR_ServingCellConfigCommon_t *scc = cell->common_channels.ServingCellConfigCommon;
 
   int n_valid = 0;
-  FOR_EACH_CANDIDATE(cand, candidates, n_candidates)
+  FOR_EACH_CANDIDATE(cand, candidates, n_cand)
   {
     if (cand->skipped)
       continue;

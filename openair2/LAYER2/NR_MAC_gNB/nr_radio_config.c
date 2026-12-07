@@ -1093,40 +1093,18 @@ void prepare_sim_uecap(NR_UE_NR_Capability_t *cap,
   }
 }
 
-int csi_symbols_in_slot(const NR_ServingCellConfigCommon_t *scc)
-{
-  uint64_t ssb_bitmap = get_ssb_bitmap(scc);
-  bool two_ssb_per_slot = false;
-  for (int i = 0; i < 64; i += 2) {
-    // check if both even ssb and subsequent odd ssb are configured
-    int even_and_odd_set = (ssb_bitmap >> (63 - (i + 1))) & 0x03;
-    if (even_and_odd_set == 0x3) {
-      two_ssb_per_slot = true;
-      break;
-    }
-  }
-  return two_ssb_per_slot ? 2 : 1;
-}
-
 void nr_rrc_config_dl_tda(NR_PDSCH_TimeDomainResourceAllocationList_t *pdsch_TimeDomainAllocationList,
                           frame_type_t frame_type,
                           const NR_TDD_UL_DL_ConfigCommon_t *tdd_UL_DL_ConfigurationCommon,
-                          int csi_symbols,
                           int len_coreset)
 {
   // setting default TDA for DL with TDA index 0
   NR_PDSCH_TimeDomainResourceAllocation_t *timedomainresourceallocation = CALLOC(1, sizeof(NR_PDSCH_TimeDomainResourceAllocation_t));
   // k0: Slot offset between DCI and its scheduled PDSCH (see TS 38.214 clause 5.1.2.1) When the field is absent the UE applies the value 0.
-  //timedomainresourceallocation->k0 = calloc(1,sizeof(*timedomainresourceallocation->k0));
-  //*timedomainresourceallocation->k0 = 0;
   timedomainresourceallocation->mappingType = NR_PDSCH_TimeDomainResourceAllocation__mappingType_typeA;
-  timedomainresourceallocation->startSymbolAndLength = get_SLIV(len_coreset,14-len_coreset); // basic slot configuration starting in symbol 1 til the end of the slot
+  // basic slot configuration starting in symbol 1 til the end of the slot
+  timedomainresourceallocation->startSymbolAndLength = get_SLIV(len_coreset, 14 - len_coreset);
   asn1cSeqAdd(&pdsch_TimeDomainAllocationList->list, timedomainresourceallocation);
-  // setting TDA for CSI-RS symbol with index 1
-  NR_PDSCH_TimeDomainResourceAllocation_t *timedomainresourceallocation1 = CALLOC(1,sizeof(NR_PDSCH_TimeDomainResourceAllocation_t));
-  timedomainresourceallocation1->mappingType = NR_PDSCH_TimeDomainResourceAllocation__mappingType_typeA;
-  timedomainresourceallocation1->startSymbolAndLength = get_SLIV(len_coreset, 14 - len_coreset - csi_symbols); // CSI-RS symbols
-  asn1cSeqAdd(&pdsch_TimeDomainAllocationList->list, timedomainresourceallocation1);
   if(frame_type == TDD) {
     if(tdd_UL_DL_ConfigurationCommon) {
       int dl_symb = 0;
@@ -1141,11 +1119,12 @@ void nr_rrc_config_dl_tda(NR_PDSCH_TimeDomainResourceAllocationList_t *pdsch_Tim
         dl_symb = tdd_UL_DL_ConfigurationCommon->pattern2->nrofDownlinkSymbols;
       }
       if(dl_symb > 1) {
-        // mixed slot TDA with TDA index 2
-        NR_PDSCH_TimeDomainResourceAllocation_t *timedomainresourceallocation2 = CALLOC(1,sizeof(NR_PDSCH_TimeDomainResourceAllocation_t));
-        timedomainresourceallocation2->mappingType = NR_PDSCH_TimeDomainResourceAllocation__mappingType_typeA;
-        timedomainresourceallocation2->startSymbolAndLength = get_SLIV(len_coreset,dl_symb-len_coreset); // mixed slot configuration starting in symbol 1 til the end of the dl allocation
-        asn1cSeqAdd(&pdsch_TimeDomainAllocationList->list, timedomainresourceallocation2);
+        // mixed slot TDA with TDA index 1
+        NR_PDSCH_TimeDomainResourceAllocation_t *timedomainresourceallocation1 = CALLOC(1,sizeof(NR_PDSCH_TimeDomainResourceAllocation_t));
+        timedomainresourceallocation1->mappingType = NR_PDSCH_TimeDomainResourceAllocation__mappingType_typeA;
+        // mixed slot configuration starting in symbol 1 til the end of the dl allocation
+        timedomainresourceallocation1->startSymbolAndLength = get_SLIV(len_coreset, dl_symb - len_coreset);
+        asn1cSeqAdd(&pdsch_TimeDomainAllocationList->list, timedomainresourceallocation1);
       }
     }
   }
@@ -1821,7 +1800,6 @@ static NR_BWP_Downlink_t *config_downlinkBWP(const NR_ServingCellConfigCommon_t 
   nr_rrc_config_dl_tda(bwp->bwp_Common->pdsch_ConfigCommon->choice.setup->pdsch_TimeDomainAllocationList,
                        get_frame_type((int)*scc->downlinkConfigCommon->frequencyInfoDL->frequencyBandList.list.array[0], *scc->ssbSubcarrierSpacing),
                        scc->tdd_UL_DL_ConfigurationCommon,
-                       csi_symbols_in_slot(scc),
                        coreset->duration);
 
   if (!bwp->bwp_Dedicated) {
