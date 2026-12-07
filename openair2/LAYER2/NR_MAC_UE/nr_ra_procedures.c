@@ -1047,9 +1047,10 @@ void nr_ra_succeeded(NR_UE_MAC_INST_t *mac, const frame_t frame, const int slot)
 void nr_ra_backoff_setting(RA_config_t *ra)
 {
   // select a random backoff time according to a uniform distribution
-  // between 0 and the PREAMBLE_BACKOFF
+  // between 0 and the PREAMBLE_BACKOFF, or NO_GNB_RA_BACKOFF_LIMIT without Backoff Indicator (not 3GPP compliant)
   uint32_t seed = (unsigned int)(rdtsc_oai() & ~0);
-  uint32_t random_backoff = ra->RA_backoff_limit ? rand_r(&seed) % ra->RA_backoff_limit : 0; // in slots
+  const int limit = ra->RA_backoff_limit ? ra->RA_backoff_limit : NO_GNB_RA_BACKOFF_LIMIT;
+  uint32_t random_backoff = rand_r(&seed) % (limit + 1); // in slots
   nr_timer_setup(&ra->RA_backoff_timer, random_backoff, 1);
   nr_timer_start(&ra->RA_backoff_timer);
 }
