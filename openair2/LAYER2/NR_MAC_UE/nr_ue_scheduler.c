@@ -2662,21 +2662,28 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
 
   // Schedule ULSCH only if the current frame and slot match those in ul_config_req
   // AND if a UL grant (UL DCI or Msg3) has been received (as indicated by num_pdus)
-  uint8_t ulsch_input_buffer_array[FAPI_NR_UL_CONFIG_LIST_NUM][MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * NR_MAX_NB_LAYERS * 1056];
-  int number_of_pdus = 0;
 
   /* Stale ul_config (frame mismatch on a slot-indexed buffer) must not abort the
    * whole UL scheduler: PUCCH HARQ-ACK/CSI/SR still needs to go out. lockGet_ul_iterator
    * already cleared the leftover PUSCH grant and released the mutex on that path. */
   fapi_nr_ul_config_request_pdu_t *ulcfg_pdu = lockGet_ul_iterator(mac, frame_tx, slot_tx);
+  // TBs of the PUSCH PDUs, until scheduled_response() below has copied them into the HARQ buffers: sized for these
+  // TBs (FAPI_NR_UL_CONFIG_LIST_NUM maximum-size TBs are 1.4 MB of stack per slot)
+  int tb_bytes = 1;
+  for (const fapi_nr_ul_config_request_pdu_t *p = ulcfg_pdu; p && p->pdu_type != FAPI_NR_END; p++)
+    if (p->pdu_type == FAPI_NR_UL_CONFIG_TYPE_PUSCH)
+      tb_bytes += p->pusch_config_pdu.pusch_data.tb_size;
+  uint8_t ulsch_input_buffers[tb_bytes];
+  uint8_t *next_tb = ulsch_input_buffers;
   if (ulcfg_pdu) {
     LOG_D(NR_MAC, "number of UL PDUs: %d with UL transmission in sfn [%d.%d]\n", *ulcfg_pdu->privateNBpdus, frame_tx, slot_tx);
 
     while (ulcfg_pdu->pdu_type != FAPI_NR_END) {
-      uint8_t *ulsch_input_buffer = ulsch_input_buffer_array[number_of_pdus];
       if (ulcfg_pdu->pdu_type == FAPI_NR_UL_CONFIG_TYPE_PUSCH) {
         nfapi_nr_ue_pusch_pdu_t *pdu = &ulcfg_pdu->pusch_config_pdu;
         uint32_t TBS_bytes = pdu->pusch_data.tb_size;
+        uint8_t *ulsch_input_buffer = next_tb;
+        next_tb += TBS_bytes;
         LOG_D(NR_MAC,
               "harq_id %d, new_data_indicator %d, TBS_bytes %d (ra_state %d)\n",
               pdu->pusch_data.harq_process_id,
@@ -2691,7 +2698,6 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
           }
           pdu->tx_request_body.fapiTxPdu = ulsch_input_buffer;
           pdu->tx_request_body.pdu_length = TBS_bytes;
-          number_of_pdus++;
           T(T_NRUE_MAC_UL_PDU_WITH_DATA,
             T_INT(mac->crnti),
             T_INT(frame_tx),
@@ -2726,7 +2732,6 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
             if (nr_ue_get_sdu(mac, frame_tx, slot_tx, ulsch_input_buffer, TBS_bytes, tx_power, P_CMAX, &BSRsent)) {
               pdu->tx_request_body.fapiTxPdu = ulsch_input_buffer;
               pdu->tx_request_body.pdu_length = TBS_bytes;
-              number_of_pdus++;
               T(T_NRUE_MAC_UL_PDU_WITH_DATA,
                 T_INT(mac->crnti),
                 T_INT(frame_tx),
