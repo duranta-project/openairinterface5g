@@ -2,6 +2,7 @@
 
 add_subdirectory(alg)
 add_subdirectory(ds)
+add_subdirectory(pktbuf)
 add_boolean_option(ENABLE_TELNETSRV OFF "Whether to build telnet support in modems" OFF)
 if(ENABLE_TELNETSRV)
   add_subdirectory(telnetsrv)
