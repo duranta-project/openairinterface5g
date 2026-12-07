@@ -74,7 +74,7 @@ static struct xran_prb_map get_xran_prb_map(const struct xran_fh_config *f, cons
       .cc_id = 0,
       .ru_port_id = 0,
       .tti_id = 0,
-      .nPrbElm = 1, // represents the number of fragments on DL only; calculated in xran_init_PrbMap_from_cfg()/xran_init_PrbMap_by_symbol_from_cfg()
+      .nPrbElm = 1, // represents the number of fragments on DL only; calculated in xran_init_PrbMap_from_cfg()
   };
   struct xran_prb_elm *e = &prbmap.prbMap[0];
   e->nStartSymb = start_sym;
@@ -241,12 +241,7 @@ static void oran_allocate_cplane_buffers(void *instHandle,
       // get mixed slot map if in TDD and in mixed slot
       if (prb_conf->nTddPeriod != 0 && (j % prb_conf->nTddPeriod) == prb_conf->mixed_slot_index)
         src = &prb_conf->mixedSlotMap;
-      if (fh_config->RunSlotPrbMapBySymbolEnable) {
-        uint8_t mu_number = fh_config->mu_number[0];
-        xran_init_PrbMap_by_symbol_from_cfg(src, ptr, mtu, fh_config->perMu[mu_number].nDLRBs);
-      } else {
-        xran_init_PrbMap_from_cfg(src, ptr, mtu);
-      }
+      xran_init_PrbMap_from_cfg(src, ptr, mtu);
     }
   }
   printf("xran_bm_allocate_buffer() hInstance %p poolIdx %u count %u\n", instHandle, poolPrb, count1);
@@ -311,7 +306,7 @@ static void oran_allocate_buffers(void *handle,
       .mixedSlotMap = ulPmMixed,
   };
 
-  uint32_t numPrbElm = (fh_config->RunSlotPrbMapBySymbolEnable) ? XRAN_NUM_OF_SYMBOL_PER_SLOT : xran_get_num_prb_elm(&dlPm, mtu);
+  uint32_t numPrbElm = xran_get_num_prb_elm(&dlPm, mtu);
   uint32_t size_of_prb_map = sizeof(struct xran_prb_map) + sizeof(struct xran_prb_elm) * (numPrbElm);
   oran_cplane_prb_config prachConf = {
       .nTddPeriod = fh_config->frame_conf.nTddPeriod,
@@ -320,7 +315,7 @@ static void oran_allocate_buffers(void *handle,
       .mixedSlotMap = prachPm,
   };
 
-  uint32_t numPrbElmPrach = (fh_config->RunSlotPrbMapBySymbolEnable) ? XRAN_NUM_OF_SYMBOL_PER_SLOT : xran_get_num_prb_elm(&prachPm, mtu);
+  uint32_t numPrbElmPrach = xran_get_num_prb_elm(&prachPm, mtu);
   uint32_t size_of_prb_map_prach  = sizeof(struct xran_prb_map) + sizeof(struct xran_prb_elm) * (numPrbElmPrach);
 
   // PDSCH

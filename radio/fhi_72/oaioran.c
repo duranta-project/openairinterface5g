@@ -351,7 +351,7 @@ int xran_send_cp_slot(const int tti, const int slot, const int xran_port, const 
 {
   for (uint8_t ant_id = 0; ant_id < nb_ant; ant_id++) {
     struct xran_prb_map *pPrbMap = (struct xran_prb_map *)buf[ant_id][tti % XRAN_N_FE_BUF_LEN].pBuffers->pData;
-    // (1) nPrbElm is the number of fragments; (2) For Liteon FR2 with RunSlotPrbMapBySymbolEnable each idxElm matches to one symbol
+    // nPrbElm is the number of fragments
     LOG_D(HW, "pPrbMap->nPrbElm %d\n", pPrbMap->nPrbElm);
     for (uint32_t idxElm = 0; idxElm < pPrbMap->nPrbElm; idxElm++) {
       struct xran_prb_elm *pRbElm = &pPrbMap->prbMap[idxElm];
@@ -424,14 +424,8 @@ static int16_t xran_compress_iq_section(int32_t *pos_start, uint8_t *dst, int nu
 /** @details Write PDSCH IQ-data of one antenna from the L1 txdataF buffer to xran buffers.
  * If I/Q compression (bitwidth < 16 bits) is configured, compresses the data before writing.
  * srccp/src are the antenna's C-plane PRB map and U-plane buffers of the slot, so antennas are
- * independent. Handles either PRB-map layout:
- * - fragmented: nPrbElm is the number of frequency fragments; dst_cursor is carried across
- *   elements per symbol
- * - per-symbol (Liteon FR2, RunSlotPrbMapBySymbolEnable): nPrbElm == XRAN_NUM_OF_SYMBOL_PER_SLOT
- *   and each element maps to exactly one symbol; dst_cursor is a no-op for this case since
- *   each symbol is only ever touched once
- * Both are handled by the same data-driven loop: correctness comes entirely from each
- * element's own nStartSymb/numSymb. */
+ * independent. nPrbElm is the number of frequency fragments; dst_cursor is carried across
+ * elements per symbol, and each element covers its own nStartSymb/numSymb. */
 void xran_fh_tx_send_slot_ant(const int fft_size, c16_t *txdataF_ant, struct xran_buffer_list *srccp, struct xran_buffer_list *src)
 {
   struct xran_prb_map *pPrbMap = (struct xran_prb_map *)srccp->pBuffers->pData;

@@ -1705,7 +1705,9 @@ Edit the sample OAI gNB configuration file and check following parameters:
       [Memory in DPDK](https://www.dpdk.org/memory-in-dpdk-part-2-deep-dive-into-iova/)
   * `owdm_enable`: used for eCPRI One-Way Delay Measurements; it depends if the RU supports it; if not set to 1 (enabled), default value is 0 (disabled)
   * `fh_config`
-    * `RunSlotPrbMapBySymbol`: enable CP multisection (one symbol per section); default value is 0
+    * `RunSlotPrbMapBySymbol`: send the C-plane sections of a slot and eAxC in as few messages as the symbol
+      increments allow (O-RAN CUS §7.5.3.3), instead of one message per section; set to 0 for an RU that does not
+      accept C-plane messages with several sections; default value is 1
     *  DU delay profile (`T1a` and `Ta4`): pairs of numbers `(x, y)` specifying minimum and maximum delays
     * `ru_config`: RU-specific configuration:
       * `comp_hdr_type`: compression header type; `dynamic` or `static` (default)
