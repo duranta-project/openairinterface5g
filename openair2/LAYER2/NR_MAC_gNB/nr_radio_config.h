@@ -30,6 +30,7 @@ typedef struct nr_mac_timers nr_mac_timers_t;
 typedef struct measgap_config measgap_config_t;
 typedef struct gNB_MAC_INST_s gNB_MAC_INST;
 typedef struct nr_cell_sched_s nr_cell_sched_t;
+typedef struct NR_UE_info NR_UE_info_t;
 typedef enum nr_periodic_channel_e nr_periodic_channel_t;
 typedef struct nr_pucch_radio_res_s nr_pucch_radio_res_t;
 
@@ -90,6 +91,9 @@ nr_pucch_radio_res_t configure_pucch_radio_resources(const frame_structure_t *fs
                                                      const uint16_t *ulprbbl);
 bool pucch_symb_usable(const frame_structure_t *fs, int srs_symb, int slot, int symb);
 int get_pucch_symb(const nr_pucch_radio_res_t *res, int uid);
+void nr_init_periodic_pucch_occupation(nr_cell_sched_t *cell);
+void nr_set_periodic_pucch_occupation(NR_UE_info_t *UE, bool add);
+NR_UE_info_t **nr_periodic_pucch_ues(const nr_cell_sched_t *cell, int bwp, bool csi, int abs_slot, int *n);
 NR_CellGroupConfig_t *get_initial_cellGroupConfig(int uid,
                                                   bool redcap,
                                                   const NR_ServingCellConfigCommon_t *scc,

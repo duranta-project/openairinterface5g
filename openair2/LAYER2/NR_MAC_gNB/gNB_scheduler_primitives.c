@@ -2998,6 +2998,7 @@ NR_UE_info_t *remove_connected_nr_ue(NR_UEs_t *UEs, rnti_t rnti)
   DevAssert(rc == HASH_TABLE_OK);
   DevAssert(data != NULL);
   nr_mu_invalidate_pair_cache(UEs, rnti);
+  nr_set_periodic_pucch_occupation(data, false);
   return data;
 }
 
@@ -3037,6 +3038,7 @@ bool add_connected_nr_ue(gNB_MAC_INST *nr_mac, NR_UE_info_t *UE)
   bool success = hashtable_insert(&UE_info->connected_ues, UE->rnti, UE, NULL) == HASH_TABLE_OK;
   DevAssert(success); // logic bug: must be free after hashtable_is_key_exists() succeeded
   seq_arr_push_back(&UE_info->connected_ues_list, &UE, sizeof(UE));
+  nr_set_periodic_pucch_occupation(UE, true);
 
   NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
   sched_ctrl->pdcch_cl_adjust = 0;
