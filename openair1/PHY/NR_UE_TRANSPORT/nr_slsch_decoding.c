@@ -29,7 +29,9 @@ int nr_slsch_decoding(struct PHY_VARS_NR_UE_s *UE,
                       uint8_t harq_pid,
                       uint32_t G)
 {
-  nrLDPC_TB_decoding_parameters_t TB = {0};
+  bool decode_success[NR_LDPC_MAX_NUM_CB];
+  time_single_t ts_ldpc_decode[NR_LDPC_MAX_NUM_CB];
+  nrLDPC_TB_decoding_parameters_t TB = {.decodeSuccess = decode_success, .ts_ldpc_decode = ts_ldpc_decode};
   nrLDPC_slot_decoding_parameters_t slot_parameters = {.frame = frame,
                                                        .slot = nr_tti_rx,
                                                        .nb_TBs = 1,

@@ -41,7 +41,8 @@
  * \var F filler bits size
  * \var C number of segments 
  * \var segments array of segments parameters
- * \var ts_ldpc_decode decoding times
+ * \var decodeSuccess array of C flags, set by the decoder for each segment that passes its CRC (provided by the caller)
+ * \var ts_ldpc_decode array of C segment decoding times (provided by the caller)
  */
 typedef struct nrLDPC_TB_decoding_parameters_s{
 
@@ -75,8 +76,8 @@ typedef struct nrLDPC_TB_decoding_parameters_s{
   uint8_t *c;
   int16_t *d;
   bool d_to_be_cleared;
-  bool decodeSuccess[NR_LDPC_MAX_NUM_CB];
-  time_single_t ts_ldpc_decode[NR_LDPC_MAX_NUM_CB];
+  bool *decodeSuccess;
+  time_single_t *ts_ldpc_decode;
 } nrLDPC_TB_decoding_parameters_t;
 
 /**

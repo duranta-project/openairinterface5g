@@ -171,6 +171,11 @@ void nr_dlsch_decoding(PHY_VARS_NR_UE *phy_vars_ue,
   uint8_t c[TB_parameters.C * (TB_parameters.K >> 3)] __attribute__((aligned(32)));
 #endif
   TB_parameters.c = c;
+  // segment decoding results and times: only used during this call
+  bool decode_success[TB_parameters.C];
+  time_single_t ts_ldpc_decode[TB_parameters.C];
+  TB_parameters.decodeSuccess = decode_success;
+  TB_parameters.ts_ldpc_decode = ts_ldpc_decode;
   TB_parameters.d = harq_process->d;
   TB_parameters.E = E;
   TB_parameters.E2 = TB_parameters.E;
