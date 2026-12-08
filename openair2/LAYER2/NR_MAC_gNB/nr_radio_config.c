@@ -3070,15 +3070,15 @@ NR_BCCH_DL_SCH_Message_t *get_SIB1_NR(const NR_ServingCellConfigCommon_t *scc,
   // lateNonCriticalExtension
   // TODO: add lateNonCriticalExtension
 
-  // nonCriticalExtension
-  if (mac_config->redcap || (scc->ext2 && scc->ext2->ntn_Config_r17)) {
-    sib1->nonCriticalExtension = calloc_or_fail(1, sizeof(*sib1->nonCriticalExtension));
-    NR_SIB1_v1610_IEs_t *sib1_1610 = sib1->nonCriticalExtension;
-    sib1_1610->nonCriticalExtension = calloc_or_fail(1, sizeof(*sib1_1610->nonCriticalExtension));
-    NR_SIB1_v1630_IEs_t *sib1_1630 = sib1_1610->nonCriticalExtension;
-    sib1_1630->nonCriticalExtension = calloc_or_fail(1, sizeof(*sib1_1630->nonCriticalExtension));
-    NR_SIB1_v1700_IEs_t *sib1_1700 = sib1_1630->nonCriticalExtension;
+  // H-SFN is broadcast by default, so initialize the Release 17 extensions unconditionally.
+  sib1->nonCriticalExtension = calloc_or_fail(1, sizeof(*sib1->nonCriticalExtension));
+  NR_SIB1_v1610_IEs_t *sib1_1610 = sib1->nonCriticalExtension;
+  sib1_1610->nonCriticalExtension = calloc_or_fail(1, sizeof(*sib1_1610->nonCriticalExtension));
+  NR_SIB1_v1630_IEs_t *sib1_1630 = sib1_1610->nonCriticalExtension;
+  sib1_1630->nonCriticalExtension = calloc_or_fail(1, sizeof(*sib1_1630->nonCriticalExtension));
+  NR_SIB1_v1700_IEs_t *sib1_1700 = sib1_1630->nonCriticalExtension;
 
+  if (mac_config->redcap || (scc->ext2 && scc->ext2->ntn_Config_r17)) {
     if (mac_config->redcap) {
       sib1_1700->redCap_ConfigCommon_r17 = calloc_or_fail(1, sizeof(*sib1_1700->redCap_ConfigCommon_r17));
       sib1_1700->redCap_ConfigCommon_r17->cellBarredRedCap_r17 =
@@ -3104,6 +3104,38 @@ NR_BCCH_DL_SCH_Message_t *get_SIB1_NR(const NR_ServingCellConfigCommon_t *scc,
   }
 
   return sib1_message;
+}
+
+bool nr_set_sib1_hsfn(NR_BCCH_DL_SCH_Message_t *sib1_bcch, int hsfn)
+{
+  AssertFatal(hsfn >= -1 && hsfn < 1024, "Invalid H-SFN %d\n", hsfn);
+  NR_SIB1_t *sib1 = sib1_bcch->message.choice.c1->choice.systemInformationBlockType1;
+  // The extension hierarchy is initialized by get_SIB1_NR().
+  NR_SIB1_v1700_IEs_t *v1700 = sib1->nonCriticalExtension->nonCriticalExtension->nonCriticalExtension;
+  BIT_STRING_t *bits = v1700->hyperSFN_r17;
+  if (hsfn < 0) {
+    if (!bits)
+      return false;
+    ASN_STRUCT_FREE(asn_DEF_BIT_STRING, bits);
+    v1700->hyperSFN_r17 = NULL;
+    return true;
+  }
+
+  // TS 38.331, section 6.2.2: hyperSFN-r17 is a 10-bit BIT STRING.
+  if (!bits) {
+    bits = calloc_or_fail(1, sizeof(*bits));
+    bits->size = 2;
+    bits->bits_unused = 6;
+    bits->buf = calloc_or_fail(bits->size, sizeof(*bits->buf));
+    v1700->hyperSFN_r17 = bits;
+  } else {
+    DevAssert(bits->size == 2 && bits->bits_unused == 6 && bits->buf);
+    if (BIT_STRING_to_uint16(bits) == hsfn)
+      return false;
+  }
+  bits->buf[0] = hsfn >> 2;
+  bits->buf[1] = (hsfn & 3) << 6;
+  return true;
 }
 
 void free_SIB1_NR(NR_BCCH_DL_SCH_Message_t *sib1)

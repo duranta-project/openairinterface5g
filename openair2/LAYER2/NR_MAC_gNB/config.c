@@ -1040,6 +1040,22 @@ void free_ul_vrb_map(nr_cell_sched_t *cell)
     free(cell->common_channels.vrb_map_UL[i]);
 }
 
+void nr_mac_update_sib1_hsfn(nr_cell_sched_t *cell, int hsfn)
+{
+  NR_COMMON_channels_t *cc = &cell->common_channels;
+  if (!nr_set_sib1_hsfn(cc->sib1, hsfn))
+    return;
+
+  const int old_length = cc->sib1_bcch_length;
+  cc->sib1_bcch_length = encode_SIB_NR(cc->sib1, cc->sib1_bcch_pdu, sizeof(cc->sib1_bcch_pdu));
+  AssertFatal(cc->sib1_bcch_length > 0, "could not encode SIB1\n");
+  // The previously selected TDA may not accommodate a changed SIB1 length.
+  if (cc->sib1_bcch_length != old_length) {
+    for (int i = 0; i < MAX_NUM_OF_SSB; ++i)
+      cell->sib1_pdsch[i].time_domain_allocation = -1;
+  }
+}
+
 void nr_mac_cell_config_scc(nr_cell_sched_t *cell, NR_ServingCellConfigCommon_t *scc, const nr_mac_config_t *config)
 {
   DevAssert(scc != NULL);
@@ -1053,6 +1069,10 @@ void nr_mac_cell_config_scc(nr_cell_sched_t *cell, NR_ServingCellConfigCommon_t 
   cell->radio_config = *config;
   cell->common_channels.mib = get_new_MIB_NR(scc);
   cell->first_MIB = true;
+  // Establish a new cell-local H-SFN epoch on cell (re)initialization.
+  cell->hsfn = (hsfn_t){0};
+  if (cell->common_channels.sib1)
+    nr_mac_update_sib1_hsfn(cell, 0);
   cell->ul_next = (fsn_t) {.f = UINT16_MAX, .mu = *scc->ssbSubcarrierSpacing};
 
   const int NTN_gNB_Koffset = get_NTN_Koffset(scc);
@@ -1439,6 +1459,8 @@ void nr_mac_configure_sib1(nr_cell_sched_t *cell, const plmn_id_t *plmn, uint64_
   NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
   NR_BCCH_DL_SCH_Message_t *sib1 = get_SIB1_NR(scc, plmn, cellID, tac, &cell->radio_config);
   cc->sib1 = sib1;
+  // Include the field when checking the configured SIB1 size, before starting transmission.
+  nr_set_sib1_hsfn(sib1, cell->hsfn.initialized ? cell->hsfn.value : 0);
   cc->sib1_bcch_length = encode_SIB_NR(sib1, cc->sib1_bcch_pdu, sizeof(cc->sib1_bcch_pdu));
   AssertFatal(cc->sib1_bcch_length > 0, "could not encode SIB1\n");
 }

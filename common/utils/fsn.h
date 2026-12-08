@@ -33,4 +33,20 @@ bool fsn_equal(fsn_t a, fsn_t b);
  * frames. */
 bool fsn_in_the_past(fsn_t told, fsn_t tnew);
 
+/// Cell-local H-SFN extension of a wrapped frame/slot reference.
+
+typedef struct hsfn {
+  fsn_t last;
+  uint16_t value;
+  bool initialized;
+} hsfn_t;
+
+/* Extend SFN with H-SFN (TS 38.331, section 6.2.2, SIB1).
+ * Initialize H-SFN to zero on the first valid indication.
+ * Timing comparisons assume a separation of less than half an SFN
+ * cycle (5.12 s); wrapped SFN cannot recover a lost complete cycle.
+ * Return -1 for an invalid, backward or half-cycle-ambiguous indication
+ * without modifying the reference. Reset on a cell timing restart. */
+int hsfn_update(hsfn_t *state, fsn_t current);
+
 #endif /* FSN_H_ */
