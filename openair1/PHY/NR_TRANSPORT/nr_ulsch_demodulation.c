@@ -1121,6 +1121,30 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   else if (joint_pv->log2_maxh > 14)
     joint_pv->log2_maxh = 14;
 
+  // TEMP-DEBUG (remove): UL level vs log2_maxh, to compare with the 2-layer cap of PR 356
+  {
+    static int dbg_cnt;
+    if (total_layers == 2 && (dbg_cnt++ % 50) == 0) {
+      const int l = log2_approx(avgs);
+      LOG_I(NR_PHY,
+            "[TMPDBG] %d.%d layers %d nsp %d mod %d avgs %d log2(avgs) %d log2_maxh(final) %d | PR356 cap would give base %d "
+            "(plain %d)\n",
+            frame,
+            slot,
+            total_layers,
+            num_sp_streams,
+            rel15_ul_ref->qam_mod_order,
+            avgs,
+            l,
+            joint_pv->log2_maxh,
+            max(l >> 1, l - 9),
+            l >> 1);
+      for (int nl = 0; nl < total_layers; nl++)
+        for (int aarx = 0; aarx < num_sp_streams; aarx++)
+          LOG_I(NR_PHY, "[TMPDBG]   avg[layer %d][rx %d] = %d (log2 %d)\n", nl, aarx, avg[nl][aarx], log2_approx(avg[nl][aarx]));
+    }
+  }
+
   nr_uci_mapping_t map_uci[group_size];
   for (int u = 0; u < group_size; u++) {
     pusch_vars_group[u]->uci_info = get_uci_on_pusch_info(rel15_ul_group[u], &ptrs_info, G[u]);
