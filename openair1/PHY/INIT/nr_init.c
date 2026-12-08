@@ -158,7 +158,10 @@ void phy_init_nr_gNB(PHY_VARS_gNB *gNB)
 
   // split 7.2: split7_thread() loads it, nested in the xran lifetime, as an offload (AAL) uses xran's DPDK EAL
   if (!gNB->fhi72_transport) {
-    int ret_loader = load_nrLDPC_coding_interface(NULL, &gNB->nrLDPC_coding_interface, 16 * gNB->max_nb_pusch);
+    int ret_loader = load_nrLDPC_coding_interface(NULL,
+                                                  &gNB->nrLDPC_coding_interface,
+                                                  16 * gNB->max_nb_pusch,
+                                                  nr_max_dl_qm(gNB->enable_1024qam));
     AssertFatal(ret_loader == 0, "error loading LDPC library\n");
   }
 

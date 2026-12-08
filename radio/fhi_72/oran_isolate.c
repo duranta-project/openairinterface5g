@@ -422,7 +422,8 @@ static void *split7_thread(void *param)
 
   wait_sync("split7_thread");
 
-  int ret_loader = load_nrLDPC_coding_interface(NULL, &gNB->nrLDPC_coding_interface, 16 * gNB->max_nb_pusch);
+  int ret_loader =
+      load_nrLDPC_coding_interface(NULL, &gNB->nrLDPC_coding_interface, 16 * gNB->max_nb_pusch, nr_max_dl_qm(gNB->enable_1024qam));
   AssertFatal(ret_loader == 0, "error loading LDPC library\n");
 
   // xran accepts U-plane and sends C-plane only from an SFN wrap on (tti_to_phy_cb()): drop slots until frame 0, slot 0
