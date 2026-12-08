@@ -7,7 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "debug.h"
@@ -18,7 +20,6 @@
 
 #include "nfapi.h"
 #include "nfapi_pnf.h"
-#include "nfapi_pnf_pacing.h"
 #include "common/ran_context.h"
 #include "openair2/PHY_INTERFACE/phy_stub_UE.h"
 
@@ -2328,23 +2329,35 @@ void oai_subframe_ind(uint16_t sfn, uint16_t sf) {
 
 static void maybe_slow_down_pnf(int mu)
 {
-  static nfapi_pnf_pacer_t pacer;
+  static bool initialized;
+  static struct timespec next_slot;
 
   AssertFatal(mu >= 0 && mu <= 4, "Invalid numerology %d\n", mu);
 
   struct timespec now;
   AssertFatal(clock_gettime(CLOCK_MONOTONIC, &now) == 0, "clock_gettime() failed: %s\n", strerror(errno));
-  struct timespec deadline;
-  if (!nfapi_pnf_pacer_next(&pacer, mu, now, &deadline))
+  if (!initialized) {
+    next_slot = now;
+    initialized = true;
+    return;
+  }
+
+  next_slot.tv_nsec += 1000000L >> mu;
+  if (next_slot.tv_nsec >= 1000000000L) {
+    next_slot.tv_sec++;
+    next_slot.tv_nsec -= 1000000000L;
+  }
+
+  if (now.tv_sec > next_slot.tv_sec || (now.tv_sec == next_slot.tv_sec && now.tv_nsec >= next_slot.tv_nsec))
     return;
 
   int ret;
   do {
-    ret = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline, NULL);
+    ret = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next_slot, NULL);
   } while (ret == EINTR);
   if (ret != 0) {
     LOG_E(PHY, "RFsim PNF pacing sleep failed: %s\n", strerror(ret));
-    AssertFatal(clock_gettime(CLOCK_MONOTONIC, &pacer.next_slot) == 0, "clock_gettime() failed: %s\n", strerror(errno));
+    AssertFatal(clock_gettime(CLOCK_MONOTONIC, &next_slot) == 0, "clock_gettime() failed: %s\n", strerror(errno));
   }
 }
 
