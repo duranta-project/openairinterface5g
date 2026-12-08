@@ -1808,7 +1808,6 @@ int nr_start_request(nfapi_pnf_config_t *config, nfapi_pnf_phy_config_t *phy, nf
 #ifndef ENABLE_WLS
   printf("[PNF] Sending PNF_START_RESP\n");
   nfapi_nr_send_pnf_start_resp(config, p7_config->phy_id);
-  printf("[PNF] Sending first P7 slot indication\n");
 #endif
 
   return 0;
@@ -2372,21 +2371,16 @@ int handle_nr_slot_ind(const nfapi_nr_slot_indication_scf_t *ind, NR_Sched_Rsp_t
     maybe_slow_down_pnf(mu);
   }
 
-    //send VNF slot indication, which is aligned with TX thread, so that it can call the scheduler
-    //we give four additional slots (2ms) which should be enough time for the VNF to
-    //answer
+  int ret = 0;
 #ifndef ENABLE_SOCKET
-  int slot_ahead = 2 << mu;
-#else
-  int slot_ahead = 1 << mu;
-#endif
+  const int slot_ahead = 2 << mu;
   uint16_t sfn_tx = ind->sfn;
   uint16_t slot_tx = ind->slot;
-  sfnslot_add_slot(mu, &sfn_tx, &slot_tx, slot_ahead); // modify: do in place
+  sfnslot_add_slot(mu, &sfn_tx, &slot_tx, slot_ahead);
 
-  // printf("send slot indication for sfn/slot:%4d.%2d current:%4d.%2d\n", sfn_tx, slot_tx, sfn, slot);
   nfapi_nr_slot_indication_scf_t reind = {.header = ind->header, .sfn = sfn_tx, .slot = slot_tx};
-  int ret = oai_nfapi_nr_slot_indication(&reind);
+  ret = oai_nfapi_nr_slot_indication(&reind);
+#endif
 
   // copy data from appropriate p7 slot buffers into channel structures for PHY processing
   nfapi_pnf_p7_get_msgs(config,

@@ -360,13 +360,18 @@ void *vnf_timing_thread(void *arg)
   while (!p7_info->initial_timing_info_received && !vnf_p7->terminate) {
     pthread_cond_wait(&p7_info->initial_timinginfo_cond, &p7_info->mutex);
   }
-  pthread_mutex_unlock(&p7_info->mutex);
   if (vnf_p7->terminate) {
+    pthread_mutex_unlock(&p7_info->mutex);
     return NULL;
   }
   DevAssert(mu >= 0 && mu <= 5);
   p7_info->mu = mu;
   p7_info->slot_duration_us = 1000 >> p7_info->mu;
+#ifdef ENABLE_SOCKET
+  p7_info->min_slot_ahead = min(2 << mu, 8);
+  const int max_slot_ahead = min(max(p7_info->timing_window / (int)p7_info->slot_duration_us - 1, 2), 8);
+  p7_info->slot_ahead = min(p7_info->min_slot_ahead, max_slot_ahead);
+#endif
   LOG_I(NFAPI_VNF, "Starting VNF autonomous timing thread: mu = %d, slot duration = %d us\n", mu, p7_info->slot_duration_us);
   if (p7_info->initial_timing_info_received) {
     int sfnslot_dec = NFAPI_SFNSLOT2DEC(p7_info->mu, p7_info->sfn, p7_info->slot);
@@ -379,6 +384,7 @@ void *vnf_timing_thread(void *arg)
   p7_sync_init(p7_info);
   clock_gettime(CLOCK_MONOTONIC, &p7_info->next_slot_time);
   vnf_p7->slot_start_time_hr = vnf_get_current_time_hr();
+  pthread_mutex_unlock(&p7_info->mutex);
   vnf_nr_build_send_dl_node_sync(vnf_p7, p7_info);
 
   const int max_sfnslotdec = NFAPI_MAX_SFNSLOTDEC(p7_info->mu);
@@ -396,7 +402,9 @@ void *vnf_timing_thread(void *arg)
     p7_info->pending_us = 0;
     pthread_mutex_unlock(&p7_info->mutex);
 
-    timespec_add_us(&p7_info->next_slot_time, p7_info->slot_duration_us + current_pending_us);
+    // A negative phase correction must not wrap the unsigned slot duration.
+    const long interval_us = (long)p7_info->slot_duration_us + current_pending_us;
+    timespec_add_us(&p7_info->next_slot_time, max(interval_us, 1L));
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     int64_t diff_ns = (p7_info->next_slot_time.tv_sec - now.tv_sec) * 1000000000LL
@@ -409,8 +417,18 @@ void *vnf_timing_thread(void *arg)
     }
     if (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &p7_info->next_slot_time, NULL) != 0)
       continue;
-    vnf_p7->slot_start_time_hr = vnf_get_current_time_hr();
     pthread_mutex_lock(&p7_info->mutex);
+    vnf_p7->slot_start_time_hr = vnf_get_current_time_hr();
+#ifdef ENABLE_SOCKET
+    if (p7_info->timing_report_pending) {
+      // Use each timing report once to correct phase. The local timer keeps running between reports.
+      const int measured_slot = p7_info->timing_reported_slot;
+      const int half_cycle = max_sfnslotdec / 2;
+      const int phase = (sfnslot_dec - measured_slot + max_sfnslotdec + half_cycle) % max_sfnslotdec - half_cycle;
+      sfnslot_dec = (measured_slot + min(max(phase, 0), 1)) % max_sfnslotdec;
+      p7_info->timing_report_pending = false;
+    }
+#endif
     p7_info->sfn = NFAPI_SFNSLOTDEC2SFN(p7_info->mu, sfnslot_dec);
     p7_info->slot = NFAPI_SFNSLOTDEC2SLOT(p7_info->mu, sfnslot_dec);
     /* slot_ahead is updated by vnf_nr_delay_management under the same mutex */
@@ -594,7 +612,9 @@ void *configure_nr_p7_vnf(void *ptr)
   p7_vnf->config->nr_rx_data_indication = &phy_nr_rx_data_indication;
   p7_vnf->config->nr_rach_indication = &phy_nr_rach_indication;
   p7_vnf->config->nr_uci_indication = &phy_nr_uci_indication;
+#ifndef ENABLE_SOCKET
   p7_vnf->config->nr_slot_indication = &phy_nr_slot_indication;
+#endif
   p7_vnf->config->nr_srs_indication = &phy_nr_srs_indication;
   p7_vnf->config->nr_srs_toa_vendor_ext_indication = &phy_nr_srs_toa_vendor_ext_indication;
   p7_vnf->config->malloc = &vnf_nr_allocate;

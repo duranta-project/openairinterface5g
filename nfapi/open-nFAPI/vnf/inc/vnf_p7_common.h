@@ -83,12 +83,15 @@ typedef struct nfapi_vnf_p7_connection_info {
   int32_t previous_sf_offset_filtered;
   int32_t previous_slot_offset_filtered;
   uint8_t initial_timing_info_received;
+  bool timing_report_pending;
+  int timing_reported_slot;
   int sfn_sf;
   int sfn;
   int slot;
   int mu; // some 5G slot calculations need the numerology to know the number
           // of slots
   int slot_ahead;
+  int min_slot_ahead;
   uint16_t timing_window;
   uint8_t timing_info_period;
   struct timespec next_slot_time;

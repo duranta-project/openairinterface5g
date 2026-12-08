@@ -705,12 +705,13 @@ static void vnf_nr_delay_management(nfapi_vnf_p7_connection_info_t *p7_info, con
 		target -= 1;
 	}
 
-	/* Clamp to [2, max_ahead] */
+	/* Preserve the MAC/PHY scheduling lead when the timing window allows it. */
 	int32_t max_ahead = (int32_t)(p7_info->timing_window / sd) - 1;
 	if (max_ahead > 8) max_ahead = 8;
 	if (max_ahead < 2) max_ahead = 2;
 	if (target > max_ahead) target = max_ahead;
-	if (target < 2) target = 2;
+	const int32_t min_ahead = min(max(p7_info->min_slot_ahead, 2), max_ahead);
+	if (target < min_ahead) target = min_ahead;
 
 	/* ===== Apply adjustment ===== */
 	if (target != p7_info->slot_ahead) {
@@ -741,21 +742,32 @@ void vnf_nr_handle_timing_info(void *pRecvMsg, int recvMsgLen, vnf_p7_t* vnf_p7)
 	}
 
 	pthread_mutex_lock(&p7_con->mutex);
-	if (!p7_con->initial_timing_info_received) {
+	bool update_slot = !p7_con->initial_timing_info_received;
+#if !defined(ENABLE_WLS) && !defined(ENABLE_AERIAL)
+	// Keep the startup slot current until the socket timing thread takes ownership.
+	update_slot = !p7_con->running;
+	if (ind.last_sfn < 1024 && ind.last_slot < NFAPI_SLOTNUM(p7_con->mu)) {
+		const int cycle = NFAPI_MAX_SFNSLOTDEC(p7_con->mu);
+		const int completed_slot = NFAPI_SFNSLOT2DEC(p7_con->mu, ind.last_sfn, ind.last_slot);
+		const int current_slot = (completed_slot + 1) % cycle;
+		const int advance = (current_slot + cycle - p7_con->timing_reported_slot) % cycle;
+		if (!p7_con->initial_timing_info_received || (advance > 0 && advance < cycle / 2)) {
+			p7_con->timing_reported_slot = current_slot;
+			p7_con->timing_report_pending = true;
+		}
+	}
+#endif
+	if (update_slot) {
 		p7_con->sfn = ind.last_sfn;
 		p7_con->slot = ind.last_slot;
 		p7_con->initial_timing_info_received = 1;
 	}
 	pthread_cond_signal(&p7_con->initial_timinginfo_cond);
-	pthread_mutex_unlock(&p7_con->mutex);
 
 	vnf_timing_stats_t out_stats;
-	int count = vnf_nr_extract_timing_info(&ind, p7_con, &out_stats);
-	if (count <= 0) {
-		return;
+	if (vnf_nr_extract_timing_info(&ind, p7_con, &out_stats) > 0) {
+		vnf_nr_delay_management(p7_con, &out_stats);
 	}
-	pthread_mutex_lock(&p7_con->mutex);
-	vnf_nr_delay_management(p7_con, &out_stats);
 	pthread_mutex_unlock(&p7_con->mutex);
 }
 
