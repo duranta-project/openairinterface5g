@@ -254,9 +254,6 @@ int main(int argc, char **argv)
 
   init_opt();
 
-  int ret_loader = load_nrLDPC_coding_interface(NULL, &nrLDPC_coding_interface, 32);
-  AssertFatal(ret_loader == 0, "error loading LDPC library\n");
-
   // strdup to put the sring in the core file for post mortem identification
   char *pckg = strdup(OAI_PACKAGE_VERSION);
   LOG_I(HW, "Version: %s\n", pckg);
@@ -267,8 +264,6 @@ int main(int argc, char **argv)
     nrPHY_vars_UE_g[inst] = calloc_or_fail(MAX_NUM_CCs, sizeof(*nrPHY_vars_UE_g[inst]));
     for (int CC_id = 0; CC_id < MAX_NUM_CCs; CC_id++) {
       nrPHY_vars_UE_g[inst][CC_id] = calloc_or_fail(1, sizeof(*nrPHY_vars_UE_g[inst][CC_id]));
-      // All instances use the same coding interface
-      nrPHY_vars_UE_g[inst][CC_id]->nrLDPC_coding_interface = nrLDPC_coding_interface;
     }
   }
 
@@ -289,6 +284,17 @@ int main(int argc, char **argv)
              get_nrUE_params()->rbconfig_file,
              get_nrUE_params()->ue_capability_rx2tx,
              nrue_get_ru(0)->cell[0].numerology);
+
+  // after init_NR_UE(), which reads the UE capability: the LDPC library sizes its buffers for 1024QAM only if a UE has it
+  bool enable_1024qam = false;
+  for (int inst = 0; inst < NB_UE_INST; inst++)
+    enable_1024qam |= nr_rrc_ue_cap_pdsch_1024qam(inst);
+  int ret_loader = load_nrLDPC_coding_interface(NULL, &nrLDPC_coding_interface, 32, nr_max_dl_qm(enable_1024qam));
+  AssertFatal(ret_loader == 0, "error loading LDPC library\n");
+  // All instances use the same coding interface
+  for (int inst = 0; inst < NB_UE_INST; inst++)
+    for (int CC_id = 0; CC_id < MAX_NUM_CCs; CC_id++)
+      nrPHY_vars_UE_g[inst][CC_id]->nrLDPC_coding_interface = nrLDPC_coding_interface;
 
   // start time manager with some reasonable default for the running mode
   // (may be overwritten in configuration file or command line)

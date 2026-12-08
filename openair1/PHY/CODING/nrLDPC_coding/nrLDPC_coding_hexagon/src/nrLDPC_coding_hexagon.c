@@ -178,14 +178,15 @@ static ldpc_ref_dec_t ldpc_hex_cpu_decoder(void)
   return ref;
 }
 
-/* `max_num_pxsch` is unused: the batch buffers are shared across PxSCHs and are
- * sized once by LDPCinit(), not per channel. The parameter is part of the
- * nrLDPC_coding_init_t ABI, so it has to be in the signature -- declaring this
- * (void) and letting the loader call it with an argument is what the previous
- * version did. */
-int32_t nrLDPC_coding_init(int max_num_pxsch)
+/* `max_num_pxsch` and `max_qm` are unused: the batch buffers are shared across
+ * PxSCHs and are sized once by LDPCinit(), not per channel. The parameters are
+ * part of the nrLDPC_coding_init_t ABI, so they have to be in the signature --
+ * declaring this (void) and letting the loader call it with arguments is what
+ * the previous version did. */
+int32_t nrLDPC_coding_init(int max_num_pxsch, int max_qm)
 {
   (void)max_num_pxsch;
+  (void)max_qm;
   int32_t rc = LDPCinit();
   /* Resolve the CPU decoder here rather than on first use. It only serves
    * transport blocks below the small-TB gate, but LDPC_HEX_MIN_C_DEFAULT is 3,

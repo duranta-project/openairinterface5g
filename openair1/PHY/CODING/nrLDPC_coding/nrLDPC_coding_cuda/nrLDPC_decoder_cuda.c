@@ -658,7 +658,6 @@ static inline uint32_t nrLDPC_decoder_core_dynamic(int8_t* p_llr,
  * check/bit-node rounds, as the full-length path) is used up. See LDPCdecoder_cuda_ctx().
  * ------------------------------------------------------------------------------------------------------------------- */
 #include <pthread.h>
-#define LDPC_CUDA_MAXE (4 * 14 * 273 * 12 * 8)
 _Static_assert(LDPC_ET_REC_SLOT >= LDPC_CUDA_MAX_CTX, "the recorder slot must not be a context slot");
 _Static_assert(LDPC_CUDA_KDIM_SLOTS > LDPC_ET_REC_SLOT, "no launch-dimension slot for the recorder");
 _Static_assert(LDPC_CUDA_MAX_CTX <= 8, "a context uses one of the 8 decoderStreams created by LDPCinit_cuda()");
@@ -700,6 +699,7 @@ void ldpc_cuda_ctx_init(void)
 {
   if (ldpc_n_ctx)
     return;
+  const size_t max_llrs = ldpc_cuda_get_limits()->max_llrs;
   const ldpc_cuda_config_t* cfg = ldpc_cuda_get_config();
   const int n = cfg->num_contexts;
   AssertFatal(n >= 1 && n <= LDPC_CUDA_MAX_CTX, "%d decoder contexts, must be within [1, %d]\n", n, LDPC_CUDA_MAX_CTX);
@@ -737,10 +737,10 @@ void ldpc_cuda_ctx_init(void)
     CTX_ALLOC(c->llr, nseg * 68 * 384);
     LDPC_CUDA_CHECK(gpuMemset(c->llr, 0, nseg * 68 * 384));
     CTX_ALLOC(c->out, nseg * NR_LDPC_MAX_NUM_LLR);
-    CTX_ALLOC(c->harq_e, LDPC_CUDA_MAXE * sizeof(int16_t));
+    CTX_ALLOC(c->harq_e, max_llrs * sizeof(int16_t));
     c->harq_f = NULL;
     if (!pageable && !integrated)
-      CTX_ALLOC(c->harq_f, LDPC_CUDA_MAXE * sizeof(int16_t));
+      CTX_ALLOC(c->harq_f, max_llrs * sizeof(int16_t));
     gpuError_t e = gpuHostAlloc((void**)&c->out_host, nseg * NR_LDPC_MAX_NUM_LLR, gpuHostAllocDefault);
     AssertFatal(e == gpuSuccess, "gpuHostAlloc out_host: %s\n", gpuGetErrorString(e));
     e = gpuHostAlloc((void**)&c->bridge, sizeof(ldpc_cuda_bridge_t), gpuHostAllocMapped);
