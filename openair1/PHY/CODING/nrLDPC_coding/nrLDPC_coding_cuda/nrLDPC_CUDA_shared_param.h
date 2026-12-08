@@ -11,8 +11,11 @@
 
 #include "PHY/gpu_compat.h"
 
+// code blocks per layer of a TB with 1024QAM (MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER_1024QAM, the .cu files do not include
+// nr_common.h): the bound of the arrays indexed by code block. The buffers are allocated for the max_cb of
+// ldpc_cuda_get_limits().
 #ifndef MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER
-#define MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER 36
+#define MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER 47
 #endif
 
 #ifdef __cplusplus

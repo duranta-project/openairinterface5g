@@ -64,7 +64,7 @@ Using that index, we then derived the corresponding offset in the memory (i.e., 
 
 // Calculate offset in the HARQ combined buffers
 // Unique segment offset
-uint32_t segment_offset = (nrLDPC_slot_decoding_parameters->TBs[h].harq_unique_pid * NR_LDPC_MAX_NUM_CB) + i;
+uint32_t segment_offset = (nrLDPC_slot_decoding_parameters->TBs[h].harq_unique_pid * active_dev.harq_cb_stride) + i;
 // Prune to avoid shooting above maximum id
 uint32_t pruned_segment_offset = segment_offset % active_dev.num_harq_codeblock;
 // Segment offset to byte offset
