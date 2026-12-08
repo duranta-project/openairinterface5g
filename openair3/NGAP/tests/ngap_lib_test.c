@@ -82,8 +82,7 @@ static void test_ngap_paging_encode_decode(void)
 
   // Decode
   ngap_paging_ind_t decoded = {0};
-  bool decode_ret = decode_ng_paging(&decoded, dec_pdu);
-  AssertFatal(decode_ret, "decode_ng_paging(): could not decode message\n");
+  AssertFatal(decode_ng_paging(&decoded, dec_pdu) == 0, "decode_ng_paging(): could not decode message\n");
   ngap_msg_free(dec_pdu);
   LOG_A(NGAP, "decoded: m_tmsi=0x%x, n_tai=%d\n", decoded.ue_paging_identity.s_tmsi.m_tmsi, decoded.n_tai);
 

@@ -17,8 +17,8 @@ NGAP_NGAP_PDU_t *encode_ng_paging(const ngap_paging_ind_t *msg);
 /** @brief Decode NGAP Paging message (9.2.4.1 of 3GPP TS 38.413)
  * @param out Pointer to output structure to fill
  * @param pdu Pointer to NGAP PDU containing the Paging message
- * @return true on success, false on failure */
-bool decode_ng_paging(ngap_paging_ind_t *out, const NGAP_NGAP_PDU_t *pdu);
+ * @return 0 on success, -1 on failure */
+int decode_ng_paging(ngap_paging_ind_t *out, const NGAP_NGAP_PDU_t *pdu);
 
 /** @brief Free memory allocated for NGAP paging indication
  * @param msg Pointer to paging indication structure to free */

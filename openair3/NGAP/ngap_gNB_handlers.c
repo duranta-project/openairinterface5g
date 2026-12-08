@@ -916,7 +916,7 @@ static int ngap_gNB_handle_paging(sctp_assoc_t assoc_id, uint16_t stream, NGAP_N
    ngap_paging_ind_t *msg = &NGAP_PAGING_IND(message_p);
 
    /* Decode NGAP Paging message */
-   if (!decode_ng_paging(msg, pdu)) {
+   if (decode_ng_paging(msg, pdu) < 0) {
      NGAP_ERROR("[SCTP %u] Failed to decode NGAP Paging message\n", assoc_id);
      /* Paging has no failure message, report via Error Indication (TS 38.413 8.7.5) */
      ngap_error_indication_t ei = {
