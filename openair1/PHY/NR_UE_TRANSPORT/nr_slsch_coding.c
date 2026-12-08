@@ -45,7 +45,7 @@ int nr_slsch_encoding(PHY_VARS_NR_UE *ue,
                                         .Kb = harq_process->Kb,
                                         .segments = segments};
 
-  int f_size = nr_max_coded_bits(TB.nb_rb, NR_SYMBOLS_PER_SLOT, TB.nb_layers) / 8 + 8;
+  int f_size = nr_max_coded_bits(TB.nb_rb, NR_SYMBOLS_PER_SLOT, TB.nb_layers, NR_MAX_QM) / 8 + 8;
   memset(harq_process->f, 0, f_size);
   TB.output = harq_process->f;
 

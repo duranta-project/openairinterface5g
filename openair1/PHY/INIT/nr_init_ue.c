@@ -446,11 +446,12 @@ void term_nr_ue_sl_transport(PHY_VARS_NR_UE *ue)
 }
 
 /* Upper bound of the LDPC code blocks of a TB on num_rb PRB and layers, from TS 38.214 5.1.3.2 and 38.212 5.2.2, without
- * the MAC TBS tables: at most 156 RE per PRB, 256QAM and code rate 948/1024 give N_info; the quantized N' exceeds N_info
- * by less than N_info / 64, and the TBS with its CRC fits in ceil((N' + 24) / 8424) code blocks of BG1. */
-static int nr_max_ldpc_segments(int num_rb, int layers)
+ * the MAC TBS tables: at most 156 RE per PRB, modulation order max_qm and code rate 948/1024 (the highest of every MCS
+ * table) give N_info; the quantized N' exceeds N_info by less than N_info / 64, and the TBS with its CRC fits in
+ * ceil((N' + 24) / 8424) code blocks of BG1. */
+static int nr_max_ldpc_segments(int num_rb, int layers, int max_qm)
 {
-  int64_t n_info = (int64_t)156 * num_rb * NR_MAX_QM * layers * 948 / 1024;
+  int64_t n_info = (int64_t)156 * num_rb * max_qm * layers * 948 / 1024;
   n_info += n_info / 64;
   return (n_info + 24 + 8423) / 8424;
 }
@@ -458,13 +459,14 @@ static int nr_max_ldpc_segments(int num_rb, int layers)
 void nr_init_dl_harq_processes(NR_DL_UE_HARQ_t harq_list[2][NR_MAX_HARQ_PROCESSES],
                                int number_of_processes,
                                int num_rb,
-                               int max_layers)
+                               int max_layers,
+                               int max_qm)
 {
   // UL-only simulators have no RX antennas, but CUDA still needs a nonempty mapped buffer.
   int a_segments = 1;
   if (max_layers > 0) {
     // Keep the existing decoder limit; larger TBs are rejected by nr_dlsch_decoding().
-    a_segments = min(nr_max_ldpc_segments(num_rb, max_layers), MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers);
+    a_segments = min(nr_max_ldpc_segments(num_rb, max_layers, max_qm), nr_max_dlsch_segments_per_layer(max_qm) * max_layers);
   }
   // the second codeword only exists above 4 layers (TS 38.211 Table 7.3.1.3-1)
   const int num_cw = NR_MAX_NB_LAYERS > 4 ? 2 : 1;
@@ -480,6 +482,7 @@ void nr_init_dl_harq_processes(NR_DL_UE_HARQ_t harq_list[2][NR_MAX_HARQ_PROCESSE
 #endif
       // segment r of d starts at r * Kc * Z (nrLDPC_coding_segment_decoder.c): Kc * Z is at most 68 * 384 (BG1)
       harq_list[j][i].d = malloc16(a_segments * sizeof(*harq_list[j][i].d) * 68 * 384);
+      harq_list[j][i].max_C = a_segments;
       init_abort(&harq_list[j][i].abort_decode);
       harq_list[j][i].status  = 0;
       harq_list[j][i].DLround = 0;
@@ -493,7 +496,7 @@ void nr_init_ul_harq_processes(NR_UL_UE_HARQ_t harq_list[NR_MAX_HARQ_PROCESSES],
   // the largest TB with its 24-bit CRC fits in these code blocks of 1056 bytes; keep the existing encoder limit,
   // nr_ulsch_pre_encoding() rejects larger TBs
   uint16_t a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers;
-  const int ulsch_bytes = min(nr_max_ldpc_segments(num_rb, max_layers), a_segments) * 1056;
+  const int ulsch_bytes = min(nr_max_ldpc_segments(num_rb, max_layers, NR_MAX_QM), a_segments) * 1056;
 
   if (num_rb != 273) {
     a_segments = a_segments*num_rb;
@@ -527,13 +530,13 @@ void nr_init_ul_harq_processes(NR_UL_UE_HARQ_t harq_list[NR_MAX_HARQ_PROCESSES],
 #endif
 
     // coded bits, packed 8 per byte: G_max / 8 bytes
-    int f_size = nr_max_coded_bits(num_rb, NR_SYMBOLS_PER_SLOT, max_layers) / 8 + 8;
+    int f_size = nr_max_coded_bits(num_rb, NR_SYMBOLS_PER_SLOT, max_layers, NR_MAX_QM) / 8 + 8;
     harq_list[i].f = malloc16_clear(f_size);
     harq_list[i].round = 0;
   }
 }
 
-void nr_init_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors, const NR_DL_FRAME_PARMS *fp)
+void nr_init_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors, const NR_DL_FRAME_PARMS *fp, int max_qm)
 {
   const uint32_t pdsch_buf_size_max = (fp->N_RB_DL * NR_NB_SC_PER_RB + 15) & ~15;
   const uint32_t pdsch_est_size = fp->symbols_per_slot * fp->ofdm_symbol_size;
@@ -542,7 +545,7 @@ void nr_init_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors, const NR_DL
    * right-size all per-actor scratch buffers, reducing the PDSCH working
    * set and easing L2 cache pressure. */
   const int max_layers = min(fp->nb_antennas_rx, NR_MAX_NB_LAYERS);
-  const uint32_t llr_buf_max = nr_max_coded_bits(fp->N_RB_DL, NR_SYMBOLS_PER_SLOT, max_layers);
+  const uint32_t llr_buf_max = nr_max_coded_bits(fp->N_RB_DL, NR_SYMBOLS_PER_SLOT, max_layers, max_qm);
   /* Buffers are now 1-symbol-wide: channel compensation writes into them and
    * LLR+demapping consumes them within the same nr_rx_pdsch() call, so there
    * is no need to keep slot-wide storage. */
@@ -582,12 +585,13 @@ void init_nr_ue_transport(PHY_VARS_NR_UE *ue)
   nr_init_dl_harq_processes(ue->dl_harq_processes,
                             NR_MAX_HARQ_PROCESSES,
                             ue->frame_parms.N_RB_DL,
-                            min(ue->frame_parms.nb_antennas_rx, NR_MAX_NB_LAYERS));
+                            min(ue->frame_parms.nb_antennas_rx, NR_MAX_NB_LAYERS),
+                            nr_max_dl_qm(ue->enable_1024qam));
   nr_init_ul_harq_processes(ue->ul_harq_processes, NR_MAX_HARQ_PROCESSES, ue->frame_parms.N_RB_UL, ue->frame_parms.nb_antennas_tx);
   const int num_actors = get_nrUE_params()->num_dl_actors > 0 ? get_nrUE_params()->num_dl_actors : 1;
   ue->pdsch_num_actors = num_actors;
   ue->pdsch_scratch = calloc_or_fail(num_actors, sizeof(*ue->pdsch_scratch));
-  nr_init_pdsch_buffers(ue->pdsch_scratch, num_actors, &ue->frame_parms);
+  nr_init_pdsch_buffers(ue->pdsch_scratch, num_actors, &ue->frame_parms, nr_max_dl_qm(ue->enable_1024qam));
 }
 
 void init_phy_nr_measurements(PHY_VARS_NR_UE *ue)
@@ -705,7 +709,8 @@ void sl_ue_phy_init(PHY_VARS_NR_UE *UE)
       pssch->ul_ch_estimates[i] = malloc16_clear(sizeof(int32_t) * sl_fp->ofdm_symbol_size * sl_fp->symbols_per_slot);
       pssch->rxdataF_comp[i] = malloc16_clear(sizeof(int32_t) * nb_re_pusch2 * sl_fp->symbols_per_slot);
     }
-    pssch->ulsch_llrs = malloc16_clear(nr_max_coded_bits(N_RB_UL, sl_fp->symbols_per_slot, NR_MAX_NB_LAYERS) * sizeof(int16_t));
+    pssch->ulsch_llrs =
+        malloc16_clear(nr_max_coded_bits(N_RB_UL, sl_fp->symbols_per_slot, NR_MAX_NB_LAYERS, NR_MAX_QM) * sizeof(int16_t));
     pssch->ul_valid_re_per_slot = malloc16_clear(sizeof(int16_t) * sl_fp->symbols_per_slot);
   }
 
