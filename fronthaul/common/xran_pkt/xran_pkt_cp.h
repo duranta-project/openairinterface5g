@@ -346,6 +346,57 @@ struct xran_cp_radioapp_section3 { // 12bytes (4+4+4)
   //  .........
 } __attribute__((__packed__));
 
+/**
+ * @ingroup xran_cp_pkt
+ *
+ * @description
+ *      Section header definition for type 5 (CUS v16.01 7.4.7 Table 7.4.7-1). Same layout as the type 1 header;
+ *      a separate struct to keep the section type in the name.
+ */
+struct xran_cp_radioapp_section5_header { // 8bytes (6+1+1)
+  struct xran_cp_radioapp_common_header cmnhdr;
+  struct xran_radioapp_udComp_header udComp;
+  uint8_t reserved;
+} __attribute__((__packed__));
+
+/**
+ * @ingroup xran_cp_pkt
+ *
+ * @description
+ *      Section definition for type 5: UE scheduling information (CUS v16.01 7.4.7 Table 7.4.7-1).
+ *      The section fields are in hdr.u1.common and hdr.u.s5.
+ */
+struct xran_cp_radioapp_section5 { // 8bytes (4+4)
+  struct xran_cp_radioapp_section_header hdr;
+
+  // section extensions               // CUS v16.01 7.6 & 7.7
+  //  .........
+} __attribute__((__packed__));
+
+/**
+ * @ingroup xran_cp_pkt
+ *
+ * @description
+ *      Section header definition for type 10 (CUS v16.01 7.4.12 Table 7.4.12-1), O-RU to O-DU. In the common header,
+ *      dataDirection is 0 (uplink) and the filterIndex bits are reserved.
+ */
+struct xran_cp_radioapp_section10_header { // 8bytes (6+2)
+  struct xran_cp_radioapp_common_header cmnhdr;
+  uint16_t reserved;
+} __attribute__((__packed__));
+
+/**
+ * @ingroup xran_cp_pkt
+ *
+ * @description
+ *      Section definition for type 10: RRM measurement reports (CUS v16.01 7.4.12 Table 7.4.12-1). Same layout as the
+ *      type 5 section: the fields are in hdr.u1.common (symInc is reserved) and hdr.u.s5. The section extensions
+ *      (if hdr.u.s5.ef, length from xran_section_ext_chain_len()) and then the measurement reports follow.
+ */
+struct xran_cp_radioapp_section10 { // 8bytes (4+4)
+  struct xran_cp_radioapp_section_header hdr;
+} __attribute__((__packed__));
+
 /** Control Plane section types, defined in 5.4 Table 5.1 */
 enum xran_cp_sectiontype {
   XRAN_CP_SECTIONTYPE_0 = 0, /**< Unused RB or Symbols in DL or UL, not supported */
@@ -354,6 +405,7 @@ enum xran_cp_sectiontype {
   XRAN_CP_SECTIONTYPE_5 = 5, /**< UE scheduling information, not supported  */
   XRAN_CP_SECTIONTYPE_6 = 6, /**< Channel Information, not supported */
   XRAN_CP_SECTIONTYPE_7 = 7, /**< LAA, not supported */
+  XRAN_CP_SECTIONTYPE_10 = 10, /**< RRM measurement reports, O-RU to O-DU (CUS v16.01 7.4.12) */
   XRAN_CP_SECTIONTYPE_MAX
 };
 
@@ -432,7 +484,11 @@ enum xran_cp_sectionextcmd {
   XRAN_CP_SECTIONEXTCMD_11 = 11, /**< Flexible BF weights */
   XRAN_CP_SECTIONEXTCMD_19 = 19, /**< Compact beamforming information for multiple port (CUS v16.01 7.7.19) */
   XRAN_CP_SECTIONEXTCMD_20 = 20, /**< Puncturing extension (CUS v16.01 7.7.20) */
-  XRAN_CP_SECTIONEXTCMD_MAX /* 12~18 and 21~127 are not listed */
+  XRAN_CP_SECTIONEXTCMD_24 = 24, /**< PUSCH DMRS configuration (CUS v16.01 7.7.24) */
+  XRAN_CP_SECTIONEXTCMD_25 = 25, /**< Symbol reordering for DMRS-BF (CUS v16.01 7.7.25) */
+  XRAN_CP_SECTIONEXTCMD_26 = 26, /**< Frequency offset feedback (CUS v16.01 7.7.26) */
+  XRAN_CP_SECTIONEXTCMD_27 = 27, /**< O-DU controlled dimensionality reduction (CUS v16.01 7.7.27) */
+  XRAN_CP_SECTIONEXTCMD_MAX /* 12~18, 21~23 and 28~127 are not listed */
 };
 
 /** Macro to convert bfwIqWidth defined in 5.4.7.1.1, Table 5-15 */
