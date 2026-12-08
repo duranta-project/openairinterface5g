@@ -85,6 +85,13 @@ NR_CellGroupConfig_t *get_initial_cellGroupConfig(int uid,
                                                   const nr_cell_sched_t *cell,
                                                   const nr_rlc_configuration_t *default_rlc_config,
                                                   int ssb_index);
+/* Replace the SpCellConfig and MAC-CellGroupConfig with ones for cell, keep the rest */
+bool update_cellGroupConfig_for_pcell_change(NR_CellGroupConfig_t *cellGroupConfig,
+                                             int uid,
+                                             bool redcap,
+                                             const NR_ServingCellConfigCommon_t *scc,
+                                             const nr_cell_sched_t *cell,
+                                             int ssb_index);
 void update_cellGroupConfig(NR_CellGroupConfig_t *cellGroupConfig,
                             const int uid,
                             const NR_UE_NR_Capability_t *uecap,

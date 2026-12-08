@@ -4019,6 +4019,22 @@ NR_CellGroupConfig_t *get_initial_cellGroupConfig(int uid,
   return cellGroupConfig;
 }
 
+bool update_cellGroupConfig_for_pcell_change(NR_CellGroupConfig_t *cellGroupConfig,
+                                             int uid,
+                                             bool redcap,
+                                             const NR_ServingCellConfigCommon_t *scc,
+                                             const nr_cell_sched_t *cell,
+                                             int ssb_index)
+{
+  if (!verify_radio_configuration(uid, redcap, scc, cell))
+    return false;
+  ASN_STRUCT_FREE(asn_DEF_NR_SpCellConfig, cellGroupConfig->spCellConfig);
+  cellGroupConfig->spCellConfig = get_initial_SpCellConfig(uid, redcap, scc, cell, ssb_index);
+  ASN_STRUCT_FREE(asn_DEF_NR_MAC_CellGroupConfig, cellGroupConfig->mac_CellGroupConfig);
+  cellGroupConfig->mac_CellGroupConfig = configure_mac_cellgroup(&cell->radio_config.timer_config);
+  return true;
+}
+
 NR_CellGroupConfig_t *update_cellGroupConfig_for_reconfig(NR_CellGroupConfig_t *cellGroupConfig,
                                                           const nr_cell_sched_t *cell,
                                                           const NR_UE_NR_Capability_t *uecap,
