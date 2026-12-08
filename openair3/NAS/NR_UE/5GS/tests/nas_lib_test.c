@@ -302,6 +302,14 @@ static void test_service_accept(void)
   AssertFatal(dec_duplicate.t3448 && dec_duplicate.t3448->unit == ONE_MINUTE && dec_duplicate.t3448->value == 1,
               "Service Accept: T3448 mismatch after duplicate bitmaps\n");
   free_fgs_service_accept(&dec_duplicate);
+
+  // All Service Accept IEs are optional, so an empty body decodes with no IEs set
+  const byte_array_t empty = {0};
+  fgs_service_accept_msg_t dec_empty = {0};
+  AssertFatal(decode_fgs_service_accept(&dec_empty, &empty) == 0, "decode_fgs_service_accept() failed on empty body\n");
+  AssertFatal(eq_service_accept(&dec_empty, &(fgs_service_accept_msg_t){0}) && dec_empty.eap_msg.len == 0,
+              "Service Accept: empty body must have no IEs\n");
+  free_fgs_service_accept(&dec_empty);
 }
 
 /** @brief Test NAS Service Reject enc/dec */
