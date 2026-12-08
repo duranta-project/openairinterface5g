@@ -53,6 +53,7 @@
 #include "openair2/LAYER2/nr_rlc/nr_rlc_oai_api.h"
 #include "thread-pool.h"
 #include "time_meas.h"
+#include "tests/common/nr_mac_test_setup.h"
 
 /* ── Globals required by OAI framework ── */
 PHY_VARS_gNB *gNB;
@@ -94,10 +95,6 @@ static int bench_target_layers = 1;
  * behind a missing head SN). 0 = UM mode (DL-buffer benchmark, the default). */
 static int bench_am_backlog = 0;
 
-/* nr_mac_add_test_ue maps DRB 1 to logical channel ID 4. */
-static const int bench_drb_id = 1;
-static const int bench_drb_lcid = 4;
-
 /* qsort comparator: ascending order of doubles (used for percentile sorting). */
 static int cmp_double(const void *a, const void *b)
 {
@@ -132,14 +129,8 @@ static void bench_ul_preprocessor_noop(gNB_MAC_INST *mac, nr_cell_sched_t *cell,
  * sees loaded buffers via nr_mac_rlc_status_ind(). */
 static void refill_rlc_buffers(gNB_MAC_INST *mac, int bytes_per_ue)
 {
-  FOR_EACH_CONNECTED_UE(&mac->UE_info, UE) {
-    uint8_t *sdu = malloc(bytes_per_ue);
-    AssertFatal(sdu, "malloc failed\n");
-    memset(sdu, 0xAB, bytes_per_ue);
-    protocol_ctxt_t ctxt = {.rntiMaybeUEid = UE->rnti, .enb_flag = 1, .module_id = 0};
-    nr_rlc_data_req(&ctxt, 0 /* srb_flag: 0 = DRB */, bench_drb_id, 0, bytes_per_ue, sdu);
-    /* nr_rlc_data_req frees sdu */
-  }
+  FOR_EACH_CONNECTED_UE (&mac->UE_info, UE)
+    nr_mac_test_dl_data_req(UE->rnti, bytes_per_ue);
 }
 
 void nr_rlc_ms_tick(void); /* defined in nr_rlc_oai_api.c; advances the RLC clock */
@@ -315,15 +306,14 @@ int main(int argc, char **argv)
   frame_parms->N_RB_DL = N_RB_DL;
   frame_parms->N_RB_UL = N_RB_DL;
 
-  AssertFatal((gNB->if_inst = NR_IF_Module_init(0)) != NULL, "Cannot register interface");
-  gNB->if_inst->NR_PHY_config_req = nr_phy_config_request;
-
   /* ── 2. Create ServingCellConfigCommon ── */
-  NR_ServingCellConfigCommon_t *scc = calloc(1, sizeof(*scc));
-  prepare_scc(scc);
-  uint64_t ssb_bitmap = 1;
-  fill_scc_sim(scc, &ssb_bitmap, N_RB_DL, N_RB_DL, mu, mu);
-  fix_scc(scc, ssb_bitmap);
+  nr_mac_test_cell_t t = {.conf = nr_mac_test_default_mac_config(), .rlc_config = nr_mac_test_default_rlc_config()};
+  t.conf.maxMIMO_layers = bench_target_layers;
+  nr_mac_test_cell_init(&t, N_RB_DL, mu, nr_phy_config_request);
+  gNB->if_inst = t.mac->if_inst;
+  NR_ServingCellConfigCommon_t *scc = t.scc;
+  gNB_MAC_INST *gNB_mac = t.mac;
+  nr_cell_sched_t *cell = t.cell;
 
   frame_structure_t frame_structure = {0};
   frame_type_t frame_type = TDD;
@@ -334,57 +324,14 @@ int main(int argc, char **argv)
                          &frame_structure);
 
   /* ── 3. Init MAC ── */
-  nr_pdsch_AntennaPorts_t pdsch_AntennaPorts = {.N1 = 1, .N2 = 1, .XP = 1};
-  const nr_mac_config_t conf = {
-      .pdsch_AntennaPorts = pdsch_AntennaPorts,
-      .pusch_AntennaPorts = 1,
-      .min_k1 = 6,
-      .min_k2 = 6,
-      .do_CSIRS = 0,
-      .do_SRS = 0,
-      .num_dlharq = 16,
-      .num_ulharq = 16,
-      .max_num_rsrp = 1,
-      .maxMIMO_layers = bench_target_layers,
-      .force_256qam_off = false,
-      .timer_config.sr_ProhibitTimer = 0,
-      .timer_config.sr_TransMax = 64,
-      .timer_config.sr_ProhibitTimer_v1700 = 0,
-      .timer_config.t300 = 400,
-      .timer_config.t301 = 400,
-      .timer_config.t304 = 2000,
-      .timer_config.t310 = 2000,
-      .timer_config.n310 = 10,
-      .timer_config.t311 = 3000,
-      .timer_config.n311 = 1,
-      .timer_config.t319 = 400,
-      .num_agg_level_candidates = {0, 4, 4, 2, 0},
-      .beam_config.beams_per_period = 1,
-  };
-  const nr_rlc_configuration_t rlc_config = {
-      .srb = {.t_poll_retransmit = 45, .t_reassembly = 35, .t_status_prohibit = 0,
-              .poll_pdu = -1, .poll_byte = -1, .max_retx_threshold = 8, .sn_field_length = 12},
-      /* t_status_prohibit = 0 (ms0): AM mode (-A) reports status every slot so the
-       * status_size RX walk is exercised on every scheduler pass (worst case the
-       * RLC ind fastpath targets). Only affects the AM DRB used by -A. */
-      .drb_am = {.t_poll_retransmit = 45, .t_reassembly = 15, .t_status_prohibit = 0,
-                 .poll_pdu = 64, .poll_byte = 1024 * 500, .max_retx_threshold = 32, .sn_field_length = 18},
-      .drb_um = {.t_reassembly = 15, .sn_field_length = 12},
-  };
-
-  RC.nb_nr_macrlc_inst = 1;
-  gNB_MAC_INST *gNB_mac = mac_top_init_gNB(ngran_gNB, &rlc_config);
-  nr_cell_sched_t *cell = nr_mac_cell_alloc(gNB_mac, scc);
-  nr_mac_cell_config_scc(cell, scc, &conf);
-  nr_mac_send_config_req(gNB_mac, &cell->config, nr_mac_get_cell_phy_id(gNB_mac, cell));
-
   cell->dl_bler.harq_round_max = 4;
   cell->ul_bler.harq_round_max = 4;
   cell->dl_bler.min_mcs = bench_target_mcs;
   cell->dl_bler.max_mcs = bench_target_mcs;
   cell->ul_bler.min_mcs = bench_target_mcs;
   cell->ul_bler.max_mcs = bench_target_mcs;
-  gNB->frame_parms.nb_antennas_tx = pdsch_AntennaPorts.N1 * pdsch_AntennaPorts.N2 * pdsch_AntennaPorts.XP;
+  const nr_pdsch_AntennaPorts_t *ports = &t.conf.pdsch_AntennaPorts;
+  gNB->frame_parms.nb_antennas_tx = ports->N1 * ports->N2 * ports->XP;
 
   /* ── 4. Use the real DL scheduler instead of the phytest one ── */
   gNB_mac->pre_processor_dl = nr_dlsch_preprocessor;
@@ -404,36 +351,14 @@ int main(int argc, char **argv)
   printf("Creating %d test UEs...\n", num_ues);
   for (int u = 0; u < num_ues; u++) {
     rnti_t rnti = 0x1234 + u;
-    NR_feature_set_ids_t ids = {0};
-    NR_CellGroupConfig_t *cg = get_default_secondaryCellGroup(scc, NULL, &ids, 0, 1, &conf, cell, u, 0);
-    cg->spCellConfig->reconfigurationWithSync = get_reconfiguration_with_sync(rnti, u, cell, 0);
-
-    /* Add DRB 1 to CellGroup so nr_mac_add_test_ue registers LCID 4. Default is
-     * RLC UM (no real UE to ACK an AM TX). In AM mode (-A) we use AM and inject
-     * a gappy RX backlog below to exercise the status_size walk. */
-    NR_RLC_Config_PR drb_mode =
-        bench_am_backlog > 0 ? NR_RLC_Config_PR_am : NR_RLC_Config_PR_um_Bi_Directional;
-    int priority = 13;
-    NR_RLC_BearerConfig_t *drb1_rlc_cfg = get_DRB_RLC_BearerConfig(
-        bench_drb_lcid, bench_drb_id, drb_mode, priority, &rlc_config);
-    cg->rlc_BearerToAddModList = calloc(1, sizeof(*cg->rlc_BearerToAddModList));
-    asn1cSeqAdd(&cg->rlc_BearerToAddModList->list, drb1_rlc_cfg);
-
-    bool ok = nr_mac_add_test_ue(gNB_mac, cell, rnti, cg);
-    AssertFatal(ok, "Failed to add test UE %d (rnti=%04x)\n", u, rnti);
-
-    NR_UE_info_t *UE_info = find_connected_nr_ue(&gNB_mac->UE_info, rnti);
-    AssertFatal(UE_info != NULL, "UE %d not found in connected list\n", u);
-    configure_UE_BWP(cell, scc, UE_info, false, NR_SearchSpace__searchSpaceType_PR_ue_Specific, -1, -1);
-
-    /* Create DRB 1 RLC entity (nr_mac_add_test_ue registers the LCID
-     * but does not create the RLC entity). */
-    nr_rlc_add_drb(rnti, bench_drb_id, drb1_rlc_cfg);
+    /* RLC UM by default (no real UE to ACK an AM TX); AM with -A. */
+    NR_RLC_Config_PR drb_mode = bench_am_backlog > 0 ? NR_RLC_Config_PR_am : NR_RLC_Config_PR_um_Bi_Directional;
+    NR_UE_info_t *UE_info = nr_mac_test_add_ue(&t, u, rnti, drb_mode);
 
     /* AM mode: seed a persistent out-of-order RX window so update_dlsch_buffer's
      * per-slot status_ind/status_size has to walk it. */
     if (bench_am_backlog > 0)
-      inject_am_rx_backlog(rnti, bench_drb_lcid, bench_am_backlog);
+      inject_am_rx_backlog(rnti, NR_MAC_TEST_DRB_LCID, bench_am_backlog);
 
     printf("  UE %3d: rnti=%04x, BWP size=%d\n", u, rnti, UE_info->current_DL_BWP.BWPSize);
   }
@@ -525,7 +450,7 @@ int main(int argc, char **argv)
     if (bench_am_backlog > 0) {
       nr_rlc_ms_tick();
       FOR_EACH_CONNECTED_UE(&gNB_mac->UE_info, UE)
-        retrigger_am_status(UE->rnti, bench_drb_lcid);
+        retrigger_am_status(UE->rnti, NR_MAC_TEST_DRB_LCID);
     }
 
     /* Call the scheduler for EVERY slot (DL, UL, special) so that VRB maps,
