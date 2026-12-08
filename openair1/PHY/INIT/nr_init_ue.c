@@ -466,7 +466,7 @@ void nr_init_dl_harq_processes(NR_DL_UE_HARQ_t harq_list[2][NR_MAX_HARQ_PROCESSE
   int a_segments = 1;
   if (max_layers > 0) {
     // Keep the existing decoder limit; larger TBs are rejected by nr_dlsch_decoding().
-    a_segments = min(nr_max_ldpc_segments(num_rb, max_layers, max_qm), MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers);
+    a_segments = min(nr_max_ldpc_segments(num_rb, max_layers, max_qm), nr_max_dlsch_segments_per_layer(max_qm) * max_layers);
   }
   // the second codeword only exists above 4 layers (TS 38.211 Table 7.3.1.3-1)
   const int num_cw = NR_MAX_NB_LAYERS > 4 ? 2 : 1;

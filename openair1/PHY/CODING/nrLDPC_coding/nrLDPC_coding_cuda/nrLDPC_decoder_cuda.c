@@ -57,13 +57,14 @@ extern int pageable, integrated, pageable_uses_host;
 int cuda_support_init_decoder()
 {
   // use gpuMalloc for all inner buffers
-  cnProcBuf_dev = gpuMalloc_or_fail(sizeof(int8_t) * MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4 * NR_LDPC_SIZE_CN_PROC_BUF);
-  bnProcBuf_dev = gpuMalloc_or_fail(sizeof(int8_t) * MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4 * NR_LDPC_SIZE_BN_PROC_BUF);
-  llrRes_dev = gpuMalloc_or_fail(sizeof(int8_t) * MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4 * NR_LDPC_MAX_NUM_LLR);
-  llrProcBuf_dev = gpuMalloc_or_fail(sizeof(int8_t) * MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4 * NR_LDPC_MAX_NUM_LLR);
-  p_llr_dev = gpuMalloc_or_fail(sizeof(int8_t) * MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4 * NR_LDPC_MAX_NUM_LLR);
-  gpuMemset(p_llr_dev, 0, sizeof(int8_t) * MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4 * NR_LDPC_MAX_NUM_LLR);
-  p_out_dev = gpuMalloc_or_fail(sizeof(int8_t) * MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4 * NR_LDPC_MAX_NUM_LLR);
+  const int max_cb = ldpc_cuda_get_limits()->max_cb;
+  cnProcBuf_dev = gpuMalloc_or_fail(sizeof(int8_t) * max_cb * NR_LDPC_SIZE_CN_PROC_BUF);
+  bnProcBuf_dev = gpuMalloc_or_fail(sizeof(int8_t) * max_cb * NR_LDPC_SIZE_BN_PROC_BUF);
+  llrRes_dev = gpuMalloc_or_fail(sizeof(int8_t) * max_cb * NR_LDPC_MAX_NUM_LLR);
+  llrProcBuf_dev = gpuMalloc_or_fail(sizeof(int8_t) * max_cb * NR_LDPC_MAX_NUM_LLR);
+  p_llr_dev = gpuMalloc_or_fail(sizeof(int8_t) * max_cb * NR_LDPC_MAX_NUM_LLR);
+  gpuMemset(p_llr_dev, 0, sizeof(int8_t) * max_cb * NR_LDPC_MAX_NUM_LLR);
+  p_out_dev = gpuMalloc_or_fail(sizeof(int8_t) * max_cb * NR_LDPC_MAX_NUM_LLR);
 
   printf("[CUDA] Intermediate buffers allocated in Device Memory.\n");
 
@@ -664,7 +665,8 @@ _Static_assert(LDPC_CUDA_MAX_CTX <= 8, "a context uses one of the 8 decoderStrea
 // the CRC kernel's 8-byte loads of the posterior LLRs (code block r at r * NR_LDPC_MAX_NUM_LLR) must be aligned
 _Static_assert(NR_LDPC_MAX_NUM_LLR % 8 == 0, "unaligned code blocks in llrRes");
 // ldpc_cuda_et_state_t is shared with the .cu files, which use the fallback value of nrLDPC_CUDA_shared_param.h
-_Static_assert(MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER == 36, "nrLDPC_CUDA_shared_param.h fallback out of date");
+_Static_assert(MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER == MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER_1024QAM,
+               "nrLDPC_CUDA_shared_param.h fallback out of date");
 
 static ldpc_cuda_ctx_t ldpc_ctx[LDPC_CUDA_MAX_CTX];
 static int ldpc_n_ctx = 0;
@@ -675,9 +677,12 @@ static int ldpc_et_zero_copy = 0; // GPU coherent with the host (integrated, or 
 static uint32_t* ldpc_et_xpow[3][LDPC_ET_MAX_L + 1];
 static const uint32_t ldpc_et_crc_deg[3] = {24, 24, 16};
 static const uint32_t ldpc_et_crc_low[3] = {0x864cfb, 0x800063, 0x1021};
-// buckets of the number of code blocks a graph is recorded for: at most 1/3 padding above 4
+// buckets of the number of code blocks a graph is recorded for: at most 1/3 padding above 4, and both values of
+// the max_cb of ldpc_cuda_get_limits() (without and with 1024QAM), which the buffers hold
+#define LDPC_ET_MAX_CB (MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * NR_MAX_NB_LAYERS)
+#define LDPC_ET_MAX_CB_1024QAM (MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * NR_MAX_NB_LAYERS)
 static const uint8_t ldpc_et_buckets[] =
-    {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4};
+    {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, LDPC_ET_MAX_CB, 168, LDPC_ET_MAX_CB_1024QAM};
 
 static void ldpc_et_recorder_start(void);
 static void ldpc_et_recorder_stop(void);
@@ -726,7 +731,7 @@ void ldpc_cuda_ctx_init(void)
       LDPC_CUDA_CHECK(gpuMemcpy(ldpc_et_xpow[type][L], xpow, sizeof(xpow), gpuMemcpyHostToDevice));
     }
   }
-  const size_t nseg = MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4;
+  const size_t nseg = ldpc_cuda_get_limits()->max_cb;
   for (int i = 0; i < n; i++) {
     ldpc_cuda_ctx_t* c = &ldpc_ctx[i];
     pthread_mutex_init(&c->mutex, NULL);
@@ -907,7 +912,8 @@ static void ldpc_ctx_run_chunk(ldpc_cuda_ctx_t* c, uint32_t Z, uint8_t R, uint32
 
 static int ldpc_et_bucket(int C)
 {
-  AssertFatal(C >= 1 && C <= MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4, "%d code blocks\n", C);
+  const int max_cb = ldpc_cuda_get_limits()->max_cb;
+  AssertFatal(C >= 1 && C <= max_cb, "%d code blocks, the buffers hold %d\n", C, max_cb);
   int i = 0;
   while (ldpc_et_buckets[i] < C)
     i++;

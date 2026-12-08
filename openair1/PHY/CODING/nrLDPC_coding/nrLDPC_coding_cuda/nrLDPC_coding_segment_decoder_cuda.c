@@ -79,11 +79,13 @@ void nr_process_decode_segment_cuda(nrLDPC_TB_decoding_parameters_t *segs)
   int E1 = segs->E;
   int E2 = segs->E2;
   int r_firstE2 = segs->first_rE2;
+  const ldpc_cuda_limits_t *limits = ldpc_cuda_get_limits();
+  AssertFatal(C <= limits->max_cb, "%d code blocks, the buffers hold %d\n", C, limits->max_cb);
   const size_t G = (size_t)r_firstE2 * E1 + (size_t)(C - r_firstE2) * E2;
-  AssertFatal(G <= ldpc_cuda_get_limits()->max_llrs,
+  AssertFatal(G <= limits->max_llrs,
               "%zu LLRs, but the device buffers hold %zu (modulation order above the one given to nrLDPC_coding_init())\n",
               G,
-              ldpc_cuda_get_limits()->max_llrs);
+              limits->max_llrs);
 
   // one of several independent decoder contexts (buffers, stream, graphs): TBs of different slots decode concurrently
   const int ci = ldpc_cuda_ctx_acquire();
@@ -242,15 +244,16 @@ void nr_process_decode_segment_cuda(nrLDPC_TB_decoding_parameters_t *segs)
 void LDPCint_rm_init(int max_num_pxsch)
 {
   LOG_I(NR_PHY, "RM init for %d pxsch\n", max_num_pxsch);
+  const int max_cb = ldpc_cuda_get_limits()->max_cb;
   LOG_I(NR_PHY, "Allocating device array for harq_d\n");
   harq_d_array = malloc(sizeof(int16_t *) * max_num_pxsch);
   harq_d_array_dev = gpuMalloc_or_fail(sizeof(int16_t *) * max_num_pxsch);
   LOG_I(PHY, "Allocated %ld bytes for harq_d_array_dev @ %p\n", sizeof(int16_t *) * max_num_pxsch, harq_d_array_dev);
   for (int i = 0; i < max_num_pxsch; i++) {
-    harq_d_array[i] = gpuMalloc_or_fail(MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4 * OAI_LDPC_DECODER_MAX_NUM_LLR * sizeof(int16_t));
+    harq_d_array[i] = gpuMalloc_or_fail(max_cb * OAI_LDPC_DECODER_MAX_NUM_LLR * sizeof(int16_t));
     LOG_I(PHY,
           "Allocating %ld bytes for harq_d_array[%d] @ %p\n",
-          MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4 * OAI_LDPC_DECODER_MAX_NUM_LLR * sizeof(int16_t),
+          max_cb * OAI_LDPC_DECODER_MAX_NUM_LLR * sizeof(int16_t),
           i,
           harq_d_array[i]);
   }

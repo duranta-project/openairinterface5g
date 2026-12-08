@@ -121,7 +121,8 @@ void nr_dlsch_decoding(PHY_VARS_NR_UE *phy_vars_ue,
     harq_process->Z = TB_parameters.Z;
     harq_process->F = TB_parameters.F;
 
-    if (harq_process->C > MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * TB_parameters.nb_layers || harq_process->C > harq_process->max_C) {
+    const int max_segments = nr_max_dlsch_segments_per_layer(nr_max_dl_qm(phy_vars_ue->enable_1024qam)) * TB_parameters.nb_layers;
+    if (harq_process->C > max_segments || harq_process->C > harq_process->max_C) {
       LOG_E(PHY,
             "nr_segmentation.c: too many segments %d (buffers for %d), A %d\n",
             harq_process->C,

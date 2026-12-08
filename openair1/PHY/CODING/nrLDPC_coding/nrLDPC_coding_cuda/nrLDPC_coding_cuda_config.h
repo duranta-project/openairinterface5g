@@ -35,6 +35,7 @@ const ldpc_cuda_config_t *ldpc_cuda_get_config(void);
 
 /// buffer sizes of the library, for the highest modulation order of the TBs it codes
 typedef struct {
+  int max_cb; // code blocks of a TB
   size_t max_llrs; // LLRs of a TB
 } ldpc_cuda_limits_t;
 

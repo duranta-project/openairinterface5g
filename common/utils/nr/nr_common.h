@@ -29,6 +29,8 @@
 #define NR_MAX_NUM_LCID 32
 #define NR_MAX_NUM_QFI 64
 #define MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER 36
+// code blocks of a 1024QAM MCS 26 TB over 273 PRBs of 156 REs (TS 38.214 5.1.3.2): TBS 393272 bits
+#define MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER_1024QAM 47
 #define NR_MAX_SLOTS_PER_FRAME 160
 #define RNTI_NAMES /* see 38.321  Table 7.1-2  RNTI usage */      \
   R(TYPE_C_RNTI_) /* Cell RNTI */                                  \
@@ -288,6 +290,12 @@ static inline int get_num_dmrs(uint16_t dmrs_mask)
 static inline int nr_max_dl_qm(bool enable_1024qam)
 {
   return enable_1024qam ? NR_MAX_QM_1024QAM : NR_MAX_QM;
+}
+
+// maximum number of code blocks per layer of a PDSCH TB of modulation order at most max_qm
+static inline int nr_max_dlsch_segments_per_layer(int max_qm)
+{
+  return max_qm > NR_MAX_QM ? MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER_1024QAM : MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER;
 }
 
 void warn_higher_threequarter_fs(const int n_rb, const int mu);
