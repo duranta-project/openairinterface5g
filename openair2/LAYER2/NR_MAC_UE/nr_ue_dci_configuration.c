@@ -202,6 +202,8 @@ static void config_dci_pdu(NR_UE_MAC_INST_t *mac,
                                0);
     }
 
+    // field sizes of this format for the slot: nr_dci_size() only sets the fields that are present
+    memset(&mac->def_dci_pdu_rel15[dl_config->slot][dci_format[i]], 0, sizeof(mac->def_dci_pdu_rel15[0][0]));
     uint16_t dci_size = nr_dci_size(current_DL_BWP,
                                     current_UL_BWP,
                                     sc_info,
