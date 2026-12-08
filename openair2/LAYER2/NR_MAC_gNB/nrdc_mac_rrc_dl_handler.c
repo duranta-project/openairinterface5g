@@ -12,7 +12,7 @@
 #include "openair2/F1AP/lib/f1ap_ue_context.h"
 #include "openair2/F1AP/f1ap_common.h"
 #include "openair2/LAYER2/nr_rlc/nr_rlc_oai_api.h"
-#include "openair2/LAYER2/nr_up/nr_up_du.h"
+#include "openair2/NRUP/nr_up_du.h"
 #include "openair3/ocp-gtpu/gtp_itf.h"
 
 static NR_UE_info_t *nrdc_create_new_UE(gNB_MAC_INST *mac, nr_cell_sched_t *cell, uint32_t cu_id, const NR_CG_ConfigInfo_t *cgci)

@@ -12,7 +12,7 @@
 #include "nr_rlc_entity.h"
 #include "nr_rlc_oai_api.h"
 #include "nr_rlc_data_req_queue.h"
-#include "openair2/LAYER2/nr_up/nr_up.h"
+#include "openair2/NRUP/nr_up.h"
 #include "NR_RLC-BearerConfig.h"
 #include "NR_DRB-ToAddMod.h"
 #include "NR_DRB-ToAddModList.h"

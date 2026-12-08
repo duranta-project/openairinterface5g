@@ -12,7 +12,7 @@
 unsigned short config_frames[4] = {2,9,11,13};
 #endif
 #include "common/utils/time_manager/time_manager.h"
-#include "openair2/LAYER2/nr_up/nr_up.h"
+#include "openair2/NRUP/nr_up.h"
 #ifdef ENABLE_AERIAL
 #include "nfapi/oai_integration/aerial/fapi_nvIPC.h"
 #endif

@@ -15,7 +15,7 @@
 #include "openair2/GNB_APP/gnb_config.h"
 #include "LAYER2/nr_pdcp/nr_pdcp_oai_api.h"
 #include "common/utils/time_manager/time_manager.h"
-#include "openair2/LAYER2/nr_up/nr_up.h"
+#include "openair2/NRUP/nr_up.h"
 
 RAN_CONTEXT_t RC;
 THREAD_STRUCT thread_struct;
