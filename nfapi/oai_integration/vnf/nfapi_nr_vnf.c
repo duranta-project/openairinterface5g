@@ -24,7 +24,6 @@
 
 #include "openair1/PHY/defs_gNB.h"
 #include "common/ran_context.h"
-#include "gnb_ind_vars.h"
 #include "nr_fapi_p7_utils.h"
 #include "nr_fapi_p5_utils.h"
 #include "openair2/LAYER2/NR_MAC_gNB/mac_proto.h"
@@ -295,13 +294,6 @@ int phy_nr_slot_indication(nfapi_nr_slot_indication_scf_t *ind)
   if (sched_response.UL_dci_req.numPdus > 0)
     oai_nfapi_ul_dci_req(&sched_response.UL_dci_req);
 #endif
-
-  /* the below works because the function behind the callback collects
-   * messages from queue into which messages have been copied.
-   * TODO we should have different callbacks for received messages and call
-   * into the scheduler separately for each message instead of one big one. */
-  NR_UL_IND_t ul_ind = {.frame = ind->sfn, .slot = ind->slot, };
-  ifi->NR_UL_indication(&ul_ind);
 
   return 1;
 }
