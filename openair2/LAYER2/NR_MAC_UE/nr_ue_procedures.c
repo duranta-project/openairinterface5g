@@ -3751,6 +3751,14 @@ static bool extract_10_c_rnti(NR_UE_MAC_INST_t *mac,
     EXTRACT_DCI_ITEM(dci_pdu_rel15->ss_pbch_index, 6);
     //  prach_mask_index  4 bits
     EXTRACT_DCI_ITEM(dci_pdu_rel15->prach_mask_index, 4);
+    // only all the RACH occasions (mask index 0) are handled; the mask is reserved with the preamble index 0
+    if (dci_pdu_rel15->ra_preamble_index != 0 && dci_pdu_rel15->prach_mask_index != 0) {
+      LOG_W(NR_MAC,
+            "RNTI %04x: PDCCH order with PRACH mask index %d not handled (false DCI?), ignored\n",
+            mac->crnti,
+            dci_pdu_rel15->prach_mask_index);
+      return true;
+    }
     trigger_MAC_UE_RA(mac, dci_pdu_rel15);
     return true;
   } // end if
