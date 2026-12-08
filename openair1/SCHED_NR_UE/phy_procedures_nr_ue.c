@@ -467,6 +467,15 @@ static int nr_ue_pdsch_procedures(PHY_VARS_NR_UE *ue,
     LOG_E(NR_PHY, "PDSCH with %d layers, more than the %d RX antennas: not received\n", dlsch->cw_info.Nl, max_layers);
     return -1;
   }
+  // the same buffers hold the LLRs of the modulation orders they were sized for: 1024QAM only if the UE capability has it
+  const int max_qm = nr_max_dl_qm(ue->enable_1024qam);
+  if (dlsch->cw_info.qamModOrder > max_qm) {
+    LOG_E(NR_PHY,
+          "PDSCH with modulation order %d, the buffers are sized for at most %d: not received\n",
+          dlsch->cw_info.qamModOrder,
+          max_qm);
+    return -1;
+  }
 
   int harq_pid = dlschCfg->harq_process_nbr;
   const uint32_t dmrs_symb_bitmap = dlschCfg->dlDmrsSymbPos;

@@ -1954,6 +1954,22 @@ static bool verify_ue_cap(NR_UE_NR_Capability_t *UE_NR_Capability, int nb_antenn
   return true;
 }
 
+/* The UE capability advertises 1024QAM PDSCH in a band (pdsch-1024QAM-FR1-r17), so the gNB may configure the 1024QAM MCS
+ * table */
+bool nr_rrc_ue_cap_pdsch_1024qam(int instance_id)
+{
+  const NR_UE_RRC_INST_t *rrc = NR_UE_rrc_inst[instance_id];
+  const NR_UE_NR_Capability_t *cap = rrc ? rrc->UECap.UE_NR_Capability : NULL;
+  if (!cap)
+    return false;
+  for (int i = 0; i < cap->rf_Parameters.supportedBandListNR.list.count; i++) {
+    const NR_BandNR_t *band = cap->rf_Parameters.supportedBandListNR.list.array[i];
+    if (band->ext12 && band->ext12->pdsch_1024QAM_FR1_r17)
+      return true;
+  }
+  return false;
+}
+
 NR_UE_RRC_INST_t* nr_rrc_init_ue(char* uecap_file, int instance_id, int num_ant_tx)
 {
   AssertFatal(instance_id < MAX_NUM_NR_UE_INST, "RRC instance %d out of bounds\n", instance_id);
