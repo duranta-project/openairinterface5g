@@ -41,6 +41,11 @@
 #define MNC     "nrcelldu3gpp:mnc"
 #define SD      "nrcelldu3gpp:sd"
 #define SST     "nrcelldu3gpp:sst"
+#define CELLLOCALID "nrcelldu3gpp:cellLocalId"
+#define SSBSCS      "nrcelldu3gpp:ssbSubCarrierSpacing"
+#define SSBPERIOD   "nrcelldu3gpp:ssbPeriodicity"
+#define SSBOFFSET   "nrcelldu3gpp:ssbOffset"
+#define SSBDURATION "nrcelldu3gpp:ssbDuration"
 
 typedef struct b {
   long int dl;
@@ -88,6 +93,19 @@ static int get_stats(char *buf, int debug, telnet_printfunc_t prnt)
   frequency_range_t fr = band > 256 ? FR2 : FR1;
   int bw_index = get_supported_band_index(scs, fr, nrb);
   int bw_mhz = get_supported_bw_mhz(fr, bw_index);
+  // NCI (36 bits) = gNB ID (28 bits in OAI, see MACRO_GNB_ID_TO_BIT_STRING) + cell local ID (8 bits)
+  int cell_local_id = cell_info->nr_cellid & 0xFF;
+  // SSB subcarrier spacing: enum kHz15=0, kHz30=1, ... -> 15 * 2^n kHz (TS 38.331)
+  int ssb_scs_khz = 15 << *scc->ssbSubcarrierSpacing;
+  // ssb-periodicityServingCell: enum ms5=0 .. ms160=5 -> 5 * 2^n ms (TS 38.331)
+  int ssb_period_ms = 5 << *scc->ssb_periodicityServingCell;
+  // SSB-MTC as sent in F1 Setup (TS 38.331 §6.3.2), reused so O1 matches what the DU sends
+  NR_MeasurementTimingConfiguration_t *mtc = get_new_MeasurementTimingConfiguration(scc);
+  const NR_MeasTiming_t *meas_timing = mtc->criticalExtensions.choice.c1->choice.measTimingConf->measTiming->list.array[0];
+  const NR_SSB_MTC_t *ssb_mtc = &meas_timing->frequencyAndTiming->ssb_MeasurementTimingConfiguration;
+  int ssb_duration = ssb_mtc->duration + 1; // enum sf1=0 .. sf5=4 -> 1..5 ms
+  int ssb_offset = ssb_mtc->periodicityAndOffset.choice.sf5; // offset; sf5..sf160 are one union, so any member works
+  free_MeasurementTimingConfiguration(mtc);
 
   const dlul_mac_stats_t *stat = &mac->mac_stats;
   static dlul_mac_stats_t last = {0};
@@ -103,13 +121,29 @@ static int get_stats(char *buf, int debug, telnet_printfunc_t prnt)
   tp_last = tp_now;
 
   const int srb_flag = 0;
-  const int rb_id = 1;
   static b_t last_total[MAX_MOBILES_PER_GNB] = {0}; // TODO: hash table?
+  static uint64_t last_rx_sdu = 0, last_drop_sdu = 0;
+  uint64_t rx_sdu = 0, drop_sdu = 0;
   ue_stat_t ue_stat[MAX_MOBILES_PER_GNB] = {0};
   int num_ues = 0;
   FOR_EACH_CONNECTED_UE(&mac->UE_info, it) {
     nr_rlc_statistics_t rlc = {0};
-    nr_rlc_get_statistics(it->rnti, srb_flag, rb_id, &rlc);
+    // a UE has one DRB per PDU session: sum the RLC counters of all its DRBs
+    FOR_EACH_SEQ_ARR(const nr_lc_config_t *, c, &it->UE_sched_ctrl.lc_config) {
+      if (c->lcid < 4)
+        continue; // LCID 1..3 are SRB1..3 (TS 38.331 clause 9.2.1)
+      nr_rlc_statistics_t drb = {0};
+      // OAI maps DRB n to LCID n + 3, see get_lcid_from_drbid()
+      if (!nr_rlc_get_statistics(it->rnti, srb_flag, c->lcid - 3, &drb))
+        continue;
+      rlc.txpdu_bytes += drb.txpdu_bytes;
+      rlc.rxpdu_bytes += drb.rxpdu_bytes;
+      rlc.rxsdu_pkts += drb.rxsdu_pkts;
+      rlc.rxsdu_dd_pkts += drb.rxsdu_dd_pkts;
+      rlc.txpdu_dd_pkts += drb.txpdu_dd_pkts;
+    }
+    rx_sdu += rlc.rxsdu_pkts;
+    drop_sdu += rlc.rxsdu_dd_pkts + rlc.txpdu_dd_pkts; // dropped DL SDUs: UM/TM count in rxsdu_dd, AM in txpdu_dd
     b_t *lt = &last_total[num_ues];
     ue_stat_t *ue_s = &ue_stat[num_ues];
     ue_s->rnti = it->rnti;
@@ -125,6 +159,16 @@ static int get_stats(char *buf, int debug, telnet_printfunc_t prnt)
     lt->ul = rlc.rxpdu_bytes;
     num_ues++;
   }
+  // counters are cumulative and shrink when a UE leaves: restart from current values then
+  if (last_rx_sdu > rx_sdu || last_drop_sdu > drop_sdu) {
+    last_rx_sdu = rx_sdu;
+    last_drop_sdu = drop_sdu;
+  }
+  uint64_t rx = rx_sdu - last_rx_sdu;
+  uint64_t drop = drop_sdu - last_drop_sdu;
+  int drop_rate = rx > 0 ? drop * 1000000 / rx : 0; // TS 28.552 DRB.RlcPacketDropRateDl, rate x 1E6
+  last_rx_sdu = rx_sdu;
+  last_drop_sdu = drop_sdu;
 
   prnt("{\n");
     prnt("  \"o1-config\": {\n");
@@ -156,6 +200,11 @@ static int get_stats(char *buf, int debug, telnet_printfunc_t prnt)
     prnt("      \"" TAC "\": %ld,\n", *cell_info->tac);
     prnt("      \"" MCC "\": \"%03d\",\n", cell_info->plmn.mcc);
     prnt("      \"" MNC "\": \"%0*d\",\n", cell_info->plmn.mnc_digit_length, cell_info->plmn.mnc);
+    prnt("      \"" CELLLOCALID "\": \"%d\",\n", cell_local_id);
+    prnt("      \"" SSBSCS "\": %d,\n", ssb_scs_khz);
+    prnt("      \"" SSBPERIOD "\": %d,\n", ssb_period_ms);
+    prnt("      \"" SSBOFFSET "\": %d,\n", ssb_offset);
+    prnt("      \"" SSBDURATION "\": %d,\n", ssb_duration);
     prnt("      \"" SD  "\": %d,\n", cell_info->nssai[0].sd);
     prnt("      \"" SST "\": %d\n", cell_info->nssai[0].sst);
     prnt("    },\n");
@@ -173,8 +222,10 @@ static int get_stats(char *buf, int debug, telnet_printfunc_t prnt)
     prnt("    \"ues\": ["); PRINTLIST_i(num_ues, "%d", ue_stat[i].rnti); prnt("],\n");
     prnt("    \"load\": %d,\n", load);
     prnt("    \"ues-thp\": [");
-      PRINTLIST_i(num_ues, "\n      {\"rnti\": %d, \"dl\": %ld, \"ul\": %ld}", ue_stat[i].rnti, ue_stat[i].thr.dl, ue_stat[i].thr.ul);
-    prnt("\n    ]\n");
+      // unres_dl/unres_ul (TS 28.552 DRB.UEUnresVolDl/Ul) are not measured by the MAC yet: report 0
+      PRINTLIST_i(num_ues, "\n      {\"rnti\": %d, \"dl\": %ld, \"ul\": %ld, \"unres_dl\": 0, \"unres_ul\": 0}", ue_stat[i].rnti, ue_stat[i].thr.dl, ue_stat[i].thr.ul);
+    prnt("\n    ],\n");
+    prnt("    \"RlcPacketDropRateDl\": %d\n", drop_rate);
     prnt("  }\n");
   prnt("}\n");
   prnt("OK\n");
