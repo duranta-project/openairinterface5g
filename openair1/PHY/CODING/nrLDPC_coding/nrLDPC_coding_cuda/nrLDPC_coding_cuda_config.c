@@ -94,6 +94,7 @@ static ldpc_cuda_limits_t ldpc_cuda_limits;
 void ldpc_cuda_set_limits(int max_qm)
 {
   AssertFatal(max_qm >= 2 && max_qm <= NR_MAX_QM_1024QAM && max_qm % 2 == 0, "invalid maximum modulation order %d\n", max_qm);
+  ldpc_cuda_limits.max_cb = nr_max_dlsch_segments_per_layer(max_qm) * NR_MAX_NB_LAYERS;
   // all REs of the slot over NR_MAX_NB_LAYERS layers
   ldpc_cuda_limits.max_llrs = nr_max_coded_bits(LDPC_CUDA_MAX_PRB, NR_SYMBOLS_PER_SLOT, NR_MAX_NB_LAYERS, max_qm);
 }

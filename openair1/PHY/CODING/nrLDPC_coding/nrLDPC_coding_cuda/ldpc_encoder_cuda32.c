@@ -25,8 +25,9 @@
 
 #include "ldpc_encode_parity_check_cuda.c"
 
-// code blocks of a TB, and groups of 32 of them
-#define MAX_SEG (MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * NR_MAX_NB_LAYERS)
+// code blocks of a TB, and groups of 32 of them: bounds of the arrays, the buffers are allocated for the max_cb of
+// ldpc_cuda_get_limits()
+#define MAX_SEG (MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER_1024QAM * NR_MAX_NB_LAYERS)
 #define MAX_SEGx32 ((MAX_SEG + 31) / 32)
 
 uint32_t *c_dev;
@@ -82,11 +83,13 @@ void cuda_support_init()
   LOG_I(NR_PHY, "Integrated (shared) Memory       %s\n", integrated ? "YES" : "NO");
   LOG_I(NR_PHY, "Host wait for the GPU:           %s\n", ldpc_cuda_wait_mode_names[wait_mode]);
 
+  const int max_cb = ldpc_cuda_get_limits()->max_cb;
+  const int max_cbx32 = (max_cb + 31) / 32;
   if (!pageable && !integrated) {
     LOG_I(NR_PHY, "Allocating c,d,cc arrays for GPU \n");
     c_dev = gpuMalloc_or_fail(MAX_SEGx32 * sizeof(uint32_t *));
     c_host = gpuHostAlloc_or_fail(MAX_SEGx32 * sizeof(uint32_t *), gpuHostAllocDefault);
-    for (int i = 0; i < MAX_SEGx32; i++) {
+    for (int i = 0; i < max_cbx32; i++) {
       c_devh[i] = gpuMalloc_or_fail(2 * 22 * 384 * sizeof(uint32_t));
       c_host[i] = gpuHostAlloc_or_fail(2 * 22 * 384 * sizeof(uint32_t), gpuHostAllocDefault);
     }
@@ -94,7 +97,7 @@ void cuda_support_init()
     AssertFatal(err == gpuSuccess, "CUDA Error (memcpy c_devh -> c_dev): %s\n", gpuGetErrorString(err));
     d_dev = gpuMalloc_or_fail(MAX_SEGx32 * sizeof(uint32_t*));
     d_host = gpuHostAlloc_or_fail(MAX_SEGx32 * sizeof(uint32_t*), gpuHostAllocDefault);
-    for (int i = 0; i < MAX_SEGx32; i++) {
+    for (int i = 0; i < max_cbx32; i++) {
       d_devh[i] = gpuMalloc_or_fail(68 * 384 * sizeof(uint32_t));
       d_host[i] = gpuHostAlloc_or_fail(68 * 384 * sizeof(uint32_t), gpuHostAllocDefault);
     }
@@ -102,7 +105,7 @@ void cuda_support_init()
     AssertFatal(err == gpuSuccess, "CUDA Error (memcpy d_devh -> d_dev): %s\n", gpuGetErrorString(err));
     input_dev = gpuMalloc_or_fail(MAX_SEG * sizeof(uint8_t *));
     input_host = gpuHostAlloc_or_fail(MAX_SEG * sizeof(uint8_t *), gpuHostAllocDefault);
-    for (int i = 0; i < MAX_SEG; i++) {
+    for (int i = 0; i < max_cb; i++) {
       input_devh[i] = gpuMalloc_or_fail((8448 / 8) * sizeof(uint8_t));
       input_host[i] = gpuHostAlloc_or_fail((8448 / 8) * sizeof(uint8_t), gpuHostAllocDefault);
     }
@@ -113,7 +116,7 @@ void cuda_support_init()
     c_host = gpuHostAlloc_or_fail(MAX_SEGx32 * sizeof(uint32_t *), gpuHostAllocMapped | gpuHostAllocPortable);
     c_dev = gpuHostGetDevicePointer_or_fail(c_host);
     LOG_I(NR_PHY, "c_host %p, c_dev %p\n", c_host, c_dev);
-    for (int i = 0; i < MAX_SEGx32; i++) {
+    for (int i = 0; i < max_cbx32; i++) {
       c_host[i] = gpuHostAlloc_or_fail(2 * 22 * 384 * sizeof(uint32_t), gpuHostAllocMapped);
       c_devh[i] = gpuHostGetDevicePointer_or_fail(c_host[i]);
     }
@@ -122,7 +125,7 @@ void cuda_support_init()
     d_host = gpuHostAlloc_or_fail(MAX_SEGx32 * sizeof(uint32_t *), gpuHostAllocMapped);
     d_dev = gpuHostGetDevicePointer_or_fail(d_host);
     LOG_I(NR_PHY, "d_host %p, d_dev %p\n", d_host, d_dev);
-    for (int i = 0; i < MAX_SEGx32; i++) {
+    for (int i = 0; i < max_cbx32; i++) {
       d_host[i] = gpuHostAlloc_or_fail(68 * 384 * sizeof(uint32_t), gpuHostAllocMapped);
       d_devh[i] = gpuHostGetDevicePointer_or_fail(d_host[i]);
       LOG_I(NR_PHY, "d_host[%d] %p, d_devh[%d] %p\n", i, d_host[i], i, d_devh[i]);
@@ -169,9 +172,9 @@ uint32_t** LDPCencoder32(uint8_t** input, encoder_implemparams_t* impp)
 #endif
 
   int n_inputs = (impp->n_segments / 32) + (((impp->n_segments & 31) > 0) ? 1 : 0);
-  AssertFatal(impp->n_segments <= MAX_SEG,
+  AssertFatal(impp->n_segments <= ldpc_cuda_get_limits()->max_cb,
               "encoder buffers allocated for %d code blocks, but requested %d\n",
-              MAX_SEG,
+              ldpc_cuda_get_limits()->max_cb,
               impp->n_segments);
   //  uint32_t  cc[4][22*Zc]; //padded input, unpacked, max size
 
