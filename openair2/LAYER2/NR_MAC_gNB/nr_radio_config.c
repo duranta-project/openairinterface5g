@@ -345,6 +345,60 @@ static nr_ue_periodic_pucch_t get_ue_periodic_pucch(const frame_structure_t *fs,
   return r;
 }
 
+/* UEs in a row of the occupation table: one per periodic resource and symbol, twice for the offsets that fold when a
+   UE has a single report */
+static int periodic_pucch_row(const nr_pucch_radio_res_t *res)
+{
+  return 2 * res->nb_symb * res->nb_periodic_res;
+}
+
+void nr_init_periodic_pucch_occupation(nr_cell_sched_t *cell)
+{
+  for (int bwp = 0; bwp <= NR_MAX_NUM_BWP; bwp++) {
+    const nr_pucch_radio_res_t *res = &cell->pucch_res_bwp[bwp];
+    for (int t = 0; t < 2; t++) {
+      free(cell->periodic_pucch_ue[bwp][t]);
+      cell->periodic_pucch_ue[bwp][t] =
+          res->nb_periodic_res > 0 ? calloc_or_fail(res->periodicity * periodic_pucch_row(res), sizeof(NR_UE_info_t *)) : NULL;
+    }
+  }
+}
+
+/* A UE takes (add) or gives back its periodic PUCCH occasions of each BWP in the occupation table of its cell */
+void nr_set_periodic_pucch_occupation(NR_UE_info_t *UE, bool add)
+{
+  nr_cell_sched_t *cell = UE->pcell;
+  if (UE->uid >= MAX_MOBILES_PER_GNB)
+    return;
+  for (int bwp = 0; bwp <= NR_MAX_NUM_BWP; bwp++) {
+    const nr_pucch_radio_res_t *res = &cell->pucch_res_bwp[bwp];
+    if (!cell->periodic_pucch_ue[bwp][0])
+      continue;
+    const nr_ue_periodic_pucch_t p = get_ue_periodic_pucch(&cell->frame_structure, res, UE->uid);
+    const int offset[2] = {p.sr_offset, p.csi_offset};
+    const int n = periodic_pucch_row(res);
+    for (int t = 0; t < 2; t++) {
+      NR_UE_info_t **row = cell->periodic_pucch_ue[bwp][t] + offset[t] % res->periodicity * n;
+      const NR_UE_info_t *from = add ? NULL : UE;
+      int i = 0;
+      while (i < n && row[i] != from)
+        i++;
+      AssertFatal(i < n || !add, "UID %d: no place in the periodic PUCCH occupation of BWP %d\n", UE->uid, bwp);
+      if (i < n)
+        row[i] = add ? UE : NULL;
+    }
+  }
+}
+
+/* The connected UEs of a BWP that have their SR and RSRP report (or their CSI report if csi) in slot abs_slot, counted
+   from frame 0: a row of *n entries, the free ones are NULL */
+NR_UE_info_t **nr_periodic_pucch_ues(const nr_cell_sched_t *cell, int bwp, bool csi, int abs_slot, int *n)
+{
+  const nr_pucch_radio_res_t *res = &cell->pucch_res_bwp[bwp];
+  *n = cell->periodic_pucch_ue[bwp][csi] ? periodic_pucch_row(res) : 0;
+  return *n ? cell->periodic_pucch_ue[bwp][csi] + abs_slot % res->periodicity * *n : NULL;
+}
+
 /* slot offset of the periodic SRS of a UE: one UE per full UL slot */
 static int get_ue_srs_offset(const frame_structure_t *fs, int uid)
 {

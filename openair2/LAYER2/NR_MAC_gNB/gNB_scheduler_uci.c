@@ -664,88 +664,87 @@ void nr_csi_meas_reporting(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, const nr_
   const NR_ServingCellConfigCommon_t *scc = cell->common_channels.ServingCellConfigCommon;
   const int NTN_gNB_Koffset = get_NTN_Koffset(scc);
 
-  // the last feedback time seen, its slot and whether it is an UL slot: the UEs mostly have the same one
-  int fb_time = -1;
-  fsn_t sched = {0};
-  bool sched_ul = false;
-
-  FOR_EACH_CONNECTED_UE(&nrmac->UE_info, UE) {
-    if (UE->pcell != cell)
-      continue;
-    NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
-    NR_UE_UL_BWP_t *ul_bwp = &UE->current_UL_BWP;
-    const int n_slots_frame = cell->frame_structure.numb_slots_frame;
-    // we schedule CSI reporting max_fb_time slots in advance. A report is always in an UL slot: for the other slots, do
-    // not go through the configuration of each UE
-    if (ul_bwp->max_fb_time != fb_time) {
-      fb_time = ul_bwp->max_fb_time;
-      sched = get_fb_frame_slot(frame, slot, fb_time, n_slots_frame, NTN_gNB_Koffset);
-      sched_ul = is_ul_slot(sched.s, &cell->frame_structure);
-    }
-    if (!sched_ul)
-      continue;
-    if (!nr_mac_ue_is_active(UE) && !get_softmodem_params()->phy_test) {
-      continue;
-    }
-    const NR_CSI_MeasConfig_t *csi_measconfig = UE->sc_info.csi_MeasConfig;
-    if (!csi_measconfig)
-      continue;
-    AssertFatal(csi_measconfig->csi_ReportConfigToAddModList->list.count > 0,
-                "NO CSI report configuration available");
-    NR_PUCCH_Config_t *pucch_Config = ul_bwp->pucch_Config;
-
-    for (int csi_report_id = 0; csi_report_id < csi_measconfig->csi_ReportConfigToAddModList->list.count; csi_report_id++) {
-      // the period and the offset kept in the report template (see compute_csi_bitlen()) tell if this slot is an
-      // occasion without reading the RRC configuration; it is 0 for the reports that are not periodic.
-      // prepare to schedule csi measurement reception according to 5.2.1.4 in 38.214
-      const nr_csi_report_t *report = &UE->csi_report_template[csi_report_id];
-      if (!is_periodic_occasion(sched.f, sched.s, n_slots_frame, report->periodicity, report->offset))
+  // we schedule the periodic PUCCHs max_fb_time slots in advance: the same for all the UEs that have a PUCCH
+  // configuration, see set_dl_DataToUL_ACK() and set_max_fb_time()
+  const int n_slots_frame = cell->frame_structure.numb_slots_frame;
+  const int fb_time = max(8, min(cell->radio_config.minRXTXTIME + 7, 15));
+  const fsn_t sched = get_fb_frame_slot(frame, slot, fb_time, n_slots_frame, NTN_gNB_Koffset);
+  if (!is_ul_slot(sched.s, &cell->frame_structure))
+    return;
+  // only the UEs that have a report in this slot, from the occupation of the periodic PUCCH occasions
+  for (int i = 0; i < 2 * (NR_MAX_NUM_BWP + 1); i++) {
+    int n_ue;
+    NR_UE_info_t **ues =
+        nr_periodic_pucch_ues(cell, i % (NR_MAX_NUM_BWP + 1), i > NR_MAX_NUM_BWP, sched.f * n_slots_frame + sched.s, &n_ue);
+    for (int u = 0; u < n_ue; u++) {
+      NR_UE_info_t *UE = ues[u];
+      if (!UE)
         continue;
-
-      NR_CSI_ReportConfig_t *csirep = csi_measconfig->csi_ReportConfigToAddModList->list.array[csi_report_id];
-
-      // the aperiodic reports are requested by DCI 0_1 and sent on PUSCH
-      if (csirep->reportConfigType.present != NR_CSI_ReportConfig__reportConfigType_PR_periodic)
+      NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
+      NR_UE_UL_BWP_t *ul_bwp = &UE->current_UL_BWP;
+      if (ul_bwp->bwp_id != i % (NR_MAX_NUM_BWP + 1) || ul_bwp->max_fb_time != fb_time)
         continue;
-
-      const NR_PUCCH_CSI_Resource_t *pucchcsires = csirep->reportConfigType.choice.periodic->pucch_CSI_ResourceList.list.array[0];
-      if(pucchcsires->uplinkBandwidthPartId > 1) {
-        LOG_E(NR_MAC, "Invalid PUCCH BWP ID %ld, we only configure BWP up to 1\n", pucchcsires->uplinkBandwidthPartId);
+      if (!nr_mac_ue_is_active(UE) && !get_softmodem_params()->phy_test) {
         continue;
       }
-      AssertFatal(is_ul_slot(sched.s, &cell->frame_structure), "CSI reporting slot %d is not set for an uplink slot\n", sched.s);
-      LOG_D(NR_MAC, "CSI reporting in frame %d slot %d CSI report ID %ld\n", sched.f, sched.s, csirep->reportConfigId);
-      const int pucch_index = get_pucch_index(sched.f, sched.s, cell, slot_ctx, sched_ctrl->sched_pucch_size);
-      NR_sched_pucch_t *curr_pucch = &sched_ctrl->sched_pucch[pucch_index];
-      if (curr_pucch->active) {
-        LOG_E(NR_MAC, "CSI structure is scheduled in advance. It should be free!\n");
-        memset(curr_pucch, 0, sizeof(*curr_pucch));
-      }
-
-      // going through the list of PUCCH resources to find the one indexed by resource_id
-      NR_beam_alloc_t beam = beam_allocation_procedure(&cell->beam_info, sched.f, sched.s, UE->UE_beam_index, n_slots_frame);
-      AssertFatal(beam.idx >= 0, "Cannot allocate CSI measurements on PUCCH in any available beam\n");
-      curr_pucch->beam_idx = beam.idx;
-      const int n_slots_frame = cell->frame_structure.numb_slots_frame;
-      const int index = ul_buffer_index(sched.f, sched.s, n_slots_frame, cell->vrb_map_UL_size);
-      NR_PUCCH_Resource_t *csires = get_pucch_resource(pucch_Config, &pucchcsires->pucch_Resource);
-      bool ret = test_pucch23_vrb_occupation(csires,
-                                             &cell->common_channels.vrb_map_UL[beam.idx][index * MAX_BWP_SIZE],
-                                             ul_bwp->BWPStart);
-      if (!ret) {
-        LOG_E(NR_MAC, "Resources not free to schedule CSI report\n");
-        reset_beam_status(&cell->beam_info, sched.f, sched.s, UE->UE_beam_index, n_slots_frame, beam.new_beam);
+      const NR_CSI_MeasConfig_t *csi_measconfig = UE->sc_info.csi_MeasConfig;
+      if (!csi_measconfig)
         continue;
+      AssertFatal(csi_measconfig->csi_ReportConfigToAddModList->list.count > 0, "NO CSI report configuration available");
+      NR_PUCCH_Config_t *pucch_Config = ul_bwp->pucch_Config;
+
+      for (int csi_report_id = 0; csi_report_id < csi_measconfig->csi_ReportConfigToAddModList->list.count; csi_report_id++) {
+        // the period and the offset kept in the report template (see compute_csi_bitlen()) tell if this slot is an
+        // occasion without reading the RRC configuration; it is 0 for the reports that are not periodic.
+        // prepare to schedule csi measurement reception according to 5.2.1.4 in 38.214
+        const nr_csi_report_t *report = &UE->csi_report_template[csi_report_id];
+        if (!is_periodic_occasion(sched.f, sched.s, n_slots_frame, report->periodicity, report->offset))
+          continue;
+
+        NR_CSI_ReportConfig_t *csirep = csi_measconfig->csi_ReportConfigToAddModList->list.array[csi_report_id];
+
+        // the aperiodic reports are requested by DCI 0_1 and sent on PUSCH
+        if (csirep->reportConfigType.present != NR_CSI_ReportConfig__reportConfigType_PR_periodic)
+          continue;
+
+        const NR_PUCCH_CSI_Resource_t *pucchcsires = csirep->reportConfigType.choice.periodic->pucch_CSI_ResourceList.list.array[0];
+        if (pucchcsires->uplinkBandwidthPartId > 1) {
+          LOG_E(NR_MAC, "Invalid PUCCH BWP ID %ld, we only configure BWP up to 1\n", pucchcsires->uplinkBandwidthPartId);
+          continue;
+        }
+        AssertFatal(is_ul_slot(sched.s, &cell->frame_structure), "CSI reporting slot %d is not set for an uplink slot\n", sched.s);
+        LOG_D(NR_MAC, "CSI reporting in frame %d slot %d CSI report ID %ld\n", sched.f, sched.s, csirep->reportConfigId);
+        const int pucch_index = get_pucch_index(sched.f, sched.s, cell, slot_ctx, sched_ctrl->sched_pucch_size);
+        NR_sched_pucch_t *curr_pucch = &sched_ctrl->sched_pucch[pucch_index];
+        if (curr_pucch->active) {
+          LOG_E(NR_MAC, "CSI structure is scheduled in advance. It should be free!\n");
+          memset(curr_pucch, 0, sizeof(*curr_pucch));
+        }
+
+        // going through the list of PUCCH resources to find the one indexed by resource_id
+        NR_beam_alloc_t beam = beam_allocation_procedure(&cell->beam_info, sched.f, sched.s, UE->UE_beam_index, n_slots_frame);
+        AssertFatal(beam.idx >= 0, "Cannot allocate CSI measurements on PUCCH in any available beam\n");
+        curr_pucch->beam_idx = beam.idx;
+        const int index = ul_buffer_index(sched.f, sched.s, n_slots_frame, cell->vrb_map_UL_size);
+        NR_PUCCH_Resource_t *csires = get_pucch_resource(pucch_Config, &pucchcsires->pucch_Resource);
+        bool ret = test_pucch23_vrb_occupation(csires,
+                                               &cell->common_channels.vrb_map_UL[beam.idx][index * MAX_BWP_SIZE],
+                                               ul_bwp->BWPStart);
+        if (!ret) {
+          LOG_E(NR_MAC, "Resources not free to schedule CSI report\n");
+          reset_beam_status(&cell->beam_info, sched.f, sched.s, UE->UE_beam_index, n_slots_frame, beam.new_beam);
+          continue;
+        }
+        set_pucch23_vrb_occupation(csires, &cell->common_channels.vrb_map_UL[beam.idx][index * MAX_BWP_SIZE], ul_bwp->BWPStart);
+        curr_pucch->simultaneous_harqcsi = set_simultaneous_harqcsi(pucch_Config, csires);
+        curr_pucch->r_pucch = -1;
+        curr_pucch->frame = sched.f;
+        curr_pucch->ul_slot = sched.s;
+        curr_pucch->resource_indicator = -1; // HARQ resource indicator
+        curr_pucch->resource_id = pucchcsires->pucch_Resource;
+        curr_pucch->csi_bits += nr_get_csi_bitlen(&UE->csi_report_template[csi_report_id]);
+        curr_pucch->active = true;
       }
-      set_pucch23_vrb_occupation(csires, &cell->common_channels.vrb_map_UL[beam.idx][index * MAX_BWP_SIZE], ul_bwp->BWPStart);
-      curr_pucch->simultaneous_harqcsi = set_simultaneous_harqcsi(pucch_Config, csires);
-      curr_pucch->r_pucch = -1;
-      curr_pucch->frame = sched.f;
-      curr_pucch->ul_slot = sched.s;
-      curr_pucch->resource_indicator = -1; // HARQ resource indicator
-      curr_pucch->resource_id = pucchcsires->pucch_Resource;
-      curr_pucch->csi_bits += nr_get_csi_bitlen(&UE->csi_report_template[csi_report_id]);
-      curr_pucch->active = true;
     }
   }
 }
@@ -1960,86 +1959,82 @@ void nr_sr_reporting(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, const nr_sched_
 {
   const NR_ServingCellConfigCommon_t *scc = cell->common_channels.ServingCellConfigCommon;
   const int NTN_gNB_Koffset = get_NTN_Koffset(scc);
-  // the last feedback time seen, its slot and whether it is an UL slot: the UEs mostly have the same one
-  int fb_time = -1;
-  fsn_t sched = {0};
-  bool sched_ul = false;
-
-  FOR_EACH_CONNECTED_UE(&nrmac->UE_info, UE) {
-    if (UE->pcell != cell)
-      continue;
-    NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
-    NR_UE_UL_BWP_t *ul_bwp = &UE->current_UL_BWP;
-    const int n_slots_frame = cell->frame_structure.numb_slots_frame;
-    // we schedule SR max_fb_time slots in advance. A SR is always in an UL slot: for the other slots, do not go through
-    // the configuration of each UE
-    if (ul_bwp->max_fb_time != fb_time) {
-      fb_time = ul_bwp->max_fb_time;
-      sched = get_fb_frame_slot(SFN, slot, fb_time, n_slots_frame, NTN_gNB_Koffset);
-      sched_ul = is_ul_slot(sched.s, &cell->frame_structure);
-    }
-    if (!sched_ul)
-      continue;
-    if (!nr_mac_ue_is_active(UE))
-      continue;
-    NR_PUCCH_Config_t *pucch_Config = ul_bwp->pucch_Config;
-
-    if (!pucch_Config || !pucch_Config->schedulingRequestResourceToAddModList)
-      continue;
-
-    struct NR_PUCCH_Config__schedulingRequestResourceToAddModList *sr_list = pucch_Config->schedulingRequestResourceToAddModList;
-    AssertFatal(sr_list->list.count > 0, "NO SR configuration available");
-    for (int id = 0; id < sr_list->list.count; id++) {
-      NR_SchedulingRequestResourceConfig_t *srConf = sr_list->list.array[id];
-      int SR_period; int SR_offset;
-      find_period_offset_SR(srConf, &SR_period, &SR_offset);
-      int sfn_sf = sched.f * n_slots_frame + sched.s;
-      LOG_D(NR_MAC, "SR_resource_id %d: SR_period %d, SR_offset %d\n", id, SR_period, SR_offset);
-      if ((sfn_sf - SR_offset) % SR_period != 0)
+  // we schedule the periodic PUCCHs max_fb_time slots in advance: the same for all the UEs that have a PUCCH
+  // configuration, see set_dl_DataToUL_ACK() and set_max_fb_time()
+  const int n_slots_frame = cell->frame_structure.numb_slots_frame;
+  const int fb_time = max(8, min(cell->radio_config.minRXTXTIME + 7, 15));
+  const fsn_t sched = get_fb_frame_slot(SFN, slot, fb_time, n_slots_frame, NTN_gNB_Koffset);
+  if (!is_ul_slot(sched.s, &cell->frame_structure))
+    return;
+  // only the UEs that have their SR in this slot, from the occupation of the periodic PUCCH occasions
+  for (int i = 0; i < 1 * (NR_MAX_NUM_BWP + 1); i++) {
+    int n_ue;
+    NR_UE_info_t **ues =
+        nr_periodic_pucch_ues(cell, i % (NR_MAX_NUM_BWP + 1), i > NR_MAX_NUM_BWP, sched.f * n_slots_frame + sched.s, &n_ue);
+    for (int u = 0; u < n_ue; u++) {
+      NR_UE_info_t *UE = ues[u];
+      if (!UE)
         continue;
-      AssertFatal(is_ul_slot(sched.s, &cell->frame_structure), "SR slot %d is not set for an uplink slot\n", sched.s);
-      LOG_D(NR_MAC, "%4d.%2d Scheduling Request UE %04x identified\n", sched.f, sched.s, UE->rnti);
-      NR_PUCCH_ResourceId_t *PucchResourceId = srConf->resource;
-      const int pucch_index = get_pucch_index(sched.f, sched.s, cell, slot_ctx, sched_ctrl->sched_pucch_size);
-      NR_sched_pucch_t *curr_pucch = &sched_ctrl->sched_pucch[pucch_index];
-      if (curr_pucch->active
-          && curr_pucch->frame == sched.f
-          && curr_pucch->ul_slot == sched.s)
-        curr_pucch->sr_flag = true;
-      else if (curr_pucch->active) {
-        LOG_E(NR_MAC,
-              "current PUCCH inactive: curr_pucch frame.slot %d.%d not matching with computed frame.slot %d.%d\n",
-              curr_pucch->frame,
-              curr_pucch->ul_slot,
-              sched.f,
-              sched.s);
-        memset(curr_pucch, 0, sizeof(*curr_pucch));
+      NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
+      NR_UE_UL_BWP_t *ul_bwp = &UE->current_UL_BWP;
+      if (ul_bwp->bwp_id != i % (NR_MAX_NUM_BWP + 1) || ul_bwp->max_fb_time != fb_time)
         continue;
-      } else {
-        NR_beam_alloc_t beam = beam_allocation_procedure(&cell->beam_info,
-                                                         sched.f,
-                                                         sched.s,
-                                                         UE->UE_beam_index,
-                                                         n_slots_frame);
-        AssertFatal(beam.idx >= 0, "Cannot allocate SR in any available beam\n");
-        const int index = ul_buffer_index(sched.f, sched.s, n_slots_frame, cell->vrb_map_UL_size);
-        uint16_t *vrb_map_UL = &cell->common_channels.vrb_map_UL[beam.idx][index * MAX_BWP_SIZE];
-        const int bwp_start = ul_bwp->BWPStart;
-        const int bwp_size = ul_bwp->BWPSize;
-        NR_PUCCH_Resource_t *resource = get_pucch_resource(pucch_Config, PucchResourceId);
-        bool ret = test_pucch0_vrb_occupation(resource, vrb_map_UL, bwp_start, bwp_size);
-        if (!ret) {
-          LOG_E(NR_MAC, "Cannot schedule SR. PRBs not available\n");
+      if (!nr_mac_ue_is_active(UE))
+        continue;
+      NR_PUCCH_Config_t *pucch_Config = ul_bwp->pucch_Config;
+
+      if (!pucch_Config || !pucch_Config->schedulingRequestResourceToAddModList)
+        continue;
+
+      struct NR_PUCCH_Config__schedulingRequestResourceToAddModList *sr_list = pucch_Config->schedulingRequestResourceToAddModList;
+      AssertFatal(sr_list->list.count > 0, "NO SR configuration available");
+      for (int id = 0; id < sr_list->list.count; id++) {
+        NR_SchedulingRequestResourceConfig_t *srConf = sr_list->list.array[id];
+        int SR_period;
+        int SR_offset;
+        find_period_offset_SR(srConf, &SR_period, &SR_offset);
+        int sfn_sf = sched.f * n_slots_frame + sched.s;
+        LOG_D(NR_MAC, "SR_resource_id %d: SR_period %d, SR_offset %d\n", id, SR_period, SR_offset);
+        if ((sfn_sf - SR_offset) % SR_period != 0)
           continue;
+        AssertFatal(is_ul_slot(sched.s, &cell->frame_structure), "SR slot %d is not set for an uplink slot\n", sched.s);
+        LOG_D(NR_MAC, "%4d.%2d Scheduling Request UE %04x identified\n", sched.f, sched.s, UE->rnti);
+        NR_PUCCH_ResourceId_t *PucchResourceId = srConf->resource;
+        const int pucch_index = get_pucch_index(sched.f, sched.s, cell, slot_ctx, sched_ctrl->sched_pucch_size);
+        NR_sched_pucch_t *curr_pucch = &sched_ctrl->sched_pucch[pucch_index];
+        if (curr_pucch->active && curr_pucch->frame == sched.f && curr_pucch->ul_slot == sched.s)
+          curr_pucch->sr_flag = true;
+        else if (curr_pucch->active) {
+          LOG_E(NR_MAC,
+                "current PUCCH inactive: curr_pucch frame.slot %d.%d not matching with computed frame.slot %d.%d\n",
+                curr_pucch->frame,
+                curr_pucch->ul_slot,
+                sched.f,
+                sched.s);
+          memset(curr_pucch, 0, sizeof(*curr_pucch));
+          continue;
+        } else {
+          NR_beam_alloc_t beam = beam_allocation_procedure(&cell->beam_info, sched.f, sched.s, UE->UE_beam_index, n_slots_frame);
+          AssertFatal(beam.idx >= 0, "Cannot allocate SR in any available beam\n");
+          const int index = ul_buffer_index(sched.f, sched.s, n_slots_frame, cell->vrb_map_UL_size);
+          uint16_t *vrb_map_UL = &cell->common_channels.vrb_map_UL[beam.idx][index * MAX_BWP_SIZE];
+          const int bwp_start = ul_bwp->BWPStart;
+          const int bwp_size = ul_bwp->BWPSize;
+          NR_PUCCH_Resource_t *resource = get_pucch_resource(pucch_Config, PucchResourceId);
+          bool ret = test_pucch0_vrb_occupation(resource, vrb_map_UL, bwp_start, bwp_size);
+          if (!ret) {
+            LOG_E(NR_MAC, "Cannot schedule SR. PRBs not available\n");
+            continue;
+          }
+          set_pucch_allocation(resource, curr_pucch, -1, *PucchResourceId);
+          curr_pucch->beam_idx = beam.idx;
+          curr_pucch->frame = sched.f;
+          curr_pucch->ul_slot = sched.s;
+          curr_pucch->sr_flag = true;
+          curr_pucch->r_pucch = -1;
+          curr_pucch->active = true;
+          set_pucch0_vrb_occupation(curr_pucch, vrb_map_UL, bwp_start);
         }
-        set_pucch_allocation(resource, curr_pucch, -1, *PucchResourceId);
-        curr_pucch->beam_idx = beam.idx;
-        curr_pucch->frame = sched.f;
-        curr_pucch->ul_slot = sched.s;
-        curr_pucch->sr_flag = true;
-        curr_pucch->r_pucch = -1;
-        curr_pucch->active = true;
-        set_pucch0_vrb_occupation(curr_pucch, vrb_map_UL, bwp_start);
       }
     }
   }

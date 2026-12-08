@@ -1409,6 +1409,10 @@ typedef struct nr_cell_sched_s {
   NR_du_stats_t du_stats;
   uint64_t num_scheduled_prach_rx;
   nr_pucch_radio_res_t pucch_res_bwp[NR_MAX_NUM_BWP + 1]; // including initial BWP
+  /// occupation of the periodic PUCCH occasions of each BWP: for each slot offset of the PUCCH periodicity, the
+  /// connected UEs that have their SR (and RSRP report) there, and the ones that have their CSI report there. The
+  /// schedulers read the row of a slot instead of going through all the UEs. See nr_periodic_pucch_ues()
+  NR_UE_info_t **periodic_pucch_ue[NR_MAX_NUM_BWP + 1][2];
 
   // Per-cell MAC function execution performance profiler
   /// processing time of gNB scheduler

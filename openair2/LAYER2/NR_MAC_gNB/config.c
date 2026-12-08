@@ -1194,6 +1194,8 @@ void nr_mac_cell_config_scc(nr_cell_sched_t *cell, NR_ServingCellConfigCommon_t 
                                                              cell->ulprbbl);
   }
 
+  nr_init_periodic_pucch_occupation(cell);
+
   find_SSB_and_RO_available(cell);
 
   int num_symb_cset = 1;
