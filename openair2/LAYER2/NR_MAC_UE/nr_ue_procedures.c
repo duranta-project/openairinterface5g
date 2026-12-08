@@ -3759,6 +3759,14 @@ static bool extract_10_c_rnti(NR_UE_MAC_INST_t *mac,
             dci_pdu_rel15->prach_mask_index);
       return true;
     }
+    // the SSB of a contention-free order must be one the cell transmits
+    if (dci_pdu_rel15->ra_preamble_index != 0 && mac->ssb_list.nb_ssb_per_index[dci_pdu_rel15->ss_pbch_index] < 0) {
+      LOG_W(NR_MAC,
+            "RNTI %04x: PDCCH order for SSB %d, which is not transmitted (false DCI?), ignored\n",
+            mac->crnti,
+            dci_pdu_rel15->ss_pbch_index);
+      return true;
+    }
     trigger_MAC_UE_RA(mac, dci_pdu_rel15);
     return true;
   } // end if
