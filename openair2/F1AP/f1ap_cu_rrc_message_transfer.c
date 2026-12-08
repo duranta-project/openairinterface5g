@@ -90,43 +90,11 @@ int CU_handle_UL_RRC_MESSAGE_TRANSFER(instance_t instance, sctp_assoc_t assoc_id
     return -1;
   }
 
-  /* the RLC-PDCP does not transport the DU UE ID (yet), so we drop it here.
-   * For the moment, let's hope this won't become relevant; to sleep in peace,
-   * let's put an assert to check that it is the expected DU UE ID. */
-  f1_ue_data_t ue_data = cu_get_f1_ue_data(msg.gNB_CU_ue_id);
-  if (ue_data.secondary_ue != msg.gNB_DU_ue_id) {
-    LOG_E(F1AP, "unexpected DU UE ID %u received, expected it to be %u\n", ue_data.secondary_ue, msg.gNB_DU_ue_id);
-    free_ul_rrc_message_transfer(&msg);
-    return -1;
-  }
-
-  if (msg.srb_id < 1)
-    LOG_E(F1AP, "Unexpected UL RRC MESSAGE for SRB %d \n", msg.srb_id);
-  else
-    LOG_D(F1AP, "UL RRC MESSAGE for SRB %d in DCCH \n", msg.srb_id);
-
-  protocol_ctxt_t ctxt = {
-      .instance = instance,
-      .module_id = instance,
-      .enb_flag = 1,
-      .eNB_index = 0,
-      .rntiMaybeUEid = msg.gNB_CU_ue_id,
-  };
-
-  LOG_D(F1AP,
-        "[UE %lx] calling pdcp_data_ind for SRB %d with size %d (DCCH) \n",
-        ctxt.rntiMaybeUEid,
-        msg.srb_id,
-        msg.rrc_container_length);
-  uint8_t *mb = malloc16(msg.rrc_container_length);
-  memcpy(mb, msg.rrc_container, msg.rrc_container_length);
-
-  nr_pdcp_data_ind(&ctxt,
-                   1, // srb_flag
-                   msg.srb_id,
-                   msg.rrc_container_length,
-                   mb);
-  /* Free UL RRC Message Transfer */
-  free_ul_rrc_message_transfer(&msg);
+  // create an ITTI message and copy SDU
+  MessageDef *message_p = itti_alloc_new_message(TASK_CU_F1, 0, F1AP_UL_RRC_MESSAGE);
+  message_p->ittiMsgHeader.originInstance = assoc_id;
+  f1ap_ul_rrc_message_t *ul_rrc = &F1AP_UL_RRC_MESSAGE(message_p);
+  *ul_rrc = msg; /* "move" message into ITTI, RRC thread will free it */
+  itti_send_msg_to_task(TASK_RRC_GNB, instance, message_p);
   return 0;
 }

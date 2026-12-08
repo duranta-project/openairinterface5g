@@ -486,7 +486,7 @@ rb_found:
     // }
 
     bool rlc_split = nr_rlc_manager_rlc_is_split(nr_rlc_ue_manager);
-    if (rlc_split) {
+    if (true) {
       if(is_srb) {
         MessageDef *msg;
         msg = itti_alloc_new_message(TASK_RLC_ENB, 0, F1AP_UL_RRC_MESSAGE);
@@ -497,7 +497,7 @@ rb_found:
         F1AP_UL_RRC_MESSAGE(msg).srb_id = rb_id;
         F1AP_UL_RRC_MESSAGE(msg).rrc_container = message_buffer;
         F1AP_UL_RRC_MESSAGE(msg).rrc_container_length = size;
-        itti_send_msg_to_task(TASK_DU_F1, ENB_MODULE_ID_TO_INSTANCE(0 /*ctxt_pP->module_id*/), msg);
+        itti_send_msg_to_task(rlc_split ? TASK_DU_F1 : TASK_RRC_GNB, ENB_MODULE_ID_TO_INSTANCE(0 /*ctxt_pP->module_id*/), msg);
         return;
       }
     }
