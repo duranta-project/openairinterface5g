@@ -197,6 +197,7 @@ int main(int argc, char **argv)
 
   oru.fronthaul = oru_fh_init(&oru.fh_config);
   AssertFatal(oru.fronthaul != NULL, "Cannot configure oru fronthaul, check your config file/cmdline");
+  oru.bfw_source = (oru_bfw_source_t){.ctx = oru.fronthaul, .get = oru_fh_get_bf_weights};
 
   LOG_I(PHY, "starting rfdevice\n");
   ret = openair0_device_load(&ru->rfdevice, &ru->openair0_cfg);

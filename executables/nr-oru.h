@@ -77,6 +77,8 @@ typedef struct {
   oru_codebook_t codebook;
   // UL Rx combine weights (PUSCH, PRACH): ul_codebook_weights if set, else a copy of codebook
   oru_codebook_t ul_codebook;
+  // ext1/ext11 weights of the DL streams, UL jobs and PRACH sections, read from the fronthaul
+  oru_bfw_source_t bfw_source;
   bool threequarter_fs;
 
   // Real-time Self-diagnosis metrics
