@@ -39,8 +39,24 @@ double sim_trace_at(const sim_trace_t *t, int slot);
 
 typedef enum {
   SIM_TRAFFIC_NONE,
-  SIM_TRAFFIC_FULL_BUFFER,
+  SIM_TRAFFIC_FULL_BUFFER, /* always more data than the scheduler can serve */
+  SIM_TRAFFIC_PERIODIC, /* a packet of `bytes` every `period` slots */
+} sim_traffic_kind_t;
+
+typedef struct {
+  sim_traffic_kind_t kind;
+  uint32_t bytes;
+  int period;
 } sim_traffic_t;
+
+#define SIM_FULL_BUFFER             \
+  {                                 \
+    .kind = SIM_TRAFFIC_FULL_BUFFER \
+  }
+#define SIM_PERIODIC(bytes_, period_)                                    \
+  {                                                                      \
+    .kind = SIM_TRAFFIC_PERIODIC, .bytes = (bytes_), .period = (period_) \
+  }
 
 /* Failures not caused by the SNR: a first transmission whose air slot is in
  * [from, to) fails with probability p, whatever the SNR. to = 0: no end. */
@@ -50,9 +66,18 @@ typedef struct {
   int to;
 } sim_forced_loss_t;
 
+/* PUSCH SNR target of the gNB configuration, dB */
+#define SIM_PUSCH_TARGET_DB 20
+
 typedef struct {
   sim_trace_t dl_snr;
+  /* UL SNR of a PUSCH sent without closed-loop power control adjustment */
   sim_trace_t ul_snr;
+  /* Power headroom, dB, of a PUSCH over one 15 kHz RB without closed-loop
+   * adjustment: the UE cannot raise the power of a PUSCH over M RBs at SCS
+   * 15 kHz x 2^mu by more than ul_headroom - 10 log10(M 2^mu). No points:
+   * SIM_DEFAULT_HEADROOM_DB. */
+  sim_trace_t ul_headroom;
   sim_traffic_t dl_traffic;
   sim_traffic_t ul_traffic;
   sim_forced_loss_t dl_first_tx_loss;
@@ -68,7 +93,8 @@ typedef struct sim_scenario {
   uint64_t seed;
   int num_ues;
   sim_ue_cfg_t ue[SIM_MAX_UES];
-  /* Convergence bound of the scenario's check, in new transmissions */
+  /* Bounds of the scenario's convergence or latency checks */
+  int max_slots;
   int max_tbs;
   /* Report the scenario's checks on the results of a run. */
   void (*check)(const struct sim_scenario *s, const sim_result_t *r, sim_report_t *rep);

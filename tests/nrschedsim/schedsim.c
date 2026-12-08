@@ -150,7 +150,7 @@ static void apply_gnb_defaults(nr_mac_config_t *conf, int n_rb, int mu)
   conf->first_active_bwp = 1;
   /* CSI-RS and CQI reports, as in the CI gNB configurations */
   conf->do_CSIRS = 1;
-  conf->pusch.target_snrx10 = 200;
+  conf->pusch.target_snrx10 = SIM_PUSCH_TARGET_DB * 10;
   conf->pucch.target_snrx10 = 150;
   conf->pusch.failure_thres = 10;
   conf->pucch.failure_thres = 10;
@@ -302,7 +302,7 @@ static int run(const sim_scenario_t *s, const sim_options_t *opt)
       sim_phy_free_ind(&pending[k]);
       due[k] = -1;
     }
-    sim_phy_dl_traffic(phy, n);
+    sim_phy_traffic(phy, n);
     const nfapi_nr_slot_indication_scf_t ind = {.sfn = (n / slots_per_frame) % 1024, .slot = n % slots_per_frame};
     ifm->nr_slot_indication(&ind, rsp);
     sim_check_invariants(rsp, &inv);
