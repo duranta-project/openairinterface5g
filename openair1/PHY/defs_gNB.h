@@ -441,6 +441,8 @@ typedef struct PHY_VARS_gNB_s {
   /// NR LDPC coding related
   nrLDPC_coding_interface_t nrLDPC_coding_interface;
   int max_ldpc_iterations;
+  /// 1024QAM PDSCH may be scheduled (gNB enable_1024qam): the DLSCH buffers are sized for it
+  bool enable_1024qam;
 
   /// indicate the channel estimation technique in time domain
   int chest_time;

@@ -29,7 +29,7 @@
 // #define DEBUG_DLSCH_CODING
 // #define DEBUG_DLSCH_FREE 1
 
-void free_gNB_dlsch(NR_gNB_DLSCH_t *dlsch, uint16_t N_RB, const NR_DL_FRAME_PARMS *frame_parms)
+void free_gNB_dlsch(NR_gNB_DLSCH_t *dlsch, uint16_t N_RB, const NR_DL_FRAME_PARMS *frame_parms, int max_qm)
 {
   int max_layers = min(frame_parms->nb_antennas_tx, NR_MAX_NB_LAYERS);
   uint16_t a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers;
@@ -44,7 +44,7 @@ void free_gNB_dlsch(NR_gNB_DLSCH_t *dlsch, uint16_t N_RB, const NR_DL_FRAME_PARM
     dlsch->b = NULL;
   }
   if (dlsch->f) {
-    free16(dlsch->f, nr_max_coded_bits(N_RB, frame_parms->symbols_per_slot, max_layers) / 8 + 8);
+    free16(dlsch->f, nr_max_coded_bits(N_RB, frame_parms->symbols_per_slot, max_layers, max_qm) / 8 + 8);
     dlsch->f = NULL;
   }
   for (int r = 0; r < a_segments; r++) {
@@ -58,7 +58,7 @@ void free_gNB_dlsch(NR_gNB_DLSCH_t *dlsch, uint16_t N_RB, const NR_DL_FRAME_PARM
   free(dlsch->c);
 }
 
-NR_gNB_DLSCH_t new_gNB_dlsch(NR_DL_FRAME_PARMS *frame_parms, uint16_t N_RB)
+NR_gNB_DLSCH_t new_gNB_dlsch(NR_DL_FRAME_PARMS *frame_parms, uint16_t N_RB, int max_qm)
 {
   int max_layers = min(frame_parms->nb_antennas_tx, NR_MAX_NB_LAYERS);
   uint16_t a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers; // number of segments to be allocated
@@ -93,7 +93,7 @@ NR_gNB_DLSCH_t new_gNB_dlsch(NR_DL_FRAME_PARMS *frame_parms, uint16_t N_RB)
   }
 
   // coded bits, packed 8 per byte: G_max / 8 bytes
-  int f_size = nr_max_coded_bits(N_RB, frame_parms->symbols_per_slot, max_layers) / 8 + 8;
+  int f_size = nr_max_coded_bits(N_RB, frame_parms->symbols_per_slot, max_layers, max_qm) / 8 + 8;
   dlsch.f = malloc16(f_size);
   AssertFatal(dlsch.f, "cannot allocate dlsch->f\n");
   bzero(dlsch.f, f_size);
@@ -147,6 +147,13 @@ int nr_dlsch_encoding(PHY_VARS_gNB *gNB,
       phy_stats->dlsch_stats.total_bytes_tx += rel15->TBSize[0];
       phy_stats->dlsch_stats.current_RI = rel15->nrOfLayers;
       phy_stats->dlsch_stats.current_Qm = rel15->qamModOrder[0];
+    }
+
+    // dlsch->f holds the coded bits of the modulation orders it was allocated for
+    const int max_qm = nr_max_dl_qm(gNB->enable_1024qam);
+    if (rel15->qamModOrder[0] > max_qm) {
+      LOG_E(PHY, "modulation order %d, but the DLSCH buffers are sized for at most %d\n", rel15->qamModOrder[0], max_qm);
+      return -1;
     }
 
     start_meas(dlsch_crc_stats);

@@ -20,6 +20,7 @@
 #include "LAYER2/nr_pdcp/nr_pdcp_oai_api.h"
 
 NR_UE_RRC_INST_t *nr_rrc_init_ue(char* uecap_file, int nb_inst, int num_ant_tx);
+bool nr_rrc_ue_cap_pdsch_1024qam(int instance_id);
 NR_UE_RRC_INST_t* get_NR_UE_rrc_inst(int instance);
 void init_nsa_message (NR_UE_RRC_INST_t *rrc, char* reconfig_file, char* rbconfig_file);
 

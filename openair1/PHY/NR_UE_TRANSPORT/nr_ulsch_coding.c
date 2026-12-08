@@ -118,7 +118,7 @@ int nr_ulsch_encoding(PHY_VARS_NR_UE *ue,
     TB_parameters->A = pusch_pdu->pusch_data.tb_size / 8;
     TB_parameters->segments = segments[pusch_id];
 
-    int f_size = nr_max_coded_bits(nb_rb, NR_SYMBOLS_PER_SLOT, pusch_pdu->nrOfLayers) / 8 + 8;
+    int f_size = nr_max_coded_bits(nb_rb, NR_SYMBOLS_PER_SLOT, pusch_pdu->nrOfLayers, NR_MAX_QM) / 8 + 8;
     memset(harq_process->f, 0, f_size);
     TB_parameters->output = harq_process->f;
 

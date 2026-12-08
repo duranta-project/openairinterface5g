@@ -68,7 +68,8 @@ static inline const char *rnti_types(nr_rnti_type_t rr)
 #define NR_SYMBOLS_PER_SLOT 14
 #define NR_SYMBOLS_PER_SLOT_EXTENDED_CP 12
 #define NR_MAX_NB_LAYERS 4
-#define NR_MAX_QM 8
+#define NR_MAX_QM 8 // without 1024QAM
+#define NR_MAX_QM_1024QAM 10 // PDSCH only (TS 38.214 Table 5.1.3.1-4)
 #define NR_MAX_CSI_PORTS 12
 
 // Since the IQ samples are represented by SQ15 R+I (see https://en.wikipedia.org/wiki/Q_(number_format)) we need to compensate when
@@ -281,6 +282,12 @@ int set_default_nta_offset(frequency_range_t freq_range, uint32_t samples_per_su
 static inline int get_num_dmrs(uint16_t dmrs_mask)
 {
   return __builtin_popcount(dmrs_mask);
+}
+
+// maximum PDSCH modulation order the buffers are sized for
+static inline int nr_max_dl_qm(bool enable_1024qam)
+{
+  return enable_1024qam ? NR_MAX_QM_1024QAM : NR_MAX_QM;
 }
 
 void warn_higher_threequarter_fs(const int n_rb, const int mu);

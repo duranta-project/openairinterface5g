@@ -70,6 +70,8 @@ typedef struct {
   /// soft bits for each received segment ("d"-sequence)(for definition see 36-212 V8.6 2009-03, p.15)
   /// Accumulates the soft bits for each round to increase decoding success (HARQ)
   int16_t *d;
+  /// Number of code blocks d (and c) are allocated for
+  uint32_t max_C;
   /// Index of current HARQ round for this DLSCH
   uint8_t DLround;
   /// Number of code segments 
