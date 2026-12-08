@@ -247,11 +247,6 @@ bool nr_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
 /* pdcp_data_ind thread - end                                               */
 /****************************************************************************/
 
-int pdcp_fifo_flush_sdus(const protocol_ctxt_t *const ctxt_pP)
-{
-  return 0;
-}
-
 #ifdef PDCP_CUCP_CUUP
 static void set_node_type(void)
 {
