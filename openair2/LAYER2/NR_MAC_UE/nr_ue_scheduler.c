@@ -2754,6 +2754,9 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
         }
         if (ra->ra_state == nrRA_WAIT_MSGB && !ra->cfra) {
           LOG_A(NR_MAC, "[RAPROC][%d.%d] RA-MsgA-PUSCH transmitted\n", frame_tx, slot_tx);
+          // the RRC request is sent: the RRC starts its timer (T300, T301), as it does at the RAR of a 4-step RA
+          if (!mac->msg3_C_RNTI)
+            nr_mac_rrc_msg3_ind(mac->ue_id, 0, false);
         }
       }
       ulcfg_pdu++;
