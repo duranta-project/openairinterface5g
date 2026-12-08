@@ -363,6 +363,7 @@ int main(int argc, char **argv)
       .timer_config.n311 = 1,
       .timer_config.t319 = 400,
       .num_agg_level_candidates = {0, 4, 4, 2, 0},
+      .srs = {.comb = 2, .ue_per_symbol = 1, .symbols_per_slot = 1, .last_symbol = 12},
       .beam_config.beams_per_period = 1,
   };
   const nr_rlc_configuration_t rlc_config = {
