@@ -55,8 +55,6 @@ signalled in steps of 4 PRBs (TS 38.473 §9.3.1.176). `CombSize`,
 `PRSResourceRepetition` and `PRSResourceTimeGap` are restricted to the values
 allowed by the specification.
 
-> Note: PRS transmission and reception can only be validated in `phy-test` mode.
-
 ## gNB in `phy-test` mode
 
 ### FR1 test
