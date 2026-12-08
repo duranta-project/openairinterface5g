@@ -3241,7 +3241,7 @@ static void handle_event_a3(l3_measurements_t *l3_measurements,
   }
 
   int rsrp_offset = event_A3->a3_Offset.choice.rsrp >> 1;
-  int rsrp_hysteresis = event_A3->hysteresis;
+  int rsrp_hysteresis = event_A3->hysteresis >> 1; // TS 38.331 Hysteresis: 0.5 dB units, as in A2 above
 
   // Check all neighboring cells for Event A3 condition
   bool entry_cond_met = false;
