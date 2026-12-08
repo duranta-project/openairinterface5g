@@ -322,6 +322,35 @@ static int get_pucch_occasion_offset(const frame_structure_t *fs, const nr_pucch
   return 0;
 }
 
+/* The periodic UL resources of a UE all derive from its UID, in the two functions below and nowhere else: the
+   configuration sent to the UE and the capacity check both use them. */
+typedef struct {
+  int symb; // symbol of all the PUCCH resources of the UE
+  int start_prb; // first PRB of its periodic PUCCH resource (SR and CSI reports)
+  int sr_offset; // slot offset in the PUCCH periodicity of the SR and of the RSRP report
+  int csi_offset; // slot offset in the PUCCH periodicity of the CSI report
+} nr_ue_periodic_pucch_t;
+
+/* The k-th UE of a periodic resource and symbol takes occasion k for the SR and the RSRP report, and the occasion after
+   those of all the UEs of this resource and symbol for the CSI report. */
+static nr_ue_periodic_pucch_t get_ue_periodic_pucch(const frame_structure_t *fs, const nr_pucch_radio_res_t *res, int uid)
+{
+  const pucch_place_t p = get_pucch_place(res, uid);
+  nr_ue_periodic_pucch_t r = {
+      .symb = res->symb[p.symb_idx],
+      .start_prb = res->periodic_start_prb[p.res],
+      .sr_offset = get_pucch_occasion_offset(fs, res, p.symb_idx, p.k),
+      .csi_offset = get_pucch_occasion_offset(fs, res, p.symb_idx, res->ue_per_symb[p.symb_idx] + p.k),
+  };
+  return r;
+}
+
+/* slot offset of the periodic SRS of a UE: one UE per full UL slot */
+static int get_ue_srs_offset(const frame_structure_t *fs, int uid)
+{
+  return get_ul_slot_offset(fs, uid, false);
+}
+
 static nr_pucch_radio_res_t get_nb_periodic_pucch_per_slot(const frame_structure_t *fs,
                                                            int min_period,
                                                            int max_period,
@@ -846,7 +875,7 @@ static void set_dl_maxmimolayers(NR_PDSCH_ServingCellConfig_t *pdsch_servingcell
 static struct NR_SRS_Resource__resourceType__periodic *configure_periodic_srs(const int uid, const nr_cell_sched_t *cell)
 {
   const frame_structure_t *fs = &cell->frame_structure;
-  int offset = get_ul_slot_offset(fs, uid, false); // only full UL slots for SRS
+  int offset = get_ue_srs_offset(fs, uid);
   // checked for validity in verify_radio_configuration
   AssertFatal(offset < 2560, "Cannot allocate SRS configuration for uid %d, not enough resources\n", uid);
   const int ideal_period = get_ideal_period(cell, SRS, 0);
@@ -1436,9 +1465,7 @@ static void set_SR_periodandoffset(const frame_structure_t *fs,
                                    const nr_pucch_radio_res_t *pucch_res_config,
                                    int uid)
 {
-  // the SR is on the occasion of the first report of the UE (see set_csi_meas_periodicity())
-  const pucch_place_t p = get_pucch_place(pucch_res_config, uid);
-  int offset = get_pucch_occasion_offset(fs, pucch_res_config, p.symb_idx, p.k);
+  int offset = get_ue_periodic_pucch(fs, pucch_res_config, uid).sr_offset;
   schedulingRequestResourceConfig->periodicityAndOffset = calloc(1,sizeof(*schedulingRequestResourceConfig->periodicityAndOffset));
   if (pucch_res_config->periodicity == 10) {
     schedulingRequestResourceConfig->periodicityAndOffset->present = NR_SchedulingRequestResourceConfig__periodicityAndOffset_PR_sl10;
@@ -2260,12 +2287,12 @@ static NR_PUCCH_Config_t *config_pucch(const nr_mac_config_t *configuration,
   // we give ID starting from nb_harq_res to set 1
   // all the resources of the UE on its PUCCH symbol: the HARQ-ACK, SR and CSI PUCCHs of a slot always overlap and are
   // multiplexed in one PUCCH, the UEs of different symbols share the PRBs
-  const pucch_place_t place = get_pucch_place(pucch_res_config, uid);
-  const int symb = pucch_res_config->symb[place.symb_idx];
+  const nr_ue_periodic_pucch_t place = get_ue_periodic_pucch(&cell->frame_structure, pucch_res_config, uid);
+  const int symb = place.symb;
   config_pucch_resset(pucch_Config, 0, 0, 0, pucch_res_config, symb);
   config_pucch_resset(pucch_Config, pucch_res_config->nb_harq_res, 1, 2, pucch_res_config, symb);
   // we give ID nb_harq_res * 2 to resource for SR and nb_harq_res * 2 + 1 to the one for CSI meas
-  int start_prb = pucch_res_config->periodic_start_prb[place.res];
+  int start_prb = place.start_prb;
   NR_PUCCH_Resource_t *pucchres_sr = config_pucch_resource(0, pucch_res_config->nb_harq_res * 2, start_prb, 1, symb);
   asn1cSeqAdd(&pucch_Config->resourceToAddModList->list, pucchres_sr);
   NR_PUCCH_Resource_t *pucchres_csi =
@@ -2357,11 +2384,9 @@ static void set_csi_meas_periodicity(const frame_structure_t *fs,
                                      bool is_rsrp)
 {
   // The CSI PUCCH resource of a UE is on its periodic resource and PUCCH symbol for both reports (config_pucch()),
-  // like its SR. The k-th UE of a resource and symbol takes occasion k for the first report and the SR, and the
-  // occasion after the first reports of all the UEs of this resource and symbol for the second report.
-  const pucch_place_t p = get_pucch_place(pucch_res, uid);
-  int j = is_rsrp ? p.k : pucch_res->ue_per_symb[p.symb_idx] + p.k;
-  int offset = get_pucch_occasion_offset(fs, pucch_res, p.symb_idx, j);
+  // like its SR
+  const nr_ue_periodic_pucch_t place = get_ue_periodic_pucch(fs, pucch_res, uid);
+  int offset = is_rsrp ? place.sr_offset : place.csi_offset;
   LOG_D(NR_MAC, "set_csi_meas_periodicity: uid = %d, offset = %d, ideal_period = %d\n", uid, offset, pucch_res->periodicity);
   // checked for validity in verify_radio_configuration
   AssertFatal(offset < 320, "Not enough UL slots to accomodate all possible UEs. Need to rework the implementation\n");
@@ -4258,7 +4283,7 @@ static bool verify_radio_configuration(int uid,
   const nr_mac_config_t *configuration = &cell->radio_config;
   const frame_structure_t *fs = &cell->frame_structure;
   // see configure_periodic_srs, the only user of the SRS offset of the UE
-  if (configuration->do_SRS == PERIODIC_SRS && get_ul_slot_offset(fs, uid, false) >= 2560) {
+  if (configuration->do_SRS == PERIODIC_SRS && get_ue_srs_offset(fs, uid) >= 2560) {
     LOG_E(NR_RRC, "UID %d, cannot allocate resources for SRS, rejecting UE\n", uid);
     return false;
   }
