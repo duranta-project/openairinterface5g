@@ -1049,20 +1049,18 @@ void rrc_gNB_process_f1_du_configuration_update(f1ap_gnb_du_configuration_update
     const f1ap_gnb_du_system_info_t *sys_info = conf_up->cell_to_modify[0].sys_info;
 
     if (sys_info != NULL && sys_info->mib != NULL && !(sys_info->sib1 == NULL && IS_SA_MODE(get_softmodem_params()))) {
-      // MIB is mandatory, so will be overwritten. SIB1 is optional, so will
-      // only be overwritten if present in sys_info
-      ASN_STRUCT_FREE(asn_DEF_NR_MIB, cell->mib);
-      if (sys_info->sib1 != NULL) {
-        ASN_STRUCT_FREE(asn_DEF_NR_SIB1, cell->sib1);
-        cell->sib1 = NULL;
-      }
-
       NR_MIB_t *mib = NULL;
-      if (!extract_sys_info(sys_info, &mib, &cell->sib1)) {
+      NR_SIB1_t *sib1 = NULL;
+      if (!extract_sys_info(sys_info, &mib, &sib1)) {
         LOG_W(NR_RRC, "cannot update sys_info for DU %ld\n", du->gNB_DU_id);
       } else {
         DevAssert(mib != NULL);
+        ASN_STRUCT_FREE(asn_DEF_NR_MIB, cell->mib);
         cell->mib = mib;
+        if (sib1 != NULL) {
+          ASN_STRUCT_FREE(asn_DEF_NR_SIB1, cell->sib1);
+          cell->sib1 = sib1;
+        }
         LOG_I(NR_RRC, "update system information of DU %ld\n", du->gNB_DU_id);
       }
     }
