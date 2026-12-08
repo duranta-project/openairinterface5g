@@ -5,6 +5,7 @@
 #include <math.h>
 #include "nr_mac.h"
 #include "nr_mac_common.h"
+#include "nr_srs_config.h"
 #include "NR_PagingCycle.h"
 #include "common/utils/bits.h"
 #include <limits.h>
@@ -1614,6 +1615,11 @@ void set_monitoring_periodicity_offset(NR_SearchSpace_t *ss,
   }
 }
 
+
+nr_srs_resource_mapping_t get_nr_srs_resource_mapping(void)
+{
+  return (nr_srs_resource_mapping_t){.start_position = 1, .num_symbols = 1};
+}
 
 nr_prach_info_t get_nr_prach_occasion_info_from_index(uint8_t index, frequency_range_t freq_range, uint8_t unpaired)
 {
