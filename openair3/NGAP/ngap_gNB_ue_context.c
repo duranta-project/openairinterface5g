@@ -57,10 +57,15 @@ struct ngap_gNB_ue_context_s *ngap_get_ue_context(uint32_t gNB_ue_ngap_id)
   return RB_FIND(ngap_ue_map, &ngap_ue_head, &temp);
 }
 
-ngap_gNB_ue_context_t *ngap_get_ue_context_from_amf_ue_ngap_id(uint32_t amf_ue_ngap_id)
+ngap_gNB_ue_context_t *ngap_get_ue_context_from_amf_ue_ngap_id(const struct ngap_gNB_amf_data_s *amf, uint64_t amf_ue_ngap_id)
 {
-  ngap_gNB_ue_context_t temp = {.amf_ue_ngap_id = amf_ue_ngap_id};
-  return RB_FIND(ngap_ue_map, &ngap_ue_head, &temp);
+  /* the tree is ordered by gNB UE NGAP ID, and AMF UE NGAP IDs are only unique per AMF */
+  ngap_gNB_ue_context_t *ue;
+  RB_FOREACH (ue, ngap_ue_map, &ngap_ue_head) {
+    if (ue->amf_ref == amf && ue->amf_ue_ngap_id == amf_ue_ngap_id)
+      return ue;
+  }
+  return NULL;
 }
 
 struct ngap_gNB_ue_context_s *ngap_detach_ue_context(uint32_t gNB_ue_ngap_id)
