@@ -29,9 +29,10 @@
 // #define DEBUG_DLSCH_CODING
 // #define DEBUG_DLSCH_FREE 1
 
-void free_gNB_dlsch(NR_gNB_DLSCH_t *dlsch, uint16_t N_RB, const NR_DL_FRAME_PARMS *frame_parms)
+void free_gNB_dlsch(NR_gNB_DLSCH_t *dlsch, uint16_t N_RB, const NR_DL_FRAME_PARMS *frame_parms, int max_qm)
 {
   free_and_zero(dlsch->f);
+  (void)max_qm;
 #ifdef LDPC_CUDA
   int max_layers = min(frame_parms->nb_antennas_tx, NR_MAX_NB_LAYERS);
   uint16_t a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers;
@@ -50,7 +51,7 @@ void free_gNB_dlsch(NR_gNB_DLSCH_t *dlsch, uint16_t N_RB, const NR_DL_FRAME_PARM
 #endif
 }
 
-NR_gNB_DLSCH_t new_gNB_dlsch(NR_DL_FRAME_PARMS *frame_parms, uint16_t N_RB)
+NR_gNB_DLSCH_t new_gNB_dlsch(NR_DL_FRAME_PARMS *frame_parms, uint16_t N_RB, int max_qm)
 {
   NR_gNB_DLSCH_t dlsch = {0};
 #ifdef LDPC_CUDA
@@ -78,6 +79,7 @@ NR_gNB_DLSCH_t new_gNB_dlsch(NR_DL_FRAME_PARMS *frame_parms, uint16_t N_RB)
     bzero(dlsch.c[r], NR_MAX_BLOCK_LENGTH / 8);
   }
 #endif
+  (void)max_qm;
   return (dlsch);
 }
 
@@ -128,6 +130,13 @@ int nr_dlsch_encoding(PHY_VARS_gNB *gNB,
       phy_stats->dlsch_stats.total_bytes_tx += rel15->TBSize[0];
       phy_stats->dlsch_stats.current_RI = rel15->nrOfLayers;
       phy_stats->dlsch_stats.current_Qm = rel15->qamModOrder[0];
+    }
+
+    // dlsch->f holds the coded bits of the modulation orders it was allocated for
+    const int max_qm = nr_max_dl_qm(gNB->enable_1024qam);
+    if (rel15->qamModOrder[0] > max_qm) {
+      LOG_E(PHY, "modulation order %d, but the DLSCH buffers are sized for at most %d\n", rel15->qamModOrder[0], max_qm);
+      return -1;
     }
 
     start_meas(dlsch_crc_stats);
