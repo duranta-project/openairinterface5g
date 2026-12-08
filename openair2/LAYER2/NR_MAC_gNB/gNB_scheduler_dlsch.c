@@ -72,10 +72,6 @@ int nr_write_ce_dlsch_pdu(gNB_MAC_INST *gNB,
   }
 
   // Timing Advance subheader
-  /* This was done only when timing_advance_cmd != 31
-  // now TA is always send when ta_timer resets regardless of its value
-  // this is done to avoid issues with the timeAlignmentTimer which is
-  // supposed to monitor if the UE received TA or not */
   if (ue_sched_ctl->ta_apply) {
     mac_pdu_ptr->R = 0;
     mac_pdu_ptr->LCID = DL_SCH_LCID_TA_COMMAND;
@@ -460,9 +456,13 @@ static int collect_dl_candidates(nr_cell_sched_t *cell,
     NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
     NR_UE_DL_BWP_t *current_BWP = &UE->current_DL_BWP;
 
-    /* Check TA */
-    if (frame == sched_ctrl->ta_frame)
-      sched_ctrl->ta_apply = true;
+    /* Check TA: no command when there is nothing to correct (timeAlignmentTimer is infinity) */
+    if (frame == sched_ctrl->ta_frame) {
+      if (sched_ctrl->ta_update != 31)
+        sched_ctrl->ta_apply = true;
+      else
+        sched_ctrl->ta_frame = (frame + 100) % MAX_FRAME_NUMBER;
+    }
 
     int harq_pid = sched_ctrl->retrans_dl_harq.head;
     const NR_bler_options_t *bo = &cell->dl_bler;
