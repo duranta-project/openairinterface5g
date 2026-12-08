@@ -21,6 +21,17 @@ void sim_record_tx(sim_dir_result_t *d, const sim_tx_t *tx)
   d->tx[d->n++] = *tx;
 }
 
+int sim_record_packet(sim_packet_list_t *l, int arrival)
+{
+  if (l->n == l->cap) {
+    l->cap = l->cap ? 2 * l->cap : 256;
+    l->p = realloc(l->p, l->cap * sizeof(*l->p));
+    AssertFatal(l->p != NULL, "out of memory\n");
+  }
+  l->p[l->n] = (sim_packet_t){.arrival = arrival, .sent = -1};
+  return l->n++;
+}
+
 sim_stats_t sim_stats(const sim_dir_result_t *d, int from, int to, int tol)
 {
   sim_stats_t s = {.min_mcs = -1, .max_mcs = -1};
@@ -28,6 +39,8 @@ sim_stats_t sim_stats(const sim_dir_result_t *d, int from, int to, int tol)
     const sim_tx_t *t = &d->tx[i];
     if (t->slot < from || t->slot >= to)
       continue;
+    s.tx++;
+    s.power_limited += t->power_lack_db > 1.0;
     s.oracle_eff += t->oracle_eff;
     s.lost += t->lost;
     if (!t->fail)

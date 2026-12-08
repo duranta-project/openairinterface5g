@@ -23,6 +23,7 @@ typedef struct {
   float dl_delta; /* outer loop offset, dB */
   float ul_snr;
   float ul_delta;
+  int ul_ph; /* power headroom from the last PHR, normalized to one 15 kHz RB, dB */
 } sim_la_state_t;
 
 sim_la_state_t sim_observe_la(const NR_UE_info_t *UE);
@@ -48,6 +49,10 @@ int sim_observe_dl_feedback(const NR_UE_info_t *UE, sim_dl_harq_view_t *out, int
 /* PUSCH TPC the MAC signalled in the UL DCI of HARQ process `pid`, in dB
  * (TS 38.213 Table 7.1.1-1, accumulated). */
 int sim_observe_ul_tpc_db(const NR_UE_info_t *UE, int pid);
+
+/* Period of the UE's power headroom reports, phr-PeriodicTimer of its
+ * MAC-CellGroupConfig, in slots. -1 if the UE has no PHR configuration. */
+int sim_observe_phr_period(const NR_UE_info_t *UE, int slots_per_frame);
 
 typedef enum {
   SIM_CSI_SSB_RSRP,

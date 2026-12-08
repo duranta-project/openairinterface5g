@@ -16,6 +16,7 @@ sim_la_state_t sim_observe_la(const NR_UE_info_t *UE)
       .dl_delta = sc->dl_olla_stats.delta_olla,
       .ul_snr = olla_get_snrx10(&sc->ul_olla_stats) / 10.0f,
       .ul_delta = sc->ul_olla_stats.delta_olla,
+      .ul_ph = sc->ph,
   };
 }
 
@@ -51,6 +52,17 @@ int sim_observe_ul_tpc_db(const NR_UE_info_t *UE, int pid)
   const int tpc = UE->UE_sched_ctrl.ul_harq_processes[pid].sched_pusch.tpc_pusch;
   AssertFatal(tpc >= 0 && tpc < 4, "TPC %d\n", tpc);
   return tpc_db[tpc];
+}
+
+int sim_observe_phr_period(const NR_UE_info_t *UE, int slots_per_frame)
+{
+  const NR_MAC_CellGroupConfig_t *mac = UE->CellGroup ? UE->CellGroup->mac_CellGroupConfig : NULL;
+  if (!mac || !mac->phr_Config || mac->phr_Config->present != NR_SetupRelease_PHR_Config_PR_setup)
+    return -1;
+  /* TS 38.331 PHR-Config: sf10 .. sf1000, infinity */
+  static const int sf[] = {10, 20, 50, 100, 200, 500, 1000, -1};
+  const int t = sf[mac->phr_Config->choice.setup->phr_PeriodicTimer];
+  return t < 0 ? -1 : t * slots_per_frame / 10;
 }
 
 int sim_observe_csi_reports(const NR_UE_info_t *UE, int frame, int slot, int slots_per_frame, sim_csi_report_view_t *out, int max)

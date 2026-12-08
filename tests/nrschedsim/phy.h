@@ -39,8 +39,13 @@ typedef struct {
   sim_tx_t tx;
 } sim_dl_harq_t;
 
+/* A UL HARQ process: its round, and the MAC CEs of the PDU it carries, which
+ * the UE built for the first transmission and resends unchanged. */
 typedef struct {
   int round;
+  int bsr_index;
+  bool has_phr;
+  NR_SINGLE_ENTRY_PHR_MAC_CE phr;
 } sim_ul_harq_t;
 
 typedef struct {
@@ -50,6 +55,11 @@ typedef struct {
   sim_dl_harq_t dl[NR_MAX_HARQ_PROCESSES];
   sim_ul_harq_t ul[NR_MAX_HARQ_PROCESSES];
   uint32_t ul_buffer; /* bytes waiting for UL transmission */
+  int ul_packet; /* oldest packet in ul_buffer, index in the UE's result */
+  uint32_t ul_packet_left; /* its bytes not transmitted yet */
+  bool sr_pending; /* a regular BSR is triggered and not sent yet */
+  double ul_f_db; /* PUSCH closed-loop power adjustment, TS 38.213 7.1.1 */
+  int phr_due; /* first slot of the next periodic PHR */
 } sim_ue_t;
 
 /* Counters of violated invariants that the PHY detects. */
@@ -66,6 +76,7 @@ typedef struct {
   const sim_scenario_t *scenario;
   gNB_MAC_INST *mac;
   int slots_per_frame;
+  int mu;
   int harq_round_max;
   sim_link_model_t link;
   sim_ue_t ue[SIM_MAX_UES];
@@ -89,7 +100,8 @@ void sim_phy_slot(sim_phy_t *phy, int abs_slot, const NR_Sched_Rsp_t *rsp, sim_u
 /* Release what sim_phy_slot() allocated in `ind`, after delivery. */
 void sim_phy_free_ind(sim_ul_ind_t *ind);
 
-/* Queue DL traffic for the air slot, according to each UE's traffic model. */
-void sim_phy_dl_traffic(sim_phy_t *phy, int abs_slot);
+/* Queue the DL traffic of air slot abs_slot in RLC and the UL traffic in the
+ * UEs' buffers, according to each UE's traffic model. */
+void sim_phy_traffic(sim_phy_t *phy, int abs_slot);
 
 #endif
