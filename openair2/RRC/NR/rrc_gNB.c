@@ -3834,29 +3834,29 @@ static void srb_max_count_reached(gNB_RRC_INST *rrc, const nr_rrc_pdcp_srb_max_c
   trigger_intra_cell_handover_for_pdcp_count_wrap(rrc, UE);
 }
 
-static void rrc_gNB_process_raw_pdcp(gNB_RRC_INST *rrc, NRRrcRawPdcp *msg)
+static void rrc_gNB_process_raw_pdcp(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *msg)
 {
   uint8_t pdcp_processed[9000];
   nr_pdcp_integrity_data_t integrity;
   uint32_t rcvd_count = 0;
-  bool ret = pdcp_srb_process_pdu(msg->ue_id, msg->rb_id, msg->buffer, msg->buffer_size, &rcvd_count);
+  bool ret = pdcp_srb_process_pdu(msg->gNB_CU_ue_id, msg->srb_id, msg->rrc_container, msg->rrc_container_length, &rcvd_count);
   if (!ret)
     return;
   while (ret) {
     int out_size = 9000;
-    ret = pdcp_srb_retrieve_sdu(msg->ue_id, msg->rb_id, pdcp_processed, &out_size, &integrity, &rcvd_count);
+    ret = pdcp_srb_retrieve_sdu(msg->gNB_CU_ue_id, msg->srb_id, pdcp_processed, &out_size, &integrity, &rcvd_count);
     if (ret && out_size != 0) {
-      f1ap_ul_rrc_message_t ul_rrc_message = {
-        .gNB_CU_ue_id = msg->ue_id,
-        .gNB_DU_ue_id = 0, /* unused */
-        .srb_id = msg->rb_id,
+      f1ap_ul_rrc_message_t tmp = {
+        .gNB_CU_ue_id = msg->gNB_CU_ue_id,
+        .gNB_DU_ue_id = msg->gNB_DU_ue_id,
+        .srb_id = msg->srb_id,
         .rrc_container = pdcp_processed,
         .rrc_container_length = out_size
       };
-      (void)rrc_gNB_decode_dcch(rrc, &ul_rrc_message);
+      (void)rrc_gNB_decode_dcch(rrc, &tmp);
     }
   }
-  pdcp_srb_finalize(msg->ue_id, msg->rb_id);
+  pdcp_srb_finalize(msg->gNB_CU_ue_id, msg->srb_id);
 }
 
 static void print_meas_result_quantity(FILE *f, const NR_MeasQuantityResults_t *mqr)
@@ -4055,14 +4055,9 @@ void *rrc_gnb_task(void *args_p)
       /* Messages from PDCP */
       /* From DU -> CU */
       case F1AP_UL_RRC_MESSAGE:
-        rrc_gNB_decode_dcch(RC.nrrrc[instance], &F1AP_UL_RRC_MESSAGE(msg_p));
+        rrc_gNB_process_raw_pdcp(RC.nrrrc[instance], &F1AP_UL_RRC_MESSAGE(msg_p));
         free_ul_rrc_message_transfer(&F1AP_UL_RRC_MESSAGE(msg_p));
         break;
-
-      case NR_RRC_RAW_PDCP: {
-        rrc_gNB_process_raw_pdcp(RC.nrrrc[instance], &NR_RRC_RAW_PDCP(msg_p));
-        break;
-      }
 
       case NGAP_DOWNLINK_NAS:
         rrc_gNB_process_NGAP_DOWNLINK_NAS(msg_p, instance);
