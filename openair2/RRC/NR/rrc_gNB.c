@@ -2314,7 +2314,6 @@ static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, 
     trigger_bearer_setup(rrc, UE, UE->ambr.dl_br);
   } else {
     rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
-    rrc_forward_ue_nas_message(rrc, UE);
   }
 
   return;
@@ -2588,6 +2587,11 @@ static int rrc_gNB_decode_dcch(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *m
         if (UE->ue_cap_buffer.len == 0) {
           rrc_gNB_generate_UECapabilityEnquiry(rrc, UE);
           /* else blocks are executed after receiving UE capability info */
+          /* The NAS PDU of Initial Context Setup does not depend on the capabilities (TS 38.413 §8.3.1.2). With PDU
+           * sessions, it is sent in the RRCReconfiguration, otherwise now. The UE answers the enquiry first
+           * (TS 38.331 §5.1.2): the Initial Context Setup Response still precedes its NAS answer */
+          if (UE->n_initial_pdu == 0)
+            rrc_forward_ue_nas_message(rrc, UE);
         } else if (UE->n_initial_pdu > 0) {
           /* there were PDU sessions with the NG UE Context setup, but we had
            * to set up security, so trigger PDU sessions now. The UE NAS
