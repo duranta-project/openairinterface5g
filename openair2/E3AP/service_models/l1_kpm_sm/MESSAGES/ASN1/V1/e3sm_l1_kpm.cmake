@@ -66,16 +66,49 @@ set(l1_kpm_sm_source
     xer_decoder.c
     xer_encoder.c
     xer_support.c
-    E3SM_L1KPM-ShmRef.c
+    NativeEnumerated.c
+    NativeEnumerated_aper.c
+    NativeEnumerated_uper.c
+    NativeEnumerated_xer.c
+    constr_SET_OF.c
+    constr_SET_OF_aper.c
+    constr_SET_OF_print.c
+    constr_SET_OF_rfill.c
+    constr_SET_OF_uper.c
+    constr_SET_OF_xer.c
+    ENUMERATED.c
+    ENUMERATED_aper.c
+    ENUMERATED_uper.c
+    asn_SET_OF.c
+    constr_SEQUENCE_OF.c
+    constr_SEQUENCE_OF_aper.c
+    constr_SEQUENCE_OF_uper.c
+    constr_SEQUENCE_OF_xer.c
+    E3SM_L1KPM-CellData.c
+    E3SM_L1KPM-Complex32.c
+    E3SM_L1KPM-ControlData.c
+    E3SM_L1KPM-Delivery.c
+    E3SM_L1KPM-Float32.c
     E3SM_L1KPM-Indication.c
+    E3SM_L1KPM-InlineInfo.c
+    E3SM_L1KPM-PhysCellId.c
     E3SM_L1KPM-RanFunctionData.c
+    E3SM_L1KPM-Rnti.c
+    E3SM_L1KPM-SharedMemoryInfo.c
+    E3SM_L1KPM-ShmRef.c
+    E3SM_L1KPM-StreamDescriptor.c
+    E3SM_L1KPM-StreamStatus.c
+    E3SM_L1KPM-SubscriptionData.c
+    E3SM_L1KPM-SymbolBitmap.c
+    E3SM_L1KPM-TelemetryId.c
+    E3SM_L1KPM-TimestampNs.c
+    E3SM_L1KPM-UeData.c
+    E3SM_L1KPM-UeRef.c
+    E3SM_L1KPM-Uint32.c
 )
 
 set(l1_kpm_sm_headers
-    ANY_aper.h
     ANY.h
-    ANY_uper.h
-    ANY_xer.h
     aper_decoder.h
     aper_encoder.h
     aper_opentype.h
@@ -83,51 +116,22 @@ set(l1_kpm_sm_headers
     asn_application.h
     asn_bit_data.h
     asn_codecs_prim.h
-    asn_codecs_prim_xer.h
     asn_internal.h
     asn_random_fill.h
     ber_tlv_length.h
     ber_tlv_tag.h
     constr_SEQUENCE.h
     constr_CHOICE.h
-    constr_CHOICE_aper.h
-    constr_CHOICE_print.h
-    constr_CHOICE_rfill.h
-    constr_CHOICE_uper.h
-    constr_CHOICE_xer.h
-    constr_SEQUENCE_aper.h
-    constr_SEQUENCE_print.h
-    constr_SEQUENCE_rfill.h
-    constr_SEQUENCE_uper.h
-    constr_SEQUENCE_xer.h
     constr_TYPE.h
     constraints.h
-    OCTET_STRING_aper.h
     OCTET_STRING.h
-    OCTET_STRING_print.h
-    OCTET_STRING_rfill.h
-    OCTET_STRING_uper.h
-    OCTET_STRING_xer.h
     per_decoder.h
     per_encoder.h
     per_opentype.h
     per_support.h
     OPEN_TYPE.h
-    OPEN_TYPE_aper.h
-    OPEN_TYPE_uper.h
-    OPEN_TYPE_xer.h
     INTEGER.h
-    INTEGER_print.h
-    INTEGER_rfill.h
     NativeInteger.h
-    NativeInteger_aper.h
-    NativeInteger_print.h
-    NativeInteger_rfill.h
-    NativeInteger_uper.h
-    NativeInteger_xer.h
-    INTEGER_aper.h
-    INTEGER_uper.h
-    INTEGER_xer.h
     uper_decoder.h
     uper_encoder.h
     uper_opentype.h
@@ -135,7 +139,30 @@ set(l1_kpm_sm_headers
     xer_decoder.h
     xer_encoder.h
     xer_support.h
-    E3SM_L1KPM-ShmRef.h
+    NativeEnumerated.h
+    constr_SET_OF.h
+    ENUMERATED.h
+    asn_SET_OF.h
+    constr_SEQUENCE_OF.h
+    E3SM_L1KPM-CellData.h
+    E3SM_L1KPM-Complex32.h
+    E3SM_L1KPM-ControlData.h
+    E3SM_L1KPM-Delivery.h
+    E3SM_L1KPM-Float32.h
     E3SM_L1KPM-Indication.h
+    E3SM_L1KPM-InlineInfo.h
+    E3SM_L1KPM-PhysCellId.h
     E3SM_L1KPM-RanFunctionData.h
+    E3SM_L1KPM-Rnti.h
+    E3SM_L1KPM-SharedMemoryInfo.h
+    E3SM_L1KPM-ShmRef.h
+    E3SM_L1KPM-StreamDescriptor.h
+    E3SM_L1KPM-StreamStatus.h
+    E3SM_L1KPM-SubscriptionData.h
+    E3SM_L1KPM-SymbolBitmap.h
+    E3SM_L1KPM-TelemetryId.h
+    E3SM_L1KPM-TimestampNs.h
+    E3SM_L1KPM-UeData.h
+    E3SM_L1KPM-UeRef.h
+    E3SM_L1KPM-Uint32.h
 )
