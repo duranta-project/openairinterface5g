@@ -97,7 +97,6 @@ nr_pdcp_entity_t *nr_pdcp_get_rb(nr_pdcp_ue_t *ue, int rb_id, bool srb_flag)
 
 typedef struct {
   ue_id_t         ue_id;
-  srb_flag_t      srb_flagP;
   rb_id_t         rb_id;
   sdu_size_t      sdu_buffer_size;
   uint8_t *sdu_buffer;
@@ -115,11 +114,7 @@ typedef struct {
 
 static pdcp_data_ind_queue pq;
 
-void do_pdcp_data_ind(ue_id_t UEid,
-                      const srb_flag_t srb_flagP,
-                      const rb_id_t rb_id,
-                      const sdu_size_t sdu_buffer_size,
-                      uint8_t *const sdu_buffer)
+void do_pdcp_data_ind(ue_id_t UEid, const rb_id_t rb_id, const sdu_size_t sdu_buffer_size, uint8_t *const sdu_buffer)
 {
   nr_pdcp_ue_t *ue;
   nr_pdcp_entity_t *rb;
@@ -128,12 +123,13 @@ void do_pdcp_data_ind(ue_id_t UEid,
 
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
   ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, UEid);
-  rb = nr_pdcp_get_rb(ue, rb_id, srb_flagP);
+  int srb_flag = 0;
+  rb = nr_pdcp_get_rb(ue, rb_id, srb_flag);
 
   if (rb != NULL) {
     rb->recv_pdu(rb, (char *)sdu_buffer, sdu_buffer_size);
   } else {
-    LOG_E(PDCP, "pdcp_data_ind: no RB found (rb_id %ld, srb_flag %d)\n", rb_id, srb_flagP);
+    LOG_E(PDCP, "pdcp_data_ind: no RB found (rb_id %ld)\n", rb_id);
   }
 
   nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
@@ -152,7 +148,6 @@ static void *pdcp_data_ind_thread(void *_)
     if (pthread_mutex_unlock(&pq.m) != 0) abort();
 
     do_pdcp_data_ind(pq.q[i].ue_id,
-                     pq.q[i].srb_flagP,
                      pq.q[i].rb_id,
                      pq.q[i].sdu_buffer_size,
                      pq.q[i].sdu_buffer);
@@ -182,7 +177,6 @@ static void init_nr_pdcp_data_ind_queue(void)
 }
 
 static void enqueue_pdcp_data_ind(ue_id_t ue_id,
-                                  const srb_flag_t srb_flagP,
                                   const rb_id_t rb_id,
                                   const sdu_size_t sdu_buffer_size,
                                   uint8_t *const sdu_buffer)
@@ -213,7 +207,6 @@ static void enqueue_pdcp_data_ind(ue_id_t ue_id,
   pq.length++;
 
   pq.q[i].ue_id           = ue_id;
-  pq.q[i].srb_flagP       = srb_flagP;
   pq.q[i].rb_id           = rb_id;
   pq.q[i].sdu_buffer_size = sdu_buffer_size;
   pq.q[i].sdu_buffer      = sdu_buffer;
@@ -223,12 +216,11 @@ static void enqueue_pdcp_data_ind(ue_id_t ue_id,
 }
 
 bool nr_pdcp_data_ind(ue_id_t ue_id,
-                      const srb_flag_t srb_flagP,
                       const rb_id_t rb_id,
                       const sdu_size_t sdu_buffer_size,
                       uint8_t *const sdu_buffer)
 {
-  enqueue_pdcp_data_ind(ue_id, srb_flagP, rb_id, sdu_buffer_size, sdu_buffer);
+  enqueue_pdcp_data_ind(ue_id, rb_id, sdu_buffer_size, sdu_buffer);
   return true;
 }
 
