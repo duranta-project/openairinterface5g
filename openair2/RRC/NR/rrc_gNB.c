@@ -59,6 +59,9 @@
 #include "openair2/F1AP/lib/f1ap_ue_context.h"
 #include "rrc_gNB_NGAP.h"
 #include "rrc_gNB_du.h"
+#include "NR_MeasIdToRemoveList.h"
+#include "NR_MeasObjectToRemoveList.h"
+#include "NR_ReportConfigToRemoveList.h"
 #include "rrc_cell_management.h"
 #include "rrc_gNB_mobility.h"
 #include "rrc_gNB_radio_bearers.h"
@@ -1762,6 +1765,12 @@ static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
   DevAssert(success);
 
   for (int xid = 0; xid < NR_RRC_TRANSACTION_IDENTIFIER_NUMBER; ++xid) {
+    if (UE->xids[xid] == RRC_NEIGHBOUR_MEASUREMENT_RECONF) {
+      free_MeasConfig(UE->neighbour_measurement_inflight);
+      UE->neighbour_measurement_inflight = NULL;
+      UE->neighbour_measurement_pending = true;
+      UE->xids[xid] = RRC_ACTION_NONE;
+    }
     if (UE->xids[xid] == RRC_PDUSESSION_ESTABLISH || UE->xids[xid] == RRC_PDUSESSION_MODIFY
         || UE->xids[xid] == RRC_PDUSESSION_RELEASE || UE->xids[xid] == RRC_PDUSESSION_RESOURCE_NOTIFY) {
       UE->xids[xid] = RRC_ACTION_NONE;
@@ -2048,8 +2057,11 @@ static void rrc_gNB_process_MeasurementReport(gNB_RRC_INST *rrc, gNB_RRC_UE_t *U
     return;
   }
 
-  if (report_config->choice.reportConfigNR->reportType.present == NR_ReportConfigNR__reportType_PR_eventTriggered)
-    return process_Event_Based_Measurement_Report(rrc, UE, report_config->choice.reportConfigNR, measurementReport);
+  if (report_config->choice.reportConfigNR->reportType.present == NR_ReportConfigNR__reportType_PR_eventTriggered) {
+    if (!UE->neighbour_measurement_inflight)
+      process_Event_Based_Measurement_Report(rrc, UE, report_config->choice.reportConfigNR, measurementReport);
+    return;
+  }
 
   LOG_E(NR_RRC, "Incoming Report Type: %d is not supported! \n", report_config->choice.reportConfigNR->reportType.present);
 }
@@ -2309,9 +2321,48 @@ static void handle_rrcSetupComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const N
   return;
 }
 
+static void commit_neighbour_measurements(gNB_RRC_UE_t *ue)
+{
+  NR_MeasConfig_t *active = ue->measConfig;
+  NR_MeasConfig_t *next = ue->neighbour_measurement_inflight;
+  ASN_STRUCT_FREE(asn_DEF_NR_MeasObjectToAddModList, active->measObjectToAddModList);
+  ASN_STRUCT_FREE(asn_DEF_NR_ReportConfigToAddModList, active->reportConfigToAddModList);
+  ASN_STRUCT_FREE(asn_DEF_NR_MeasIdToAddModList, active->measIdToAddModList);
+  ASN_STRUCT_FREE(asn_DEF_NR_MeasObjectToRemoveList, active->measObjectToRemoveList);
+  ASN_STRUCT_FREE(asn_DEF_NR_ReportConfigToRemoveList, active->reportConfigToRemoveList);
+  ASN_STRUCT_FREE(asn_DEF_NR_MeasIdToRemoveList, active->measIdToRemoveList);
+  active->measObjectToRemoveList = NULL;
+  active->reportConfigToRemoveList = NULL;
+  active->measIdToRemoveList = NULL;
+  active->measObjectToAddModList = next->measObjectToAddModList;
+  active->reportConfigToAddModList = next->reportConfigToAddModList;
+  active->measIdToAddModList = next->measIdToAddModList;
+  next->measObjectToAddModList = NULL;
+  next->reportConfigToAddModList = NULL;
+  next->measIdToAddModList = NULL;
+  free_MeasConfig(next);
+  ue->neighbour_measurement_inflight = NULL;
+
+  reset_all_measurement_ids(ue);
+  for (int i = 0; i < active->measObjectToAddModList->list.count; ++i)
+    ue->measurement_object_ids |= UINT64_C(1) << (active->measObjectToAddModList->list.array[i]->measObjectId - 1);
+  for (int i = 0; active->reportConfigToAddModList && i < active->reportConfigToAddModList->list.count; ++i)
+    ue->report_config_ids |= UINT64_C(1) << (active->reportConfigToAddModList->list.array[i]->reportConfigId - 1);
+  for (int i = 0; i < active->measIdToAddModList->list.count; ++i)
+    ue->measurement_ids |= UINT64_C(1) << (active->measIdToAddModList->list.array[i]->measId - 1);
+  ASN_STRUCT_FREE(asn_DEF_NR_MeasResults, ue->measResults);
+  ue->measResults = NULL;
+}
+
 static void handle_rrcReconfigurationComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const NR_RRCReconfigurationComplete_t *reconfig_complete)
 {
   uint8_t xid = reconfig_complete->rrc_TransactionIdentifier;
+  if (UE->xids[xid] == RRC_NEIGHBOUR_MEASUREMENT_RECONF) {
+    commit_neighbour_measurements(UE);
+    UE->xids[xid] = RRC_ACTION_NONE;
+    LOG_I(NR_RRC, "UE %d completed Xn neighbour measurement reconfiguration\n", UE->rrc_ue_id);
+    return;
+  }
   UE->ue_reconfiguration_counter++;
   UE->ongoing_reconfiguration = false;
 
@@ -2984,6 +3035,7 @@ static void rrc_delete_ue_data(gNB_RRC_UE_t *UE)
   ASN_STRUCT_FREE(asn_DEF_NR_MeasResults, UE->measResults);
   FREE_AND_ZERO_BYTE_ARRAY(UE->ue_cap_buffer);
   free_MeasConfig(UE->measConfig);
+  free_MeasConfig(UE->neighbour_measurement_inflight);
   reset_all_measurement_ids(UE);
   free(UE->redcap_cap);
   UE->redcap_cap = NULL;
@@ -3973,6 +4025,61 @@ static void nr_rrc_sample_conn_count(gNB_RRC_INST *rrc)
   rrc->rrc_conn_count_samples += 1;
 }
 
+static void refresh_neighbour_measurements(gNB_RRC_INST *rrc)
+{
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  rrc_gNB_ue_context_t *ctx;
+  RB_FOREACH(ctx, rrc_nr_ue_tree_s, &rrc->rrc_ue_head) {
+    gNB_RRC_UE_t *ue = &ctx->ue_context;
+    if (ue->an_release)
+      continue;
+    if (ue->neighbour_measurement_inflight && now.tv_sec >= ue->neighbour_measurement_deadline) {
+      const ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK,
+                                 .value = NGAP_CAUSE_RADIO_NETWORK_RELEASE_DUE_TO_NGRAN_GENERATED_REASON};
+      ue->neighbour_measurement_deadline = INT64_MAX;
+      LOG_W(NR_RRC, "UE %d Xn neighbour measurement reconfiguration timed out\n", ue->rrc_ue_id);
+      rrc_gNB_send_NGAP_UE_CONTEXT_RELEASE_REQ(rrc->module_id, ctx, cause);
+    }
+    if (!ue->neighbour_measurement_pending || !ue->as_security_active || ue->ongoing_reconfiguration
+        || transaction_ongoing(ue) || ue->ho_context || ue->nrdc)
+      continue;
+    const nr_rrc_cell_container_t *cell = rrc_get_pcell_for_ue(rrc, ue);
+    const NR_MeasConfig_t *active = ue->measConfig;
+    if (!cell || !active || !active->measIdToAddModList || active->measIdToAddModList->list.count == 0)
+      continue;
+
+    /* Preserve the active identifiers until the UE confirms the replacement. */
+    gNB_RRC_UE_t identifiers = {0};
+    NR_MeasConfig_t *next = nr_rrc_get_measconfig(rrc, cell->info.cell_id, &identifiers);
+    ue->neighbour_measurement_pending = false;
+    if (!next || !next->measIdToAddModList
+        || next->measIdToAddModList->list.count > 64 - __builtin_popcountll(ue->measurement_ids)) {
+      LOG_W(NR_RRC, "UE %d cannot allocate measurement IDs for Xn neighbour update\n", ue->rrc_ue_id);
+      free_MeasConfig(next);
+      continue;
+    }
+    identifiers.measurement_ids = ue->measurement_ids;
+    for (int i = 0; i < next->measIdToAddModList->list.count; ++i)
+      next->measIdToAddModList->list.array[i]->measId = allocate_measurement_id(&identifiers);
+    fill_measurement_removal_lists(next, active);
+    uint8_t xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
+    nr_rrc_reconfig_param_t params = {.transaction_id = xid, .meas_config = next};
+    byte_array_t msg = do_RRCReconfiguration(&params);
+    if (!msg.len) {
+      free_MeasConfig(next);
+      continue;
+    }
+    ue->neighbour_measurement_inflight = next;
+    ue->neighbour_measurement_deadline = now.tv_sec + 5;
+    ue->xids[xid] = RRC_NEIGHBOUR_MEASUREMENT_RECONF;
+    nr_rrc_transfer_protected_rrc_message(rrc, ue, DL_SCH_LCID_DCCH,
+                                          NR_DL_DCCH_MessageType__c1_PR_rrcReconfiguration, msg.buf, msg.len);
+    free_byte_array(msg);
+    LOG_I(NR_RRC, "UE %d sent Xn neighbour measurement reconfiguration (xid %d)\n", ue->rrc_ue_id, xid);
+  }
+}
+
 void *rrc_gnb_task(void *args_p)
 {
   UNUSED(args_p);
@@ -3980,6 +4087,7 @@ void *rrc_gnb_task(void *args_p)
   instance_t instance;
   int result;
 
+  long neighbour_timer_id = -1;
   long stats_timer_id = 1;
   if (!IS_SOFTMODEM_NOSTATS) {
     /* timer to write stats to file */
@@ -4003,6 +4111,8 @@ void *rrc_gnb_task(void *args_p)
       case TERMINATE_MESSAGE:
         LOG_W(NR_RRC, " *** Exiting NR_RRC thread\n");
         timer_remove(stats_timer_id);
+        if (neighbour_timer_id != -1)
+          timer_remove(neighbour_timer_id);
         itti_exit_task();
         break;
 
@@ -4011,7 +4121,9 @@ void *rrc_gnb_task(void *args_p)
         break;
 
       case TIMER_HAS_EXPIRED:
-        if (TIMER_HAS_EXPIRED(msg_p).timer_id == stats_timer_id) {
+        if (TIMER_HAS_EXPIRED(msg_p).timer_id == neighbour_timer_id) {
+          refresh_neighbour_measurements(RC.nrrrc[instance]);
+        } else if (TIMER_HAS_EXPIRED(msg_p).timer_id == stats_timer_id) {
           nr_rrc_sample_conn_count(RC.nrrrc[0]);
           if (!write_rrc_stats(RC.nrrrc[0]))
             timer_remove(stats_timer_id);
@@ -4246,13 +4358,29 @@ void *rrc_gnb_task(void *args_p)
         break;
 
       /* Messages from XNAP task */
-      case XNAP_SETUP_IND:
-        rrc_add_xn_candidate(RC.nrrrc[instance], XNAP_SETUP_IND(msg_p).gnb_id, XNAP_SETUP_IND(msg_p).assoc_id);
-        break;
+      case XNAP_SETUP_IND: {
+        gNB_RRC_INST *rrc = RC.nrrrc[instance];
+        const xnap_setup_ind_t *setup = &XNAP_SETUP_IND(msg_p);
+        rrc_add_xn_candidate(rrc, setup->gnb_id, setup->assoc_id);
+        if (neighbour_timer_id == -1)
+          timer_setup(0, 100000, TASK_RRC_GNB, instance, TIMER_PERIODIC, NULL, &neighbour_timer_id);
+        nr_rrc_cell_container_t *cell;
+        RB_FOREACH(cell, rrc_cell_tree, &rrc->cells)
+          rrc_gNB_send_xn_cell_update(rrc, cell->info.cell_id, cell, setup->assoc_id, NULL);
+      } break;
 
       case XNAP_PEER_SHUTDOWN_IND:
         rrc_remove_xn_candidate(RC.nrrrc[instance], XNAP_PEER_SHUTDOWN_IND(msg_p).gnb_id);
         break;
+
+      case XNAP_CELL_UPDATE_IND: {
+        const xnap_cell_update_ind_t *ind = &XNAP_CELL_UPDATE_IND(msg_p);
+        MessageDef *response = itti_alloc_new_message(TASK_RRC_GNB, instance, XNAP_CELL_UPDATE_RESP);
+        XNAP_CELL_UPDATE_RESP(response).assoc_id = ind->assoc_id;
+        XNAP_CELL_UPDATE_RESP(response).accepted = rrc_gNB_process_XNAP_CELL_UPDATE_IND(RC.nrrrc[instance], ind);
+        itti_send_msg_to_task(TASK_XNAP, instance, response);
+        refresh_neighbour_measurements(RC.nrrrc[instance]);
+      } break;
 
       case XNAP_HANDOVER_REQ:
         rrc_gNB_process_XNAP_HANDOVER_REQUEST(RC.nrrrc[instance], &XNAP_HANDOVER_REQ(msg_p));

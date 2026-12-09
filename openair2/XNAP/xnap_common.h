@@ -6,6 +6,7 @@
 #define XNAP_COMMON_H_
 
 #include "tree.h"
+#include <time.h>
 #include "common/platform_types.h"
 #include "openair2/COMMON/sctp_messages_types.h"
 #include "openair2/COMMON/xnap_messages_types.h"
@@ -16,6 +17,12 @@ typedef enum {
   /* XnSetup exchange complete */
   XNAP_PEER_STATE_CONNECTED,
 } xnap_peer_state_t;
+
+typedef struct xnap_update_tx_s {
+  struct xnap_update_tx_s *next;
+  uint32_t length;
+  uint8_t payload[];
+} xnap_update_tx_t;
 
 /* A peer is inserted when SCTP association is live and keyed only by assoc_id
  * and is removed from the tree the moment its association goes down. */
@@ -29,6 +36,13 @@ typedef struct xnap_peer_s {
   uint16_t out_streams;
   /* filled after Xn Setup Response */
   uint32_t remote_gnb_id;
+  xnap_setup_resp_t remote_setup;
+  xnap_setup_resp_t pending_setup;
+  bool cell_update_pending;
+  xnap_update_tx_t *update_head;
+  xnap_update_tx_t *update_tail;
+  time_t update_send_at;
+  bool update_inflight;
 } xnap_peer_t;
 
 /* Per-local-gNB Xn state, indexed by instance number. */

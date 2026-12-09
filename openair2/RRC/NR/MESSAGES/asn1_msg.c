@@ -1241,7 +1241,12 @@ NR_MeasConfig_t *get_MeasConfig(gNB_RRC_UE_t *ue,
     FOR_EACH_SEQ_ARR(nr_neighbour_cell_t *, neigh_cell, neigh_seq) {
       int mo_id = allocate_measurement_object_id(ue);
       neighbour_measurement_object_id[i] = mo_id;
-      NR_MeasObjectToAddMod_t *mo_neighbour = get_MeasObject(ft,  neigh_cell->band, neigh_cell->absoluteFrequencySSB, mo_id);
+      struct NR_MeasTiming__frequencyAndTiming timing = *ft;
+      if (neigh_cell->xn_timing_valid) {
+        timing.ssbSubcarrierSpacing = neigh_cell->subcarrierSpacing;
+        timing.ssb_MeasurementTimingConfiguration = neigh_cell->xn_smtc;
+      }
+      NR_MeasObjectToAddMod_t *mo_neighbour = get_MeasObject(&timing, neigh_cell->band, neigh_cell->absoluteFrequencySSB, mo_id);
       NR_MeasObjectNR_t *monr = mo_neighbour->measObject.choice.measObjectNR;
       monr->cellsToAddModList = calloc_or_fail(1, sizeof(*monr->cellsToAddModList));
       NR_CellsToAddMod_t *cell = calloc_or_fail(1, sizeof(*cell));
@@ -1307,6 +1312,37 @@ NR_MeasConfig_t *get_MeasConfig(gNB_RRC_UE_t *ue,
   return mc;
 }
 
+/** @brief Remove the previous measurement objects, reports, and identities at the UE. */
+void fill_measurement_removal_lists(NR_MeasConfig_t *currentMC, const NR_MeasConfig_t *sourceMC)
+{
+  if (sourceMC->measObjectToAddModList && sourceMC->measObjectToAddModList->list.count > 0) {
+    currentMC->measObjectToRemoveList = calloc_or_fail(1, sizeof(*currentMC->measObjectToRemoveList));
+    for (int i = 0; i < sourceMC->measObjectToAddModList->list.count; i++) {
+      NR_MeasObjectId_t *measObjId = calloc_or_fail(1, sizeof(NR_MeasObjectId_t));
+      *measObjId = sourceMC->measObjectToAddModList->list.array[i]->measObjectId;
+      asn1cSeqAdd(&currentMC->measObjectToRemoveList->list, measObjId);
+    }
+  }
+
+  if (sourceMC->reportConfigToAddModList && sourceMC->reportConfigToAddModList->list.count > 0) {
+    currentMC->reportConfigToRemoveList = calloc_or_fail(1, sizeof(*currentMC->reportConfigToRemoveList));
+    for (int i = 0; i < sourceMC->reportConfigToAddModList->list.count; i++) {
+      NR_ReportConfigId_t *reportConfigId = calloc_or_fail(1, sizeof(NR_ReportConfigId_t));
+      *reportConfigId = sourceMC->reportConfigToAddModList->list.array[i]->reportConfigId;
+      asn1cSeqAdd(&currentMC->reportConfigToRemoveList->list, reportConfigId);
+    }
+  }
+
+  if (sourceMC->measIdToAddModList && sourceMC->measIdToAddModList->list.count > 0) {
+    currentMC->measIdToRemoveList = calloc_or_fail(1, sizeof(*currentMC->measIdToRemoveList));
+    for (int i = 0; i < sourceMC->measIdToAddModList->list.count; i++) {
+      NR_MeasId_t *measId = calloc_or_fail(1, sizeof(NR_MeasId_t));
+      *measId = sourceMC->measIdToAddModList->list.array[i]->measId;
+      asn1cSeqAdd(&currentMC->measIdToRemoveList->list, measId);
+    }
+  }
+}
+
 /** @brief Prepares removal of measurement configurations related to the source gNB.
  * This function decodes the HandoverPreparationInformation received from the source gNB,
  * extracts the source MeasConfig, and marks those entries (measurement objects, report
@@ -1364,34 +1400,7 @@ void fill_removal_lists_from_source_measConfig(NR_MeasConfig_t *currentMC, byte_
 
   NR_MeasConfig_t *sourceMC = rrcReconf->criticalExtensions.choice.rrcReconfiguration->measConfig;
 
-  /* Add measurement objects, report configurations, and measurement IDs
-     to the UE's measConfig removal lists, and update UE->measConfig */
-  if (sourceMC->measObjectToAddModList->list.count > 0) {
-    currentMC->measObjectToRemoveList = calloc_or_fail(1, sizeof(*currentMC->measObjectToRemoveList));
-    for (int i = 0; i < sourceMC->measObjectToAddModList->list.count; i++) {
-      NR_MeasObjectId_t *measObjId = calloc_or_fail(1, sizeof(NR_MeasObjectId_t));
-      *measObjId = sourceMC->measObjectToAddModList->list.array[i]->measObjectId;
-      asn1cSeqAdd(&currentMC->measObjectToRemoveList->list, measObjId);
-    }
-  }
-
-  if (sourceMC->reportConfigToAddModList->list.count > 0) {
-    currentMC->reportConfigToRemoveList = calloc_or_fail(1, sizeof(*currentMC->reportConfigToRemoveList));
-    for (int i = 0; i < sourceMC->reportConfigToAddModList->list.count; i++) {
-      NR_ReportConfigId_t *reportConfigId = calloc_or_fail(1, sizeof(NR_ReportConfigId_t));
-      *reportConfigId = sourceMC->reportConfigToAddModList->list.array[i]->reportConfigId;
-      asn1cSeqAdd(&currentMC->reportConfigToRemoveList->list, reportConfigId);
-    }
-  }
-
-  if (sourceMC->measIdToAddModList->list.count > 0) {
-    currentMC->measIdToRemoveList = calloc_or_fail(1, sizeof(*currentMC->measIdToRemoveList));
-    for (int i = 0; i < sourceMC->measIdToAddModList->list.count; i++) {
-      NR_MeasId_t *measId = calloc_or_fail(1, sizeof(NR_MeasId_t));
-      *measId = sourceMC->measIdToAddModList->list.array[i]->measId;
-      asn1cSeqAdd(&currentMC->measIdToRemoveList->list, measId);
-    }
-  }
+  fill_measurement_removal_lists(currentMC, sourceMC);
 
   // Clean up allocated memory
   ASN_STRUCT_FREE(asn_DEF_NR_HandoverPreparationInformation, hpi);
