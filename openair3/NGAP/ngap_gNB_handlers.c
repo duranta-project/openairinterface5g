@@ -217,6 +217,13 @@ static int ngap_gNB_handle_ng_setup_response(sctp_assoc_t assoc_id, uint32_t str
   DevAssert(ie->value.choice.ServedGUAMIList.list.count > 0);
   DevAssert(ie->value.choice.ServedGUAMIList.list.count <= NGAP_maxnoofServedGUAMIs);
 
+  /* a new NG Setup (e.g. after an AMF reconnection) replaces the served GUAMIs */
+  while (!STAILQ_EMPTY(&amf_desc_p->served_guami)) {
+    struct served_guami_s *old_guami_p = STAILQ_FIRST(&amf_desc_p->served_guami);
+    STAILQ_REMOVE_HEAD(&amf_desc_p->served_guami, next);
+    free(old_guami_p);
+  }
+
   for (i = 0; i < ie->value.choice.ServedGUAMIList.list.count; i++) {
     NGAP_ServedGUAMIItem_t  *guami_item_p;
     struct served_guami_s   *new_guami_p;
@@ -237,6 +244,7 @@ static int ngap_gNB_handle_ng_setup_response(sctp_assoc_t assoc_id, uint32_t str
   /* mandatory set the amf name */
   NGAP_FIND_PROTOCOLIE_BY_ID(NGAP_NGSetupResponseIEs_t, ie, container,
                              NGAP_ProtocolIE_ID_id_AMFName, true);
+  free(amf_desc_p->amf_name);
   amf_desc_p->amf_name = strndup((const char *)ie->value.choice.AMFName.buf, ie->value.choice.AMFName.size);
   if (amf_desc_p->amf_name == NULL) {
     NGAP_ERROR("Failed to allocate AMF name\n");
