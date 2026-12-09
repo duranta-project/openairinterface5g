@@ -1559,18 +1559,150 @@ static void check_dbt_beam_ids(const nr_beam_table_t *bt)
                   bt->beam_ids[a]);
 }
 
+static const char *const beam_list_names[NR_NUM_BEAM_CHANNELS] = {
+    [NR_BEAMS_SSB] = MACRLC_SSB_BEAMS_LIST,
+    [NR_BEAMS_PDCCH] = MACRLC_PDCCH_BEAMS_LIST,
+    [NR_BEAMS_PDSCH] = MACRLC_PDSCH_BEAMS_LIST,
+    [NR_BEAMS_PUCCH] = MACRLC_PUCCH_BEAMS_LIST,
+    [NR_BEAMS_PUSCH] = MACRLC_PUSCH_BEAMS_LIST,
+};
+
 /* the beam ID names a digital beam table entry by beam_idx, not by row number */
-static void check_ssb_beams_in_dbt(const int32_t *ssb_beams, int num_ssb_beams, const nr_beam_table_t *bt)
+static void check_beam_lists_in_dbt(const NR_beam_config_t *bc, const nr_beam_table_t *bt)
 {
-  for (int i = 0; i < num_ssb_beams; i++) {
-    bool found = false;
-    for (int b = 0; b < bt->num_beams && !found; b++)
-      found = (bt->beam_ids ? bt->beam_ids[b] : b) == ssb_beams[i];
-    AssertFatal(found,
-                MACRLC_SSB_BEAMS_LIST "[%d] = %d is not a beam of the digital beam table (%d entries)\n",
-                i,
-                ssb_beams[i],
-                bt->num_beams);
+  for (int c = 0; c < NR_NUM_BEAM_CHANNELS; c++) {
+    const nr_channel_beams_t *cb = &bc->channel_beams[c];
+    for (int i = 0; i < bc->num_spatial_beams * cb->num_ports; i++) {
+      const int32_t id = cb->ids[i];
+      bool found = false;
+      for (int b = 0; b < bt->num_beams && !found; b++)
+        found = (bt->beam_ids ? bt->beam_ids[b] : b) == id;
+      AssertFatal(found,
+                  "%s[%d] = %d is not a beam of the digital beam table (%d entries)\n",
+                  beam_list_names[c],
+                  i / cb->num_ports,
+                  id,
+                  bt->num_beams);
+    }
+  }
+}
+
+/* an entry of a beam list is either one beam ID or a list of beam IDs */
+#define BEAM_LIST_ENTRY_PARAMS_DESC { \
+  {"", "beam ID carried by every logical antenna port", 0, .iptr = NULL, .defintval = 0, TYPE_INT, 0}, \
+  {"", "beam IDs, one per logical antenna port", 0, .iptr = NULL, .defintarrayval = NULL, TYPE_INTARRAY, 0}, \
+}
+
+/* Read one beam list: one entry per SSB, a beam ID for all ports or one beam ID per port.
+ * Returns the number of entries, 0 if the list is not set. */
+static int read_beam_list(configmodule_interface_t *cfg,
+                          const char *prefix,
+                          nr_beam_channel_t channel,
+                          int num_ports,
+                          nr_channel_beams_t *cb)
+{
+  const char *name = beam_list_names[channel];
+  paramdef_t elem_params[] = BEAM_LIST_ENTRY_PARAMS_DESC;
+  paramlist_def_t list = {0};
+  snprintf(list.listname, sizeof(list.listname), "%s", name);
+  config_getlist(cfg, &list, elem_params, sizeofArray(elem_params), prefix);
+  const int num_beams = list.numelt;
+  *cb = (nr_channel_beams_t){0};
+  if (num_beams == 0) {
+    // the backends report a scalar as an empty or absent list
+    paramdef_t scalar = {.type = TYPE_INT, .defintval = 0};
+    snprintf(scalar.optname, sizeof(scalar.optname), "%s", name);
+    config_get(cfg, &scalar, 1, prefix);
+    AssertFatal(!(scalar.paramflags & PARAMFLAG_PARAMSET), "%s must be a list, e.g. %s = (%d)\n", name, name, *scalar.iptr);
+    return 0;
+  }
+
+  int32_t *ids = calloc_or_fail(num_beams * num_ports, sizeof(*ids));
+  bool per_port = false;
+  for (int i = 0; i < num_beams; i++) {
+    AssertFatal(list.paramarray && list.paramarray[i], "could not read %s.%s[%d]\n", prefix, name, i);
+    const paramdef_t *scalar = &list.paramarray[i][0];
+    const paramdef_t *vector = &list.paramarray[i][1];
+    const bool is_scalar = scalar->paramflags & PARAMFLAG_PARAMSET;
+    AssertFatal(is_scalar || (vector->paramflags & PARAMFLAG_PARAMSET),
+                "%s[%d] is neither a beam ID nor a list of beam IDs\n",
+                name,
+                i);
+    const int n = is_scalar ? 1 : vector->numelt;
+    const int32_t *v = is_scalar ? scalar->iptr : vector->iptr;
+    if (num_ports == 1)
+      AssertFatal(n == 1, "%s[%d] has %d beam IDs, expected 1\n", name, i, n);
+    else
+      AssertFatal(n == 1 || n == num_ports,
+                  "%s[%d] has %d beam IDs, expected 1 or %d (one per port)\n",
+                  name,
+                  i,
+                  n,
+                  num_ports);
+    for (int p = 0; p < num_ports; p++) {
+      const int32_t id = v[n == 1 ? 0 : p];
+      AssertFatal(id >= 0 && id < 32768, "%s[%d]: beam ID %d out of range [0, 32767]\n", name, i, id);
+      ids[i * num_ports + p] = id;
+    }
+    per_port |= n > 1;
+  }
+  if (!per_port) {
+    for (int i = 0; i < num_beams; i++)
+      ids[i] = ids[i * num_ports];
+    num_ports = 1;
+  }
+  *cb = (nr_channel_beams_t){.num_ports = num_ports, .ids = ids};
+  return num_beams;
+}
+
+/* ssb_beams gives the beam of each SSB. The other lists give, in the same order, the beams of
+ * their channel for the UEs of that SSB. A channel without list uses the SSB beam. */
+void read_beam_lists(configmodule_interface_t *cfg, const char *prefix, nr_mac_config_t *config)
+{
+  const nr_pdsch_AntennaPorts_t *ap = &config->pdsch_AntennaPorts;
+  const int num_ports[NR_NUM_BEAM_CHANNELS] = {
+      [NR_BEAMS_SSB] = 1,
+      [NR_BEAMS_PDCCH] = 1,
+      [NR_BEAMS_PDSCH] = max(ap->N1 * ap->N2 * ap->XP, 1),
+      [NR_BEAMS_PUCCH] = max(config->pusch_AntennaPorts, 1),
+      [NR_BEAMS_PUSCH] = max(config->pusch_AntennaPorts, 1),
+  };
+  NR_beam_config_t *bc = &config->beam_config;
+  int num_entries[NR_NUM_BEAM_CHANNELS];
+  for (int c = 0; c < NR_NUM_BEAM_CHANNELS; c++)
+    num_entries[c] = read_beam_list(cfg, prefix, c, num_ports[c], &bc->channel_beams[c]);
+
+  const int num_beams = num_entries[NR_BEAMS_SSB];
+  for (int c = 0; c < NR_NUM_BEAM_CHANNELS; c++)
+    AssertFatal(num_entries[c] == 0 || num_entries[c] == num_beams,
+                "%s has %d entries, " MACRLC_SSB_BEAMS_LIST " has %d\n",
+                beam_list_names[c],
+                num_entries[c],
+                num_beams);
+  config->num_ssb_beams = num_beams;
+  bc->num_spatial_beams = num_beams;
+  if (num_beams == 0)
+    return;
+  config->ssb_beams = calloc_or_fail(num_beams, sizeof(*config->ssb_beams));
+  memcpy(config->ssb_beams, bc->channel_beams[NR_BEAMS_SSB].ids, num_beams * sizeof(*config->ssb_beams));
+
+  // SSBs on the same beam must have the same beams on every channel
+  for (int a = 0; a < num_beams; a++) {
+    for (int b = a + 1; b < num_beams; b++) {
+      if (config->ssb_beams[a] != config->ssb_beams[b])
+        continue;
+      for (int c = 0; c < NR_NUM_BEAM_CHANNELS; c++) {
+        const nr_channel_beams_t *cb = &bc->channel_beams[c];
+        if (cb->num_ports == 0)
+          continue;
+        AssertFatal(memcmp(&cb->ids[a * cb->num_ports], &cb->ids[b * cb->num_ports], cb->num_ports * sizeof(*cb->ids)) == 0,
+                    "SSBs %d and %d are both on beam %d but differ in %s\n",
+                    a,
+                    b,
+                    config->ssb_beams[a],
+                    beam_list_names[c]);
+      }
+    }
   }
 }
 
@@ -1717,6 +1849,9 @@ static nr_mac_config_t get_mac_config(configmodule_interface_t *cfg,
   config.first_active_bwp = *gnb_p[GNB_1ST_ACTIVE_BWP_IDX].iptr;
   AssertFatal(config.first_active_bwp <= config.num_additional_bwps, "1st active BWP does not belog to the configured BWPs\n");
 
+  char macrlc_prefix[MAX_OPTNAME_SIZE * 2 + 8];
+  snprintf(macrlc_prefix, sizeof(macrlc_prefix), MACRLC_LIST ".[%d]", idx);
+
   // read before resolving bf_method: the table decides how L1 treats the beam IDs
   config.bt.num_beams = 0;
   config.bt.num_weights_per_beam = 0;
@@ -1728,10 +1863,8 @@ static nr_mac_config_t get_mac_config(configmodule_interface_t *cfg,
     config.bt.beam_weights =
         read_dbt_from_csv(*fptr, &config.bt.num_beams, &config.bt.num_weights_per_beam, &config.bt.beam_ids);
   } else {
-    char prefix[MAX_OPTNAME_SIZE * 2 + 8];
-    snprintf(prefix, sizeof(prefix), MACRLC_LIST ".[%d]", idx);
     config.bt.beam_weights =
-        read_dbt_from_config(prefix, &config.bt.num_beams, &config.bt.num_weights_per_beam, &config.bt.beam_ids);
+        read_dbt_from_config(macrlc_prefix, &config.bt.num_beams, &config.bt.num_weights_per_beam, &config.bt.beam_ids);
   }
   const bool have_dbt = config.bt.num_beams > 0;
   if (have_dbt)
@@ -1742,8 +1875,15 @@ static nr_mac_config_t get_mac_config(configmodule_interface_t *cfg,
   config.beam_config.bf_method = config_get_processedint(cfg, p_bf);
   config.beam_config.beams_per_period = *gpd(macrlc_p, macrlc_np, MACRLC_BEAMS_PERIOD)->u8ptr;
   config.beam_config.beam_duration = *gpd(macrlc_p, macrlc_np, MACRLC_BEAM_DURATION)->u8ptr;
-  // TODO config_isparamset doesn't seem to work for array types, checking numelt instead
-  int num_ssb_beams = gpd(macrlc_p, macrlc_np, MACRLC_SSB_BEAMS_LIST)->numelt;
+  read_beam_lists(cfg, macrlc_prefix, &config);
+  NR_beam_config_t *bc = &config.beam_config;
+  const int num_ssb_beams = config.num_ssb_beams;
+  bool channel_lists = false;
+  bool per_port = false;
+  for (int c = NR_BEAMS_PDCCH; c < NR_NUM_BEAM_CHANNELS; c++) {
+    channel_lists |= bc->channel_beams[c].num_ports > 0;
+    per_port |= bc->channel_beams[c].num_ports > 1;
+  }
   switch (config.beam_config.bf_method) {
     case BF_METHOD_STRAIGHT_WIRE:
       AssertFatal(num_ssb_beams == 0,
@@ -1760,11 +1900,8 @@ static nr_mac_config_t get_mac_config(configmodule_interface_t *cfg,
     case BF_METHOD_PREDEFINED:
       // always explicit: a digital beam table usually holds many more beams than SSBs
       AssertFatal(num_ssb_beams > 0, "predefined beamforming needs " MACRLC_SSB_BEAMS_LIST "\n");
-      config.ssb_beams = calloc_or_fail(num_ssb_beams, sizeof(*config.ssb_beams));
-      for (int b = 0; b < num_ssb_beams; b++)
-        config.ssb_beams[b] = gpd(macrlc_p, macrlc_np, MACRLC_SSB_BEAMS_LIST)->iptr[b];
       if (have_dbt)
-        check_ssb_beams_in_dbt(config.ssb_beams, num_ssb_beams, &config.bt);
+        check_beam_lists_in_dbt(bc, &config.bt);
       else
         config.beam_config.beam_id_to_ru = true;
       break;
@@ -1782,7 +1919,21 @@ static nr_mac_config_t get_mac_config(configmodule_interface_t *cfg,
   AssertFatal(config.beam_config.bf_method != BF_METHOD_DAS || NFAPI_MODE != NFAPI_MODE_VNF,
               MACRLC_BF_METHOD " \"das\" is not supported with a split L1: the PNF has no " MACRLC_LIST
               " section to read it from\n");
-  config.num_ssb_beams = num_ssb_beams;
+  /* The OAI L1 gives the RU one beam ID per symbol and antenna, so channels with their own beams
+   * would overwrite each other when they share symbols. With a digital beam table, it beamforms
+   * each PDU on its own. */
+  AssertFatal(!channel_lists || NFAPI_MODE == NFAPI_MODE_AERIAL || !config.beam_config.beam_id_to_ru,
+              "per-channel beam lists need Aerial or a digital beam table with the OAI L1\n");
+  if (per_port) {
+    // Aerial applies the beam IDs of a PDU to its eAxCs in order
+    AssertFatal(NFAPI_MODE == NFAPI_MODE_AERIAL,
+                "one beam ID per port is only supported with Aerial: the OAI L1 uses the first beam ID for all ports of "
+                "CSI-RS, PUCCH, PUSCH and SRS\n");
+    // PRACH carries the PUSCH beam IDs of all ports of all concurrent beams
+    AssertFatal(config.beam_config.beams_per_period * bc->channel_beams[NR_BEAMS_PUSCH].num_ports <= NFAPI_MAX_NUM_BG_IF,
+                "too many PRACH beam IDs, FAPI carries at most %d\n",
+                NFAPI_MAX_NUM_BG_IF);
+  }
   LOG_I(GNB_APP,
         "Beamforming method %s: %d beams per period, beam duration %d slot(s), %d static beam(s), %d digital beam(s)\n",
         *gpd(macrlc_p, macrlc_np, MACRLC_BF_METHOD)->strptr,
@@ -2023,15 +2174,12 @@ void RCconfig_nr_macrlc(configmodule_interface_t *cfg)
                     config.aerial.num_tx_ant);
       }
 #endif
-      /* The scheduler repeats the same beam ID on every beamforming port of a PDU
-       * (the dig_bf_interface_list loops), so with more than one CSI port a single
-       * beam's weights would be applied to all of them instead of one vector per
-       * port. */
+      // without one PDSCH beam ID per port, the same beam would go to all CSI ports
       const nr_pdsch_AntennaPorts_t *ap = &config.pdsch_AntennaPorts;
       const int csi_ports = ap->N1 * ap->N2 * ap->XP;
-      AssertFatal(csi_ports == 1,
-                  "a digital beam table is only supported with one CSI port, but pdsch_AntennaPorts N1 %d N2 %d XP %d give "
-                  "%d: the same beam ID is signalled for every FAPI beamforming port\n",
+      AssertFatal(csi_ports == 1 || config.beam_config.channel_beams[NR_BEAMS_PDSCH].num_ports > 1,
+                  "a digital beam table needs one CSI port unless " MACRLC_PDSCH_BEAMS_LIST " gives one beam ID per port, but "
+                  "pdsch_AntennaPorts N1 %d N2 %d XP %d give %d\n",
                   ap->N1,
                   ap->N2,
                   ap->XP,

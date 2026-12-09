@@ -2462,9 +2462,11 @@ nfapi_nr_pusch_pdu_t *prepare_pusch_pdu(nfapi_nr_ul_tti_request_t *future_ul_tti
   pusch_pdu->beamforming.prg_size = pusch_pdu->bwp_size;
   pusch_pdu->beamforming.dig_bf_interface = sched_pusch->ant_port_idx.numSpatialStreamIndices;
   memcpy(&pusch_pdu->param_v4, &sched_pusch->ant_port_idx, sizeof(pusch_pdu->param_v4));
-  const uint16_t fapi_beam_id = convert_to_fapi_beam(UE->UE_beam_index, beam_info);
-  for (int i = 0; i < sched_pusch->ant_port_idx.numSpatialStreamIndices;i++)
-    pusch_pdu->beamforming.prgs_list[0].dig_bf_interface_list[i].beam_idx = fapi_beam_id;
+  fill_fapi_beams(beam_info,
+                  NR_BEAMS_PUSCH,
+                  UE->UE_beam_index,
+                  pusch_pdu->beamforming.dig_bf_interface,
+                  pusch_pdu->beamforming.prgs_list[0].dig_bf_interface_list);
   /* TRANSFORM PRECODING --------------------------------------------------------*/
   if (pusch_pdu->transform_precoding == NR_PUSCH_Config__transformPrecoder_enabled) {
     // U as specified in section 6.4.1.1.1.2 in 38.211, if sequence hopping and group hopping are disabled
@@ -2673,7 +2675,8 @@ void post_process_ulsch(gNB_MAC_INST *nr_mac,
                                                    &sched_pusch->dci_ant_idx,
                                                    sched_ctrl->aggregation_level,
                                                    sched_ctrl->cce_index,
-                                                   convert_to_fapi_beam(UE->UE_beam_index, &cell->beam_info),
+                                                   &cell->beam_info,
+                                                   UE->UE_beam_index,
                                                    UE->rnti);
   pdcch_pdu->numDlDci++;
 

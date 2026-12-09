@@ -340,6 +340,48 @@ TEST(yaml_config, test_int_array) {
   end_configmodule(cfg);
 }
 
+// unnamed parameters read bare list elements, as with libconfig
+TEST(yaml_config, test_bare_list_elements) {
+  configmodule_interface_t *cfg = static_cast<configmodule_interface_t*>(calloc(1, sizeof(*cfg)));
+  cfg->cfgP[0] = strdup("test_bare_list_elements.yaml");
+  EXPECT_EQ(config_yaml_init(cfg), 0);
+  char prefix[] = "test";
+
+  // a scalar parameter only matches a scalar, a list one only a sequence
+  paramdef_t params[2] = {0};
+  params[0].type = TYPE_INT;
+  params[1].type = TYPE_INTARRAY;
+  paramlist_def_t beams = {0};
+  sprintf(beams.listname, "%s", "beams");
+  EXPECT_EQ(config_yaml_getlist(cfg, &beams, params, 2, prefix), 4);
+  ASSERT_EQ(beams.numelt, 4);
+
+  EXPECT_TRUE(beams.paramarray[0][0].paramflags & PARAMFLAG_PARAMSET);
+  EXPECT_EQ(*beams.paramarray[0][0].iptr, 1);
+  EXPECT_FALSE(beams.paramarray[0][1].paramflags & PARAMFLAG_PARAMSET);
+  EXPECT_EQ(beams.paramarray[0][1].numelt, 0);
+
+  const int expected[2][4] = {{1, 3, 5, 7}, {2, 4}};
+  const int expected_len[2] = {4, 2};
+  for (int i = 0; i < 2; i++) {
+    const paramdef_t *scalar = &beams.paramarray[i + 1][0];
+    const paramdef_t *vector = &beams.paramarray[i + 1][1];
+    EXPECT_FALSE(scalar->paramflags & PARAMFLAG_PARAMSET);
+    EXPECT_TRUE(vector->paramflags & PARAMFLAG_PARAMSET);
+    ASSERT_EQ(vector->numelt, expected_len[i]);
+    for (int j = 0; j < expected_len[i]; j++)
+      EXPECT_EQ(vector->iptr[j], expected[i][j]);
+  }
+
+  // a mapping is neither
+  EXPECT_FALSE(beams.paramarray[3][0].paramflags & PARAMFLAG_PARAMSET);
+  EXPECT_FALSE(beams.paramarray[3][1].paramflags & PARAMFLAG_PARAMSET);
+
+  config_yaml_end(cfg);
+  free(cfg->cfgP[0]);
+  end_configmodule(cfg);
+}
+
 TEST(yaml_config, test_read_mapping_as_list) {
   configmodule_interface_t *cfg = static_cast<configmodule_interface_t*>(calloc(1, sizeof(*cfg)));
   cfg->cfgP[0] = strdup("test_read_mapping_as_list.yaml");

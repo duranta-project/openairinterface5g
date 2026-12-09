@@ -551,10 +551,15 @@ void schedule_nr_prach(gNB_MAC_INST *gNB, nr_cell_sched_t *cell, frame_t frameP,
           for (int s = 0; s < num_log_ports; s++)
             prach_pdu->param_v4.spatialStreamIndices[start_stream_idx + s] =
                 cell->radio_config.spatial_stream_index[start_stream_idx + s];
-          // Beam id
-          const uint16_t fapi_beam = convert_to_fapi_beam(beam_index, &cell->beam_info);
-          prach_pdu->beamforming.dig_bf_interface = num_beams;
-          prach_pdu->beamforming.prgs_list[0].dig_bf_interface_list[beam.idx].beam_idx = fapi_beam;
+          // one beam ID per concurrent beam, or per port of each beam, like the spatial streams
+          nfapi_nr_dig_bf_interface_t *beams = prach_pdu->beamforming.prgs_list[0].dig_bf_interface_list;
+          if (has_port_beams(&cell->beam_info, NR_BEAMS_PUSCH)) {
+            prach_pdu->beamforming.dig_bf_interface = num_beams * num_log_ports;
+            fill_fapi_beams(&cell->beam_info, NR_BEAMS_PUSCH, beam_index, num_log_ports, &beams[start_stream_idx]);
+          } else {
+            prach_pdu->beamforming.dig_bf_interface = num_beams;
+            fill_fapi_beams(&cell->beam_info, NR_BEAMS_PUSCH, beam_index, 1, &beams[beam.idx]);
+          }
 
           LOG_D(NR_MAC,
                 "Frame %d, Slot %d: Prach Occasion id = %u  fdm index = %u start symbol = %u slot index = %u subframe index = %u \n",
@@ -1048,7 +1053,6 @@ static void nr_generate_Msg3_retransmission(nr_cell_sched_t *cell,
   }
 
   // Fill PDCCH DL DCI PDU
-  const uint16_t fapi_beam = convert_to_fapi_beam(UE->UE_beam_index, &cell->beam_info);
   nfapi_nr_dl_dci_pdu_t *dci_pdu = prepare_dci_pdu(pdcch_pdu_rel15,
                                                    scc,
                                                    ss,
@@ -1056,7 +1060,8 @@ static void nr_generate_Msg3_retransmission(nr_cell_sched_t *cell,
                                                    sched_pusch.ant_port_idx.spatialStreamIndices,
                                                    aggregation_level,
                                                    CCEIndex,
-                                                   fapi_beam,
+                                                   &cell->beam_info,
+                                                   UE->UE_beam_index,
                                                    UE->rnti);
   pdcch_pdu_rel15->numDlDci++;
 
@@ -1560,7 +1565,6 @@ static void prepare_dl_pdus(nr_cell_sched_t *cell,
   NR_COMMON_channels_t *cc = &cell->common_channels;
   NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
   NR_UE_DL_BWP_t *dl_bwp = &UE->current_DL_BWP;
-  const uint16_t fapi_beam = convert_to_fapi_beam(UE->UE_beam_index, &cell->beam_info);
   nfapi_nr_dl_tti_pdsch_pdu_rel15_t *pdsch_pdu_rel15 = prepare_pdsch_pdu(dl_tti_pdsch_pdu,
                                                                          cell,
                                                                          UE,
@@ -1569,7 +1573,7 @@ static void prepare_dl_pdus(nr_cell_sched_t *cell,
                                                                          false,
                                                                          round,
                                                                          rnti,
-                                                                         fapi_beam,
+                                                                         UE->UE_beam_index,
                                                                          1,
                                                                          pduindex);
 
@@ -1581,7 +1585,8 @@ static void prepare_dl_pdus(nr_cell_sched_t *cell,
                                                    sched_pdsch->ant_port_idx.spatialStreamIndices,
                                                    aggregation_level,
                                                    CCEIndex,
-                                                   fapi_beam,
+                                                   &cell->beam_info,
+                                                   UE->UE_beam_index,
                                                    rnti);
   pdcch_pdu_rel15->numDlDci++;
 

@@ -992,8 +992,13 @@ nfapi_nr_dl_tti_pdsch_pdu_rel15_t *prepare_pdsch_pdu(nfapi_nr_dl_tti_request_pdu
   pdsch_pdu->precodingAndBeamforming.prg_size = pdsch_pdu->rbSize;
   pdsch_pdu->precodingAndBeamforming.prgs_list[0].pm_idx = sched_pdsch->pm_index;
   pdsch_pdu->precodingAndBeamforming.dig_bf_interfaces = pdsch_pdu->param_v4.spatialStreamsCw[0].numSpatialStreamIndices;
-  for (int i = 0; i < pdsch_pdu->param_v4.spatialStreamsCw[0].numSpatialStreamIndices; i++)
-    pdsch_pdu->precodingAndBeamforming.prgs_list[0].dig_bf_interface_list[i].beam_idx = beam_index;
+  // PDSCH of DCI 1_0 (SIB, paging, RAR, Msg4) goes on the PDCCH beam
+  const bool dci_1_0 = !dl_bwp || dl_bwp->dci_format == NR_DL_DCI_FORMAT_1_0;
+  fill_fapi_beams(&cell->beam_info,
+                  dci_1_0 ? NR_BEAMS_PDCCH : NR_BEAMS_PDSCH,
+                  beam_index,
+                  pdsch_pdu->precodingAndBeamforming.dig_bf_interfaces,
+                  pdsch_pdu->precodingAndBeamforming.prgs_list[0].dig_bf_interface_list);
   return pdsch_pdu;
 }
 
@@ -1353,7 +1358,6 @@ void post_process_dlsch(gNB_MAC_INST *nr_mac,
     maxMIMO_Layers = 1;
   }
   const int nl_tbslbrm = min(maxMIMO_Layers, 4);
-  const uint16_t fapi_beam = convert_to_fapi_beam(UE->UE_beam_index, &cell->beam_info);
   NR_PDSCH_Config_t *pdsch_Config = current_BWP->pdsch_Config;
   nfapi_nr_dl_tti_pdsch_pdu_rel15_t *pdsch_pdu = prepare_pdsch_pdu(dl_tti_pdsch_pdu,
                                                                    cell,
@@ -1363,7 +1367,7 @@ void post_process_dlsch(gNB_MAC_INST *nr_mac,
                                                                    false,
                                                                    harq->round,
                                                                    rnti,
-                                                                   fapi_beam,
+                                                                   UE->UE_beam_index,
                                                                    nl_tbslbrm,
                                                                    pduindex);
 
@@ -1393,7 +1397,8 @@ void post_process_dlsch(gNB_MAC_INST *nr_mac,
                                                    sched_pdsch->ant_port_idx.spatialStreamIndices,
                                                    sched_ctrl->aggregation_level,
                                                    sched_ctrl->cce_index,
-                                                   fapi_beam,
+                                                   &cell->beam_info,
+                                                   UE->UE_beam_index,
                                                    rnti);
   pdcch_pdu->numDlDci++;
 

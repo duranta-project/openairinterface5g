@@ -26,51 +26,50 @@ class YamlConfig {
   }
 };
 
-void SetNonDefault(configmodule_interface_t *cfg, const YAML::Node &node, paramdef_t *param)
+void SetNonDefault(configmodule_interface_t *cfg, const YAML::Node &value, paramdef_t *param)
 {
-  auto optname = std::string(param->optname);
   switch (param->type) {
     case TYPE_INT:
-      *param->iptr = node[optname].as<int>();
+      *param->iptr = value.as<int>();
       break;
     case TYPE_UINT:
-      *param->uptr = node[optname].as<uint>();
+      *param->uptr = value.as<uint>();
       break;
     case TYPE_STRING: {
-      std::string setting = node[optname].as<std::string>();
+      std::string setting = value.as<std::string>();
       config_check_valptr(cfg, param, 1, setting.length() + 1);
       sprintf(*param->strptr, "%s", setting.c_str());
       break;
     }
     case TYPE_INT8:
-      *param->i8ptr = node[optname].as<int8_t>();
+      *param->i8ptr = value.as<int8_t>();
       break;
     case TYPE_UINT8:
-      *param->u8ptr = node[optname].as<uint8_t>();
+      *param->u8ptr = value.as<uint8_t>();
       break;
     case TYPE_INT16:
-      *param->i16ptr = node[optname].as<int16_t>();
+      *param->i16ptr = value.as<int16_t>();
       break;
     case TYPE_UINT16:
-      *param->u16ptr = node[optname].as<uint16_t>();
+      *param->u16ptr = value.as<uint16_t>();
       break;
     case TYPE_INT64:
-      *param->i64ptr = node[optname].as<int64_t>();
+      *param->i64ptr = value.as<int64_t>();
       break;
     case TYPE_UINT64:
-      *param->u64ptr = node[optname].as<uint64_t>();
+      *param->u64ptr = value.as<uint64_t>();
       break;
     case TYPE_DOUBLE:
-      *param->dblptr = node[optname].as<double>();
+      *param->dblptr = value.as<double>();
       break;
     case TYPE_MASK:
-      *param->uptr = node[optname].as<uint>();
+      *param->uptr = value.as<uint>();
       break;
     case TYPE_STRINGLIST: {
-      if (node[optname].IsSequence()) {
-        config_check_valptr(cfg, param, sizeof(char *), node[optname].size());
+      if (value.IsSequence()) {
+        config_check_valptr(cfg, param, sizeof(char *), value.size());
         int i = 0;
-        for (const auto &elem : node[optname]) {
+        for (const auto &elem : value) {
           sprintf(param->strlistptr[i], "%s", elem.as<std::string>().c_str());
           i++;
         }
@@ -81,13 +80,13 @@ void SetNonDefault(configmodule_interface_t *cfg, const YAML::Node &node, paramd
       break;
     }
     case TYPE_INTARRAY: {
-      if (node[optname].IsSequence() && node[optname].size() > 0) {
-        param->numelt = node[optname].size();
+      if (value.IsSequence() && value.size() > 0) {
+        param->numelt = value.size();
         param->iptr =
             (int32_t *)config_allocate_new(cfg, param->numelt * sizeof(*param->iptr), !(param->paramflags & PARAMFLAG_NOFREE));
 
         for (int i = 0; i < param->numelt; i++) {
-          param->iptr[i] = node[optname][i].as<int32_t>();
+          param->iptr[i] = value[i].as<int32_t>();
         }
       } else {
         param->numelt = 0;
@@ -95,13 +94,13 @@ void SetNonDefault(configmodule_interface_t *cfg, const YAML::Node &node, paramd
       break;
     }
     case TYPE_UINTARRAY: {
-      if (node[optname].IsSequence() && node[optname].size() > 0) {
-        param->numelt = node[optname].size();
+      if (value.IsSequence() && value.size() > 0) {
+        param->numelt = value.size();
         param->uptr =
             (uint32_t *)config_allocate_new(cfg, param->numelt * sizeof(*param->uptr), !(param->paramflags & PARAMFLAG_NOFREE));
 
         for (int i = 0; i < param->numelt; i++) {
-          param->uptr[i] = node[optname][i].as<uint32_t>();
+          param->uptr[i] = value[i].as<uint32_t>();
         }
       } else {
         param->numelt = 0;
@@ -109,12 +108,12 @@ void SetNonDefault(configmodule_interface_t *cfg, const YAML::Node &node, paramd
       break;
     }
     case TYPE_IPV4ADDR: {
-      std::string ipv4addr = node[optname].as<std::string>();
+      std::string ipv4addr = value.as<std::string>();
       char* ipv4addr_ptr = strdup(ipv4addr.c_str());
       int rst = config_assign_ipv4addr(cfg, param, ipv4addr_ptr);
       free(ipv4addr_ptr);
       if (rst < 0) {
-        fprintf(stderr,"[LIBCONFIG] %s not valid for %s \n", ipv4addr.c_str(), optname.c_str());
+        fprintf(stderr,"[LIBCONFIG] %s not valid for %s \n", ipv4addr.c_str(), param->optname);
       }
       break;
     }
@@ -124,10 +123,25 @@ void SetNonDefault(configmodule_interface_t *cfg, const YAML::Node &node, paramd
   param->paramflags |= PARAMFLAG_PARAMSET;
 }
 
+static bool is_list_type(int type)
+{
+  return type == TYPE_STRINGLIST || type == TYPE_INTARRAY || type == TYPE_UINTARRAY;
+}
+
 void GetParam(configmodule_interface_t *cfg, const YAML::Node &node, paramdef_t *param)
 {
-  if (node && node[std::string(param->optname)]) {
-    SetNonDefault(cfg, node, param);
+  if (param->optname[0] == '\0') {
+    /* An empty name is a bare list element, as with libconfig. A list parameter only
+     * matches a sequence and a scalar one only a scalar. */
+    if (node && (is_list_type(param->type) ? node.IsSequence() : node.IsScalar()))
+      SetNonDefault(cfg, node, param);
+    else
+      config_common_getdefault(cfg, param, nullptr);
+    return;
+  }
+  const YAML::Node value = node ? node[std::string(param->optname)] : node;
+  if (value) {
+    SetNonDefault(cfg, value, param);
   } else {
     config_common_getdefault(cfg, param, nullptr);
   }
