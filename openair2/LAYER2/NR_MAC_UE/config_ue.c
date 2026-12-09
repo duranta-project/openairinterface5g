@@ -2834,17 +2834,17 @@ static void modify_csi_measconfig(NR_CSI_MeasConfig_t *source, NR_CSI_MeasConfig
   }
 }
 
-static void configure_csiconfig(NR_UE_ServingCell_Info_t *sc_info,
+static bool configure_csiconfig(NR_UE_ServingCell_Info_t *sc_info,
                                 struct NR_SetupRelease_CSI_MeasConfig *csi_MeasConfig_sr,
                                 module_id_t ue_id)
 {
   switch (csi_MeasConfig_sr->present) {
     case NR_SetupRelease_CSI_MeasConfig_PR_NOTHING:
-      break;
+      return false;
     case NR_SetupRelease_CSI_MeasConfig_PR_release:
       asn1cFreeStruc(asn_DEF_NR_CSI_MeasConfig, sc_info->csi_MeasConfig);
       asn1cFreeStruc(asn_DEF_NR_CSI_AperiodicTriggerStateList, sc_info->aperiodicTriggerStateList);
-      break;
+      return false;
     case NR_SetupRelease_CSI_MeasConfig_PR_setup: {
       // separately handling aperiodicTriggerStateList
       // because it is set directly into sc_info structure
@@ -2858,9 +2858,14 @@ static void configure_csiconfig(NR_UE_ServingCell_Info_t *sc_info,
       } else { // modification
         modify_csi_measconfig(csi_MeasConfig_sr->choice.setup, sc_info->csi_MeasConfig);
       }
-      if (!check_csi_report_consistency(sc_info->csi_MeasConfig))
+      if (!check_csi_report_consistency(sc_info->csi_MeasConfig)) {
+        // Discard rejected CSI configuration before RRC processes the verification failure
+        asn1cFreeStruc(asn_DEF_NR_CSI_MeasConfig, sc_info->csi_MeasConfig);
+        asn1cFreeStruc(asn_DEF_NR_CSI_AperiodicTriggerStateList, sc_info->aperiodicTriggerStateList);
         nr_mac_rrc_verification_failed(ue_id);
-      break;
+        return false;
+      }
+      return true;
     }
     default:
       AssertFatal(false, "Invalid case\n");
@@ -2871,8 +2876,10 @@ static void configure_servingcell_info(NR_UE_MAC_INST_t *mac, NR_ServingCellConf
 {
   NR_UE_ServingCell_Info_t *sc_info = &mac->sc_info;
   if (scd->csi_MeasConfig) {
-    configure_csiconfig(sc_info, scd->csi_MeasConfig, mac->ue_id);
-    compute_csi_bitlen(sc_info->csi_MeasConfig, mac->csi_report_template);
+    if (configure_csiconfig(sc_info, scd->csi_MeasConfig, mac->ue_id))
+      compute_csi_bitlen(sc_info->csi_MeasConfig, mac->csi_report_template);
+    else if (!sc_info->csi_MeasConfig)
+      memset(mac->csi_report_template, 0, sizeof(mac->csi_report_template));
   }
 
   if (scd->supplementaryUplink)
