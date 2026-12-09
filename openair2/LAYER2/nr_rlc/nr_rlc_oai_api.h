@@ -67,6 +67,8 @@ void nr_rlc_set_rlf_handler(int ue_id, rlf_handler_t rlf_h);
 
 logical_chan_id_t nr_rlc_get_lcid_from_rb(int ue_id, bool is_srb, int rb_id);
 void nr_rlc_reestablish_entity(int ue_id, int lc_id);
+/* Creates the RLC context of a UE: the bearer setup functions below require it */
+void nr_rlc_create_ue(int ue_id);
 void nr_rlc_remove_ue(int ue_id);
 bool nr_rlc_update_id(int from_id, int to_id);
 
