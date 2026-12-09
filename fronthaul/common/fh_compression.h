@@ -31,6 +31,9 @@ typedef enum {
 
 void fh_compress_prbs(fh_comp_method_t method, int iq_bits, int n_prb, const int16_t *src, int8_t *dst);
 void fh_decompress_prbs(fh_comp_method_t method, int iq_bits, int n_prb, const int8_t *src, int16_t *dst);
+/* Unpack the n_prb PRBs of a U-Plane section into iq, from PRB start_prb on: decompressed with method and iq_bits,
+ * or byte-swapped from the network order of uncompressed 16-bit samples when method is FH_COMP_NONE. */
+void fh_unpack_prbs(fh_comp_method_t method, int iq_bits, int start_prb, int n_prb, const uint8_t *src, uint32_t *iq);
 void fh_compress_prach(fh_comp_method_t method, int iq_bits, int kbar, const int16_t *src, int8_t *dst);
 
 void fh_decompress_block(fh_comp_method_t method, int iq_bits, int n_vals, const int8_t *src, int16_t *dst);

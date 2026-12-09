@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <pthread.h>
+#include <time.h>
 #include <rte_common.h>
 #include <rte_cycles.h>
 #include <rte_pause.h>
@@ -105,6 +106,19 @@ void fh_timer_tick(fh_timer_t *timer);
  * @return Current absolute symbol number since GPS Epoch
  */
 uint64_t fh_timer_get_current_symbol(fh_timer_t *timer);
+
+/**
+ * @brief Get the start of the current slot: its hyper frame, frame and slot numbers, and the
+ * CLOCK_REALTIME time it started at.
+ *
+ * @param timer Pointer to timer handle
+ * @param hyper_frame Receives the hyper frame number
+ * @param frame Receives the frame number
+ * @param slot Receives the slot number in the frame
+ * @param ts Receives the slot start time
+ * @return int 0 on success, -1 on a NULL argument
+ */
+int fh_timer_get_utc_anchor_point(fh_timer_t *timer, uint64_t *hyper_frame, uint32_t *frame, uint32_t *slot, struct timespec *ts);
 
 /**
  * @brief Sleep until the clock has passed the end of an absolute symbol.

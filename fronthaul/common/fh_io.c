@@ -2,8 +2,7 @@
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  */
 
-#include "oru_io.h"
-#include "oru_pcap.h"
+#include "fh_io.h"
 #include <rte_ether.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,10 +12,10 @@
 #include "assertions.h"
 #include <rte_version.h>
 
-static int configure_ru_flows(oru_io_t *io, uint16_t port_id, int num_du_macs, struct rte_ether_addr *du_macs)
+static int configure_flows(fh_io_t *io, uint16_t port_id, int num_peer_macs, struct rte_ether_addr *peer_macs)
 {
-  AssertFatal(num_du_macs > 0 && num_du_macs <= 2,
-              "Invalid number of DU MACs. Expected one MAC for UPlane & CPlane or 2 separate MACs\n");
+  AssertFatal(num_peer_macs > 0 && num_peer_macs <= 2,
+              "Invalid number of peer MACs. Expected one MAC for UPlane & CPlane or 2 separate MACs\n");
   struct rte_flow_error error;
   struct rte_flow_attr attr = {.ingress = 1};
 
@@ -31,21 +30,21 @@ static int configure_ru_flows(oru_io_t *io, uint16_t port_id, int num_du_macs, s
   struct rte_ether_addr local_mac;
   rte_eth_macaddr_get(port_id, &local_mac);
 
-  for (int i = 0; i < num_du_macs; i++) {
+  for (int i = 0; i < num_peer_macs; i++) {
     // Match on eCPRI ethertype instead of RTE_FLOW_ITEM_TYPE_ECPRI
     // The latter needs a flex parser not all NICs support.
-    // rx_cb() already splits eCPRI message types in software so an ethertype match is enough.
+    // The receive callback already splits eCPRI message types in software so an ethertype match is enough.
     struct rte_flow_item_eth eth_spec, eth_mask;
     memset(&eth_spec, 0, sizeof(eth_spec));
     memset(&eth_mask, 0, sizeof(eth_mask));
 
-    rte_ether_addr_copy(&du_macs[i], &eth_spec.src);
+    rte_ether_addr_copy(&peer_macs[i], &eth_spec.src);
     memset(&eth_mask.src, 0xFF, 6);
     memset(&eth_mask.dst, 0x00, 6);
     eth_spec.type = rte_cpu_to_be_16(ECPRI_ETHER_TYPE);
     eth_mask.type = RTE_BE16(0xFFFF);
 
-    // Rule 1: Match all Untagged eCPRI traffic from DU MAC
+    // Rule 1: Match all Untagged eCPRI traffic from the peer MAC
     struct rte_flow_item pattern_ecpri[2];
     memset(pattern_ecpri, 0, sizeof(pattern_ecpri));
     pattern_ecpri[0].type = RTE_FLOW_ITEM_TYPE_ETH;
@@ -55,14 +54,14 @@ static int configure_ru_flows(oru_io_t *io, uint16_t port_id, int num_du_macs, s
 
     struct rte_flow *flow_ecpri = rte_flow_create(port_id, &attr, pattern_ecpri, actions, &error);
     if (!flow_ecpri) {
-      fprintf(stderr, "Warning: Failed to create ECPRI flow for DU MAC %d on port %u: %s\n", i + 1, port_id, error.message);
+      fprintf(stderr, "Warning: Failed to create ECPRI flow for peer MAC %d on port %u: %s\n", i + 1, port_id, error.message);
     } else {
-      flow_config_t *flow_config = &io->configured_flows[io->num_configured_flows++];
+      fh_io_flow_t *flow_config = &io->flows[io->num_flows++];
       flow_config->port_id = port_id;
       flow_config->flow = flow_ecpri;
     }
 
-    // Rule 2: Match all VLAN Tagged eCPRI traffic from DU MAC
+    // Rule 2: Match all VLAN Tagged eCPRI traffic from the peer MAC
     struct rte_flow_item_eth eth_vlan_spec = eth_spec, eth_vlan_mask = eth_mask;
     eth_vlan_spec.type = rte_cpu_to_be_16(RTE_ETHER_TYPE_VLAN);
     eth_vlan_mask.type = RTE_BE16(0xFFFF);
@@ -85,9 +84,9 @@ static int configure_ru_flows(oru_io_t *io, uint16_t port_id, int num_du_macs, s
 
     struct rte_flow *flow_vlan_ecpri = rte_flow_create(port_id, &attr, pattern_vlan_ecpri, actions, &error);
     if (!flow_vlan_ecpri) {
-      fprintf(stderr, "Warning: Failed to create VLAN ECPRI flow for DU MAC %d on port %u: %s\n", i + 1, port_id, error.message);
+      fprintf(stderr, "Warning: Failed to create VLAN ECPRI flow for peer MAC %d on port %u: %s\n", i + 1, port_id, error.message);
     } else {
-      flow_config_t *flow_config = &io->configured_flows[io->num_configured_flows++];
+      fh_io_flow_t *flow_config = &io->flows[io->num_flows++];
       flow_config->port_id = port_id;
       flow_config->flow = flow_vlan_ecpri;
     }
@@ -96,7 +95,7 @@ static int configure_ru_flows(oru_io_t *io, uint16_t port_id, int num_du_macs, s
   return 0;
 }
 
-static int configure_dpdk_port(uint16_t port_id, oru_io_config_t *conf, struct rte_mempool *pool)
+static int configure_dpdk_port(uint16_t port_id, fh_io_config_t *conf, struct rte_mempool *pool)
 {
   struct rte_eth_dev_info dev_info;
   int ret = rte_eth_dev_info_get(port_id, &dev_info);
@@ -159,23 +158,32 @@ static int configure_dpdk_port(uint16_t port_id, oru_io_config_t *conf, struct r
   return 0;
 }
 
-int oru_io_init(oru_io_t *io, oru_io_config_t *conf)
+// Poll loop hook: packets the NIC refused go out as soon as it takes them
+static void flush_refused(void *user_data)
 {
-  memset(io, 0, sizeof(*io));
-  if (!io || !conf || conf->num_ports == 0)
+  fh_send_flush((fh_send_t *)user_data);
+}
+
+int fh_io_init(fh_io_t *io, fh_io_config_t *conf)
+{
+  if (!io || !conf || !conf->name || conf->num_ports == 0)
     return -1;
+  memset(io, 0, sizeof(*io));
   io->conf = *conf;
 
   // 1. Create Mbuf Pool if requested
   if (conf->mbuf_count > 0) {
-    io->rx_pool = rte_pktmbuf_pool_create("oru_rx_pool", conf->mbuf_count, 256, 0, conf->mbuf_data_room, rte_socket_id());
+    char pool_name[RTE_MEMPOOL_NAMESIZE];
+    snprintf(pool_name, sizeof(pool_name), "%s_rx_pool", conf->name);
+    io->rx_pool = rte_pktmbuf_pool_create(pool_name, conf->mbuf_count, 256, 0, conf->mbuf_data_room, rte_socket_id());
     if (!io->rx_pool) {
-      fprintf(stderr, "Failed to create mbuf pool: %s\n", rte_strerror(rte_errno));
+      fprintf(stderr, "Failed to create mbuf pool %s: %s\n", pool_name, rte_strerror(rte_errno));
       return -1;
     }
-    io->tx_pool = rte_pktmbuf_pool_create("oru_tx_pool", conf->mbuf_count, 256, 0, conf->mbuf_data_room, rte_socket_id());
+    snprintf(pool_name, sizeof(pool_name), "%s_tx_pool", conf->name);
+    io->tx_pool = rte_pktmbuf_pool_create(pool_name, conf->mbuf_count, 256, 0, conf->mbuf_data_room, rte_socket_id());
     if (!io->tx_pool) {
-      fprintf(stderr, "Failed to create mbuf pool: %s\n", rte_strerror(rte_errno));
+      fprintf(stderr, "Failed to create mbuf pool %s: %s\n", pool_name, rte_strerror(rte_errno));
       return -1;
     }
     io->mbuf_size = conf->mbuf_data_room; // Record data size for fragmentation awareness
@@ -191,7 +199,8 @@ int oru_io_init(oru_io_t *io, oru_io_config_t *conf)
       fprintf(stderr, "Failed to get MTU for port %u, defaulting to 1500\n", conf->port_ids[i]);
       io->mtus[i] = 1500;
     }
-    printf("ORU_IO: Port %u: MAC %02X:%02X:%02X:%02X:%02X:%02X, MTU %u\n",
+    printf("%s: Port %u: MAC %02X:%02X:%02X:%02X:%02X:%02X, MTU %u\n",
+           conf->name,
            conf->port_ids[i],
            io->local_macs[i].addr_bytes[0],
            io->local_macs[i].addr_bytes[1],
@@ -219,24 +228,24 @@ int oru_io_init(oru_io_t *io, oru_io_config_t *conf)
     fh_recv_q_conf_t rx_q;
     rx_q.port_id = conf->port_ids[0];
     rx_q.queue_id = 0;
-    int ret = configure_ru_flows(io, conf->port_ids[0], conf->num_macs, conf->du_macs);
+    int ret = configure_flows(io, conf->port_ids[0], conf->num_macs, conf->peer_macs);
     if (ret != 0) {
       fprintf(stderr, "Failed to configure flows for port %u\n", conf->port_ids[0]);
     }
     if (fh_recv_init(&io->recv, &io->timer, &rx_q, 1, conf->rx_cb, conf->rx_user_data) < 0)
       return -1;
   } else if (conf->num_ports == 2) {
-    fh_recv_q_conf_t rx_qs[MAX_RU_PORTS];
+    fh_recv_q_conf_t rx_qs[FH_IO_MAX_PORTS];
     for (uint16_t i = 0; i < conf->num_ports; i++) {
-      struct rte_ether_addr *du_mac = &conf->du_macs[i];
+      struct rte_ether_addr *peer_mac = &conf->peer_macs[i];
       if (i == 1 && conf->num_macs == 1) {
-        du_mac = &conf->du_macs[0];
+        peer_mac = &conf->peer_macs[0];
       }
       rx_qs[i].port_id = conf->port_ids[i];
       rx_qs[i].queue_id = 0;
 
       // 6. Configure Flows
-      int ret = configure_ru_flows(io, conf->port_ids[i], 1, du_mac);
+      int ret = configure_flows(io, conf->port_ids[i], 1, peer_mac);
       if (ret != 0) {
         fprintf(stderr, "Failed to configure flows for port %u\n", conf->port_ids[i]);
       }
@@ -247,48 +256,52 @@ int oru_io_init(oru_io_t *io, oru_io_config_t *conf)
     fprintf(stderr, "Unsupported number of ports: %d\n", conf->num_ports);
     return -1;
   }
+  if (conf->retry_refused)
+    fh_recv_set_poll_cb(&io->recv, flush_refused, &io->send);
   return 0;
 }
 
-int oru_io_send_uplane(oru_io_t *io, struct rte_mbuf **mbufs, uint32_t num_mbufs)
+int fh_io_send(fh_io_t *io, struct rte_mbuf **mbufs, uint32_t num_mbufs)
 {
+  // A packet without headroom for the Ethernet header cannot be sent: free it
+  uint32_t kept = 0;
   for (uint32_t i = 0; i < num_mbufs; i++) {
     struct rte_ether_hdr *eth = (struct rte_ether_hdr *)rte_pktmbuf_prepend(mbufs[i], sizeof(struct rte_ether_hdr));
-    if (!eth)
+    if (!eth) {
+      rte_pktmbuf_free(mbufs[i]);
       continue;
-
+    }
     eth->ether_type = rte_cpu_to_be_16(ECPRI_ETHER_TYPE);
-    rte_ether_addr_copy(&io->conf.du_macs[0], &eth->dst_addr);
+    rte_ether_addr_copy(&io->conf.peer_macs[0], &eth->dst_addr);
     rte_ether_addr_copy(&io->local_macs[0], &eth->src_addr);
 
-    oru_pcap_write_uplane(mbufs[i], oru_pcap_mbuf_is_prach(mbufs[i]));
+    if (io->conf.tx_cb)
+      io->conf.tx_cb(mbufs[i], io->conf.tx_user_data);
+    mbufs[kept++] = mbufs[i];
   }
 
-  return fh_send_immediate(&io->send, mbufs, num_mbufs);
+  if (!io->conf.retry_refused)
+    return fh_send_immediate(&io->send, mbufs, kept);
+  fh_send_ordered(&io->send, mbufs, kept);
+  return kept;
 }
 
-void oru_io_register_timer_cb(oru_io_t *io, fh_timer_cb cb, void *user_data)
-{
-  if (!io)
-    return;
-  fh_timer_register_cb(&io->timer, cb, user_data);
-}
-
-int oru_io_run(oru_io_t *io, unsigned int worker_lcore)
+int fh_io_run(fh_io_t *io, unsigned int worker_lcore)
 {
   return rte_eal_remote_launch(fh_recv_run, &io->recv, worker_lcore);
 }
 
-void oru_io_stop(oru_io_t *io)
+void fh_io_stop(fh_io_t *io)
 {
   fh_timer_stop(&io->timer);
   fh_recv_stop(&io->recv);
 }
 
-void oru_io_cleanup(oru_io_t *io)
+void fh_io_cleanup(fh_io_t *io)
 {
-  for (int i = 0; i < io->num_configured_flows; i++) {
-    rte_flow_destroy(io->configured_flows[i].port_id, io->configured_flows[i].flow, NULL);
+  fh_send_cleanup(&io->send);
+  for (int i = 0; i < io->num_flows; i++) {
+    rte_flow_destroy(io->flows[i].port_id, io->flows[i].flow, NULL);
   }
   if (io->rx_pool) {
     rte_mempool_free(io->rx_pool);
@@ -300,7 +313,7 @@ void oru_io_cleanup(oru_io_t *io)
   }
 }
 
-struct rte_mbuf *oru_io_get_sendbuf(oru_io_t *io)
+struct rte_mbuf *fh_io_get_sendbuf(fh_io_t *io)
 {
   return rte_pktmbuf_alloc(io->tx_pool);
 }

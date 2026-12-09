@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  */
 
-#include "oru_io.h"
+#include "fh_io.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -53,39 +53,40 @@ int main(int argc, char **argv)
     return 1;
   }
 
-  oru_io_config_t config = {.port_ids = {port0, port1},
-                            .num_ports = 2,
-                            .numerology = 1, // 30kHz
-                            .num_macs = 2,
-                            .rx_cb = rx_callback,
-                            .rx_user_data = NULL,
-                            .timer_cb = timer_callback,
-                            .timer_user_data = NULL,
-                            .mbuf_data_room = 2000,
-                            .mbuf_count = 1024};
-  rte_eth_random_addr(config.du_macs[0].addr_bytes);
-  rte_eth_random_addr(config.du_macs[1].addr_bytes);
+  fh_io_config_t config = {.name = "test_fh_io",
+                           .port_ids = {port0, port1},
+                           .num_ports = 2,
+                           .numerology = 1, // 30kHz
+                           .num_macs = 2,
+                           .rx_cb = rx_callback,
+                           .rx_user_data = NULL,
+                           .timer_cb = timer_callback,
+                           .timer_user_data = NULL,
+                           .mbuf_data_room = 2000,
+                           .mbuf_count = 1024};
+  rte_eth_random_addr(config.peer_macs[0].addr_bytes);
+  rte_eth_random_addr(config.peer_macs[1].addr_bytes);
 
-  oru_io_t oru_io;
-  if (oru_io_init(&oru_io, &config) < 0) {
-    fprintf(stderr, "Failed to initialize ru_fh\n");
+  fh_io_t io;
+  if (fh_io_init(&io, &config) < 0) {
+    fprintf(stderr, "Failed to initialize fh_io\n");
     return 1;
   }
 
   unsigned int worker_lcore = rte_get_next_lcore(-1, 1, 0);
 
-  printf("Starting Radio Unit on lcore %u...\n", worker_lcore);
-  oru_io_run(&oru_io, worker_lcore);
+  printf("Starting the fronthaul I/O on lcore %u...\n", worker_lcore);
+  fh_io_run(&io, worker_lcore);
 
   // Simulate some U-Plane traffic scheduling
   for (int i = 0; i < 10; i++) {
-    struct rte_mbuf *m = oru_io_get_sendbuf(&oru_io);
+    struct rte_mbuf *m = fh_io_get_sendbuf(&io);
     if (m) {
       // Need headroom for Ethernet header (14 bytes)
       if (rte_pktmbuf_headroom(m) < 14) {
         fprintf(stderr, "Insufficient headroom for ethernet header!\n");
       } else {
-        oru_io_send_uplane(&oru_io, &m, 1);
+        fh_io_send(&io, &m, 1);
       }
     }
     usleep(1000);
@@ -95,11 +96,11 @@ int main(int argc, char **argv)
 
   sleep(2);
 
-  printf("Stopping Radio Unit...\n");
-  oru_io_stop(&oru_io);
+  printf("Stopping the fronthaul I/O...\n");
+  fh_io_stop(&io);
   rte_eal_wait_lcore(worker_lcore);
 
-  oru_io_cleanup(&oru_io);
+  fh_io_cleanup(&io);
   printf("Test Complete.\n");
 
   return 0;

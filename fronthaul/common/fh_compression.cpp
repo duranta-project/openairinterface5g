@@ -625,6 +625,19 @@ void fh_compress_prbs(fh_comp_method_t method, int iq_bits, int n_prb, const int
   }
 }
 
+void fh_unpack_prbs(fh_comp_method_t method, int iq_bits, int start_prb, int n_prb, const uint8_t *src, uint32_t *iq)
+{
+  int16_t *dst = (int16_t *)&iq[start_prb * FH_SC_PER_PRB];
+  if (method != FH_COMP_NONE) {
+    fh_decompress_prbs(method, iq_bits, n_prb, (const int8_t *)src, dst);
+    return;
+  }
+  const uint16_t *source = (const uint16_t *)src;
+  uint16_t *destination = (uint16_t *)dst;
+  for (int j = 0; j < n_prb * FH_VALS_PER_PRB; j++)
+    destination[j] = __builtin_bswap16(source[j]);
+}
+
 void fh_decompress_prbs(fh_comp_method_t method, int iq_bits, int n_prb, const int8_t *src, int16_t *dst)
 {
   AssertFatal(method != FH_COMP_NONE, "fh_decompress_prbs called with FH_COMP_NONE\n");

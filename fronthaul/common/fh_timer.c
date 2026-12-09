@@ -3,6 +3,7 @@
  */
 
 #include "fh_timer.h"
+#include "fh_symbol.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -136,6 +137,28 @@ void fh_timer_wait_symbol_end(const fh_timer_t *timer, uint64_t s_abs)
     struct timespec ts = {.tv_sec = remaining / NS_PER_SEC, .tv_nsec = remaining % NS_PER_SEC};
     nanosleep(&ts, NULL);
   }
+}
+
+int fh_timer_get_utc_anchor_point(fh_timer_t *timer, uint64_t *hyper_frame, uint32_t *frame, uint32_t *slot, struct timespec *ts)
+{
+  if (!timer || !hyper_frame || !frame || !slot || !ts)
+    return -1;
+  uint64_t absolute_gps_symbol = fh_timer_get_current_symbol(timer);
+  absolute_gps_symbol -= absolute_gps_symbol % NR_SYMBOLS_PER_SLOT; // Round down to start of current slot
+  uint64_t absolute_slot = absolute_gps_symbol / NR_SYMBOLS_PER_SLOT;
+  uint32_t slots_per_frame = fh_slots_per_frame(timer->numerology);
+  *hyper_frame = (absolute_slot / slots_per_frame) / FH_FRAMES_PER_HYPER_FRAME;
+  *frame = (absolute_slot / slots_per_frame) % FH_FRAMES_PER_HYPER_FRAME;
+  *slot = absolute_slot % slots_per_frame;
+
+  uint64_t total_syms_per_sec = (NR_SYMBOLS_PER_SLOT * 1000) << timer->numerology;
+  uint64_t leftover_syms = absolute_gps_symbol % total_syms_per_sec;
+  /* Invert get_gps_ns(): system_sec = gps_sec + epoch - clock_to_gps */
+  int64_t clock_to_gps = (timer->timebase == FH_CLOCK_TAI) ? -(int64_t)GPS_TAI_LAG_SECONDS : (int64_t)GPS_UTC_LEAP_SECONDS;
+  ts->tv_sec = (absolute_gps_symbol / total_syms_per_sec) + GPS_EPOCH_OFFSET_UNIX - clock_to_gps;
+  // Retain the slot duration from TS 38.211, 4.3.2; rounding each symbol first biases the slot anchor.
+  ts->tv_nsec = leftover_syms * 1000000000ULL / total_syms_per_sec;
+  return 0;
 }
 
 uint64_t fh_timer_get_current_symbol(fh_timer_t *timer)

@@ -1,6 +1,7 @@
 # Fronthaul Library
 
-Fronthaul stack for 7.2x split using DPDK. Currently supports O-RU only; O-DU support is not implemented.
+Fronthaul stack for 7.2x split using DPDK. It has an O-RU library (`oru/`) and an O-DU library (`du/`, see
+[du/README.md](du/README.md)). This file describes the O-RU library and the common parts.
 
 The shared receive, send and timer components are described in the
 [fronthaul core documentation](./common/README.md).
@@ -16,15 +17,18 @@ graph TD
         oru_fh["oru_fh"]
     end
     subgraph internals ["O-RU fronthaul internals"]
-        oru_io["oru_io"]
         oru_pkt["oru_packet_processor"]
     end
     subgraph fronthaul_common ["Fronthaul Common (common/)"]
         direction LR
+        fh_io["fh_io (ports, flows, framing)"]
         fh_rx["fh_recv (RX)"]
         fh_tx["fh_send (TX)"]
         fh_timer["fh_timer (Clock)"]
 
+        fh_io --> fh_rx
+        fh_io --> fh_tx
+        fh_io --> fh_timer
         fh_rx --> fh_tx
         fh_tx --> fh_timer
     end
@@ -34,11 +38,9 @@ graph TD
     dpdk[("DPDK / NIC")]
     O-RU --> oru_fh
     oru_fh --> oru_pkt
-    oru_fh --> oru_io
+    oru_fh --> fh_io
 
-    oru_io --> oru_pkt
-    oru_io --> fh_rx
-    oru_io --> fh_tx
+    fh_io --> oru_pkt
     oru_pkt --> xran_api
     fh_rx --> xran_api
     fh_tx --> xran_api
