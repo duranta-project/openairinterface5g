@@ -21,6 +21,16 @@ extern "C" {
 // Bytes of a per-symbol bitmask covering a TDD period of up to 10 ms at numerology 2
 #define FH_SYMBOL_BITMASK_SIZE ((NR_SYMBOLS_PER_SLOT * FH_SUBFRAMES_PER_FRAME * 4 + 7) / 8)
 
+// A TDD period of tdd_pattern_length_slots slots: num_dl_slots DL slots, one slot of num_dl_symbols
+// DL symbols then num_ul_symbols UL symbols, and num_ul_slots UL slots
+typedef struct {
+  uint32_t num_ul_slots;
+  uint32_t num_dl_slots;
+  uint32_t num_ul_symbols;
+  uint32_t num_dl_symbols;
+  uint32_t tdd_pattern_length_slots;
+} fh_tdd_pattern_t;
+
 static inline uint32_t fh_slots_per_frame(int mu)
 {
   return FH_SUBFRAMES_PER_FRAME << mu;

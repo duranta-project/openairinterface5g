@@ -619,7 +619,7 @@ int get_oru_options(ORU_t *oru)
               fh_cfg->T2a_cp_max_uS,
               fh_cfg->T2a_cp_min_uS);
 
-  oru_fh_tdd_pattern_t *tdd_pattern = &fh_cfg->tdd_pattern;
+  fh_tdd_pattern_t *tdd_pattern = &fh_cfg->tdd_pattern;
   tdd_pattern->num_dl_slots = oru->num_DL_slots;
   tdd_pattern->num_ul_slots = oru->num_UL_slots;
   tdd_pattern->num_dl_symbols = oru->num_DL_symbols;

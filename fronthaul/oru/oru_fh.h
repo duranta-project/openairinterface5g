@@ -7,17 +7,10 @@
 
 #include "fh_eal.h"
 #include "fh_io.h"
+#include "fh_symbol.h"
 #include <stdint.h>
 #include "fh_compression.h"
 #include "oru_packet_processor.h"
-
-typedef struct {
-  uint32_t num_ul_slots;
-  uint32_t num_dl_slots;
-  uint32_t num_ul_symbols;
-  uint32_t num_dl_symbols;
-  uint32_t tdd_pattern_length_slots;
-} oru_fh_tdd_pattern_t;
 
 typedef struct {
   fh_comp_method_t comp_type;
@@ -38,7 +31,7 @@ typedef struct {
   uint32_t T2a_cp_max_uS;
   /* CLOCK_REALTIME timescale: FH_CLOCK_UTC (default) or FH_CLOCK_TAI. */
   fh_clock_timebase_t clock_timebase;
-  oru_fh_tdd_pattern_t tdd_pattern;
+  fh_tdd_pattern_t tdd_pattern;
   oru_eaxc_lists_t eaxc_lists; // the configured lists, or oru_eaxc_ru_port_lists(prach_eaxc_offset)
   int prach_kbar;
 } oru_fh_config_t;

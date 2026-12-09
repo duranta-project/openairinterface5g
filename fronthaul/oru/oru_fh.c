@@ -169,35 +169,17 @@ int oru_fh_get_ready_jobs(void *handle)
 
 int oru_fh_get_utc_anchor_point(void *handle, uint64_t *hyper_frame, uint32_t *frame, uint32_t *slot, struct timespec *ts)
 {
-  if (!handle || !frame || !slot || !ts)
+  if (!handle)
     return -1;
   oru_fh_t *fh = (oru_fh_t *)handle;
-  uint64_t absolute_gps_symbol = fh_timer_get_current_symbol(&fh->io.timer);
-  absolute_gps_symbol -= absolute_gps_symbol % NR_SYMBOLS_PER_SLOT; // Round down to start of current slot
-  uint64_t absolute_slot = absolute_gps_symbol / NR_SYMBOLS_PER_SLOT;
-  uint32_t slots_per_frame = 10 << fh->cfg.numerology;
-  *hyper_frame = (absolute_slot / slots_per_frame) / 1024;
-  *frame = (absolute_slot / slots_per_frame) % 1024;
-  *slot = absolute_slot % slots_per_frame;
-
-  uint64_t total_syms_per_sec = (NR_SYMBOLS_PER_SLOT * 1000) << fh->cfg.numerology;
-  uint64_t leftover_syms = absolute_gps_symbol % total_syms_per_sec;
-  /* Invert get_gps_ns(): system_sec = gps_sec + epoch - clock_to_gps */
-  int64_t clock_to_gps = (fh->io.timer.timebase == FH_CLOCK_TAI)
-                             ? -(int64_t)GPS_TAI_LAG_SECONDS
-                             : (int64_t)GPS_UTC_LEAP_SECONDS;
-  ts->tv_sec = (absolute_gps_symbol / total_syms_per_sec) + GPS_EPOCH_OFFSET_UNIX - clock_to_gps;
-  // Retain the slot duration from TS 38.211, 4.3.2; rounding each symbol first biases the slot anchor.
-  ts->tv_nsec = leftover_syms * 1000000000ULL / total_syms_per_sec;
-  return 0;
+  return fh_timer_get_utc_anchor_point(&fh->io.timer, hyper_frame, frame, slot, ts);
 }
 
 uint64_t oru_fh_absolute_symbol(void *handle, uint64_t hyper_frame, uint32_t frame, uint32_t slot, uint32_t symbol)
 {
   oru_fh_t *fh = (oru_fh_t *)handle;
   AssertFatal(fh, "Invalid handle\n");
-  const uint64_t slots_per_frame = 10 << fh->cfg.numerology;
-  return ((hyper_frame * 1024 + frame) * slots_per_frame + slot) * NR_SYMBOLS_PER_SLOT + symbol;
+  return fh_absolute_symbol(fh->cfg.numerology, hyper_frame, frame, slot, symbol);
 }
 
 void oru_fh_wait_symbol_end(void *handle, uint64_t absolute_symbol)
