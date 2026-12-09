@@ -18,6 +18,8 @@
 #define XNAP_REGISTER_GNB_REQ(mSGpTR)     (mSGpTR)->ittiMsg.xnap_register_gnb_req
 #define XNAP_SETUP_IND(mSGpTR)            (mSGpTR)->ittiMsg.xnap_setup_ind
 #define XNAP_PEER_SHUTDOWN_IND(mSGpTR)    (mSGpTR)->ittiMsg.xnap_peer_shutdown_ind
+#define XNAP_CELL_UPDATE_REQ(mSGpTR)      (mSGpTR)->ittiMsg.xnap_cell_update_req
+#define XNAP_CELL_UPDATE_IND(mSGpTR)      (mSGpTR)->ittiMsg.xnap_cell_update_ind
 #define XNAP_HANDOVER_REQ(mSGpTR)         (mSGpTR)->ittiMsg.xnap_handover_req
 #define XNAP_HANDOVER_REQ_ACK(mSGpTR)     (mSGpTR)->ittiMsg.xnap_handover_req_ack
 #define XNAP_HANDOVER_PREP_FAILURE(mSGpTR) (mSGpTR)->ittiMsg.xnap_handover_prep_failure
@@ -205,6 +207,61 @@ typedef struct {
   // Cause (M)
   xnap_cause_t cause;
 } xnap_setup_failure_t;
+
+/* 3GPP TS 38.423 9.2.2.11 Served Cell Information NR of a modified (TDD) cell.
+ * Pointer-free, also exchanged between RRC and XnAP. mtc is the TS 38.331
+ * MeasurementTimingConfiguration (UPER), which carries the SSB ARFCN and SCS. */
+#define XNAP_MAX_MTC_BYTES 256
+typedef struct {
+  plmn_id_t plmn;
+  // NR Cell Identity before the change (Old NR-CGI)
+  uint64_t old_nci;
+  uint64_t nci;
+  uint16_t pci;
+  uint32_t tac;
+  uint32_t nr_arfcn;
+  uint16_t band;
+  // XnAP NRSCS: 0 = 15 kHz, 1 = 30 kHz, ...
+  uint8_t scs;
+  uint16_t nrb;
+  uint16_t mtc_len;
+  uint8_t mtc[XNAP_MAX_MTC_BYTES];
+} xnap_served_cell_update_t;
+
+/* 3GPP TS 38.423 9.1.3.4 NG-RAN node Configuration Update */
+typedef struct {
+  // TAI Support List (O): replaces the previous one
+  uint16_t num_tai;
+  xnap_tai_support_t *tai_support;
+  // AMF Region Information To Add (O)
+  uint8_t num_amf_regions_to_add;
+  xnap_amf_region_info_t *amf_regions_to_add;
+  // AMF Region Information To Delete (O)
+  uint8_t num_amf_regions_to_delete;
+  xnap_amf_region_info_t *amf_regions_to_delete;
+  // Served Cells To Update NR (O), here at most one cell to modify
+  bool has_cell;
+  xnap_served_cell_update_t cell;
+} xnap_configuration_update_t;
+
+/* 3GPP TS 38.423 9.1.3.6 NG-RAN node Configuration Update Failure */
+typedef struct {
+  // Cause (M)
+  xnap_cause_t cause;
+  // Time To Wait (O), in seconds, 0 if absent
+  int time_to_wait;
+} xnap_configuration_update_failure_t;
+
+/* RRC -> XnAP: a served cell of this gNB changed */
+typedef struct {
+  xnap_served_cell_update_t cell;
+} xnap_cell_update_req_t;
+
+/* XnAP -> RRC: an Xn neighbour changed one of its served cells */
+typedef struct {
+  uint32_t gnb_id;
+  xnap_served_cell_update_t cell;
+} xnap_cell_update_ind_t;
 
 /* 3GPP TS 38.423 9.2.2.7 – NR CGI */
 typedef struct {

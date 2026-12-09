@@ -257,6 +257,91 @@ static void test_xn_setup_failure(void)
 }
 
 /**
+ * NG-RAN node Configuration Update, Acknowledge and Failure
+ */
+static void test_xn_configuration_update(void)
+{
+  /* ---------- create message: all supported IEs ---------- */
+  xnap_configuration_update_t orig = {
+      .num_tai = 1,
+      .num_amf_regions_to_add = 1,
+      .num_amf_regions_to_delete = 2,
+      .has_cell = true,
+      .cell = {.plmn = {.mcc = 1, .mnc = 1, .mnc_digit_length = 2},
+               .old_nci = 12345678,
+               .nci = 12345679,
+               .pci = 42,
+               .tac = 7,
+               .nr_arfcn = 620040,
+               .band = 78,
+               .scs = 1,
+               .nrb = 162,
+               .mtc_len = 5,
+               .mtc = {0x01, 0x23, 0x45, 0x67, 0x89}},
+  };
+  orig.tai_support = calloc_or_fail(1, sizeof(*orig.tai_support));
+  orig.tai_support[0].tac = 7;
+  orig.tai_support[0].num_plmn = 1;
+  orig.tai_support[0].plmn_support = calloc_or_fail(1, sizeof(*orig.tai_support[0].plmn_support));
+  orig.tai_support[0].plmn_support[0].plmn = (plmn_id_t){.mcc = 1, .mnc = 1, .mnc_digit_length = 2};
+  orig.tai_support[0].plmn_support[0].num_nssai = 1;
+  orig.tai_support[0].plmn_support[0].nssai = calloc_or_fail(1, sizeof(nssai_t));
+  orig.tai_support[0].plmn_support[0].nssai[0] = (nssai_t){.sst = 1, .sd = 0x000002};
+  orig.amf_regions_to_add = calloc_or_fail(1, sizeof(*orig.amf_regions_to_add));
+  orig.amf_regions_to_add[0] = (xnap_amf_region_info_t){.plmn = {.mcc = 1, .mnc = 1, .mnc_digit_length = 2}, .amf_region_id = 3};
+  orig.amf_regions_to_delete = calloc_or_fail(2, sizeof(*orig.amf_regions_to_delete));
+  orig.amf_regions_to_delete[0] = (xnap_amf_region_info_t){.plmn = {.mcc = 1, .mnc = 1, .mnc_digit_length = 2}, .amf_region_id = 1};
+  orig.amf_regions_to_delete[1] =
+      (xnap_amf_region_info_t){.plmn = {.mcc = 208, .mnc = 95, .mnc_digit_length = 2}, .amf_region_id = 2};
+
+  XNAP_XnAP_PDU_t *xnenc = encode_xn_configuration_update(&orig);
+  AssertFatal(xnenc != NULL, "encode_xn_configuration_update() failed\n");
+  XNAP_XnAP_PDU_t *xndec = xnap_encode_decode(xnenc);
+  xnap_msg_free(xnenc);
+  xnap_configuration_update_t decoded = {0};
+  bool ret = decode_xn_configuration_update(&decoded, xndec);
+  AssertFatal(ret, "decode_xn_configuration_update() failed\n");
+  xnap_msg_free(xndec);
+  AssertFatal(eq_xnap_configuration_update(&orig, &decoded), "NG-RAN node Configuration Update mismatch\n");
+  free_xnap_configuration_update(&decoded);
+  free_xnap_configuration_update(&orig);
+
+  /* ---------- only the mandatory IE ---------- */
+  xnap_configuration_update_t empty = {0};
+  xnenc = encode_xn_configuration_update(&empty);
+  xndec = xnap_encode_decode(xnenc);
+  xnap_msg_free(xnenc);
+  ret = decode_xn_configuration_update(&decoded, xndec);
+  AssertFatal(ret && eq_xnap_configuration_update(&empty, &decoded), "empty NG-RAN node Configuration Update mismatch\n");
+  xnap_msg_free(xndec);
+
+  /* ---------- a bandwidth that is not an NRNRB value cannot be encoded ---------- */
+  xnap_configuration_update_t bad = {.has_cell = true, .cell = {.nrb = 100, .mtc_len = 1}};
+  AssertFatal(encode_xn_configuration_update(&bad) == NULL, "invalid NRB should not be encoded\n");
+
+  /* ---------- Acknowledge ---------- */
+  xnenc = encode_xn_configuration_update_ack();
+  xndec = xnap_encode_decode(xnenc);
+  xnap_msg_free(xnenc);
+  AssertFatal(decode_xn_configuration_update_ack(xndec), "decode_xn_configuration_update_ack() failed\n");
+  xnap_msg_free(xndec);
+
+  /* ---------- Failure ---------- */
+  xnap_configuration_update_failure_t fail = {.cause.type = XNAP_CAUSE_PROTOCOL,
+                                              .cause.value = XNAP_CAUSE_PROTOCOL_SEMANTIC_ERROR,
+                                              .time_to_wait = 5};
+  xnenc = encode_xn_configuration_update_failure(&fail);
+  xndec = xnap_encode_decode(xnenc);
+  xnap_msg_free(xnenc);
+  xnap_configuration_update_failure_t fail_decoded = {0};
+  ret = decode_xn_configuration_update_failure(&fail_decoded, xndec);
+  AssertFatal(ret && eq_xnap_configuration_update_failure(&fail, &fail_decoded),
+              "NG-RAN node Configuration Update Failure mismatch\n");
+  xnap_msg_free(xndec);
+  printf("%s() successful \n", __func__);
+}
+
+/**
  * 4. Xn Handover Request
  */
 static void test_xn_handover_request(void)
@@ -980,6 +1065,7 @@ int main() {
   test_xn_setup_request();
   test_xn_setup_response();
   test_xn_setup_failure();
+  test_xn_configuration_update();
 
   /* Xn Handover Testing*/
   test_xn_handover_request();

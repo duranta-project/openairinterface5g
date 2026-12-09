@@ -25,4 +25,15 @@ void free_xnap_setup_request(const xnap_setup_req_t *msg);
 void free_xnap_setup_response(const xnap_setup_resp_t *msg);
 void free_xnap_setup_failure(xnap_setup_failure_t *msg);
 
+XNAP_XnAP_PDU_t *encode_xn_configuration_update(const xnap_configuration_update_t *msg);
+bool decode_xn_configuration_update(xnap_configuration_update_t *out, const XNAP_XnAP_PDU_t *pdu);
+bool eq_xnap_configuration_update(const xnap_configuration_update_t *a, const xnap_configuration_update_t *b);
+void free_xnap_configuration_update(const xnap_configuration_update_t *msg);
+XNAP_XnAP_PDU_t *encode_xn_configuration_update_ack(void);
+bool decode_xn_configuration_update_ack(const XNAP_XnAP_PDU_t *pdu);
+XNAP_XnAP_PDU_t *encode_xn_configuration_update_failure(const xnap_configuration_update_failure_t *msg);
+bool decode_xn_configuration_update_failure(xnap_configuration_update_failure_t *out, const XNAP_XnAP_PDU_t *pdu);
+bool eq_xnap_configuration_update_failure(const xnap_configuration_update_failure_t *a,
+                                          const xnap_configuration_update_failure_t *b);
+
 #endif /* XNAP_GNB_INTERFACE_MANAGEMENT_H_ */
