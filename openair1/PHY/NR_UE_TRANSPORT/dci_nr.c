@@ -51,6 +51,46 @@
 // after removing the 3 DMRS RE, the RB contains 9 RE with PDCCH
 #define RE_PER_RB_OUT_DMRS 9
 
+/** @brief REG bundles of a PDCCH candidate (TS 38.211 7.3.2.2)
+ * @param reg_bundle_size_L_in REG bundle size L for an interleaved CORESET, 0 if not interleaved
+ * @param bundles output: indices of the REG bundles of the candidate in the CORESET, in ascending order
+ * @param B_rb output: number of RBs of a REG bundle in each CORESET symbol
+ * @return number of REG bundles of the candidate */
+static int nr_pdcch_candidate_bundles(int coreset_nbr_rb,
+                                      int coreset_time_dur,
+                                      int reg_bundle_size_L_in,
+                                      int coreset_interleaver_size_R,
+                                      int n_shift,
+                                      int cce,
+                                      int L,
+                                      int bundles[],
+                                      int *B_rb)
+{
+  const int N_regs = coreset_nbr_rb * coreset_time_dur;
+  /* interleaving will be done only if reg_bundle_size_L != 0 */
+  const bool interleaved = reg_bundle_size_L_in != 0;
+  const int reg_bundle_size_L = interleaved ? reg_bundle_size_L_in : 6;
+  const int coreset_C = interleaved ? N_regs / (coreset_interleaver_size_R * reg_bundle_size_L) : 0;
+  const int num_bundles_per_cce = NR_NB_REG_PER_CCE / reg_bundle_size_L;
+  *B_rb = reg_bundle_size_L / coreset_time_dur;
+  const int nb_bundles = L * num_bundles_per_cce;
+  for (int b = 0; b < nb_bundles; b++) {
+    // f(j) for the bundle j = 6 n_CCE / L + b, with j = c R + r
+    const int j = cce * num_bundles_per_cce + b;
+    int f = j;
+    if (interleaved)
+      f = ((j % coreset_interleaver_size_R) * coreset_C + j / coreset_interleaver_size_R + n_shift) % (N_regs / reg_bundle_size_L);
+    // insertion in ascending order
+    int pos = b;
+    while (pos > 0 && bundles[pos - 1] > f) {
+      bundles[pos] = bundles[pos - 1];
+      pos--;
+    }
+    bundles[pos] = f;
+  }
+  return nb_bundles;
+}
+
 static void nr_pdcch_demapping_deinterleaving(uint32_t coreset_nbr_rb,
                                               c16_t *llr,
                                               c16_t *e_rx,
@@ -65,100 +105,44 @@ static void nr_pdcch_demapping_deinterleaving(uint32_t coreset_nbr_rb,
 					      int pscch_processing)
 {
   /*
-   * This function will do demapping and deinterleaving from llr containing demodulated symbols
-   * Demapping will regroup in REG and bundles
-   * Deinterleaving will order the bundles
+   * Demapping of the PDCCH candidates from the LLRs of the CORESET (TS 38.211 7.3.2.2, 7.3.2.5)
    *
-   * In the following example we can see the process. The llr contains the demodulated IQs, but they are not ordered from
-   REG 0,1,2,..
-   * In e_rx (z) we will order the REG ids and group them into bundles.
-   * Then we will put the bundles in the correct order as indicated in subclause 7.3.2.2
+   * llr holds, for each CORESET symbol (stride llr_stride_per_symbol), the LLRs of the CORESET RBs in
+   * frequency order, 9 per RB (DMRS REs removed). REGs are numbered time first: REG n is RB n / D in
+   * symbol n % D, with D the CORESET duration. A REG bundle spans B_rb = L / D consecutive RBs in all
+   * D symbols (L: REG bundle size); the bundles of a candidate are given by nr_pdcch_candidate_bundles().
    *
-   llr --------------------------> e_rx (z) ----> e_rx (z)
-   |   ...
-   |   ...
-   |   REG 26
-   symbol 2    |   ...
-   |   ...
-   |   REG 5
-   |   REG 2
-
-   |   ...
-   |   ...
-   |   REG 25
-   symbol 1    |   ...
-   |   ...
-   |   REG 4
-   |   REG 1
-
-   |   ...
-   |   ...                           ...              ...
-   |   REG 24 (bundle 7)             ...              ...
-   symbol 0    |   ...                           bundle 3         bundle 6
-   |   ...                           bundle 2         bundle 1
-   |   REG 3                         bundle 1         bundle 7
-   |   REG 0  (bundle 0)             bundle 0         bundle 0
-
-  */
-  const int N_regs = coreset_nbr_rb * coreset_time_dur;
-  /* interleaving will be done only if reg_bundle_size_L != 0 */
-  const int coreset_C = (reg_bundle_size_L_in != 0) ? (uint32_t)(N_regs / (coreset_interleaver_size_R * reg_bundle_size_L_in)) : 0;
-  const int coreset_interleaved = (reg_bundle_size_L_in != 0) ? 1 : 0;
-  const int reg_bundle_size_L = (reg_bundle_size_L_in != 0) ? reg_bundle_size_L_in : 6;
-
-  int B_rb = reg_bundle_size_L / coreset_time_dur; // nb of RBs occupied by each REG bundle
-  int num_bundles_per_cce = 6 / reg_bundle_size_L;
-  int n_cce = N_regs / 6;
-  int max_bundles = n_cce * num_bundles_per_cce;
-  int f_bundle_j_list[max_bundles];
-  // for each bundle
-  int c = 0, r = 0, f_bundle_j = 0;
-  for (int nb = 0; nb < max_bundles && pscch_processing == 0; nb++) {
-    if (coreset_interleaved == 0)
-      f_bundle_j = nb;
-    else {
-      if (r == coreset_interleaver_size_R) {
-        r = 0;
-        c++;
-      }
-      f_bundle_j = ((r * coreset_C) + c + n_shift) % (N_regs / reg_bundle_size_L);
-      r++;
-    }
-    f_bundle_j_list[nb] = f_bundle_j;
-  }
-
-  // Get cce_list indices by bundle index in ascending order
-  int f_bundle_j_list_ord[number_of_candidates][max_bundles];
-  for (int c_id = 0; c_id < number_of_candidates && pscch_processing == 0; c_id++) {
-    int start_bund_cand = CCE[c_id] * num_bundles_per_cce;
-    int max_bund_per_cand = L[c_id] * num_bundles_per_cce;
-    int f_bundle_j_list_id = 0;
-    for (int nb = 0; nb < max_bundles; nb++) {
-      for (int bund_cand = start_bund_cand; bund_cand < start_bund_cand + max_bund_per_cand; bund_cand++) {
-        if (f_bundle_j_list[bund_cand] == nb) {
-          f_bundle_j_list_ord[c_id][f_bundle_j_list_id] = nb;
-          f_bundle_j_list_id++;
-        }
-      }
-    }
-  }
-
+   * e_rx receives, for each candidate, its LLRs in the order of the PDCCH mapping (frequency first, then
+   * time): for symbol 0, the RBs of the candidate's bundles in ascending bundle order, then symbol 1, ...
+   *
+   * Example: D = 2, L = 6 (B_rb = 3), candidate with bundles 1 and 4
+   *   e_rx = [sym 0: RBs 3-5, RBs 12-14][sym 1: RBs 3-5, RBs 12-14]
+   */
   int rb_count = 0;
   for (int c_id = 0; c_id < number_of_candidates; c_id++) {
+    int bundles[NR_MAX_PDCCH_AGG_LEVEL * NR_NB_REG_PER_CCE];
+    int B_rb = 0, nb_bundles = 0;
+    if (pscch_processing == 0)
+      nb_bundles = nr_pdcch_candidate_bundles(coreset_nbr_rb,
+                                              coreset_time_dur,
+                                              reg_bundle_size_L_in,
+                                              coreset_interleaver_size_R,
+                                              n_shift,
+                                              CCE[c_id],
+                                              L[c_id],
+                                              bundles,
+                                              &B_rb);
     for (int symbol_idx = 0; symbol_idx < coreset_time_dur; symbol_idx++) {
       if (pscch_processing == 0) {
-        for (int cce_count = 0; cce_count < L[c_id]; cce_count++) {
-          for (int k = 0; k < NR_NB_REG_PER_CCE / reg_bundle_size_L; k++) { // loop over REG bundles
-            int f = f_bundle_j_list_ord[c_id][k + NR_NB_REG_PER_CCE * cce_count / reg_bundle_size_L];
-            c16_t *in = llr + f * B_rb * RE_PER_RB_OUT_DMRS + symbol_idx * llr_stride_per_symbol;
-            // loop over the RBs of the bundle
-            memcpy(e_rx + RE_PER_RB_OUT_DMRS * rb_count, in, B_rb * RE_PER_RB_OUT_DMRS * sizeof(*e_rx));
-            rb_count += B_rb;
-          }
-	}
-      } // pscch_processing == 0
-      else { //this will need to be changed a bit when we scan for multiple SCI
-        memcpy(e_rx,llr,coreset_nbr_rb*coreset_time_dur*RE_PER_RB_OUT_DMRS*sizeof(uint32_t)); // DIAG: was llr+9*nrb (skipped sym0, read OOB)
+        for (int b = 0; b < nb_bundles; b++) { // loop over REG bundles
+          c16_t *in = llr + bundles[b] * B_rb * RE_PER_RB_OUT_DMRS + symbol_idx * llr_stride_per_symbol;
+          // loop over the RBs of the bundle
+          memcpy(e_rx + RE_PER_RB_OUT_DMRS * rb_count, in, B_rb * RE_PER_RB_OUT_DMRS * sizeof(*e_rx));
+          rb_count += B_rb;
+        }
+      } else { //this will need to be changed a bit when we scan for multiple SCI
+        // DIAG: was llr+9*nrb (skipped sym0, read OOB)
+        memcpy(e_rx, llr, coreset_nbr_rb * coreset_time_dur * RE_PER_RB_OUT_DMRS * sizeof(uint32_t));
       }
     }
   }
