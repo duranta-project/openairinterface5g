@@ -20,14 +20,12 @@ struct sdap_configuration_s;
 
 void nr_pdcp_layer_init(void);
 
-bool nr_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
-                      const srb_flag_t srb_flagP,
+bool nr_pdcp_data_ind(ue_id_t ue_id,
                       const rb_id_t rb_id,
                       const sdu_size_t sdu_buffer_size,
                       uint8_t *const sdu_buffer);
 
-void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
-                      const srb_flag_t srb_flagP,
+void do_pdcp_data_ind(ue_id_t ue_id,
                       const rb_id_t rb_id,
                       const sdu_size_t sdu_buffer_size,
                       uint8_t *const sdu_buffer);
@@ -84,7 +82,7 @@ bool nr_pdcp_data_req_srb(ue_id_t ue_id,
                           unsigned char *const sdu_buffer,
                           deliver_pdu deliver_cb,
                           void *data);
-bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
+bool nr_pdcp_data_req_drb(ue_id_t ue_id,
                           const srb_flag_t srb_flagP,
                           const rb_id_t rb_id,
                           const mui_t muiP,
@@ -112,5 +110,9 @@ void nr_pdcp_get_drb_count_values(ue_id_t ue_id, rb_id_t rb_id, nr_pdcp_count_t 
 void add_drb_sl(ue_id_t srcid, NR_SL_RadioBearerConfig_r16_t *sl_rb_config, const nr_pdcp_entity_security_keys_and_algos_t *security_parameters);
 
 void nr_pdcp_count_reset(ue_id_t ue_id, rb_id_t drb_id);
+
+bool pdcp_srb_process_pdu(uint32_t ue_id, int rb_id, uint8_t *buffer, int size, uint32_t *rcvd_count_ret);
+bool pdcp_srb_retrieve_sdu(uint32_t ue_id, int rb_id, uint8_t *out_buffer, int *out_size, nr_pdcp_integrity_data_t *out_msg_integrity, uint32_t *rcvd_count);
+void pdcp_srb_finalize(uint32_t ue_id, int rb_id);
 
 #endif /* NR_PDCP_OAI_API_H */

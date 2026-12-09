@@ -53,6 +53,219 @@ static void rx_list_add(nr_pdcp_entity_t *entity, nr_pdcp_sdu_t *sdu)
   }
 }
 
+/* special path for SRBs: the three functions nr_pdcp_entity_process_pdu_decode,
+ * nr_pdcp_entity_process_pdu_retrieve and nr_pdcp_entity_process_pdu_finalize
+ * replace the function nr_pdcp_entity_recv_pdu.
+ * This is to ensure full processing of an RRC message before starting
+ * the next message.
+ * Note: this code is incompatible with t-reordering not set to "infinity"
+ * because for other values, in bad channel conditions, entity->deliver_sdu()
+ * will be called, messing up with the logic here.
+ */
+
+/* same as first part of recv_pdu, process PDU, put it in rx list,
+ * return rcvd_count associated to the PDU
+ * returns false on error, true if all ok
+ */
+bool nr_pdcp_entity_process_pdu_decode(nr_pdcp_entity_t *entity,
+                                       uint8_t *buffer, int size,
+                                       uint32_t *rcvd_count_ret)
+{
+  nr_pdcp_sdu_t *sdu;
+  int           rcvd_sn;
+  uint32_t      rcvd_hfn;
+  uint32_t      rcvd_count;
+  int           header_size;
+  int           integrity_size;
+  int           sdap_header_size = 0;
+  int           rx_deliv_sn;
+  uint32_t      rx_deliv_hfn;
+
+  if (entity->entity_suspended) {
+    LOG_W(PDCP,
+          "PDCP entity (%s) %d is suspended. Quit RX procedure.\n",
+          entity->type > NR_PDCP_DRB_UM ? "SRB" : "DRB",
+          entity->rb_id);
+    return false;
+  }
+
+  if (size < 1) {
+    LOG_E(PDCP, "bad PDU received (size = %d)\n", size);
+    return false;
+  }
+
+  if (entity->type != NR_PDCP_SRB && !(buffer[0] & 0x80)) {
+    LOG_E(PDCP, "%s:%d:%s: fatal\n", __FILE__, __LINE__, __FUNCTION__);
+    /* TODO: This is something of a hack. The most significant bit
+       in buffer[0] should be 1 if the packet is a data packet. We are
+       processing malformed data packets if the most significant bit
+       is 0. Rather than exit(1), this hack allows us to continue for now.
+       We need to investigate why this hack is neccessary. */
+    buffer[0] |= 128;
+  }
+  entity->stats.rxpdu_pkts++;
+  entity->stats.rxpdu_bytes += size;
+
+  if (entity->has_sdap_rx) sdap_header_size = 1; // SDAP Header is one byte
+
+  if (entity->sn_size == SHORT_SN_SIZE) {
+    rcvd_sn = ((buffer[0] & 0xf) <<  8) |
+                buffer[1];
+    header_size = SHORT_PDCP_HEADER_SIZE;
+  } else {
+    rcvd_sn = ((buffer[0] & 0x3) << 16) |
+               (buffer[1]        <<  8) |
+                buffer[2];
+    header_size = LONG_PDCP_HEADER_SIZE;
+  }
+  entity->stats.rxpdu_sn = rcvd_sn;
+
+  /* SRBs always have MAC-I, even if integrity is not active */
+  if (entity->has_integrity || entity->type == NR_PDCP_SRB) {
+    integrity_size = PDCP_INTEGRITY_SIZE;
+  } else {
+    integrity_size = 0;
+  }
+
+  if (size < header_size + sdap_header_size + integrity_size + 1) {
+    LOG_E(PDCP, "bad PDU received (size = %d)\n", size);
+
+    entity->stats.rxpdu_dd_pkts++;
+    entity->stats.rxpdu_dd_bytes += size;
+
+    return false;
+  }
+
+  rx_deliv_sn  = entity->rx_deliv & entity->sn_max;
+  rx_deliv_hfn = entity->rx_deliv >> entity->sn_size;
+
+  if (rcvd_sn < rx_deliv_sn - entity->window_size) {
+    rcvd_hfn = rx_deliv_hfn + 1;
+  } else if (rcvd_sn >= rx_deliv_sn + entity->window_size) {
+    rcvd_hfn = rx_deliv_hfn - 1;
+  } else {
+    rcvd_hfn = rx_deliv_hfn;
+  }
+
+  rcvd_count = (rcvd_hfn << entity->sn_size) | rcvd_sn;
+
+  nr_pdcp_integrity_data_t msg_integrity = { 0 };
+
+  /* the MAC-I/header/rcvd_count is needed by some RRC procedures, store it */
+  if (entity->has_integrity || entity->type == NR_PDCP_SRB) {
+    msg_integrity.count = rcvd_count;
+    memcpy(msg_integrity.mac, &buffer[size-4], 4);
+    msg_integrity.header_size = header_size;
+    memcpy(msg_integrity.header, buffer, header_size);
+  }
+
+  if (entity->has_ciphering)
+    entity->decipher(entity->security_context,
+                     buffer + header_size + sdap_header_size,
+                     size - (header_size + sdap_header_size),
+                     entity->rb_id, rcvd_count, entity->is_gnb ? 0 : 1);
+
+  if (entity->has_integrity) {
+    unsigned char integrity[PDCP_INTEGRITY_SIZE] = {0};
+    entity->integrity(entity->integrity_context, integrity,
+                      buffer, size - integrity_size,
+                      entity->rb_id, rcvd_count, entity->is_gnb ? 0 : 1);
+    if (memcmp(integrity, buffer + size - integrity_size, PDCP_INTEGRITY_SIZE) != 0) {
+      LOG_E(PDCP, "discard NR PDU, integrity failed\n");
+      entity->stats.rxpdu_dd_pkts++;
+      entity->stats.rxpdu_dd_bytes += size;
+
+      return false;
+    }
+  }
+
+  if (rcvd_count < entity->rx_deliv
+      || nr_pdcp_sdu_in_list(entity->rx_list, rcvd_count)) {
+    LOG_W(PDCP, "discard NR PDU rcvd_count=%d, entity->rx_deliv %d,sdu_in_list %d\n", rcvd_count,entity->rx_deliv,nr_pdcp_sdu_in_list(entity->rx_list,rcvd_count));
+    entity->stats.rxpdu_dd_pkts++;
+    entity->stats.rxpdu_dd_bytes += size;
+
+    return false;
+  }
+
+  sdu = nr_pdcp_new_sdu(rcvd_count,
+                        (char *)buffer + header_size,
+                        size - header_size - integrity_size,
+                        &msg_integrity);
+  entity->rx_list = nr_pdcp_sdu_list_add(entity->rx_list, sdu);
+  entity->rx_size += size-header_size;
+
+  if (rcvd_count >= entity->rx_next) {
+    entity->rx_next = rcvd_count + 1;
+  }
+
+  /* TODO(?): out of order delivery */
+
+  *rcvd_count_ret = rcvd_count;
+  return true;
+}
+
+/* same as second part of recv_pdu, retrieves the head of PDCP RX list if possible
+ * has to be called repeatedly as long as it returns true
+ * returns false if no data was retrieved
+ * out_size is input/output
+ *     in input it tells the maximum size that can go into out_buffer
+ *     in output it tells the actual size that was put (may be 0 if output buffer
+ *     is too small and then nothing is put in output buffer)
+ * since rcvd_count is updated in the loop of nr_pdcp_entity_recv_pdu(), it is
+ * passed as input/output to mimic the same functionality
+ */
+bool nr_pdcp_entity_process_pdu_retrieve(nr_pdcp_entity_t *entity,
+                                         uint8_t *out_buffer, int *out_size,
+                                         nr_pdcp_integrity_data_t *out_msg_integrity,
+                                         uint32_t *rcvd_count)
+{
+  bool data_was_retrieved = false;
+
+  if (*rcvd_count == entity->rx_deliv) {
+    uint32_t count = entity->rx_deliv;
+    if (entity->rx_list != NULL && count == entity->rx_list->count) {
+      nr_pdcp_sdu_t *cur = entity->rx_list;
+      if (cur->size > *out_size) {
+        LOG_E(PDCP, "ignore oversized PDCP data\n");
+        *out_size = 0;
+      } else {
+        memcpy(out_buffer, cur->buffer, cur->size);
+        *out_size = cur->size;
+        memcpy(out_msg_integrity, &cur->msg_integrity, sizeof(nr_pdcp_integrity_data_t));
+      }
+      entity->rx_list = cur->next;
+      entity->rx_size -= cur->size;
+      entity->stats.txsdu_pkts++;
+      entity->stats.txsdu_bytes += cur->size;
+
+      nr_pdcp_free_sdu(cur);
+      count++;
+      data_was_retrieved = true;
+      *rcvd_count = count;
+    }
+    entity->rx_deliv = count;
+  }
+
+  return data_was_retrieved;
+}
+
+/* same as third part of recv_pdu, update t-reordering
+ * not really necessary, t-reordering has to be "infinity" for this to work properly
+ */
+void nr_pdcp_entity_process_pdu_finalize(nr_pdcp_entity_t *entity)
+{
+  if (entity->t_reordering_start != 0 && entity->rx_deliv >= entity->rx_reord) {
+    /* stop and reset t-Reordering */
+    entity->t_reordering_start = 0;
+  }
+
+  if (entity->t_reordering_start == 0 && entity->rx_deliv < entity->rx_next) {
+    entity->rx_reord = entity->rx_next;
+    entity->t_reordering_start = entity->t_current;
+  }
+}
+
 static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
                                     char *_buffer, int size)
 {

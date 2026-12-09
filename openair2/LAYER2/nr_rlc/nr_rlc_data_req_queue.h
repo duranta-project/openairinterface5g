@@ -9,7 +9,7 @@
 
 void nr_rlc_data_req_queue_init(void);
 
-void nr_rlc_enqueue_data_req(const protocol_ctxt_t *ctxt_pP,
+void nr_rlc_enqueue_data_req(int ue_id,
                              srb_flag_t srb_flagP,
                              rb_id_t rb_idP,
                              int sdu_id,
