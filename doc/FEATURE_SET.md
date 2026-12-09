@@ -194,7 +194,7 @@ These modes of operation are supported:
 
 ### gNB NR user plane (nr-up)
 
-- DRB flow control at the PDCP host (TS 38.425, [`nr-up.md`](../openair2/LAYER2/nr_up/nr-up.md))
+- DRB flow control at the PDCP host (TS 38.425, [`nr-up.md`](../openair2/NRUP/nr-up.md))
   - Per-DRB Desired Buffer Size admission
   - Autonomous DDDS, Report Polling to refresh DBS
   - F1-U DL USER DATA and DDDS

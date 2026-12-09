@@ -45,14 +45,14 @@
 #include "openair2/LAYER2/nr_rlc/nr_rlc_data_req_queue.h"
 #include "pdcp_messages_types.h"
 #ifdef PDCP_CUCP_CUUP
-#include "LAYER2/nr_up/nr_up_cu.h"
+#include "NRUP/nr_up_cu.h"
 /* Weak so nr_pdcp_gnb can link without nr_up_direct (physims, nr-cuup) */
 void nr_up_init_direct(nr_up_if_t *iface) __attribute__((weak));
 #else
-#include "LAYER2/nr_up/nr_up_direct.h"
+#include "NRUP/nr_up_direct.h"
 #endif
 #include "common/utils/ds/byte_array.h"
-#include "LAYER2/nr_up/nr_up_transfer_user_data.h"
+#include "NRUP/nr_up_transfer_user_data.h"
 #include "utils.h"
 #include "openair2/GNB_APP/gnb_paramdef.h"
 #include "max_count_reached.h"

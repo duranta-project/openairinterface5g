@@ -14,9 +14,9 @@
 
 extern "C" {
 #include "openair2/F1AP/f1ap_common.h"
-#include "openair2/LAYER2/nr_up/nr_up_data_delivery_status.h"
-#include "openair2/LAYER2/nr_up/nr_up_cu.h"
-#include "openair2/LAYER2/nr_up/nr_up_transfer_user_data.h"
+#include "openair2/NRUP/nr_up_data_delivery_status.h"
+#include "openair2/NRUP/nr_up_cu.h"
+#include "openair2/NRUP/nr_up_transfer_user_data.h"
 
 softmodem_params_t *get_softmodem_params(void)
 {
