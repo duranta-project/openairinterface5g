@@ -25,13 +25,11 @@ softmodem_params_t *get_softmodem_params(void)
 }
 
 void do_pdcp_data_ind(ue_id_t ue_id,
-                      const srb_flag_t srb_flagP,
                       const rb_id_t rb_id,
                       const sdu_size_t sdu_buffer_size,
                       uint8_t *const sdu_buffer)
 {
   UNUSED(ue_id);
-  UNUSED(srb_flagP);
   UNUSED(rb_id);
   UNUSED(sdu_buffer_size);
   UNUSED(sdu_buffer);
