@@ -75,7 +75,7 @@ static void nr_up_direct_dds_user_data(ue_id_t pdcp_ue_id, ue_id_t rlc_ue_id, rb
     return;
   }
   memcpy(memblock, buf, len);
-  if (!nr_pdcp_data_ind(pdcp_ue_id, SRB_FLAG_NO, drb_id, len, memblock)) {
+  if (!nr_pdcp_data_ind(pdcp_ue_id, drb_id, len, memblock)) {
     LOG_E(NR_UP, "%s(): nr_pdcp_data_ind failed ue %lx drb %ld\n", __func__, pdcp_ue_id, drb_id);
   }
 }

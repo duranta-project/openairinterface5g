@@ -48,6 +48,7 @@ bool nr_up_f1u_ul_user_data_recv(protocol_ctxt_t *ctxt_pP,
                                  const uint32_t *destinationL2Id,
                                  bool is_poll)
 {
+  UNUSED(srb_flagP);
   UNUSED(muiP);
   UNUSED(confirmP);
   UNUSED(modeP);
@@ -55,7 +56,7 @@ bool nr_up_f1u_ul_user_data_recv(protocol_ctxt_t *ctxt_pP,
   UNUSED(destinationL2Id);
   UNUSED(is_poll);
 
-  do_pdcp_data_ind(ctxt_pP->rntiMaybeUEid, srb_flagP, rb_idP, sdu_buffer_sizeP, sdu_buffer_pP);
+  do_pdcp_data_ind(ctxt_pP->rntiMaybeUEid, rb_idP, sdu_buffer_sizeP, sdu_buffer_pP);
   return true;
 }
 
