@@ -297,6 +297,45 @@
   </testCase>
 
   <testCase>
+    <class>Custom_Command</class>
+    <desc>Switch the DL channel from DU-PCI1 to a TDL_A model (model 2, regression test for TDL models in the RFsim)</desc>
+    <node>localhost</node>
+    <command>echo rfsimu setmodel rfsimu_channel_ue1 TDL_A | ncat 192.168.71.181 8091 | grep -E 'New model type TDL_A applied to channel rfsimu_channel_ue1'</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>Set the original DL path loss of the TDL_A model (ploss 10)</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 2 ploss 10 | ncat --send-only 192.168.71.181 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>Set the original DL noise of the TDL_A model (noise_power_dB -19)</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 2 noise_power_dB -19 | ncat --send-only 192.168.71.181 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>Ping ext-dn from NR-UE over the TDL_A channel</desc>
+    <id>rfsim5g_ue</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ext_dn</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 20 -i0.5 -w25</ping_args>
+    <ping_packetloss_threshold>20</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>Get UE sync state (UE ID 0)</desc>
+    <node>localhost</node>
+    <command>echo ciUE sync_state 0 | ncat 192.168.71.181 8091 | grep -E UE_CONNECTED</command>
+  </testCase>
+
+  <testCase>
     <class>Undeploy_Object</class>
     <always_exec>true</always_exec>
     <desc>Undeploy all OAI 5G stack</desc>
