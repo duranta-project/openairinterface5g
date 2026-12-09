@@ -2147,39 +2147,62 @@ static int check_si_status(NR_UE_RRC_SI_INFO *SI_info)
   return 0;
 }
 
+static NR_BCCH_BCH_Message_t *nr_rrc_decode_mib(const uint8_t *buf, size_t len)
+{
+  NR_BCCH_BCH_Message_t *bcch = NULL;
+  asn_dec_rval_t ret = uper_decode_complete(NULL, &asn_DEF_NR_BCCH_BCH_Message, (void **)&bcch, buf, len);
+  if (ret.code == RC_OK && ret.consumed > 0) {
+    if (LOG_DEBUGFLAG(DEBUG_ASN1))
+      xer_fprint(stdout, &asn_DEF_NR_BCCH_BCH_Message, bcch);
+    if (bcch->message.present == NR_BCCH_BCH_MessageType_PR_mib)
+      return bcch;
+    LOG_W(NR_RRC, "Received BCCH-BCH message does not contain a MIB\n");
+  } else {
+    LOG_E(NR_RRC, "NR_BCCH_BCH decode error\n");
+  }
+  ASN_STRUCT_FREE(asn_DEF_NR_BCCH_BCH_Message, bcch);
+  return NULL;
+}
+
+int nr_rrc_mib_sfn_msb(const uint8_t *buf, size_t len)
+{
+  NR_BCCH_BCH_Message_t *bcch = nr_rrc_decode_mib(buf, len);
+  if (!bcch)
+    return -1;
+  const BIT_STRING_t *sfn = &bcch->message.choice.mib->systemFrameNumber;
+  const int msb = sfn->buf[0] >> sfn->bits_unused;
+  ASN_STRUCT_FREE(asn_DEF_NR_BCCH_BCH_Message, bcch);
+  return msb;
+}
+
 /*brief decode BCCH-BCH (MIB) message*/
 static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
                                                  const uint8_t gNB_index,
                                                  const uint32_t phycellid,
                                                  const long ssb_arfcn,
                                                  uint8_t *const bufferP,
-                                                 const uint8_t buffer_len)
+                                                 const uint8_t buffer_len,
+                                                 bool initial_sync)
 {
+  NR_BCCH_BCH_Message_t *bcch_message = nr_rrc_decode_mib(bufferP, buffer_len);
+  nr_mac_rrc_message_t rrc_msg = {.payload_type = NR_MAC_RRC_CONFIG_MIB, .payload.config_mib.initial_sync = initial_sync};
+  if (!bcch_message) {
+    if (initial_sync)
+      nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
+    return;
+  }
+
   // MIB received on the target cell. Now process target ntncfg once new timing is received.
   if (phycellid == rrc->phyCellID && rrc->target_ntncfg) {
     rrc->process_target_ntncfg = true;
   }
 
-  NR_BCCH_BCH_Message_t *bcch_message = NULL;
   const bool cell_changed = rrc->phyCellID != phycellid || rrc->arfcn_ssb != ssb_arfcn;
   if (cell_changed) {
     RRCLOG_I("BCCH update: phyCellID %d->%u, arfcn_ssb %ld->%ld\n", rrc->phyCellID, phycellid, rrc->arfcn_ssb, ssb_arfcn);
   }
   rrc->phyCellID = phycellid;
   rrc->arfcn_ssb = ssb_arfcn;
-
-  asn_dec_rval_t dec_rval = uper_decode_complete(NULL,
-                                                 &asn_DEF_NR_BCCH_BCH_Message,
-                                                 (void **)&bcch_message,
-                                                 (const void *)bufferP,
-                                                 buffer_len);
-
-  if ((dec_rval.code != RC_OK) || (dec_rval.consumed == 0)) {
-    RRCLOG_E("NR_BCCH_BCH decode error\n");
-    return;
-  }
-  if (LOG_DEBUGFLAG(DEBUG_ASN1))
-    xer_fprint(stdout, &asn_DEF_NR_BCCH_BCH_Message, (void *)bcch_message);
 
   NR_UE_RRC_SI_INFO *SI_info = &rrc->perNB[gNB_index].SInfo;
   // Actions following cell selection while T311 is running
@@ -2204,31 +2227,21 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
   int get_sib = 0;
   if (IS_SA_MODE(get_softmodem_params())
       && !SI_info->sib_pending
-      && bcch_message->message.present == NR_BCCH_BCH_MessageType_PR_mib
       && !barred
       && rrc->nrRrcState != RRC_STATE_DETACH_NR) {
     // to schedule MAC to get SI if required
     get_sib = check_si_status(SI_info);
   }
-  if (bcch_message->message.present == NR_BCCH_BCH_MessageType_PR_mib) {
-    nr_mac_rrc_message_t rrc_msg = {0};
-    rrc_msg.payload_type = NR_MAC_RRC_CONFIG_MIB;
-    nr_mac_rrc_config_mib_t *config_mib = &rrc_msg.payload.config_mib;
-    config_mib->bcch = bcch_message;
-    config_mib->access_barred = barred;
-    nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
-    if (get_sib) {
-      SI_info->sib_pending = true;
-      nr_mac_rrc_message_t sib_msg = {0};
-      sib_msg.payload_type = NR_MAC_RRC_SCHED_SIB;
-      sib_msg.payload.sched_sib.get_sib = get_sib;
-      nr_rrc_send_msg_to_mac(rrc, &sib_msg);
-    }
-  } else {
-    RRCLOG_E("RRC-received BCCH message is not a MIB\n");
-    ASN_STRUCT_FREE(asn_DEF_NR_BCCH_BCH_Message, bcch_message);
+  rrc_msg.payload.config_mib.bcch = bcch_message;
+  rrc_msg.payload.config_mib.access_barred = barred;
+  nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
+  if (get_sib) {
+    SI_info->sib_pending = true;
+    nr_mac_rrc_message_t sib_msg = {0};
+    sib_msg.payload_type = NR_MAC_RRC_SCHED_SIB;
+    sib_msg.payload.sched_sib.get_sib = get_sib;
+    nr_rrc_send_msg_to_mac(rrc, &sib_msg);
   }
-  return;
 }
 
 static void nr_rrc_ue_prepare_RRCReestablishmentRequest(NR_UE_RRC_INST_t *rrc)
@@ -3512,7 +3525,13 @@ void *rrc_nrue(void *notUsed)
     RRCLOG_D("Received %s: gNB %d\n", ITTI_MSG_NAME(msg_p), NR_RRC_MAC_BCCH_DATA_IND(msg_p).gnb_index);
     NRRrcMacBcchDataInd *bcch = &NR_RRC_MAC_BCCH_DATA_IND(msg_p);
     if (bcch->is_bch)
-      nr_rrc_ue_decode_NR_BCCH_BCH_Message(rrc, bcch->gnb_index, bcch->phycellid, bcch->ssb_arfcn, bcch->sdu, bcch->sdu_size);
+      nr_rrc_ue_decode_NR_BCCH_BCH_Message(rrc,
+                                           bcch->gnb_index,
+                                           bcch->phycellid,
+                                           bcch->ssb_arfcn,
+                                           bcch->sdu,
+                                           bcch->sdu_size,
+                                           bcch->initial_sync);
     else
       nr_rrc_ue_decode_NR_BCCH_DL_SCH_Message(rrc, bcch->gnb_index, bcch->sdu, bcch->sdu_size, bcch->hfn, bcch->frame, bcch->slot);
     break;

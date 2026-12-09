@@ -69,6 +69,9 @@ void start_sidelink(int instance);
 
 void rrc_ue_process_sidelink_Preconfiguration(NR_UE_RRC_INST_t *rrc_inst, sl_sync_source_enum_t sync_ref, nr_pdcp_entity_security_keys_and_algos_t *security_up_parameters);
 
+// Return the six SFN bits carried in the MIB, or -1 if BCCH-BCH contains no usable MIB.
+int nr_rrc_mib_sfn_msb(const uint8_t *buf, size_t len);
+
 void nr_rrc_ue_decode_NR_SBCCH_SL_BCH_Message(NR_UE_RRC_INST_t *rrc,
                                               uint8_t* pduP,
                                               const sdu_size_t pdu_len,

@@ -217,7 +217,10 @@ static void UE_synch(void *arg) {
     fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
     ret = sl_nr_slss_search(UE, &syncD->proc, SL_NR_SSB_REPETITION_IN_FRAMES, syncD->input_sz, syncD->input);
   } else {
+    NR_UE_MAC_INST_t *mac = get_mac_inst(UE->Mod_id);
+    mac->initial_mib_requested = true;
     ret = nr_initial_sync(&syncD->proc, UE, syncD->input_sz, syncD->input, syncD->gscnInfo, syncD->numGscn);
+    mac->initial_mib_requested = false;
   }
 
   if (ret.cell_detected) {
@@ -999,10 +1002,7 @@ void *UE_thread(void *arg)
           free(sync_buf[i]);
         if (UE->is_synchronized) {
           UE->synch_request.received_synch_request = 0;
-          out_of_sync_rrc_tick_seeded = false;
-          if (UE->sl_mode == SL_MODE2_SUPPORTED)
-            decoded_frame_rx = UE->SL_UE_PHY_PARAMS.sync_params.DFN;
-          else {
+          if (UE->sl_mode != SL_MODE2_SUPPORTED) {
             // Wait for RRC to send the decoded MIB with the frame number. Messages
             // RRC queued during the search come first: process them in order.
             bool mib_received = false;
@@ -1010,12 +1010,17 @@ void *UE_thread(void *arg)
               notifiedFIFO_elt_t *elt = pullNotifiedFIFO(&mac->input_nf);
               AssertFatal(elt != NULL, "fifo error while waiting for MIB");
               nr_mac_rrc_message_t *msg = NotifiedFifoData(elt);
-              mib_received = msg->payload_type == NR_MAC_RRC_CONFIG_MIB;
+              mib_received = msg->payload_type == NR_MAC_RRC_CONFIG_MIB && msg->payload.config_mib.initial_sync;
+              if (mib_received)
+                UE->is_synchronized = msg->payload.config_mib.bcch != NULL;
               process_msg_rcc_to_mac(msg, UE->Mod_id);
               delNotifiedFIFO_elt(elt);
             }
-            decoded_frame_rx = mac->mib_frame;
           }
+        }
+        if (UE->is_synchronized) {
+          out_of_sync_rrc_tick_seeded = false;
+          decoded_frame_rx = UE->sl_mode == SL_MODE2_SUPPORTED ? UE->SL_UE_PHY_PARAMS.sync_params.DFN : mac->mib_frame;
           int decoded_frame_offset = 0;
           if (UE->sl_mode == SL_MODE2_SUPPORTED) {
             const int samples_per_frame = UE->SL_UE_PHY_PARAMS.sl_frame_params.samples_per_frame;
