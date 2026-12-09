@@ -453,53 +453,47 @@ rb_found:
   LOG_D(RLC, "Delivering SDU (ue_id %d is_srb %d rb_id %d) size %d\n", ue->ue_id, is_srb, rb_id, size);
 
   int is_gnb = nr_rlc_manager_get_gnb_flag(nr_rlc_ue_manager);
+
+  int rlc_ue_id = ue->ue_id;
+  int pdcp_ue_id = ue->ue_id;
   if (is_gnb) {
+    f1_ue_data_t ue_data = du_get_f1_ue_data(ue->ue_id);
+    pdcp_ue_id = ue_data.secondary_ue;
+  }
+
+  if (is_gnb)
     T(T_ENB_RLC_UL,
       T_INT(0),
       T_INT(ue->ue_id), T_INT(rb_id), T_INT(size));
 
+  /* DRB UL: nr-up backend (F1-U or mono/UE direct) */
+  if (!is_srb) {
+    nr_up_dds_user_data(pdcp_ue_id, rlc_ue_id, rb_id, (uint8_t *)buf, size, entity->available_tx_space(entity));
+    return;
+  }
+
+  if (is_gnb) {
     bool rlc_split = nr_rlc_manager_rlc_is_split(nr_rlc_ue_manager);
-    if (true) {
-      if(is_srb) {
-        MessageDef *msg;
-        msg = itti_alloc_new_message(TASK_RLC_ENB, 0, F1AP_UL_RRC_MESSAGE);
-        uint8_t *message_buffer = itti_malloc (TASK_RLC_ENB, TASK_DU_F1, size);
-        memcpy (message_buffer, buf, size);
-        /* CU (PDCP, RRC, SDAP) use a different ID than RNTI, so below set the CU UE
-         * ID if in gNB, else use RNTI normally */
-        f1_ue_data_t ue_data = du_get_f1_ue_data(ue->ue_id);
-        F1AP_UL_RRC_MESSAGE(msg).gNB_CU_ue_id = ue_data.secondary_ue;
-        F1AP_UL_RRC_MESSAGE(msg).gNB_DU_ue_id = ue->ue_id;
-        F1AP_UL_RRC_MESSAGE(msg).srb_id = rb_id;
-        F1AP_UL_RRC_MESSAGE(msg).rrc_container = message_buffer;
-        F1AP_UL_RRC_MESSAGE(msg).rrc_container_length = size;
-        itti_send_msg_to_task(rlc_split ? TASK_DU_F1 : TASK_RRC_GNB, 0, msg);
-        return;
-      }
-    }
-  } else if (!is_gnb && is_srb) {
+    MessageDef *msg;
+    msg = itti_alloc_new_message(TASK_RLC_ENB, 0, F1AP_UL_RRC_MESSAGE);
+    uint8_t *message_buffer = itti_malloc (TASK_RLC_ENB, TASK_DU_F1, size);
+    memcpy (message_buffer, buf, size);
+    F1AP_UL_RRC_MESSAGE(msg).gNB_CU_ue_id = pdcp_ue_id;
+    F1AP_UL_RRC_MESSAGE(msg).gNB_DU_ue_id = rlc_ue_id;
+    F1AP_UL_RRC_MESSAGE(msg).srb_id = rb_id;
+    F1AP_UL_RRC_MESSAGE(msg).rrc_container = message_buffer;
+    F1AP_UL_RRC_MESSAGE(msg).rrc_container_length = size;
+    itti_send_msg_to_task(rlc_split ? TASK_DU_F1 : TASK_RRC_GNB, 0, msg);
+  } else {
     MessageDef *msg = itti_alloc_new_message(TASK_RLC_ENB, 0, NR_RRC_RAW_PDCP);
     AssertFatal(msg != NULL, "OUT OF MEMORY\n");
     uint8_t *message_buffer = itti_malloc (TASK_RLC_ENB, NR_RRC_RAW_PDCP, size);
     memcpy (message_buffer, buf, size);
-    NR_RRC_RAW_PDCP(msg).ue_id = ue->ue_id;
+    NR_RRC_RAW_PDCP(msg).ue_id = pdcp_ue_id;
     NR_RRC_RAW_PDCP(msg).rb_id = rb_id;
     NR_RRC_RAW_PDCP(msg).buffer_size = size;
     NR_RRC_RAW_PDCP(msg).buffer = message_buffer;
     itti_send_msg_to_task(TASK_RRC_NRUE, 0, msg);
-    return;
-  }
-
-  /* DRB UL: nr-up backend (F1-U or mono/UE direct) */
-  if (!is_srb) {
-    int rlc_ue_id = ue->ue_id;
-    int pdcp_ue_id = ue->ue_id;
-    if (is_gnb) {
-      f1_ue_data_t ue_data = du_get_f1_ue_data(ue->ue_id);
-      pdcp_ue_id = ue_data.secondary_ue;
-    }
-    nr_up_dds_user_data(pdcp_ue_id, rlc_ue_id, rb_id, (uint8_t *)buf, size, entity->available_tx_space(entity));
-    return;
   }
 }
 
