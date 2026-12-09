@@ -15,7 +15,7 @@ target_link_libraries(oru_beamforming PUBLIC oru_packet_processor PRIVATE UTIL)
 
 add_library(oru_fh oru_fh.c)
 target_include_directories(oru_fh PUBLIC ./)
-target_link_libraries(oru_fh PUBLIC fh_common fh_io xran_pkt oru_packet_processor oru_pcap PkgConfig::dpdk)
+target_link_libraries(oru_fh PUBLIC fh_common fh_io fh_eal xran_pkt oru_packet_processor oru_pcap PkgConfig::dpdk)
 
 if (ENABLE_TESTS)
     add_subdirectory(tests)

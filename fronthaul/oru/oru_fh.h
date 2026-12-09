@@ -5,17 +5,11 @@
 #ifndef __OAIORAN_RU_H__
 #define __OAIORAN_RU_H__
 
+#include "fh_eal.h"
 #include "fh_io.h"
 #include <stdint.h>
 #include "fh_compression.h"
 #include "oru_packet_processor.h"
-
-typedef struct {
-  char *dpdk_devices[FH_IO_MAX_PORTS];
-  int num_dpdk_devices;
-  char **extra_eal_args;
-  int num_extra_eal_args;
-} oru_fh_dpdk_config_t;
 
 typedef struct {
   uint32_t num_ul_slots;
@@ -35,7 +29,7 @@ typedef struct {
   char *du_mac_addrs[FH_IO_MAX_PORTS];
   int num_du_mac_addrs;
   // DPDK configuration
-  oru_fh_dpdk_config_t dpdk_conf;
+  fh_dpdk_config_t dpdk_conf;
   // The main core for RX processing
   int rx_core;
   uint32_t T2a_up_min_uS;

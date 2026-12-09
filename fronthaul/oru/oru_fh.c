@@ -2,22 +2,19 @@
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  */
 
-#define _GNU_SOURCE
 #include "oru_fh.h"
-#include "PHY/CODING/nrPolar_tools/nr_polar_defs.h"
 #include "assertions.h"
 #include "common/utils/utils.h"
 #include "fh_timer.h"
 #include "nr/nr_common.h"
+#include "fh_eal.h"
 #include "fh_io.h"
-#include "platform_types.h"
 #include "xran_pkt_api.h"
 #include <rte_eal.h>
 #include <rte_ethdev.h>
 #include "oru_packet_processor.h"
 #include "oru_pcap.h"
 #include "log.h"
-#include <sched.h>
 
 typedef struct {
   fh_io_t io;
@@ -25,17 +22,6 @@ typedef struct {
   oru_fh_config_t cfg;
   void *packet_processor;
 } oru_fh_t;
-
-// DPDK Linux GSG, 9.1.2: --vdev accepts a device name followed by optional comma-separated arguments.
-static int get_dpdk_device_name(const char *devargs, char *name, size_t name_size)
-{
-  size_t len = strcspn(devargs, ",");
-  if (len == 0 || len >= name_size)
-    return -1;
-  memcpy(name, devargs, len);
-  name[len] = '\0';
-  return 0;
-}
 
 static void rx_cb(struct rte_mbuf **pkts, uint16_t n, void *user_data)
 {
@@ -74,93 +60,9 @@ void *oru_fh_init(oru_fh_config_t *cfg)
   AssertFatal(cfg->comp_type < FH_COMP_NUM_METHODS,
               "comp_type %d out of range [0..%d]\n", cfg->comp_type, FH_COMP_NUM_METHODS - 1);
 
-  char *argv[64];
-  int argc = 0;
-  char vdev_args[FH_IO_MAX_PORTS][64];
-  char device_names[FH_IO_MAX_PORTS][RTE_DEV_NAME_MAX_LEN];
-  int vdev_idx = 0;
-  argv[argc++] = "oru_fh";
-  for (int i = 0; i < cfg->dpdk_conf.num_dpdk_devices; i++) {
-    const char *devargs = cfg->dpdk_conf.dpdk_devices[i];
-    if (get_dpdk_device_name(devargs, device_names[i], sizeof(device_names[i])) < 0) {
-      LOG_E(HW, "Invalid DPDK device argument: %s\n", devargs);
-      return NULL;
-    }
-    if (strchr(device_names[i], ':')) {
-      argv[argc++] = "-a";
-      argv[argc++] = cfg->dpdk_conf.dpdk_devices[i];
-    } else {
-      int n = snprintf(vdev_args[vdev_idx], sizeof(vdev_args[vdev_idx]), "--vdev=%s", cfg->dpdk_conf.dpdk_devices[i]);
-      if (n < 0 || (size_t)n >= sizeof(vdev_args[vdev_idx])) {
-        LOG_E(HW, "DPDK virtual device argument is too long: %s\n", devargs);
-        return NULL;
-      }
-      argv[argc++] = vdev_args[vdev_idx++];
-    }
-  }
-  char lcores[32];
-  cpu_set_t cpuset;
-  CPU_ZERO(&cpuset);
-  if (sched_getaffinity(0, sizeof(cpu_set_t), &cpuset) == -1) {
-    LOG_E(HW, "sched_getaffinity error\n");
+  uint16_t port_ids[FH_IO_MAX_PORTS];
+  if (fh_eal_init("oru_fh", &cfg->dpdk_conf, cfg->rx_core, port_ids) < 0)
     return NULL;
-  }
-
-  // Select the system core. This is needed to corrently dispatch DPDK workers
-  // The core will be returned to the applicaton after rte_eal_init
-  int sys_core = -1;
-  long num_cpus = sysconf(_SC_NPROCESSORS_ONLN);
-  for (int i = 0; i < num_cpus; i++) {
-    if (CPU_ISSET(i, &cpuset)) {
-      if (i != cfg->rx_core) {
-        sys_core = i;
-        break;
-      }
-    }
-  }
-  char main_lcore_arg[32];
-  if (sys_core != -1) {
-    snprintf(lcores, sizeof(lcores), "%d,%d", sys_core, cfg->rx_core);
-    argv[argc++] = "-l";
-    argv[argc++] = lcores;
-    // DPDK defaults to the lowest lcore ID as the main lcore. Explicitly set it so rx_core is always a worker lcore.
-    snprintf(main_lcore_arg, sizeof(main_lcore_arg), "--main-lcore=%d", sys_core);
-    argv[argc++] = main_lcore_arg;
-  }
-  if (cfg->dpdk_conf.extra_eal_args) {
-    for (int i = 0; i < cfg->dpdk_conf.num_extra_eal_args; i++) {
-      argv[argc++] = cfg->dpdk_conf.extra_eal_args[i];
-    }
-  }
-  LOG_I(HW, "EAL init: %d args\n", argc);
-  for (int i = 0; i < argc; i++) {
-    LOG_I(HW, "EAL arg %d: %s\n", i, argv[i]);
-  }
-  int ret = rte_eal_init(argc, argv);
-
-  if (ret < 0) {
-    if (rte_errno == EALREADY) {
-      LOG_I(HW, "DPDK EAL already initialized\n");
-    } else {
-      if (sys_core == -1)
-        LOG_E(HW, "Need to have at least 2 cores to start fronthaul library\n");
-      else
-        LOG_E(HW, "DPDK EAL initialization failed: %s\n", rte_strerror(rte_errno));
-      return NULL;
-    }
-  } else if (sys_core == -1) {
-    LOG_E(HW, "Need to have at least 2 cores to start fronthaul library\n");
-    return NULL;
-  }
-
-  if (sys_core != -1) {
-    // Restore affinity to all original cores except rx_core, which DPDK owns
-    CPU_CLR(cfg->rx_core, &cpuset);
-    if (pthread_setaffinity_np(pthread_self(), sizeof(cpuset), &cpuset) != 0) {
-      LOG_E(HW, "pthread_setaffinity_np error\n");
-      return NULL;
-    }
-  }
 
   oru_fh_t *fh = (oru_fh_t *)malloc_or_fail(sizeof(oru_fh_t));
   memset(fh, 0, sizeof(oru_fh_t));
@@ -169,13 +71,7 @@ void *oru_fh_init(oru_fh_config_t *cfg)
   fh->io_config.numerology = cfg->numerology;
   fh->io_config.clock_timebase = cfg->clock_timebase;
   fh->io_config.num_ports = cfg->dpdk_conf.num_dpdk_devices;
-  for (int i = 0; i < cfg->dpdk_conf.num_dpdk_devices; i++) {
-    if (rte_eth_dev_get_port_by_name(device_names[i], &fh->io_config.port_ids[i]) < 0) {
-      fprintf(stderr, "DPDK device %s not found (configured as %s)\n", device_names[i], cfg->dpdk_conf.dpdk_devices[i]);
-      free(fh);
-      return NULL;
-    }
-  }
+  memcpy(fh->io_config.port_ids, port_ids, sizeof(port_ids));
 
   fh->io_config.num_macs = cfg->num_du_mac_addrs;
   for (int i = 0; i < cfg->num_du_mac_addrs; i++) {

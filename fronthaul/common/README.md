@@ -6,6 +6,8 @@ This directory contains the logic shared across the fronthaul stack components.
 
 ## Components
 
+- **`fh_eal`**: Initializes the DPDK EAL on the library's worker core and one more, and gives the other cores
+  back to the application.
 - **`fh_io`**: Sets up the DPDK ports, the flow rules that steer the peer's eCPRI frames to the RX queue, the mbuf
   pools, and `fh_recv`, `fh_send` and `fh_timer`. It adds the Ethernet header to outgoing packets (`fh_io_send`) and
   strips it from incoming ones (`fh_io_ecpri_message_type`).
