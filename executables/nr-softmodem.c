@@ -356,6 +356,15 @@ int start_L1L2(module_id_t gnb_id, nr_cell_sched_t *cell)
   /* update existing config in F1 Setup request structures */
   DevAssert(scc->tdd_UL_DL_ConfigurationCommon != NULL);
   info->tdd = read_tdd_config(scc); /* updates radio config */
+  /* the SSB might have moved: refresh the MTC as well */
+  struct NR_MeasurementTimingConfiguration *mtc = get_new_MeasurementTimingConfiguration(scc);
+  uint8_t mtc_buf[1024];
+  int mtc_len = encode_MeasurementTimingConfiguration(mtc, mtc_buf, sizeof(mtc_buf));
+  free_MeasurementTimingConfiguration(mtc);
+  free(info->measurement_timing_config);
+  info->measurement_timing_config = malloc_or_fail(mtc_len);
+  memcpy(info->measurement_timing_config, mtc_buf, mtc_len);
+  info->measurement_timing_config_len = mtc_len;
   prepare_du_configuration_update(mac, info, mib, sib1);
 
   init_NR_RU(config_get_if(), NULL);
