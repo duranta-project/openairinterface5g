@@ -233,6 +233,20 @@ uint32_t get_samples_slot_duration(const NR_DL_FRAME_PARMS *fp, unsigned int sta
   return (get_samples_slot_timestamp(fp, start_slot + num_slots) - get_samples_slot_timestamp(fp, start_slot));
 }
 
+/* number of L1 TX baseband ports (txdataF buffers)
+ * if no DBT present, each logical port is one baseband port */
+int nr_get_num_tx_bb(const nfapi_nr_config_request_scf_t *cfg)
+{
+  return cfg->dbt_config.num_dig_beams > 0 ? cfg->dbt_config.num_txrus : cfg->carrier_config.num_tx_ant.value;
+}
+
+/* number of L1 RX baseband ports (rxdataF buffers)
+ * as UL DBT not yet implemented, each logical port is one baseband port */
+int nr_get_num_rx_bb(const nfapi_nr_config_request_scf_t *cfg)
+{
+  return cfg->carrier_config.num_rx_ant.value;
+}
+
 void nr_init_frame_parms(nfapi_nr_config_request_scf_t* cfg, NR_DL_FRAME_PARMS *fp)
 {
 

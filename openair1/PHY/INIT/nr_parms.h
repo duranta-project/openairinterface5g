@@ -12,6 +12,8 @@ extern "C" {
 #endif
 
 void nr_init_frame_parms(nfapi_nr_config_request_scf_t *config, NR_DL_FRAME_PARMS *frame_parms);
+int nr_get_num_tx_bb(const nfapi_nr_config_request_scf_t *cfg);
+int nr_get_num_rx_bb(const nfapi_nr_config_request_scf_t *cfg);
 int nr_init_frame_parms_ue(NR_DL_FRAME_PARMS *frame_parms, fapi_nr_config_request_t *config, uint16_t nr_band);
 void nr_init_frame_parms_ue_sa(NR_DL_FRAME_PARMS *frame_parms, const nrUE_cell_params_t *cell);
 int nr_init_frame_parms_ue_sl(NR_DL_FRAME_PARMS *fp,

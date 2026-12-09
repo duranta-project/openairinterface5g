@@ -13,6 +13,7 @@
 #include "PHY/MODULATION/phy_ofdm_mod.h"
 #include "PHY/MODULATION/nr_modulation.h"
 #include "openair1/PHY/defs_nr_common.h"
+#include "openair1/PHY/INIT/nr_phy_init.h"
 #include "common/utils/LOG/log.h"
 #include "common/utils/system.h"
 
@@ -125,31 +126,6 @@ void nr_feptx0(RU_t *ru, int tti_tx, int first_symbol, int num_symbols, int aa, 
     stop_meas(&ru->ofdm_mod_stats);
 }
 
-// RU FEP TX OFDM modulation, single-thread
-void nr_feptx_ofdm(RU_t *ru,int frame_tx,int tti_tx)
-{
-  nfapi_nr_config_request_scf_t *cfg = &ru->gNB_list[0]->gNB_config;
-  NR_DL_FRAME_PARMS *fp = ru->nr_frame_parms;
-
-  unsigned int aa=0;
-  int slot_sizeF = fp->ofdm_symbol_size * fp->symbols_per_slot;
-  int slot = tti_tx;
-  int *txdata = &ru->common.txdata[aa][get_samples_slot_timestamp(fp, slot)];
-
-  if (nr_slot_select(cfg,frame_tx,slot) == NR_UPLINK_SLOT)
-    return;
-
-  nr_feptx0(ru, slot, 0, fp->symbols_per_slot, aa, (c16_t *)ru->common.txdataF_BF[aa], 0);
-
-  LOG_D(PHY,
-        "feptx_ofdm (TXPATH): frame %d, slot %d: txp (time %p) %d dB, txp (freq) %d dB\n",
-        frame_tx,
-        slot,
-        txdata,
-        dB_fixed(signal_energy((int32_t *)txdata, get_samples_per_slot(slot, fp))),
-        dB_fixed(signal_energy_nodc((c16_t *)ru->common.txdataF_BF[aa], 2 * slot_sizeF)));
-}
-
 // core routine for FEP TX, called from threads in RU TX thread-pool 
 void nr_feptx(void *arg)
 {
@@ -246,7 +222,7 @@ void nr_fep_tp(RU_t *ru, int slot)
   start_meas(&ru->ofdm_demod_stats);
 
   NR_DL_FRAME_PARMS *fp = ru->nr_frame_parms;
-  int nt = fp->nb_antennas_rx;
+  int nt = nr_get_num_rx_bb(&ru->config);
   int tasks_per_slot = (ru->half_slot_parallelization > 0) ? 2 : 1;
   size_t const sz = nt * tasks_per_slot;
   feprx_cmd_t arr[sz];

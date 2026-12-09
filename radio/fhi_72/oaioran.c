@@ -421,7 +421,7 @@ static int16_t xran_compress_iq_section(int32_t *pos_start, uint8_t *dst, int nu
   return payload_len;
 }
 
-/** @details Write PDSCH IQ-data of one antenna from OAI txdataF_BF buffer to xran buffers.
+/** @details Write PDSCH IQ-data of one antenna from the L1 txdataF buffer to xran buffers.
  * If I/Q compression (bitwidth < 16 bits) is configured, compresses the data before writing.
  * srccp/src are the antenna's C-plane PRB map and U-plane buffers of the slot, so antennas are
  * independent. Handles either PRB-map layout:
@@ -432,7 +432,7 @@ static int16_t xran_compress_iq_section(int32_t *pos_start, uint8_t *dst, int nu
  *   each symbol is only ever touched once
  * Both are handled by the same data-driven loop: correctness comes entirely from each
  * element's own nStartSymb/numSymb. */
-void xran_fh_tx_send_slot_ant(const int fft_size, int32_t *txdataF_ant, struct xran_buffer_list *srccp, struct xran_buffer_list *src)
+void xran_fh_tx_send_slot_ant(const int fft_size, c16_t *txdataF_ant, struct xran_buffer_list *srccp, struct xran_buffer_list *src)
 {
   struct xran_prb_map *pPrbMap = (struct xran_prb_map *)srccp->pBuffers->pData;
   uint8_t *dst_cursor[XRAN_NUM_OF_SYMBOL_PER_SLOT] = {NULL};
@@ -450,7 +450,7 @@ void xran_fh_tx_send_slot_ant(const int fft_size, int32_t *txdataF_ant, struct x
       if (dst_cursor[sym_idx] == NULL)
         dst_cursor[sym_idx] = base;
 
-      int32_t *pos = &txdataF_ant[sym_idx * fft_size];
+      int32_t *pos = (int32_t *)&txdataF_ant[sym_idx * fft_size];
       // Start of this section
       int32_t *pos_start = pos + (start_totalRB + startRB) * N_SC_PER_PRB;
 

@@ -25,6 +25,6 @@ void xran_fh_rx_prach_read_slot_ant(const struct xran_ru_config *ru_conf, const 
 /** @brief Writes CP DL/UL data for given slot. */
 int xran_send_cp_slot(const int tti, const int slot, const int xran_port, const uint8_t nb_ant, uint16_t **beams, struct xran_buffer_list buf[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN]);
 /** @brief Writes TX data (PDSCH) of one antenna into its slot buffers srccp (PRB map) and src (U-plane). */
-void xran_fh_tx_send_slot_ant(const int fft_size, int32_t *txdataF_ant, struct xran_buffer_list *srccp, struct xran_buffer_list *src);
+void xran_fh_tx_send_slot_ant(const int fft_size, c16_t *txdataF_ant, struct xran_buffer_list *srccp, struct xran_buffer_list *src);
 
 #endif /* _ORAN_ISOLATE_H_ */

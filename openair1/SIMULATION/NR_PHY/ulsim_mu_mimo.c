@@ -844,10 +844,6 @@ int main(int argc, char *argv[])
     reset_meas(&gNB->rx_pusch_init_stats);
     reset_meas(&gNB->rx_pusch_symbol_processing_stats);
     reset_meas(&gNB->pusch_extraction_stats);
-    reset_meas(&gNB->pusch_channel_compensation_stats);
-    reset_meas(&gNB->ulsch_llr_stats);
-    reset_meas(&gNB->ulsch_layer_demapping_stats);
-    reset_meas(&gNB->ulsch_unscrambling_stats);
     reset_meas(&gNB->ulsch_decoding_stats);
     reset_meas(&gNB->ts_ldpc_decode);
     reset_meas(&gNB->ulsch_channel_estimation_stats);
@@ -1408,14 +1404,6 @@ int main(int argc, char *argv[])
       printStatIndent2(&gNB->rx_pusch_symbol_processing_stats, "RX PUSCH Symbol Processing time");
       gNB->pusch_extraction_stats.trials = gNB->rx_pusch_symbol_processing_stats.trials;
       printStatIndent3(&gNB->pusch_extraction_stats, "RX PUSCH extraction");
-      gNB->pusch_channel_compensation_stats.trials = gNB->rx_pusch_symbol_processing_stats.trials;
-      printStatIndent3(&gNB->pusch_channel_compensation_stats, "RX PUSCH channel compensation");
-      gNB->ulsch_llr_stats.trials = gNB->rx_pusch_symbol_processing_stats.trials;
-      printStatIndent3(&gNB->ulsch_llr_stats, "RX PUSCH LLR");
-      gNB->ulsch_layer_demapping_stats.trials = gNB->rx_pusch_symbol_processing_stats.trials;
-      printStatIndent3(&gNB->ulsch_layer_demapping_stats, "RX PUSCH layer demapping");
-      gNB->ulsch_unscrambling_stats.trials = gNB->rx_pusch_symbol_processing_stats.trials;
-      printStatIndent3(&gNB->ulsch_unscrambling_stats, "RX PUSCH unscrambling");
       printStatIndent(&gNB->ulsch_decoding_stats, "ULSCH total decoding time");
       printStatIndent2(&gNB->ts_ldpc_decode, "ULSCH segments decoding time");
       printStatIndent(&channel_stats, "Multipath Channel (CPU)");

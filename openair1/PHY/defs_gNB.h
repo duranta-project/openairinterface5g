@@ -253,8 +253,6 @@ typedef struct {
   /// - second index: logical antenna [0..nb_rx/nb_tx]
   uint16_t **beam_id;
   int num_beams_period;
-  /// beam IDs are forwarded to the radio or fronthaul
-  bool analog_bf;
   /// with a digital beam table: its entry for each of the NR_MAX_DBT_BEAM_IDX beam IDs, NULL if the ID is
   /// not in the table. NULL without a table.
   const nfapi_nr_dig_beam_t **dbt_lut;
@@ -465,7 +463,6 @@ typedef struct PHY_VARS_gNB_s {
   time_stats_t l1_tx_proc;
   time_stats_t l1_rx_proc;
 
-  time_stats_t phy_proc_tx;
   time_stats_t gnb_tx_procedures_stats;
   time_stats_t phy_proc_rx;
   time_stats_t i0_meas;
@@ -476,26 +473,19 @@ typedef struct PHY_VARS_gNB_s {
   time_stats_t dlsch_modulation_stats; // scrambling + modulation + layer mapping
   time_stats_t dlsch_layer_clear_stats; // tx_layers[] clear before modulation
   time_stats_t dlsch_pdsch_generation_stats;
-  time_stats_t dlsch_layer_mapping_stats;
   time_stats_t dlsch_resource_mapping_stats;
   time_stats_t dlsch_precoding_stats;
   time_stats_t dlsch_crc_stats;
 
-  time_stats_t dci_generation_stats;
   time_stats_t rx_pusch_stats;
   time_stats_t rx_pusch_init_stats;
   time_stats_t rx_pusch_symbol_processing_stats;
   time_stats_t slot_indication_stats;
   time_stats_t ulsch_decoding_stats;
   time_stats_t ts_ldpc_decode;
-  time_stats_t ulsch_deinterleaving_stats;
   time_stats_t ulsch_channel_estimation_stats;
   time_stats_t pusch_channel_estimation_antenna_processing_stats;
-  time_stats_t ulsch_llr_stats;
-  time_stats_t ulsch_layer_demapping_stats;
-  time_stats_t ulsch_unscrambling_stats;
   time_stats_t pusch_extraction_stats;
-  time_stats_t pusch_channel_compensation_stats;
   time_stats_t rx_srs_stats;
   time_stats_t generate_srs_stats;
   time_stats_t get_srs_signal_stats;

@@ -96,15 +96,6 @@ void nr_symbol_fep_ul_shifted(const NR_DL_FRAME_PARMS *fp,
 
 void nr_dft(c16_t *z, c16_t *d, uint32_t Msc_PUSCH);
 
-void nr_beam_precoding(c16_t **txdataF,
-                       c16_t **txdataF_BF,
-                       NR_DL_FRAME_PARMS *frame_parms,
-                       int32_t ***beam_weights,
-                       int symbol,
-                       int aa,
-                       int nb_antenna_ports,
-                       int offset);
-
 /// Modulates one symbol of a slot: phase pre-compensation (none if symbol_rotation is NULL),
 /// IDFT of the FFT shifted bins and the symbol's CP.
 /// @param txdataF the symbol's ofdm_symbol_size bins, FFT shifted, zero from nb_rb * 12 on; the band is

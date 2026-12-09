@@ -49,20 +49,16 @@
 #define L1STATSSTRLEN 16384
 static void rx_func(processingData_L1_t *param);
 
-/* split 7.2: precoding and BF, C-plane and DL U-plane through the fhi_72 library */
+/* split 7.2: C-plane and DL U-plane through the fhi_72 library */
 static void tx_split72(PHY_VARS_gNB *gNB, int slot_type, int frame_tx, int slot_tx)
 {
   const bool dl_slot = slot_type & NR_DOWNLINK_SLOT;
   fhi72_transport_t *t = gNB->fhi72_transport;
-  if (dl_slot) {
-    t->prec_bf(gNB, frame_tx, slot_tx);
-    STOP_MEAS_FULL_SLOT(&gNB->phy_proc_tx, slot_type, NR_DOWNLINK_SLOT);
-  }
   // beam API - fill TX and/or RX beam IDs
-  if (gNB->common_vars.analog_bf)
+  if (gNB->common_vars.beam_id)
     t->cp(&t->s7cfg, gNB->common_vars.beam_id, frame_tx, slot_tx);
   if (dl_slot) // xran sends DL U-plane only in DL/mixed slots
-    t->dl_up(&t->s7cfg, frame_tx, slot_tx);
+    t->dl_up(&t->s7cfg, gNB->common_vars.txdataF, frame_tx, slot_tx);
 }
 
 /* other splits: precoding, BF and IDFT, control and TX through the RU */
@@ -70,12 +66,10 @@ static void tx_split8(PHY_VARS_gNB *gNB, int slot_type, int frame_tx, int slot_t
 {
   const bool dl_slot = slot_type & NR_DOWNLINK_SLOT;
   RU_t *ru = gNB->RU_list[0];
-  if (dl_slot) {
+  if (dl_slot)
     ru->feptx_ofdm(ru, frame_tx, slot_tx);
-    STOP_MEAS_FULL_SLOT(&gNB->phy_proc_tx, slot_type, NR_DOWNLINK_SLOT);
-  }
   // beam API - fill TX and/or RX beam IDs
-  if (gNB->common_vars.analog_bf)
+  if (gNB->common_vars.beam_id)
     ru->fh_south_ctrl(ru, frame_tx, slot_tx, timestamp_tx);
   // DL is also sent in UL slots with continuous TX and rfsim
   if (dl_slot || get_softmodem_params()->continuous_tx || IS_SOFTMODEM_RFSIM)
@@ -130,7 +124,6 @@ static void tx_func(processingData_L1tx_t *info)
 
   int tx_slot_type = nr_slot_select(cfg, frame_tx, slot_tx);
   if (tx_slot_type & NR_DOWNLINK_SLOT) { // also covers NR_MIXED_SLOT
-    START_MEAS_FULL_SLOT(&gNB->phy_proc_tx, tx_slot_type, NR_DOWNLINK_SLOT);
     START_MEAS_FULL_SLOT(&gNB->gnb_tx_procedures_stats, tx_slot_type, NR_DOWNLINK_SLOT);
     phy_procedures_gNB_TX(gNB, &sched_response.DL_req, &sched_response.TX_req, &sched_response.UL_dci_req, frame_tx, slot_tx);
     STOP_MEAS_FULL_SLOT(&gNB->gnb_tx_procedures_stats, tx_slot_type, NR_DOWNLINK_SLOT);
@@ -269,7 +262,6 @@ static void nrL1_stats_reset(PHY_VARS_gNB *gNB, RU_t *ru)
 {
   reset_meas(&gNB->l1_tx_proc);
   reset_meas(&gNB->l1_rx_proc);
-  reset_meas(&gNB->phy_proc_tx);
   reset_meas(&gNB->gnb_tx_procedures_stats);
   reset_meas(&gNB->dlsch_encoding_stats);
   reset_meas(&gNB->dlsch_ldpc_encode_stats);
@@ -287,19 +279,14 @@ static void nrL1_stats_reset(PHY_VARS_gNB *gNB, RU_t *ru)
   reset_meas(&gNB->rx_pusch_stats);
   reset_meas(&gNB->rx_prach);
   if (gNB->fhi72_transport) {
-    reset_meas(&gNB->fhi72_transport->s7cfg.prec_bf);
     reset_meas(&gNB->fhi72_transport->s7cfg.dl_cp);
     reset_meas(&gNB->fhi72_transport->s7cfg.dl_up);
     reset_meas(&gNB->fhi72_transport->s7cfg.ul_cp);
     reset_meas(&gNB->fhi72_transport->s7cfg.ul_up);
   } else {
-    reset_meas(&ru->precoding_stats);
     reset_meas(&ru->ofdm_demod_stats);
-    reset_meas(&ru->txdataF_copy_stats);
     reset_meas(&ru->ofdm_mod_stats);
     reset_meas(&ru->ofdm_total_stats);
-    reset_meas(&ru->txdataF_copy_stats);
-    reset_meas(&ru->tx_fhaul);
     reset_meas(&ru->rx_fhaul);
   }
 }
@@ -310,13 +297,14 @@ static size_t dump_L1_meas_stats(PHY_VARS_gNB *gNB, RU_t *ru, char *output, size
   output += print_meas_log_header(NULL, NULL, output, end - output, cpu_meas_enabled);
   output += print_meas_log(&gNB->l1_tx_proc, "L1 Tx job", NULL, NULL, output, end - output);
   output += print_meas_log(&gNB->l1_rx_proc, "L1 Rx job", NULL, NULL, output, end - output);
-  output += print_meas_log(&gNB->phy_proc_tx, "L1 Tx processing", NULL, NULL, output, end - output);
   output += print_meas_log(&gNB->gnb_tx_procedures_stats,
                            "L1 gNB TX procedures",
                            NULL,
                            NULL,
                            output,
                            end - output);
+  if (!gNB->fhi72_transport)
+    output += print_meas_log(&ru->ofdm_total_stats, "feptx_total", NULL, NULL, output, end - output);
 
   output += print_meas_log(&gNB->dlsch_encoding_stats, "DLSCH encoding", NULL, NULL, output, end - output);
   output += print_meas_log(&gNB->dlsch_ldpc_encode_stats, "LDPC encoding", NULL, NULL, output, end - output);
@@ -334,7 +322,6 @@ static size_t dump_L1_meas_stats(PHY_VARS_gNB *gNB, RU_t *ru, char *output, size
   output += print_meas_log(&gNB->rx_prach, "PRACH RX", NULL, NULL, output, end - output);
 
   if (gNB->fhi72_transport) {
-    output += print_meas_log(&gNB->fhi72_transport->s7cfg.prec_bf,"prec_bf",NULL,NULL, output, end - output);
     output += print_meas_log(&gNB->fhi72_transport->s7cfg.dl_cp,"dl_cp",NULL,NULL, output, end - output);
     output += print_meas_log(&gNB->fhi72_transport->s7cfg.dl_up,"dl_up",NULL,NULL, output, end - output);
     output += print_meas_log(&gNB->fhi72_transport->s7cfg.ul_cp,"ul_cp",NULL,NULL, output, end - output);
@@ -342,23 +329,13 @@ static size_t dump_L1_meas_stats(PHY_VARS_gNB *gNB, RU_t *ru, char *output, size
   } else {
     bool full_slot = ru->half_slot_parallelization == 0;
     output += print_meas_log(&ru->ofdm_demod_stats, "feprx", NULL, NULL, output, end - output);
-    output += print_meas_log(&ru->precoding_stats,
-                             full_slot ? "feptx_prec (per port)" : "feptx_prec (per port, half_slot)",
-                             NULL,
-                             NULL,
-                             output,
-                             end - output);
-    output += print_meas_log(&ru->txdataF_copy_stats,"txdataF_copy",NULL,NULL, output, end - output);
     output += print_meas_log(&ru->ofdm_mod_stats,
                              full_slot ? "feptx_ofdm (per port)" : "feptx_ofdm (per port, half_slot)",
                              NULL,
                              NULL,
                              output,
                              end - output);
-    output += print_meas_log(&ru->ofdm_total_stats,"feptx_total",NULL,NULL, output, end - output);
-    output += print_meas_log(&ru->txdataF_copy_stats, "txdataF_copy", NULL, NULL, output, end - output);
 
-    output += print_meas_log(&ru->tx_fhaul,"tx_fhaul",NULL,NULL, output, end - output);
     output += print_meas_log(&ru->rx_fhaul,"rx_fhaul",NULL,NULL, output, end - output);
   }
 
@@ -466,7 +443,13 @@ void init_eNB_afterRU(void)
     int aa = 0;
     for (int ru_id = 0; ru_id < gNB->num_RU; ru_id++) {
       AssertFatal(gNB->RU_list[ru_id]->common.rxdataF != NULL, "RU %d : common.rxdataF is NULL\n", gNB->RU_list[ru_id]->idx);
-      for (int i = 0; i < gNB->RU_list[ru_id]->nb_rx; aa++, i++) {
+      const int num_rx_bb = nr_get_num_rx_bb(&gNB->RU_list[ru_id]->config);
+      AssertFatal(aa + num_rx_bb <= gNB->frame_parms.nb_antennas_rx,
+                  "RU %d: %d RX ports exceed the %d gNB RX ports\n",
+                  gNB->RU_list[ru_id]->idx,
+                  num_rx_bb,
+                  gNB->frame_parms.nb_antennas_rx);
+      for (int i = 0; i < num_rx_bb; aa++, i++) {
         LOG_I(PHY, "Attaching RU %d antenna %d to gNB antenna %d\n", gNB->RU_list[ru_id]->idx, i, aa);
         gNB->common_vars.rxdataF[aa] = (c16_t *)gNB->RU_list[ru_id]->common.rxdataF[i];
       }

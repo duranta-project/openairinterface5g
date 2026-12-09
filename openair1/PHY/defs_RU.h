@@ -66,7 +66,7 @@ typedef struct {
   /// - first index: rx antenna [0..nb_antennas_rx[
   /// - second index: ? [0..samples_per_frame[
   int32_t **txdata;
-  /// \brief holds the transmit data after beamforming in the frequency domain (1 slot).
+  /// \brief LTE only: holds the transmit data after beamforming in the frequency domain (1 slot).
   /// - first index: tx antenna [0..nb_antennas_tx[
   /// - second index: sample [0..samples_per_slot_woCP]
   int32_t **txdataF_BF;
@@ -514,10 +514,6 @@ typedef struct RU_t_s {
   void (*eNB_top)(struct PHY_VARS_eNB_s *eNB, int frame_rx, int subframe_rx, char *string, struct RU_t_s *ru);
   void (*gNB_top)(struct PHY_VARS_gNB_s *gNB, int frame_rx, int slot_rx, char *string, struct RU_t_s *ru);
 
-  /// Timing data copy statistics (TX)
-  time_stats_t txdataF_copy_stats;
-  /// Timing statistics (TX)
-  time_stats_t precoding_stats;
   /// Timing statistics
   time_stats_t ofdm_demod_stats;
   /// Timing statistics (TX)
@@ -526,12 +522,8 @@ typedef struct RU_t_s {
   time_stats_t ofdm_total_stats;
   /// Timing wait statistics
   time_stats_t ofdm_demod_wait_stats;
-  /// Timing wakeup statistics
-  time_stats_t ofdm_demod_wakeup_stats;
   /// Timing wait statistics (TX)
   time_stats_t ofdm_mod_wait_stats;
-  /// Timing wakeup statistics (TX)
-  time_stats_t ofdm_mod_wakeup_stats;
   /// Timing statistics (RX Fronthaul + Decompression)
   time_stats_t rx_fhaul;
   /// Timing statistics (TX Fronthaul + Compression)
