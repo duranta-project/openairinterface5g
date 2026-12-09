@@ -158,6 +158,12 @@ static int configure_dpdk_port(uint16_t port_id, fh_io_config_t *conf, struct rt
   return 0;
 }
 
+// Poll loop hook: packets the NIC refused go out as soon as it takes them
+static void flush_refused(void *user_data)
+{
+  fh_send_flush((fh_send_t *)user_data);
+}
+
 int fh_io_init(fh_io_t *io, fh_io_config_t *conf)
 {
   if (!io || !conf || !conf->name || conf->num_ports == 0)
@@ -250,6 +256,8 @@ int fh_io_init(fh_io_t *io, fh_io_config_t *conf)
     fprintf(stderr, "Unsupported number of ports: %d\n", conf->num_ports);
     return -1;
   }
+  if (conf->retry_refused)
+    fh_recv_set_poll_cb(&io->recv, flush_refused, &io->send);
   return 0;
 }
 
@@ -272,7 +280,10 @@ int fh_io_send(fh_io_t *io, struct rte_mbuf **mbufs, uint32_t num_mbufs)
     mbufs[kept++] = mbufs[i];
   }
 
-  return fh_send_immediate(&io->send, mbufs, kept);
+  if (!io->conf.retry_refused)
+    return fh_send_immediate(&io->send, mbufs, kept);
+  fh_send_ordered(&io->send, mbufs, kept);
+  return kept;
 }
 
 int fh_io_run(fh_io_t *io, unsigned int worker_lcore)
@@ -288,6 +299,7 @@ void fh_io_stop(fh_io_t *io)
 
 void fh_io_cleanup(fh_io_t *io)
 {
+  fh_send_cleanup(&io->send);
   for (int i = 0; i < io->num_flows; i++) {
     rte_flow_destroy(io->flows[i].port_id, io->flows[i].flow, NULL);
   }

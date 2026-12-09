@@ -126,6 +126,7 @@ void *du_fh_init(du_fh_config_t *cfg)
   fh->io_config.mbuf_data_room = required_mtu + RTE_ETHER_HDR_LEN + RTE_ETHER_CRC_LEN + RTE_PKTMBUF_HEADROOM;
   fh->io_config.mbuf_count = 8192;
   fh->io_config.mtu = cfg->mtu;
+  fh->io_config.retry_refused = true;
 
   if (fh_io_init(&fh->io, &fh->io_config) < 0) {
     free(fh);
@@ -328,4 +329,8 @@ void du_fh_print_stats(void *handle)
   du_fh_t *fh = (du_fh_t *)handle;
   du_packet_processor_print_stats(fh->packet_processor);
   du_tx_print_stats(fh->tx_scheduler);
+  if (fh->io.send.backlog_queued > 0)
+    LOG_I(HW, "  NIC Refused, Sent Later: %lu\n", fh->io.send.backlog_queued - fh->io.send.backlog_count);
+  if (fh->io.send.backlog_full > 0)
+    LOG_I(HW, "  NIC Refused, Backlog Full Drops: %lu\n", fh->io.send.backlog_full);
 }
