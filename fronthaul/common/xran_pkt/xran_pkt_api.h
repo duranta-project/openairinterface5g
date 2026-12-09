@@ -4,6 +4,8 @@
  * Copyright 2026 OpenAirInterface Authors
  */
 
+#pragma once
+
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpacked-not-aligned"
 #include "xran_pkt_up.h"
