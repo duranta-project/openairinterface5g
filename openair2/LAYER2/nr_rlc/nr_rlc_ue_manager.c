@@ -74,6 +74,20 @@ nr_rlc_ue_t *nr_rlc_manager_get_ue(nr_rlc_ue_manager_t *_m, int ue_id)
     if (m->ue_list[i]->ue_id == ue_id)
       return m->ue_list[i];
 
+  return NULL;
+}
+
+/* must be called with lock acquired */
+nr_rlc_ue_t *nr_rlc_manager_new_ue(nr_rlc_ue_manager_t *_m, int ue_id)
+{
+  nr_rlc_ue_manager_internal_t *m = _m;
+
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(m, ue_id);
+  if (ue != NULL) {
+    LOG_W(RLC, "UE %d already exists\n", ue_id);
+    return ue;
+  }
+
   LOG_D(RLC, "New UE with ID %d\n", ue_id);
 
   m->ue_count++;
