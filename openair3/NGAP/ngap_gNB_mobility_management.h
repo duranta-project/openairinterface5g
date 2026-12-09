@@ -18,6 +18,7 @@ NGAP_NGAP_PDU_t *encode_ng_handover_request_ack(ngap_handover_request_ack_t *msg
 void free_ng_handover_req_ack(ngap_handover_request_ack_t *msg);
 int decode_ng_handover_command(ngap_handover_command_t *msg, NGAP_NGAP_PDU_t *pdu);
 void free_ng_handover_command(ngap_handover_command_t *msg);
+int decode_ng_handover_preparation_failure(ngap_handover_preparation_failure_t *out, const NGAP_NGAP_PDU_t *pdu);
 NGAP_NGAP_PDU_t *encode_ng_handover_notify(const ngap_handover_notify_t *msg);
 NGAP_NGAP_PDU_t *encode_ng_ul_ran_status_transfer(const ngap_ran_status_transfer_t *msg);
 NGAP_NGAP_PDU_t *encode_ng_handover_cancel(const ngap_handover_cancel_t *msg);

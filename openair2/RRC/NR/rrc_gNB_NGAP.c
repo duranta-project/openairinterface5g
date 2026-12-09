@@ -1599,6 +1599,30 @@ int rrc_gNB_send_NGAP_ul_ran_status_transfer(gNB_RRC_INST *rrc,
   return 0;
 }
 
+/** @brief Process NG Handover Preparation Failure on the source (8.4.1.3 3GPP TS 38.413):
+ *         the handover is aborted and the UE stays on the source */
+void rrc_gNB_process_HandoverPreparationFailure(gNB_RRC_INST *rrc, const ngap_handover_preparation_failure_t *msg)
+{
+  rrc_gNB_ue_context_t *ue_context_p = rrc_gNB_get_ue_context(rrc, msg->gNB_ue_ngap_id);
+  if (ue_context_p == NULL) {
+    LOG_W(NR_RRC, "Handover Preparation Failure: unknown UE context (gNB_ue_ngap_id %u)\n", msg->gNB_ue_ngap_id);
+    return;
+  }
+  gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
+
+  if (!UE->ho_context || !UE->ho_context->source) {
+    LOG_W(NR_RRC, "UE %u: Handover Preparation Failure but no source handover context, dropping\n", UE->rrc_ue_id);
+    return;
+  }
+
+  LOG_E(NR_RRC,
+        "N2 HO source: UE %u: Handover Preparation Failure (cause %d/%d), handover aborted, UE stays on source\n",
+        UE->rrc_ue_id,
+        msg->cause.type,
+        msg->cause.value);
+  nr_rrc_finalize_ho(UE);
+}
+
 /** @brief Process NG Handover Command on Source gNB */
 void rrc_gNB_process_HandoverCommand(gNB_RRC_INST *rrc, const ngap_handover_command_t *msg)
 {
