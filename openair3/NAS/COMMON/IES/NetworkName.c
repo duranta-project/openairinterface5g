@@ -17,6 +17,8 @@ int decode_network_name(NetworkName *networkname, uint8_t iei, uint8_t *buffer, 
   uint8_t ielen = 0;
   int decode_result;
 
+  CHECK_PDU_POINTER_AND_LENGTH_DECODER(buffer, NETWORK_NAME_MINIMUM_LENGTH, len);
+
   if (iei > 0) {
     CHECK_IEI_DECODER(iei, *buffer);
     decoded++;
@@ -24,18 +26,20 @@ int decode_network_name(NetworkName *networkname, uint8_t iei, uint8_t *buffer, 
 
   ielen = *(buffer + decoded);
   decoded++;
+  CHECK_LENGTH_DECODER(ielen, 1);
   CHECK_LENGTH_DECODER(len - decoded, ielen);
 
-  if (((*buffer >> 7) & 0x1) != 1) {
+  if (((*(buffer + decoded) >> 7) & 0x1) != 1) {
     errorCodeDecoder = TLV_DECODE_VALUE_DOESNT_MATCH;
     return TLV_DECODE_VALUE_DOESNT_MATCH;
   }
 
-  networkname->codingscheme = (*(buffer + decoded) >> 5) & 0x7;
-  networkname->addci = (*(buffer + decoded) >> 4) & 0x1;
-  networkname->numberofsparebitsinlastoctet = (*(buffer + decoded) >> 1) & 0x7;
+  networkname->codingscheme = (*(buffer + decoded) >> 4) & 0x7;
+  networkname->addci = (*(buffer + decoded) >> 3) & 0x1;
+  networkname->numberofsparebitsinlastoctet = *(buffer + decoded) & 0x7;
+  decoded++;
 
-  if ((decode_result = decode_octet_string(&networkname->textstring, ielen, buffer + decoded, len - decoded)) < 0)
+  if ((decode_result = decode_octet_string(&networkname->textstring, ielen - 1, buffer + decoded, len - decoded)) < 0)
     return decode_result;
   else
     decoded += decode_result;
