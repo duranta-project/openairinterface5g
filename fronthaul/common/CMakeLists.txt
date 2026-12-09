@@ -25,6 +25,10 @@ target_include_directories(fh_common INTERFACE ./)
 
 add_subdirectory(xran_pkt)
 
+add_library(fh_io fh_io.c)
+target_include_directories(fh_io PUBLIC ./)
+target_link_libraries(fh_io PUBLIC fh_common xran_pkt PkgConfig::dpdk PRIVATE UTIL)
+
 if (ENABLE_TESTS)
     add_subdirectory(tests)
 endif()

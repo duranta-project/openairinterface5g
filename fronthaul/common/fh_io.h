@@ -2,26 +2,38 @@
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  */
 
-#ifndef ORU_IO_H
-#define ORU_IO_H
+#ifndef FH_IO_H
+#define FH_IO_H
 
 #include <stdint.h>
 #include <stdbool.h>
-#include <rte_ether.h>
+#include <rte_ethdev.h>
 #include <rte_mbuf.h>
+#include <rte_flow.h>
 #include "fh_timer.h"
 #include "fh_send.h"
 #include "fh_recv.h"
+#include "xran_pkt_api.h"
 
-#define MAX_RU_PORTS 2
-#define MAX_DU_MACS 2
+// The eCPRI framing shared by the O-RU and O-DU libraries: DPDK ports, the flow rules that steer
+// the peer's eCPRI frames to the RX queue, the mbuf pools, and the fh_timer, fh_send and fh_recv
+// instances. It adds the Ethernet header to outgoing packets and strips it from incoming ones.
+
+#define FH_IO_MAX_PORTS 2
+#define FH_IO_MAX_PEER_MACS 2
 #define ECPRI_ETHER_TYPE 0xAEFE
-#define MAX_CONFIGURED_FLOWS MAX_RU_PORTS *MAX_DU_MACS * 2
+#define FH_IO_MAX_FLOWS (FH_IO_MAX_PORTS * FH_IO_MAX_PEER_MACS * 2)
+
+// Called with every packet fh_io_send() is about to transmit, after its Ethernet header was added
+typedef void (*fh_io_tx_cb)(struct rte_mbuf *pkt, void *user_data);
 
 typedef struct {
-  uint16_t port_ids[MAX_RU_PORTS];
+  const char *name; // prefix of the mbuf pool names, unique per instance
+  uint16_t port_ids[FH_IO_MAX_PORTS];
   uint16_t num_ports;
-  struct rte_ether_addr du_macs[MAX_DU_MACS];
+  // MACs of the other end: the O-DU's on an O-RU, the O-RU's on an O-DU. One for both planes or
+  // one per plane; packets go to the first.
+  struct rte_ether_addr peer_macs[FH_IO_MAX_PEER_MACS];
   uint16_t num_macs;
   int numerology;
   fh_clock_timebase_t clock_timebase;
@@ -29,91 +41,106 @@ typedef struct {
   void *rx_user_data;
   fh_timer_cb timer_cb;
   void *timer_user_data;
-
-  // DPDK parameters
+  fh_io_tx_cb tx_cb; // optional
+  void *tx_user_data;
+  // Mbuf pool configuration
   uint16_t mbuf_data_room;
   uint32_t mbuf_count;
   uint16_t mtu;
-} oru_io_config_t;
+} fh_io_config_t;
 
 typedef struct {
   struct rte_flow *flow;
-  int port_id;
-} flow_config_t;
+  uint16_t port_id;
+} fh_io_flow_t;
 
 typedef struct {
   fh_timer_t timer;
   fh_send_t send;
   fh_recv_t recv;
-  oru_io_config_t conf;
-  struct rte_ether_addr local_macs[MAX_RU_PORTS];
-  uint16_t mtus[MAX_RU_PORTS];
+  fh_io_config_t conf;
+  struct rte_ether_addr local_macs[FH_IO_MAX_PORTS];
+  uint16_t mtus[FH_IO_MAX_PORTS];
   struct rte_mempool *rx_pool;
   struct rte_mempool *tx_pool;
   uint16_t mbuf_size;
-  flow_config_t configured_flows[MAX_CONFIGURED_FLOWS];
-  int num_configured_flows;
-} oru_io_t;
+  fh_io_flow_t flows[FH_IO_MAX_FLOWS];
+  int num_flows;
+} fh_io_t;
 
 /**
- * @brief Initialize the O-RU Fronthaul library.
- * This function orchestrates timer, send, and recv components,
- * and configures hardware rte_flows for eCPRI filtering.
+ * @brief Initialize the fronthaul I/O: timer, send and receive components, and the rte_flows that
+ * filter the peer's eCPRI frames.
  *
- * @param io Pointer to ru_io handle
- * @param conf Pointer to RU configuration (ports, MACs, numerology, callbacks)
+ * @param io Pointer to fh_io handle
+ * @param conf Pointer to the configuration (ports, MACs, numerology, callbacks)
  * @return int 0 on success, negative on error
  */
-int oru_io_init(oru_io_t *io, oru_io_config_t *conf);
+int fh_io_init(fh_io_t *io, fh_io_config_t *conf);
 
 /**
- * @brief Send U-Plane traffic to the primary O-DU MAC.
- * Automatically prepends Ethernet header before symbol-scheduled transmission.
+ * @brief Send packets to the first peer MAC.
+ * Prepends the Ethernet header and transmits immediately.
  *
- * @param io Pointer to ru_io handle
- * @param mbufs Array of user-plane mbufs
+ * @param io Pointer to fh_io handle
+ * @param mbufs Array of packets, starting at the eCPRI header
  * @param num_mbufs Number of mbufs
  * @return int Number of mbufs enqueued, or negative on error
  */
-int oru_io_send_uplane(oru_io_t *io, struct rte_mbuf **mbufs, uint32_t num_mbufs);
+int fh_io_send(fh_io_t *io, struct rte_mbuf **mbufs, uint32_t num_mbufs);
 
 /**
- * @brief Register a callback for high-precision symbol timer events.
+ * @brief Run the fronthaul loops.
  *
- * @param io Pointer to ru_io handle
- * @param cb Callback function
- * @param user_data User data for callback
- */
-void oru_io_register_timer_cb(oru_io_t *io, fh_timer_cb cb, void *user_data);
-
-/**
- * @brief Run the Radio Unit fronthaul loops.
- *
- * @param io Pointer to ru_io handle
+ * @param io Pointer to fh_io handle
  * @param worker_lcore Lcore ID to run the integrated receiver and timer
  * @return int 0 on success, negative on error
  */
-int oru_io_run(oru_io_t *io, unsigned int worker_lcore);
+int fh_io_run(fh_io_t *io, unsigned int worker_lcore);
 
 /**
- * @brief Stop the Radio Unit loops.
+ * @brief Stop the fronthaul loops.
  *
- * @param io Pointer to ru_io handle
+ * @param io Pointer to fh_io handle
  */
-void oru_io_stop(oru_io_t *io);
+void fh_io_stop(fh_io_t *io);
 
 /**
- * @brief Clean up ru_io resources.
+ * @brief Clean up fh_io resources.
  *
- * @param io Pointer to ru_io handle
+ * @param io Pointer to fh_io handle
  */
-void oru_io_cleanup(oru_io_t *io);
+void fh_io_cleanup(fh_io_t *io);
 
 /**
  * @brief get mbuf
- * @param io Pointer to ru_io handle
- * @return struct rte_mempool * Pointer to mbuf pool
+ * @param io Pointer to fh_io handle
+ * @return struct rte_mbuf * A packet buffer from the TX pool
  */
-struct rte_mbuf *oru_io_get_sendbuf(oru_io_t *io);
+struct rte_mbuf *fh_io_get_sendbuf(fh_io_t *io);
 
-#endif /* RU_FH_H */
+/**
+ * @brief Strip the Ethernet and VLAN headers of a received eCPRI frame.
+ *
+ * @param pkt A received frame
+ * @return int The eCPRI message type, or -1 if the frame is not eCPRI (it is then left untouched)
+ */
+static inline int fh_io_ecpri_message_type(struct rte_mbuf *pkt)
+{
+  struct rte_ether_hdr *eth = rte_pktmbuf_mtod(pkt, struct rte_ether_hdr *);
+  uint16_t eth_type = rte_be_to_cpu_16(eth->ether_type);
+  size_t hdr_len = sizeof(struct rte_ether_hdr);
+
+  if (eth_type == RTE_ETHER_TYPE_VLAN) {
+    struct rte_vlan_hdr *vlan = (struct rte_vlan_hdr *)(eth + 1);
+    eth_type = rte_be_to_cpu_16(vlan->eth_proto);
+    hdr_len += sizeof(struct rte_vlan_hdr);
+  }
+  if (eth_type != ECPRI_ETHER_TYPE)
+    return -1;
+  rte_pktmbuf_adj(pkt, hdr_len);
+  struct xran_ecpri_hdr *ecpri_hdr = rte_pktmbuf_mtod(pkt, struct xran_ecpri_hdr *);
+  return ecpri_hdr->cmnhdr.bits.ecpri_mesg_type;
+}
+
+#endif /* FH_IO_H */

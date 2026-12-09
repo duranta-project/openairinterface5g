@@ -9,7 +9,7 @@
 #include "common/utils/utils.h"
 #include "fh_timer.h"
 #include "nr/nr_common.h"
-#include "oru_io.h"
+#include "fh_io.h"
 #include "platform_types.h"
 #include "xran_pkt_api.h"
 #include <rte_eal.h>
@@ -20,8 +20,8 @@
 #include <sched.h>
 
 typedef struct {
-  oru_io_t io;
-  oru_io_config_t io_config;
+  fh_io_t io;
+  fh_io_config_t io_config;
   oru_fh_config_t cfg;
   void *packet_processor;
 } oru_fh_t;
@@ -43,34 +43,24 @@ static void rx_cb(struct rte_mbuf **pkts, uint16_t n, void *user_data)
   for (int i = 0; i < n; i++) {
     struct rte_mbuf *pkt = pkts[i];
     oru_pcap_write_rx_frame(pkt);
-    struct rte_ether_hdr *eth = rte_pktmbuf_mtod(pkt, struct rte_ether_hdr *);
-    uint16_t eth_type = rte_be_to_cpu_16(eth->ether_type);
-    size_t hdr_len = sizeof(struct rte_ether_hdr);
-
-    if (eth_type == 0x8100) { // VLAN
-      struct rte_vlan_hdr *vlan = (struct rte_vlan_hdr *)(eth + 1);
-      eth_type = rte_be_to_cpu_16(vlan->eth_proto);
-      hdr_len += sizeof(struct rte_vlan_hdr);
-    }
-
-    if (eth_type == ECPRI_ETHER_TYPE) {
-      rte_pktmbuf_adj(pkt, hdr_len);
-      struct xran_ecpri_hdr *ecpri_hdr = rte_pktmbuf_mtod(pkt, struct xran_ecpri_hdr *);
-      switch (ecpri_hdr->cmnhdr.bits.ecpri_mesg_type) {
-        case ECPRI_IQ_DATA:
-          handle_uplane_packet(fh->packet_processor, pkt);
-          break;
-        case ECPRI_RT_CONTROL_DATA:
-          handle_cplane_packet(fh->packet_processor, pkt);
-          break;
-        default:
-          rte_pktmbuf_free(pkt);
-          break;
-      }
-    } else {
-      rte_pktmbuf_free(pkt);
+    switch (fh_io_ecpri_message_type(pkt)) {
+      case ECPRI_IQ_DATA:
+        handle_uplane_packet(fh->packet_processor, pkt);
+        break;
+      case ECPRI_RT_CONTROL_DATA:
+        handle_cplane_packet(fh->packet_processor, pkt);
+        break;
+      default:
+        rte_pktmbuf_free(pkt);
+        break;
     }
   }
+}
+
+static void tx_cb(struct rte_mbuf *pkt, void *user_data)
+{
+  (void)user_data;
+  oru_pcap_write_uplane(pkt, oru_pcap_mbuf_is_prach(pkt));
 }
 
 static void timer_cb(uint64_t s_abs, void *user_data)
@@ -86,8 +76,8 @@ void *oru_fh_init(oru_fh_config_t *cfg)
 
   char *argv[64];
   int argc = 0;
-  char vdev_args[MAX_RU_PORTS][64];
-  char device_names[MAX_RU_PORTS][RTE_DEV_NAME_MAX_LEN];
+  char vdev_args[FH_IO_MAX_PORTS][64];
+  char device_names[FH_IO_MAX_PORTS][RTE_DEV_NAME_MAX_LEN];
   int vdev_idx = 0;
   argv[argc++] = "oru_fh";
   for (int i = 0; i < cfg->dpdk_conf.num_dpdk_devices; i++) {
@@ -175,6 +165,7 @@ void *oru_fh_init(oru_fh_config_t *cfg)
   oru_fh_t *fh = (oru_fh_t *)malloc_or_fail(sizeof(oru_fh_t));
   memset(fh, 0, sizeof(oru_fh_t));
   fh->cfg = *cfg;
+  fh->io_config.name = "oru";
   fh->io_config.numerology = cfg->numerology;
   fh->io_config.clock_timebase = cfg->clock_timebase;
   fh->io_config.num_ports = cfg->dpdk_conf.num_dpdk_devices;
@@ -188,7 +179,7 @@ void *oru_fh_init(oru_fh_config_t *cfg)
 
   fh->io_config.num_macs = cfg->num_du_mac_addrs;
   for (int i = 0; i < cfg->num_du_mac_addrs; i++) {
-    if (rte_ether_unformat_addr(cfg->du_mac_addrs[i], &fh->io_config.du_macs[i]) < 0) {
+    if (rte_ether_unformat_addr(cfg->du_mac_addrs[i], &fh->io_config.peer_macs[i]) < 0) {
       fprintf(stderr, "Invalid MAC address: %s\n", cfg->du_mac_addrs[i]);
       free(fh);
       return NULL;
@@ -199,6 +190,7 @@ void *oru_fh_init(oru_fh_config_t *cfg)
   fh->io_config.rx_user_data = fh;
   fh->io_config.timer_cb = timer_cb;
   fh->io_config.timer_user_data = fh;
+  fh->io_config.tx_cb = tx_cb;
 
   // DPDK Port and Mbuf Pool configuration
   uint16_t header_size = sizeof(struct xran_up_pkt_hdr);
@@ -215,7 +207,7 @@ void *oru_fh_init(oru_fh_config_t *cfg)
   fh->io_config.mbuf_count = 8192; // Default pool size
   fh->io_config.mtu = cfg->mtu;
 
-  if (oru_io_init(&fh->io, &fh->io_config) < 0) {
+  if (fh_io_init(&fh->io, &fh->io_config) < 0) {
     free(fh);
     return NULL;
   }
@@ -233,8 +225,8 @@ void *oru_fh_init(oru_fh_config_t *cfg)
                                                cfg->tdd_pattern.num_dl_symbols,
                                                cfg->tdd_pattern.num_ul_symbols,
                                                cfg->tdd_pattern.tdd_pattern_length_slots,
-                                               (alloc_func_t)oru_io_get_sendbuf,
-                                               (send_func_t)oru_io_send_uplane,
+                                               (alloc_func_t)fh_io_get_sendbuf,
+                                               (send_func_t)fh_io_send,
                                                &fh->io,
                                                cfg->mtu,
                                                &cfg->eaxc_lists,
@@ -252,7 +244,7 @@ void oru_fh_cleanup(void *handle)
   if (fh->packet_processor) {
     cleanup_packet_processor(fh->packet_processor);
   }
-  oru_io_cleanup(&fh->io);
+  fh_io_cleanup(&fh->io);
   free(fh);
 }
 
@@ -359,7 +351,7 @@ int oru_fh_start(void *handle)
     return -1;
   oru_fh_t *fh = (oru_fh_t *)handle;
 
-  return oru_io_run(&fh->io, fh->cfg.rx_core);
+  return fh_io_run(&fh->io, fh->cfg.rx_core);
 }
 
 void oru_fh_stop(void *handle)
@@ -368,7 +360,7 @@ void oru_fh_stop(void *handle)
     return;
   oru_fh_t *fh = (oru_fh_t *)handle;
   print_packet_processor_stats(fh->packet_processor);
-  oru_io_stop(&fh->io);
+  fh_io_stop(&fh->io);
 
   // Wait for worker thread to finish
   if (fh->cfg.rx_core != -1 && fh->cfg.rx_core != RTE_MAX_LCORE)

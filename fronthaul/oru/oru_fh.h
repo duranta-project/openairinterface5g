@@ -5,13 +5,13 @@
 #ifndef __OAIORAN_RU_H__
 #define __OAIORAN_RU_H__
 
-#include "oru_io.h"
+#include "fh_io.h"
 #include <stdint.h>
 #include "fh_compression.h"
 #include "oru_packet_processor.h"
 
 typedef struct {
-  char *dpdk_devices[MAX_RU_PORTS];
+  char *dpdk_devices[FH_IO_MAX_PORTS];
   int num_dpdk_devices;
   char **extra_eal_args;
   int num_extra_eal_args;
@@ -32,7 +32,7 @@ typedef struct {
   // MTU configuration
   uint16_t mtu;
   // DU mac addreses, used to prepare Ethernet headers
-  char *du_mac_addrs[MAX_RU_PORTS];
+  char *du_mac_addrs[FH_IO_MAX_PORTS];
   int num_du_mac_addrs;
   // DPDK configuration
   oru_fh_dpdk_config_t dpdk_conf;
