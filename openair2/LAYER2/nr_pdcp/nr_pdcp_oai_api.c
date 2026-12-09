@@ -96,7 +96,7 @@ nr_pdcp_entity_t *nr_pdcp_get_rb(nr_pdcp_ue_t *ue, int rb_id, bool srb_flag)
 /****************************************************************************/
 
 typedef struct {
-  protocol_ctxt_t ctxt_pP;
+  ue_id_t         ue_id;
   srb_flag_t      srb_flagP;
   rb_id_t         rb_id;
   sdu_size_t      sdu_buffer_size;
@@ -115,7 +115,7 @@ typedef struct {
 
 static pdcp_data_ind_queue pq;
 
-void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
+void do_pdcp_data_ind(ue_id_t UEid,
                       const srb_flag_t srb_flagP,
                       const rb_id_t rb_id,
                       const sdu_size_t sdu_buffer_size,
@@ -123,19 +123,8 @@ void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
 {
   nr_pdcp_ue_t *ue;
   nr_pdcp_entity_t *rb;
-  ue_id_t UEid = ctxt_pP->rntiMaybeUEid;
 
-  if (ctxt_pP->module_id != 0 ||
-      //ctxt_pP->enb_flag != 1 ||
-      ctxt_pP->instance != 0 ||
-      ctxt_pP->eNB_index != 0 ||
-      ctxt_pP->brOption != 0) {
-    LOG_E(PDCP, "%s:%d:%s: fatal\n", __FILE__, __LINE__, __FUNCTION__);
-    exit(1);
-  }
-
-  if (ctxt_pP->enb_flag)
-    T(T_ENB_PDCP_UL, T_INT(ctxt_pP->module_id), T_INT(UEid), T_INT(rb_id), T_INT(sdu_buffer_size));
+  T(T_ENB_PDCP_UL, T_INT(0), T_INT(UEid), T_INT(rb_id), T_INT(sdu_buffer_size));
 
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
   ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, UEid);
@@ -162,7 +151,7 @@ static void *pdcp_data_ind_thread(void *_)
     i = pq.start;
     if (pthread_mutex_unlock(&pq.m) != 0) abort();
 
-    do_pdcp_data_ind(&pq.q[i].ctxt_pP,
+    do_pdcp_data_ind(pq.q[i].ue_id,
                      pq.q[i].srb_flagP,
                      pq.q[i].rb_id,
                      pq.q[i].sdu_buffer_size,
@@ -192,7 +181,7 @@ static void init_nr_pdcp_data_ind_queue(void)
   }
 }
 
-static void enqueue_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
+static void enqueue_pdcp_data_ind(ue_id_t ue_id,
                                   const srb_flag_t srb_flagP,
                                   const rb_id_t rb_id,
                                   const sdu_size_t sdu_buffer_size,
@@ -223,7 +212,7 @@ static void enqueue_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
   i = (pq.start + pq.length) % PDCP_DATA_IND_QUEUE_SIZE;
   pq.length++;
 
-  pq.q[i].ctxt_pP         = *ctxt_pP;
+  pq.q[i].ue_id           = ue_id;
   pq.q[i].srb_flagP       = srb_flagP;
   pq.q[i].rb_id           = rb_id;
   pq.q[i].sdu_buffer_size = sdu_buffer_size;
@@ -233,13 +222,13 @@ static void enqueue_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
   if (pthread_mutex_unlock(&pq.m) != 0) abort();
 }
 
-bool nr_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
+bool nr_pdcp_data_ind(ue_id_t ue_id,
                       const srb_flag_t srb_flagP,
                       const rb_id_t rb_id,
                       const sdu_size_t sdu_buffer_size,
                       uint8_t *const sdu_buffer)
 {
-  enqueue_pdcp_data_ind(ctxt_pP, srb_flagP, rb_id, sdu_buffer_size, sdu_buffer);
+  enqueue_pdcp_data_ind(ue_id, srb_flagP, rb_id, sdu_buffer_size, sdu_buffer);
   return true;
 }
 
@@ -384,7 +373,6 @@ void deliver_pdu_srb_rlc(void *data, ue_id_t ue_id, int srb_id, char *buf, int s
   DevAssert(data == NULL);
   DevAssert(buf != NULL && size > 0);
 
-  protocol_ctxt_t ctxt = {.enb_flag = 0, .rntiMaybeUEid = ue_id};
   uint8_t *memblock = malloc16(size);
   if (memblock == NULL) {
     LOG_E(PDCP, "%s(): malloc16 failed size %d\n", __func__, size);
@@ -392,7 +380,7 @@ void deliver_pdu_srb_rlc(void *data, ue_id_t ue_id, int srb_id, char *buf, int s
   }
   memcpy(memblock, buf, size);
   LOG_D(PDCP, "%s(): (srb %d) enqueue rlc_data_req size %d\n", __func__, srb_id, size);
-  nr_rlc_enqueue_data_req(&ctxt, SRB_FLAG_YES, srb_id, sdu_id, size, memblock, ue_id, false);
+  nr_rlc_enqueue_data_req(ue_id, SRB_FLAG_YES, srb_id, sdu_id, size, memblock, ue_id, false);
 }
 
 /* truly defined for gNB in max_count_reached.c, but needed here to compile nr-uesoftmodem */
@@ -880,7 +868,7 @@ void nr_pdcp_reestablishment(ue_id_t ue_id,
   nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
 }
 
-bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
+bool nr_pdcp_data_req_drb(ue_id_t ue_id,
                           const srb_flag_t srb_flagP,
                           const rb_id_t rb_id,
                           const mui_t muiP,
@@ -896,17 +884,6 @@ bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
   LOG_D(PDCP, "%s() called, size %d\n", __func__, sdu_buffer_size);
   nr_pdcp_ue_t *ue;
   nr_pdcp_entity_t *rb;
-  ue_id_t ue_id = ctxt_pP->rntiMaybeUEid;
-
-  if (ctxt_pP->module_id != 0 ||
-      //ctxt_pP->enb_flag != 1 ||
-      ctxt_pP->instance != 0 ||
-      ctxt_pP->eNB_index != 0 /*||
-      ctxt_pP->configured != 1 ||
-      ctxt_pP->brOption != 0*/) {
-    LOG_E(PDCP, "%s:%d:%s: fatal\n", __FILE__, __LINE__, __FUNCTION__);
-    exit(1);
-  }
 
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
 
