@@ -15,6 +15,8 @@
 #include <string.h>
 #include <rte_byteorder.h>
 
+#define XRAN_IQ_BITS_UNCOMPRESSED 16 /* xRAN table 7.7.1.1-1: udIqWidth=0 means 16-bit samples */
+
 /* Convert, in place, the 64-bit section header word at p between big endian and CPU order. Packet section headers are not
  * 8-byte aligned in the mbuf, so go through memcpy instead of dereferencing a uint64_t pointer. */
 static inline void xran_swap_be64_inplace(void *p)

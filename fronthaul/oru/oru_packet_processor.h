@@ -5,6 +5,7 @@
 #pragma once
 
 #include "fh_compression.h"
+#include "fh_histogram.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -13,7 +14,6 @@
 extern "C" {
 #endif
 
-#define HIST_SIZE 64
 #define ORU_MAX_BF_WEIGHTS 64
 #define MAX_DL_STREAMS_PER_SYMBOL 16 // cap on distinct (eaxc, beam) pairs declared for one DL symbol
 // Cap on U-Plane PRB-run fragments stored for one DL symbol, across all (eaxc, beam) pairs. O-RAN CUS
@@ -74,12 +74,6 @@ oru_eaxc_lists_t oru_eaxc_ru_port_lists(int prach_eaxc_offset);
 void oru_eaxc_map_init(oru_eaxc_map_t *map, const oru_eaxc_lists_t *lists);
 // Flow of a C-Plane message: Section Type 3 is PRACH, Section Type 1 is DL, or SRS if eaxc is an SRS eAxC, else UL
 oru_flow_t oru_eaxc_classify(const oru_eaxc_map_t *map, bool prach, bool dl, uint16_t eaxc);
-
-typedef struct {
-  uint64_t hist[HIST_SIZE];
-  int64_t sum;
-  uint64_t count;
-} txrx_histogram_t;
 
 // One continuous PRB run, decompressed. read_dl_iq_streams() returns these ungrouped - more than
 // one stream can share an ant_id (multiple beams on one eaxc) or a beam_id (one beam split across
@@ -163,10 +157,10 @@ typedef struct {
   uint64_t prach_jobs_pool_exhausted; // PRACH start symbols for one slot and stream exceeded MAX_PRACH_JOBS
   uint64_t prach_fdm_unsupported; // PRACH sections dropped as a second FDM occasion at the same start symbol
   uint64_t prach_sections_unserved; // PRACH sections released without any U-Plane sent, e.g. TDM occasions nr-oru doesn't extract
-  txrx_histogram_t dl_uplane_hist;
-  txrx_histogram_t dl_cplane_hist;
-  txrx_histogram_t ul_cplane_hist;
-  txrx_histogram_t prach_cplane_hist;
+  fh_histogram_t dl_uplane_hist;
+  fh_histogram_t dl_cplane_hist;
+  fh_histogram_t ul_cplane_hist;
+  fh_histogram_t prach_cplane_hist;
   int64_t ul_uplane_ota_delay_sum;
   uint64_t ul_uplane_ota_delay_count;
 } oru_packet_processor_stats_t;

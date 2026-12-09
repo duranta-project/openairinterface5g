@@ -45,6 +45,12 @@ add_dependencies(tests test_fh_io)
 add_test(NAME test_fh_io COMMAND test_fh_io ${DPDK_TEST_ARGS} "-m" "1024" "--file-prefix=test_fh_io" "--vdev=net_null0" "--vdev=net_null1")
 set_property(TEST test_fh_io PROPERTY LABELS fronthaul)
 
+add_executable(test_fh_symbol test_fh_symbol.c)
+target_link_libraries(test_fh_symbol PRIVATE fh_common)
+add_dependencies(tests test_fh_symbol)
+add_test(NAME test_fh_symbol COMMAND test_fh_symbol)
+set_property(TEST test_fh_symbol PROPERTY LABELS fronthaul)
+
 add_executable(test_fh_compression test_fh_compression.c)
 target_link_libraries(test_fh_compression PRIVATE fh_compression)
 add_dependencies(tests test_fh_compression)

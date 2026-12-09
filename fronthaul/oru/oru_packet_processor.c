@@ -8,6 +8,7 @@
 #include "xran_pkt_bfw.h"
 #include "oru_packet_processor.h"
 #include "oru_pcap.h"
+#include "fh_symbol.h"
 #include <rte_byteorder.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -40,15 +41,9 @@
 #define NUM_CONCURRENT_UL_SYMBOL_WINDOWS 128
 #define NUM_EAXC_IDS (1 << 16)
 _Static_assert(ORU_MAX_SRS_EAXC < ORU_EAXC_NONE, "an SRS antenna index fits oru_eaxc_map_t.index");
-#define NR_NUMBER_OF_SUBFRAMES_PER_FRAME 10
-#define MAX_TDD_PATTERN_LENGTH_MS 10
-#define MAX_SLOTS_PER_MS 4
-#define SYMBOL_BITMASK_SIZE ((NR_SYMBOLS_PER_SLOT * MAX_TDD_PATTERN_LENGTH_MS * MAX_SLOTS_PER_MS + 7) / 8)
 #define MAX_SECTIONS_PER_DL_STREAM 16 // C-Plane sections (e.g. split PRB ranges) sharing one (eaxc, beam) stream in a DL symbol
 #define MAX_MBUFS_PER_SYMBOL 64
-#define MAX_SLOTS_PER_FRAME 160
 #define MAX_PRACH_JOBS 4 // PRACH C-Plane sections per slot and PRACH stream: one per start symbol (TDM occasion)
-#define XRAN_IQ_BITS_UNCOMPRESSED 16 /* xRAN table 7.7.1.1-1: udIqWidth=0 means 16-bit samples */
 #define NUM_SECTION_IDS 4096 // 12-bit sectionId
 #define SECTION_ID_UNCOUPLED 4095 // O-RAN CUS 7.5.3.1: sent when C-Plane and U-Plane aren't coupled via sectionId
 
@@ -122,7 +117,7 @@ typedef struct {
   dl_symbol_job_t dl_symbol_jobs[MAX_CONCURRENT_DL_JOBS];
   dl_symbol_job_t *dl_symbol_rx_window[NUM_CONCURRENT_DL_SYMBOL_WINDOWS];
   bool was_dl_symbol_completed[NUM_CONCURRENT_DL_SYMBOL_WINDOWS];
-  prach_job_t prach_jobs[MAX_SLOTS_PER_FRAME][MAX_ANTENNAS][MAX_PRACH_JOBS];
+  prach_job_t prach_jobs[FH_MAX_SLOTS_PER_FRAME][MAX_ANTENNAS][MAX_PRACH_JOBS];
   uint64_t current_absolute_symbol;
   uint64_t window_tail_symbol;
   uint64_t cplane_closed_tail_symbol;
@@ -142,8 +137,8 @@ typedef struct {
   int num_prb;
   oru_packet_processor_stats_t stats;
   thread_safe_stats_t thread_safe_stats;
-  uint8_t dl_symbol_bitmask[SYMBOL_BITMASK_SIZE];
-  uint8_t ul_symbol_bitmask[SYMBOL_BITMASK_SIZE];
+  uint8_t dl_symbol_bitmask[FH_SYMBOL_BITMASK_SIZE];
+  uint8_t ul_symbol_bitmask[FH_SYMBOL_BITMASK_SIZE];
   uint16_t symbol_bitmask_length;
   alloc_func_t alloc_func;
   send_func_t send_func;
@@ -160,16 +155,6 @@ typedef struct {
   uint16_t *ext11_beam_ids;
   c16_t *ext11_weights;
 } oru_packet_processor_context_t;
-
-static inline void set_bit(uint8_t *bits, uint64_t bit)
-{
-  bits[bit / 8] |= 1 << (bit % 8);
-}
-
-static inline int test_bit(uint8_t *bits, uint64_t bit)
-{
-  return bits[bit / 8] & (1 << (bit % 8));
-}
 
 // U-Plane packets carry (eaxc, section_id) - find which beam-stream declared that section_id.
 static dl_stream_slot_t *find_dl_stream_by_section(dl_symbol_job_t *job, uint8_t eaxc_id, uint16_t section_id)
@@ -221,15 +206,6 @@ static dl_fragment_t *add_dl_fragment(dl_symbol_job_t *job, uint8_t eaxc_id, uin
   return frag;
 }
 
-void txrx_window_histogram_count(txrx_histogram_t *hist, int32_t diff)
-{
-  int bin = diff + HIST_SIZE / 2;
-  bin = bin < 0 ? 0 : bin > HIST_SIZE - 1 ? HIST_SIZE - 1 : bin;
-  hist->sum += diff;
-  hist->count++;
-  hist->hist[bin]++;
-}
-
 void *init_packet_processor(int numerology,
                             int num_prb,
                             uint32_t T2a_cp_min_uS,
@@ -270,12 +246,10 @@ void *init_packet_processor(int numerology,
   ctx->ext11_beam_ids = malloc(ctx->ext11_max_bundles * sizeof(*ctx->ext11_beam_ids));
   ctx->ext11_weights = malloc((size_t)ctx->ext11_max_bundles * ORU_MAX_BF_WEIGHTS * sizeof(*ctx->ext11_weights));
   AssertFatal(ctx->ext11_beam_ids != NULL && ctx->ext11_weights != NULL, "ext11 buffer allocation failed\n");
-  uint32_t slots_per_subframe = 1 << numerology;
-  uint32_t symbol_duration_uS = 1000 / slots_per_subframe / NR_SYMBOLS_PER_SLOT;
-  ctx->T2a_min_cp_sym_diff = T2a_cp_min_uS / symbol_duration_uS;
-  ctx->T2a_max_cp_sym_diff = T2a_cp_max_uS / symbol_duration_uS;
-  ctx->T2a_min_up_dl_sym_diff = T2a_up_min_uS / symbol_duration_uS;
-  ctx->T2a_max_up_dl_sym_diff = T2a_up_max_uS / symbol_duration_uS;
+  ctx->T2a_min_cp_sym_diff = fh_us_to_symbols(numerology, T2a_cp_min_uS);
+  ctx->T2a_max_cp_sym_diff = fh_us_to_symbols(numerology, T2a_cp_max_uS);
+  ctx->T2a_min_up_dl_sym_diff = fh_us_to_symbols(numerology, T2a_up_min_uS);
+  ctx->T2a_max_up_dl_sym_diff = fh_us_to_symbols(numerology, T2a_up_max_uS);
   ctx->dl_ready_jobs = rte_ring_create("dl_ready_jobs", DL_JOB_RING_SIZE, rte_socket_id(), 0);
   AssertFatal(ctx->dl_ready_jobs != NULL, "Failed to create ring dl_ready_jobs\n");
   ctx->dl_free_jobs = rte_ring_create("dl_free_jobs", DL_JOB_RING_SIZE, rte_socket_id(), 0);
@@ -302,11 +276,11 @@ void *init_packet_processor(int numerology,
 
   ctx->symbol_bitmask_length = tdd_pattern_length_slots * NR_SYMBOLS_PER_SLOT;
   for (int i = 0; i < num_dl_slots * NR_SYMBOLS_PER_SLOT + num_dl_symbols; i++) {
-    set_bit(ctx->dl_symbol_bitmask, i);
+    fh_bitmap_set(ctx->dl_symbol_bitmask, i);
   }
   int last_bit = ctx->symbol_bitmask_length - 1;
   for (int i = 0; i < num_ul_slots * NR_SYMBOLS_PER_SLOT + num_ul_symbols; i++) {
-    set_bit(ctx->ul_symbol_bitmask, last_bit - i);
+    fh_bitmap_set(ctx->ul_symbol_bitmask, last_bit - i);
   }
   return ctx;
 }
@@ -404,7 +378,7 @@ static bool dl_job_fully_delivered(const dl_symbol_job_t *job)
 static void release_cplane_complete_jobs(oru_packet_processor_context_t *ctx, uint64_t absolute_symbol)
 {
   while (ctx->cplane_closed_tail_symbol <= absolute_symbol) {
-    if (!test_bit(ctx->dl_symbol_bitmask, ctx->cplane_closed_tail_symbol % ctx->symbol_bitmask_length)) {
+    if (!fh_bitmap_test(ctx->dl_symbol_bitmask, ctx->cplane_closed_tail_symbol % ctx->symbol_bitmask_length)) {
       ctx->cplane_closed_tail_symbol++;
       continue;
     }
@@ -428,7 +402,7 @@ static void release_cplane_complete_jobs(oru_packet_processor_context_t *ctx, ui
 void push_symbol_job(oru_packet_processor_context_t *ctx, uint64_t absolute_symbol)
 {
   while (ctx->window_tail_symbol <= absolute_symbol) {
-    if (!test_bit(ctx->dl_symbol_bitmask, ctx->window_tail_symbol % ctx->symbol_bitmask_length)) {
+    if (!fh_bitmap_test(ctx->dl_symbol_bitmask, ctx->window_tail_symbol % ctx->symbol_bitmask_length)) {
       // skip non-dl symbols
       ctx->window_tail_symbol++;
       continue;
@@ -602,20 +576,8 @@ void handle_uplane_packet(void *context, void *pkt)
         compMeth,
         iqWidth);
 
-  int mu = ctx->numerology;
-  int slots_per_subframe = 1 << mu;
-  int num_symbols_per_frame = NR_NUMBER_OF_SUBFRAMES_PER_FRAME * slots_per_subframe * NR_SYMBOLS_PER_SLOT;
-  uint32_t current_symbol_in_frame = ctx->current_absolute_symbol % num_symbols_per_frame;
-  int symbol_in_frame = NR_SYMBOLS_PER_SLOT * (slot_id + subframe_id * slots_per_subframe) + symb_id;
-  uint8_t current_frame_id = (ctx->current_absolute_symbol / num_symbols_per_frame) % 256;
-  int frame_diff = (int)frame_id - (int)current_frame_id;
-  if (frame_diff < -128) {
-    frame_diff += 256;
-  } else if (frame_diff > 127) {
-    frame_diff -= 256;
-  }
-  int32_t diff = frame_diff * num_symbols_per_frame + symbol_in_frame - (int32_t)current_symbol_in_frame;
-  txrx_window_histogram_count(&ctx->stats.dl_uplane_hist, diff);
+  int32_t diff = fh_header_symbol_diff(ctx->numerology, ctx->current_absolute_symbol, frame_id, subframe_id, slot_id, symb_id);
+  fh_histogram_count(&ctx->stats.dl_uplane_hist, diff);
   if (diff > (int32_t)ctx->T2a_max_up_dl_sym_diff) {
     ctx->stats.uplane_err_early++;
     rte_pktmbuf_free(pkt);
@@ -627,7 +589,7 @@ void handle_uplane_packet(void *context, void *pkt)
     return;
   }
   uint64_t target_absolute_symbol = ctx->current_absolute_symbol + diff;
-  bool is_dl_symbol = test_bit(ctx->dl_symbol_bitmask, target_absolute_symbol % ctx->symbol_bitmask_length);
+  bool is_dl_symbol = fh_bitmap_test(ctx->dl_symbol_bitmask, target_absolute_symbol % ctx->symbol_bitmask_length);
   if (!is_dl_symbol) {
     ctx->stats.dl_tdd_mismatch++;
     rte_pktmbuf_free(pkt);
@@ -678,19 +640,12 @@ void handle_uplane_packet(void *context, void *pkt)
 // Symbols from now to the frame, slot and startSymbolId of a C-Plane message, with the 8-bit frameId wrap
 static int32_t cplane_symbol_diff(const oru_packet_processor_context_t *ctx, const struct xran_cp_radioapp_common_header *cmnhdr)
 {
-  int numerology = ctx->numerology;
-  int slot_in_frame = cmnhdr->field.slotId + cmnhdr->field.subframeId * (1 << numerology);
-  int num_symbols_per_frame = NR_NUMBER_OF_SUBFRAMES_PER_FRAME * (1 << numerology) * NR_SYMBOLS_PER_SLOT;
-  uint64_t symbol_in_frame = slot_in_frame * NR_SYMBOLS_PER_SLOT + cmnhdr->field.startSymbolId;
-  uint32_t current_symbol_in_frame = ctx->current_absolute_symbol % num_symbols_per_frame;
-  uint8_t current_frame_id = (ctx->current_absolute_symbol / num_symbols_per_frame) % 256;
-  int frame_diff = (int)cmnhdr->field.frameId - (int)current_frame_id;
-  if (frame_diff < -128) {
-    frame_diff += 256;
-  } else if (frame_diff > 127) {
-    frame_diff -= 256;
-  }
-  return frame_diff * num_symbols_per_frame + (int32_t)symbol_in_frame - (int32_t)current_symbol_in_frame;
+  return fh_header_symbol_diff(ctx->numerology,
+                               ctx->current_absolute_symbol,
+                               cmnhdr->field.frameId,
+                               cmnhdr->field.subframeId,
+                               cmnhdr->field.slotId,
+                               cmnhdr->field.startSymbolId);
 }
 
 // Errors of one Section Type 1 or Type 3 section. The message handler counts each one once per message, like the
@@ -740,7 +695,7 @@ static unsigned handle_dl_cplane_section(oru_packet_processor_context_t *ctx,
         return SECTION_ERR_LATE;
     }
     uint16_t section_id = section->hdr.u1.common.sectionId;
-    if (test_bit(job->section_id_seen[ant_id], section_id)) {
+    if (fh_bitmap_test(job->section_id_seen[ant_id], section_id)) {
       // Duplicate C-Plane packet for this section_id.
       return SECTION_ERR_DUP;
     }
@@ -750,7 +705,7 @@ static unsigned handle_dl_cplane_section(oru_packet_processor_context_t *ctx,
     if (stream->num_section_ids >= MAX_SECTIONS_PER_DL_STREAM)
       return SECTION_ERR_STREAM_SECTIONS;
     stream->section_ids[stream->num_section_ids++] = section_id;
-    set_bit(job->section_id_seen[ant_id], section_id);
+    fh_bitmap_set(job->section_id_seen[ant_id], section_id);
     stream->expected_iq += section->hdr.u1.common.numPrbc == 0 ? ctx->num_prb : section->hdr.u1.common.numPrbc;
     // comp_method/iq_width come from each U-Plane packet's own header, not the C-Plane
     // declaration - see dl_fragment_t.
@@ -776,11 +731,7 @@ static unsigned handle_ul_cplane_section(oru_packet_processor_context_t *ctx,
     ul_job->response_payload.section_id = section->hdr.u1.common.sectionId;
     ul_job->response_payload.comp_method = hdr->udComp.udCompMeth;
     ul_job->response_payload.iq_width = hdr->udComp.udIqWidth == 0 ? XRAN_IQ_BITS_UNCOMPRESSED : hdr->udComp.udIqWidth;
-    uint64_t absolute_gps_symbol = target_absolute_symbol;
-    ul_job->hyper_frame = absolute_gps_symbol / (1024 * (10 * (1 << ctx->numerology) * 14));
-    ul_job->frame = (absolute_gps_symbol / (10 * (1 << ctx->numerology) * 14)) % 1024;
-    ul_job->slot_in_frame = (absolute_gps_symbol % (10 * (1 << ctx->numerology) * 14)) / 14;
-    ul_job->symbol = absolute_gps_symbol % 14;
+    fh_split_absolute_symbol(ctx->numerology, target_absolute_symbol, &ul_job->hyper_frame, &ul_job->frame, &ul_job->slot_in_frame, &ul_job->symbol);
     ul_job->num_symbols = num_symbols;
     ul_job->antenna_id = flow.index;
     ul_job->eaxc = flow.eaxc;
@@ -953,10 +904,10 @@ void handle_prach_cplane_packet(oru_packet_processor_context_t *ctx,
 
   int slot_in_frame = hdr->cmnhdr.field.slotId + hdr->cmnhdr.field.subframeId * (1 << ctx->numerology);
   int32_t diff = cplane_symbol_diff(ctx, &hdr->cmnhdr);
-  txrx_window_histogram_count(&ctx->stats.prach_cplane_hist, diff);
+  fh_histogram_count(&ctx->stats.prach_cplane_hist, diff);
   uint64_t target_absolute_symbol = ctx->current_absolute_symbol + diff;
 
-  if (slot_in_frame < 0 || slot_in_frame >= MAX_SLOTS_PER_FRAME) {
+  if (slot_in_frame < 0 || slot_in_frame >= FH_MAX_SLOTS_PER_FRAME) {
     RATELIMIT(PRACH_ERR_LOG_RATELIMIT, { LOG_W(HW, "PRACH CP: Invalid slot_in_frame %d\n", slot_in_frame); });
     return;
   }
@@ -980,10 +931,10 @@ void handle_prach_cplane_packet(oru_packet_processor_context_t *ctx,
     // Validates ext1/ext11 formatting as for Type 1; weights are extracted in a later stage
     const uint8_t *next = parse_section_extensions(ctx, sect + sizeof(*section), end, section->hdr.u.s3.ef, num_prb);
     const uint16_t section_id = section->hdr.u1.common.sectionId;
-    if (section_id != SECTION_ID_UNCOUPLED && test_bit(cited, section_id)) {
+    if (section_id != SECTION_ID_UNCOUPLED && fh_bitmap_test(cited, section_id)) {
       ctx->stats.cplane_section_repeated++;
     } else {
-      set_bit(cited, section_id);
+      fh_bitmap_set(cited, section_id);
       errors |= add_prach_section(ctx, hdr, section, flow, slot_in_frame, target_absolute_symbol, num_prb, snap);
     }
     // A malformed chain hides where the next section starts
@@ -1139,7 +1090,7 @@ static void handle_section1_message(oru_packet_processor_context_t *ctx,
     return;
   }
   const int32_t diff = cplane_symbol_diff(ctx, &hdr->cmnhdr);
-  txrx_window_histogram_count(is_dl ? &ctx->stats.dl_cplane_hist : &ctx->stats.ul_cplane_hist, diff);
+  fh_histogram_count(is_dl ? &ctx->stats.dl_cplane_hist : &ctx->stats.ul_cplane_hist, diff);
   if (diff > (int32_t)ctx->T2a_max_cp_sym_diff) {
     ctx->stats.cplane_err_early++;
     return;
@@ -1150,7 +1101,7 @@ static void handle_section1_message(oru_packet_processor_context_t *ctx,
   }
   const uint64_t target_absolute_symbol = ctx->current_absolute_symbol + diff;
   uint8_t *bitmask = is_dl ? ctx->dl_symbol_bitmask : ctx->ul_symbol_bitmask;
-  if (!test_bit(bitmask, target_absolute_symbol % ctx->symbol_bitmask_length)) {
+  if (!fh_bitmap_test(bitmask, target_absolute_symbol % ctx->symbol_bitmask_length)) {
     if (is_dl)
       ctx->stats.dl_tdd_mismatch++;
     else
@@ -1175,10 +1126,10 @@ static void handle_section1_message(oru_packet_processor_context_t *ctx,
     int num_prb = section->hdr.u1.common.numPrbc == 0 ? ctx->num_prb : section->hdr.u1.common.numPrbc;
     const uint8_t *next = parse_section_extensions(ctx, sect + sizeof(*section), end, section->hdr.u.s1.ef, num_prb);
     const uint16_t section_id = section->hdr.u1.common.sectionId;
-    if (section_id != SECTION_ID_UNCOUPLED && test_bit(cited, section_id)) {
+    if (section_id != SECTION_ID_UNCOUPLED && fh_bitmap_test(cited, section_id)) {
       ctx->stats.cplane_section_repeated++;
     } else {
-      set_bit(cited, section_id);
+      fh_bitmap_set(cited, section_id);
       if (is_dl)
         errors |= handle_dl_cplane_section(ctx, section, flow.index, diff);
       else
@@ -1239,44 +1190,6 @@ void handle_cplane_packet(void *context, void *pkt)
       rte_pktmbuf_free(pkt);
       return;
   }
-}
-
-static void print_histogram(const char *name, txrx_histogram_t *hist, uint32_t window_start, uint32_t window_end)
-{
-  if (hist->count == 0)
-    return;
-  char buf[4096];
-  int len = snprintf(buf,
-                     sizeof(buf),
-                     "  %s (mean: %.2f symbols) window [%u, %u]:",
-                     name,
-                     (double)hist->sum / hist->count,
-                     window_start,
-                     window_end);
-  bool first = true;
-  for (int i = 0; i < HIST_SIZE; i++) {
-    if (hist->hist[i] > 0) {
-      int bucket = i - HIST_SIZE / 2;
-      char bin_str[64];
-      int bin_len = 0;
-      if (i == 0) {
-        bin_len = snprintf(bin_str, sizeof(bin_str), "%s<=%+d:%lu", first ? " " : ", ", bucket, hist->hist[i]);
-      } else if (i == HIST_SIZE - 1) {
-        bin_len = snprintf(bin_str, sizeof(bin_str), "%s>=%+d:%lu", first ? " " : ", ", bucket, hist->hist[i]);
-      } else {
-        bin_len = snprintf(bin_str, sizeof(bin_str), "%s%+d:%lu", first ? " " : ", ", bucket, hist->hist[i]);
-      }
-      first = false;
-      if (len + bin_len < sizeof(buf)) {
-        strcpy(buf + len, bin_str);
-        len += bin_len;
-      } else {
-        break; // buffer full
-      }
-    }
-  }
-  LOG_I(HW, "%s\n", buf);
-  memset(hist, 0, sizeof(*hist));
 }
 
 void print_packet_processor_stats(void *context)
@@ -1372,10 +1285,10 @@ void print_packet_processor_stats(void *context)
   if (ctx->stats.application_too_slow > 0)
     LOG_I(HW, "  Application Too Slow Errors: %lu\n", ctx->stats.application_too_slow);
 
-  print_histogram("DL C-Plane", &ctx->stats.dl_cplane_hist, ctx->T2a_max_cp_sym_diff, ctx->T2a_min_cp_sym_diff);
-  print_histogram("DL U-Plane", &ctx->stats.dl_uplane_hist, ctx->T2a_max_up_dl_sym_diff, ctx->T2a_min_up_dl_sym_diff);
-  print_histogram("UL C-Plane", &ctx->stats.ul_cplane_hist, ctx->T2a_max_cp_sym_diff, ctx->T2a_min_cp_sym_diff);
-  print_histogram("PRACH C-Plane", &ctx->stats.prach_cplane_hist, ctx->T2a_max_cp_sym_diff, ctx->T2a_min_cp_sym_diff);
+  fh_histogram_print("DL C-Plane", &ctx->stats.dl_cplane_hist, ctx->T2a_max_cp_sym_diff, ctx->T2a_min_cp_sym_diff);
+  fh_histogram_print("DL U-Plane", &ctx->stats.dl_uplane_hist, ctx->T2a_max_up_dl_sym_diff, ctx->T2a_min_up_dl_sym_diff);
+  fh_histogram_print("UL C-Plane", &ctx->stats.ul_cplane_hist, ctx->T2a_max_cp_sym_diff, ctx->T2a_min_cp_sym_diff);
+  fh_histogram_print("PRACH C-Plane", &ctx->stats.prach_cplane_hist, ctx->T2a_max_cp_sym_diff, ctx->T2a_min_cp_sym_diff);
 }
 
 void get_packet_processor_stats(void *context, oru_packet_processor_stats_t *out_stats)
@@ -1401,21 +1314,6 @@ void get_packet_processor_stats(void *context, oru_packet_processor_stats_t *out
   }
 }
 
-static void unpack_iq(c16_t *txdataF, const uint8_t *iqdata, int start_prb, int num_prb,
-                      fh_comp_method_t comp_method, uint8_t iq_width)
-{
-  if (comp_method != FH_COMP_NONE) {
-    fh_decompress_prbs(comp_method, iq_width, num_prb,
-                       (const int8_t *)iqdata,
-                       (int16_t *)&txdataF[start_prb * NR_NB_SC_PER_RB]);
-  } else {
-    const uint16_t *source = (const uint16_t *)iqdata;
-    uint16_t *destination = (uint16_t *)&txdataF[start_prb * NR_NB_SC_PER_RB];
-    for (int j = 0; j < num_prb * NR_NB_SC_PER_RB * 2; j++)
-      destination[j] = rte_bswap16(source[j]);
-  }
-}
-
 int read_dl_iq_streams(void *context,
                        dl_iq_stream_t *streams,
                        uint32_t *iq_arena,
@@ -1435,13 +1333,7 @@ int read_dl_iq_streams(void *context,
     rte_pause();
   }
 
-  uint64_t absolute_gps_symbol = job->absolute_symbol;
-  int numerology = ctx->numerology;
-  int num_symbols_per_frame = NR_NUMBER_OF_SUBFRAMES_PER_FRAME * (1 << numerology) * NR_SYMBOLS_PER_SLOT;
-  *hyper_frame = (absolute_gps_symbol / num_symbols_per_frame) / 1024;
-  *frame = (absolute_gps_symbol / num_symbols_per_frame) % 1024;
-  *slot = (absolute_gps_symbol % num_symbols_per_frame) / NR_SYMBOLS_PER_SLOT;
-  *symbol = absolute_gps_symbol % NR_SYMBOLS_PER_SLOT;
+  fh_split_absolute_symbol(ctx->numerology, job->absolute_symbol, hyper_frame, frame, slot, symbol);
 
   // Each fragment becomes one output stream, packed back to back in iq_arena (start_prb/num_prb are
   // metadata, not an offset into a full-band buffer). add_dl_fragment() kept the total within
@@ -1466,7 +1358,7 @@ int read_dl_iq_streams(void *context,
     out->num_prb = frag->num_prbc;
     out->iq = iq_arena + arena_off;
     arena_off += (size_t)frag->num_prbc * NR_NB_SC_PER_RB;
-    unpack_iq((c16_t *)out->iq, frag->iq_data, 0, frag->num_prbc, frag->comp_method, frag->iq_width);
+    fh_unpack_prbs(frag->comp_method, frag->iq_width, 0, frag->num_prbc, frag->iq_data, out->iq);
     if (frag->mbuf) {
       rte_pktmbuf_free(frag->mbuf);
     }
@@ -1483,7 +1375,7 @@ int read_dl_iq_streams(void *context,
 // Absolute symbol of symbol `symbol` of slot_in_frame, the occurrence nearest to now
 static uint64_t prach_target_symbol(const oru_packet_processor_context_t *ctx, int slot_in_frame, int symbol)
 {
-  int num_symbols_per_frame = NR_NUMBER_OF_SUBFRAMES_PER_FRAME * (1 << ctx->numerology) * NR_SYMBOLS_PER_SLOT;
+  int num_symbols_per_frame = fh_symbols_per_frame(ctx->numerology);
   uint32_t current_symbol_in_frame = ctx->current_absolute_symbol % num_symbols_per_frame;
   int symbol_in_frame = NR_SYMBOLS_PER_SLOT * slot_in_frame + symbol;
   int32_t diff = symbol_in_frame - current_symbol_in_frame;
@@ -1498,7 +1390,7 @@ static uint64_t prach_target_symbol(const oru_packet_processor_context_t *ctx, i
 int get_prach_beam_id(void *context, int slot_in_frame, int aarx, int symbol)
 {
   oru_packet_processor_context_t *ctx = (oru_packet_processor_context_t *)context;
-  if (ctx == NULL || slot_in_frame < 0 || slot_in_frame >= MAX_SLOTS_PER_FRAME || aarx < 0 || aarx >= MAX_ANTENNAS)
+  if (ctx == NULL || slot_in_frame < 0 || slot_in_frame >= FH_MAX_SLOTS_PER_FRAME || aarx < 0 || aarx >= MAX_ANTENNAS)
     return -1;
   const uint64_t target_absolute_symbol = prach_target_symbol(ctx, slot_in_frame, symbol);
   const prach_job_t *job = find_prach_job(ctx, slot_in_frame, aarx, target_absolute_symbol);
@@ -1562,11 +1454,7 @@ void write_ul_iq(void *context, uint32_t *rxdataF, int symbol, const ul_job_t *j
               job->symbol + job->num_symbols);
 
   // Delay from OTA symbol to packet send: current timer symbol minus the absolute symbol of this UL symbol.
-  const int slots_per_frame = NR_NUMBER_OF_SUBFRAMES_PER_FRAME * (1 << ctx->numerology);
-  const uint64_t ota_absolute_symbol = (uint64_t)job->hyper_frame * 1024ULL * slots_per_frame * NR_SYMBOLS_PER_SLOT
-                                       + (uint64_t)job->frame * slots_per_frame * NR_SYMBOLS_PER_SLOT
-                                       + (uint64_t)job->slot_in_frame * NR_SYMBOLS_PER_SLOT
-                                       + (uint64_t)symbol;
+  const uint64_t ota_absolute_symbol = fh_absolute_symbol(ctx->numerology, job->hyper_frame, job->frame, job->slot_in_frame, symbol);
   int64_t delay = (int64_t)ctx->current_absolute_symbol - (int64_t)ota_absolute_symbol;
   atomic_fetch_add_explicit(&ctx->thread_safe_stats.ul_uplane_ota_delay_sum, delay, memory_order_relaxed);
   atomic_fetch_add_explicit(&ctx->thread_safe_stats.ul_uplane_ota_delay_count, 1, memory_order_relaxed);
@@ -1678,7 +1566,7 @@ void write_prach_iq(void *context, uint32_t **txdataF, int nb_rx, int frame, int
   uint32_t num_mbufs = 0;
 
   for (int aarx = 0; aarx < nb_rx; aarx++) {
-    if (slot_in_frame < 0 || slot_in_frame >= MAX_SLOTS_PER_FRAME) {
+    if (slot_in_frame < 0 || slot_in_frame >= FH_MAX_SLOTS_PER_FRAME) {
       RATELIMIT(PRACH_ERR_LOG_RATELIMIT, { LOG_W(HW, "PRACH UP: Invalid slot_in_frame %d\n", slot_in_frame); });
       continue;
     }
@@ -1809,7 +1697,7 @@ void test_get_prach_cplane_info(void *context, int slot, uint16_t eaxc, bool *ac
 {
   oru_packet_processor_context_t *ctx = (oru_packet_processor_context_t *)context;
   if (!ctx) return;
-  if (slot < 0 || slot >= MAX_SLOTS_PER_FRAME) return;
+  if (slot < 0 || slot >= FH_MAX_SLOTS_PER_FRAME) return;
   int aarx = oru_eaxc_index(&ctx->eaxc_map, ORU_EAXC_PRACH, eaxc);
   if (aarx < 0 || aarx >= MAX_ANTENNAS) return;
   // the first active job of the slot, or the first job when none is active
