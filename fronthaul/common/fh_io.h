@@ -85,7 +85,8 @@ int fh_io_init(fh_io_t *io, fh_io_config_t *conf);
  * @param io Pointer to fh_io handle
  * @param mbufs Array of packets, starting at the eCPRI header
  * @param num_mbufs Number of mbufs
- * @return int Number of mbufs enqueued, or negative on error
+ * @return int Number of packets the NIC accepted; the others were freed, among them any without
+ * headroom for the Ethernet header
  */
 int fh_io_send(fh_io_t *io, struct rte_mbuf **mbufs, uint32_t num_mbufs);
 

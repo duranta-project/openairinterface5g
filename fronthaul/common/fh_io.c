@@ -255,20 +255,24 @@ int fh_io_init(fh_io_t *io, fh_io_config_t *conf)
 
 int fh_io_send(fh_io_t *io, struct rte_mbuf **mbufs, uint32_t num_mbufs)
 {
+  // A packet without headroom for the Ethernet header cannot be sent: free it
+  uint32_t kept = 0;
   for (uint32_t i = 0; i < num_mbufs; i++) {
     struct rte_ether_hdr *eth = (struct rte_ether_hdr *)rte_pktmbuf_prepend(mbufs[i], sizeof(struct rte_ether_hdr));
-    if (!eth)
+    if (!eth) {
+      rte_pktmbuf_free(mbufs[i]);
       continue;
-
+    }
     eth->ether_type = rte_cpu_to_be_16(ECPRI_ETHER_TYPE);
     rte_ether_addr_copy(&io->conf.peer_macs[0], &eth->dst_addr);
     rte_ether_addr_copy(&io->local_macs[0], &eth->src_addr);
 
     if (io->conf.tx_cb)
       io->conf.tx_cb(mbufs[i], io->conf.tx_user_data);
+    mbufs[kept++] = mbufs[i];
   }
 
-  return fh_send_immediate(&io->send, mbufs, num_mbufs);
+  return fh_send_immediate(&io->send, mbufs, kept);
 }
 
 int fh_io_run(fh_io_t *io, unsigned int worker_lcore)
