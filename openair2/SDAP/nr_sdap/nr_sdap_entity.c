@@ -94,9 +94,7 @@ static const qfi2drb_t *nr_sdap_drb_lookup(const nr_sdap_entity_t *entity, int d
 
 void nr_pdcp_submit_sdap_ctrl_pdu(ue_id_t ue_id, int sdap_ctrl_pdu_drb, nr_sdap_ul_hdr_t ctrl_pdu)
 {
-
-  protocol_ctxt_t ctxt = { .rntiMaybeUEid = ue_id };
-  nr_pdcp_data_req_drb(&ctxt,
+  nr_pdcp_data_req_drb(ue_id,
                        SRB_FLAG_NO,
                        sdap_ctrl_pdu_drb,
                        RLC_MUI_UNDEFINED,
@@ -168,7 +166,7 @@ static bool nr_sdap_tx_entity(nr_sdap_entity_t *entity,
 
   if (!sdap_ul_tx && !sdap_dl_tx) {
     LOG_D(SDAP, "TX - DRB ID: %d does not have SDAP header\n", drb_id);
-    ret = nr_pdcp_data_req_drb(ctxt_p,
+    ret = nr_pdcp_data_req_drb(ctxt_p->rntiMaybeUEid,
                                srb_flag,
                                drb_id,
                                mui,
@@ -252,7 +250,7 @@ static bool nr_sdap_tx_entity(nr_sdap_entity_t *entity,
    *
    * Downlink gNB side
    */
-  ret = nr_pdcp_data_req_drb(ctxt_p,
+  ret = nr_pdcp_data_req_drb(ctxt_p->rntiMaybeUEid,
                              srb_flag,
                              drb_id,
                              mui,

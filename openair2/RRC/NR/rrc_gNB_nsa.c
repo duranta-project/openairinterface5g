@@ -65,7 +65,7 @@ static bool nsa_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
                                   bool is_poll)
 {
   UNUSED(is_poll);
-  return nr_pdcp_data_req_drb(ctxt_pP,
+  return nr_pdcp_data_req_drb(ctxt_pP->rntiMaybeUEid,
                               srb_flagP,
                               rb_id,
                               muiP,

@@ -22,9 +22,9 @@ static void nr_up_direct_user_data(const nr_up_transfer_user_data_req_t *req)
   DevAssert(req);
 #ifdef PDCP_CUCP_CUUP
   f1_ue_data_t ue_data = cu_get_f1_ue_data(req->ue_id);
-  protocol_ctxt_t ctxt = {.enb_flag = 1, .rntiMaybeUEid = ue_data.secondary_ue};
+  int ue_id = ue_data.secondary_ue;
 #else
-  protocol_ctxt_t ctxt = {.enb_flag = 0, .rntiMaybeUEid = req->ue_id};
+  int ue_id = req->ue_id;
 #endif
 
   uint8_t *memblock = NULL;
@@ -40,7 +40,7 @@ static void nr_up_direct_user_data(const nr_up_transfer_user_data_req_t *req)
   }
 
   LOG_D(NR_UP, "%s(): (drb %u) calling rlc_data_req size %d\n", __func__, req->drb_id, len);
-  nr_rlc_enqueue_data_req(&ctxt, SRB_FLAG_NO, req->drb_id, req->sdu_id, len, memblock, req->ue_id, req->report_polling);
+  nr_rlc_enqueue_data_req(ue_id, SRB_FLAG_NO, req->drb_id, req->sdu_id, len, memblock, req->ue_id, req->report_polling);
 }
 
 /** @brief Local DDS analogue: apply Desired Buffer Size into the CU budget.
@@ -59,13 +59,11 @@ static void nr_up_direct_dds(const nr_up_data_delivery_status_req_t *req)
  * @param rlc_ue_id  RLC/MAC UE id
  * @param tx_space   RLC TX space, read by the caller under the RLC lock
  */
-void nr_up_direct_dds_user_data(protocol_ctxt_t *ctxt, ue_id_t rlc_ue_id, rb_id_t drb_id, uint8_t *buf, size_t len, int tx_space)
+static void nr_up_direct_dds_user_data(ue_id_t pdcp_ue_id, ue_id_t rlc_ue_id, rb_id_t drb_id, uint8_t *buf, size_t len, int tx_space)
 {
   UNUSED(rlc_ue_id);
-  DevAssert(ctxt != NULL);
   DevAssert(buf != NULL || len == 0);
 
-  const ue_id_t pdcp_ue_id = ctxt->rntiMaybeUEid;
   uint32_t space = 0;
   if (tx_space > 0)
     space = tx_space;
@@ -77,7 +75,7 @@ void nr_up_direct_dds_user_data(protocol_ctxt_t *ctxt, ue_id_t rlc_ue_id, rb_id_
     return;
   }
   memcpy(memblock, buf, len);
-  if (!nr_pdcp_data_ind(ctxt, SRB_FLAG_NO, drb_id, len, memblock)) {
+  if (!nr_pdcp_data_ind(pdcp_ue_id, SRB_FLAG_NO, drb_id, len, memblock)) {
     LOG_E(NR_UP, "%s(): nr_pdcp_data_ind failed ue %lx drb %ld\n", __func__, pdcp_ue_id, drb_id);
   }
 }

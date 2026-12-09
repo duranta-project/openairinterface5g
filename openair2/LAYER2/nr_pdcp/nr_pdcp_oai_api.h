@@ -20,13 +20,13 @@ struct sdap_configuration_s;
 
 void nr_pdcp_layer_init(void);
 
-bool nr_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
+bool nr_pdcp_data_ind(ue_id_t ue_id,
                       const srb_flag_t srb_flagP,
                       const rb_id_t rb_id,
                       const sdu_size_t sdu_buffer_size,
                       uint8_t *const sdu_buffer);
 
-void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
+void do_pdcp_data_ind(ue_id_t ue_id,
                       const srb_flag_t srb_flagP,
                       const rb_id_t rb_id,
                       const sdu_size_t sdu_buffer_size,
@@ -84,7 +84,7 @@ bool nr_pdcp_data_req_srb(ue_id_t ue_id,
                           unsigned char *const sdu_buffer,
                           deliver_pdu deliver_cb,
                           void *data);
-bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
+bool nr_pdcp_data_req_drb(ue_id_t ue_id,
                           const srb_flag_t srb_flagP,
                           const rb_id_t rb_id,
                           const mui_t muiP,

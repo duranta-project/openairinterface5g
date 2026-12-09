@@ -142,8 +142,7 @@ static void refill_rlc_buffers(gNB_MAC_INST *mac, int bytes_per_ue)
     uint8_t *sdu = malloc(bytes_per_ue);
     AssertFatal(sdu, "malloc failed\n");
     memset(sdu, 0xAB, bytes_per_ue);
-    protocol_ctxt_t ctxt = {.rntiMaybeUEid = UE->rnti, .enb_flag = 1, .module_id = 0};
-    nr_rlc_data_req(&ctxt, 0 /* srb_flag: 0 = DRB */, bench_drb_id, 0, bytes_per_ue, sdu);
+    nr_rlc_data_req(UE->rnti, 0 /* srb_flag: 0 = DRB */, bench_drb_id, 0, bytes_per_ue, sdu);
     /* nr_rlc_data_req frees sdu */
   }
 }
