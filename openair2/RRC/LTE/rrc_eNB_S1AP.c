@@ -1186,6 +1186,31 @@ int rrc_eNB_process_S1AP_E_RAB_SETUP_REQ(MessageDef *msg_p, const char *msg_name
   } else {
     PROTOCOL_CTXT_SET_BY_INSTANCE(&ctxt, instance, ENB_FLAG_YES, ue_context_p->ue_context.rnti, 0, 0);
     ue_context_p->ue_context.eNB_ue_s1ap_id = S1AP_E_RAB_SETUP_REQ  (msg_p).eNB_ue_s1ap_id;
+
+    // Reject the request if an E-RAB ID is already in use, see 36.413 8.2.1.4
+    s1ap_e_rab_setup_req_t *req = &S1AP_E_RAB_SETUP_REQ(msg_p);
+    for (int i = 0; i < req->nb_e_rabs_tosetup; i++) {
+      for (int j = 0; j < NB_RB_MAX; j++) {
+        const e_rab_param_t *e = &ue_context_p->ue_context.e_rab[j];
+        if (e->status < E_RAB_STATUS_DONE || e->status == E_RAB_STATUS_FAILED
+            || e->param.e_rab_id != req->e_rab_setup_params[i].e_rab_id)
+          continue;
+        LOG_W(RRC, "UE %x: E-RAB %d already in use, rejecting E-RAB setup\n", ue_context_p->ue_context.rnti, e->param.e_rab_id);
+        MessageDef *msg_resp = itti_alloc_new_message(TASK_RRC_ENB, 0, S1AP_E_RAB_SETUP_RESP);
+        s1ap_e_rab_setup_resp_t *resp = &S1AP_E_RAB_SETUP_RESP(msg_resp);
+        resp->eNB_ue_s1ap_id = req->eNB_ue_s1ap_id;
+        resp->nb_of_e_rabs_failed = req->nb_e_rabs_tosetup;
+        for (int k = 0; k < req->nb_e_rabs_tosetup; k++) {
+          resp->e_rabs_failed[k].e_rab_id = req->e_rab_setup_params[k].e_rab_id;
+          resp->e_rabs_failed[k].cause = S1AP_CAUSE_RADIO_NETWORK;
+          resp->e_rabs_failed[k].cause_value = 31; // multiple_E_RAB_ID_instances
+          free(req->e_rab_setup_params[k].nas_pdu.buffer);
+        }
+        itti_send_msg_to_task(TASK_S1AP, instance, msg_resp);
+        return 0;
+      }
+    }
+
     /* Save e RAB information for later */
     {
       int i;
@@ -1217,7 +1242,7 @@ int rrc_eNB_process_S1AP_E_RAB_SETUP_REQ(MessageDef *msg_p, const char *msg_name
         LOG_I(RRC,"E_RAB setup REQ: local index %d teid %u, eps id %d \n",
               i,
               create_tunnel_req.sgw_S1u_teid[e_rab_done],
-              create_tunnel_req.eps_bearer_id[i] );
+              create_tunnel_req.eps_bearer_id[e_rab_done] );
         inde_list[e_rab_done] = i;
         e_rab_done++;
 
