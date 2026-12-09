@@ -287,6 +287,13 @@ int stop_L1(module_id_t gnb_id)
     LOG_W(GNB_APP, "L1 already stopped\n");
     return -1;
   }
+  pthread_mutex_lock(&sync_mutex);
+  bool started = sync_var == 0;
+  pthread_mutex_unlock(&sync_mutex);
+  if (!started) {
+    LOG_W(GNB_APP, "L1 startup is still in progress\n");
+    return -1;
+  }
 
   LOG_I(GNB_APP, "stopping nr-softmodem\n");
   oai_exit = 1;
@@ -334,24 +341,48 @@ int stop_L1(module_id_t gnb_id)
  * Restart the nr-softmodem after it has been soft-stopped with stop_L1L2()
  */
 #include "openair2/LAYER2/NR_MAC_gNB/mac_proto.h"
+#include "NR_PDSCH-TimeDomainResourceAllocationList.h"
+#include "NR_PUSCH-TimeDomainResourceAllocationList.h"
 int start_L1L2(module_id_t gnb_id, nr_cell_sched_t *cell)
 {
   LOG_I(GNB_APP, "starting nr-softmodem\n");
   /* block threads */
   oai_exit = 0;
+  pthread_mutex_lock(&sync_mutex);
   sync_var = -1;
+  pthread_mutex_unlock(&sync_mutex);
 
   /* update config */
   gNB_MAC_INST *mac = RC.nrmac[gnb_id];
-  NR_ServingCellConfigCommon_t *scc = cell->common_channels.ServingCellConfigCommon;
+  NR_COMMON_channels_t *cc = &cell->common_channels;
+  NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
+
+  /* Rebuild the scheduler data derived from the previous serving cell configuration. */
+  free_sched_ctrlSIB1(cell);
+  cell->sched_ctrlSIB1 = NULL;
+  free_ul_vrb_map(cell);
+  free_beam_information(&cell->beam_info);
+  free(cell->UL_tti_req_ahead);
+  free(cell->periodic_srs_config.list);
+  cell->periodic_srs_config = (periodic_ue_sched_t){0};
+  seq_arr_free(&cell->ul_tda, NULL);
+  free_config_request(&cell->config);
+  cell->config = (nfapi_nr_config_request_scf_t){0};
+  ASN_STRUCT_RESET(asn_DEF_NR_PDSCH_TimeDomainResourceAllocationList,
+                   scc->downlinkConfigCommon->initialDownlinkBWP->pdsch_ConfigCommon->choice.setup->pdsch_TimeDomainAllocationList);
+  ASN_STRUCT_RESET(asn_DEF_NR_PUSCH_TimeDomainResourceAllocationList,
+                   scc->uplinkConfigCommon->initialUplinkBWP->pusch_ConfigCommon->choice.setup->pusch_TimeDomainAllocationList);
+  free_MIB_NR(cc->mib);
   nr_mac_cell_config_scc(cell, scc, &cell->radio_config);
   nr_mac_send_config_req(mac, &cell->config, nr_mac_get_cell_phy_id(mac, cell));
 
-  NR_BCCH_BCH_Message_t *mib = cell->common_channels.mib;
-  const NR_BCCH_DL_SCH_Message_t *sib1 = cell->common_channels.sib1;
   f1ap_setup_req_t *sr = mac->f1_config.setup_req;
   DevAssert(sr->num_cells_available == 1);
   f1ap_served_cell_info_t *info = &sr->cell[0].info;
+  if (cc->sib1) {
+    free_SIB1_NR(cc->sib1);
+    nr_mac_configure_sib1(cell, &info->plmn, info->nr_cellid, *info->tac);
+  }
   DevAssert(info->mode == F1AP_MODE_TDD);
   /* update existing config in F1 Setup request structures */
   DevAssert(scc->tdd_UL_DL_ConfigurationCommon != NULL);
@@ -365,7 +396,6 @@ int start_L1L2(module_id_t gnb_id, nr_cell_sched_t *cell)
   info->measurement_timing_config = malloc_or_fail(mtc_len);
   memcpy(info->measurement_timing_config, mtc_buf, mtc_len);
   info->measurement_timing_config_len = mtc_len;
-  prepare_du_configuration_update(mac, info, mib, sib1);
 
   init_NR_RU(config_get_if(), NULL);
 
@@ -375,6 +405,7 @@ int start_L1L2(module_id_t gnb_id, nr_cell_sched_t *cell)
   sync_var=0;
   pthread_cond_broadcast(&sync_cond);
   pthread_mutex_unlock(&sync_mutex);
+  prepare_du_configuration_update(mac, info, cc->mib, cc->sib1);
   return 0;
 }
 

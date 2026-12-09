@@ -19,6 +19,7 @@
 #define XNAP_SETUP_IND(mSGpTR)            (mSGpTR)->ittiMsg.xnap_setup_ind
 #define XNAP_PEER_SHUTDOWN_IND(mSGpTR)    (mSGpTR)->ittiMsg.xnap_peer_shutdown_ind
 #define XNAP_CELL_UPDATE_REQ(mSGpTR)      (mSGpTR)->ittiMsg.xnap_cell_update_req
+#define XNAP_CELL_UPDATE_RESP(mSGpTR)     (mSGpTR)->ittiMsg.xnap_cell_update_resp
 #define XNAP_CELL_UPDATE_IND(mSGpTR)      (mSGpTR)->ittiMsg.xnap_cell_update_ind
 #define XNAP_HANDOVER_REQ(mSGpTR)         (mSGpTR)->ittiMsg.xnap_handover_req
 #define XNAP_HANDOVER_REQ_ACK(mSGpTR)     (mSGpTR)->ittiMsg.xnap_handover_req_ack
@@ -75,6 +76,8 @@ typedef struct {
   // TAI Support List (M)
   uint16_t num_tai;
   xnap_tai_support_t *tai_support;
+  uint8_t num_amf_regions;
+  xnap_amf_region_info_t *amf_region_info;
 } xnap_setup_resp_t;
 
 typedef struct xnap_sctp_s {
@@ -254,14 +257,21 @@ typedef struct {
 
 /* RRC -> XnAP: a served cell of this gNB changed */
 typedef struct {
+  sctp_assoc_t assoc_id;
   xnap_served_cell_update_t cell;
 } xnap_cell_update_req_t;
 
 /* XnAP -> RRC: an Xn neighbour changed one of its served cells */
 typedef struct {
   uint32_t gnb_id;
+  sctp_assoc_t assoc_id;
   xnap_served_cell_update_t cell;
 } xnap_cell_update_ind_t;
+
+typedef struct {
+  sctp_assoc_t assoc_id;
+  bool accepted;
+} xnap_cell_update_resp_t;
 
 /* 3GPP TS 38.423 9.2.2.7 – NR CGI */
 typedef struct {

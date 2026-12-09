@@ -453,8 +453,12 @@ int get_ssb_arfcn(const struct nr_rrc_cell_container_t *cell)
   return 0;
 }
 
-/** @brief Tell the Xn neighbours that a served cell changed (TS 38.423 §8.4.2) */
-static void rrc_gNB_send_xn_cell_update(const gNB_RRC_INST *rrc, uint64_t old_nci, const nr_rrc_cell_container_t *cell)
+/** @brief Publish the current served cell to one Xn peer, or all connected peers. */
+void rrc_gNB_send_xn_cell_update(const gNB_RRC_INST *rrc,
+                                 uint64_t old_nci,
+                                 const nr_rrc_cell_container_t *cell,
+                                 sctp_assoc_t assoc_id,
+                                 const f1ap_served_cell_info_t *updated_info)
 {
   if (RB_EMPTY(&rrc->xn_candidates))
     return;
@@ -465,6 +469,7 @@ static void rrc_gNB_send_xn_cell_update(const gNB_RRC_INST *rrc, uint64_t old_nc
   }
 
   MessageDef *msg = itti_alloc_new_message(TASK_RRC_GNB, rrc->module_id, XNAP_CELL_UPDATE_REQ);
+  XNAP_CELL_UPDATE_REQ(msg).assoc_id = assoc_id;
   xnap_served_cell_update_t *c = &XNAP_CELL_UPDATE_REQ(msg).cell;
   *c = (xnap_served_cell_update_t){
       .plmn = info->plmn,
@@ -477,6 +482,13 @@ static void rrc_gNB_send_xn_cell_update(const gNB_RRC_INST *rrc, uint64_t old_nc
       .scs = info->tdd.dlul.scs,
       .nrb = info->tdd.dlul.nrb,
   };
+  if (updated_info && updated_info->measurement_timing_config_len > 0
+      && updated_info->measurement_timing_config_len <= sizeof(c->mtc)) {
+    c->mtc_len = updated_info->measurement_timing_config_len;
+    memcpy(c->mtc, updated_info->measurement_timing_config, c->mtc_len);
+    itti_send_msg_to_task(TASK_XNAP, rrc->module_id, msg);
+    return;
+  }
   asn_enc_rval_t enc = uper_encode_to_buffer(&asn_DEF_NR_MeasurementTimingConfiguration, NULL, cell->mtc, c->mtc, sizeof(c->mtc));
   if (enc.encoded <= 0) {
     LOG_E(NR_RRC, "cell %ld: cannot encode MeasurementTimingConfiguration\n", info->cell_id);
@@ -529,7 +541,7 @@ NR_MeasurementTimingConfiguration_t *extract_mtc(const uint8_t *buf, int buf_len
 {
   NR_MeasurementTimingConfiguration_t *mtc = NULL;
   asn_dec_rval_t dec_rval = uper_decode_complete(NULL, &asn_DEF_NR_MeasurementTimingConfiguration, (void **)&mtc, buf, buf_len);
-  if (dec_rval.code != RC_OK) {
+  if (dec_rval.code != RC_OK || dec_rval.consumed != buf_len) {
     ASN_STRUCT_FREE(asn_DEF_NR_MeasurementTimingConfiguration, mtc);
     return NULL;
   }
@@ -539,7 +551,8 @@ NR_MeasurementTimingConfiguration_t *extract_mtc(const uint8_t *buf, int buf_len
       || mtc->criticalExtensions.choice.c1->present != NR_MeasurementTimingConfiguration__criticalExtensions__c1_PR_measTimingConf
       || mtc->criticalExtensions.choice.c1->choice.measTimingConf == NULL
       || mtc->criticalExtensions.choice.c1->choice.measTimingConf->measTiming == NULL
-      || mtc->criticalExtensions.choice.c1->choice.measTimingConf->measTiming->list.count == 0) {
+      || mtc->criticalExtensions.choice.c1->choice.measTimingConf->measTiming->list.count == 0
+      || mtc->criticalExtensions.choice.c1->choice.measTimingConf->measTiming->list.array[0]->frequencyAndTiming == NULL) {
     LOG_E(NR_RRC, "error: measurementTimingConfiguration does not have expected format (at least one measTiming entry\n");
     if (LOG_DEBUGFLAG(DEBUG_ASN1))
       xer_fprint(stdout, &asn_DEF_NR_MeasurementTimingConfiguration, mtc);
@@ -890,6 +903,13 @@ void rrc_gNB_process_f1_setup_req(f1ap_setup_req_t *req, sctp_assoc_t assoc_id)
   rrc->mac_rrc.f1_setup_response(assoc_id, &resp);
   free_f1ap_setup_response(&resp);
 
+  /* A split CU can complete Xn Setup before this DU supplies its cells. */
+  nr_rrc_cell_container_t *cell;
+  RB_FOREACH(cell, rrc_cell_tree, &rrc->cells) {
+    if (cell->assoc_id == assoc_id)
+      rrc_gNB_send_xn_cell_update(rrc, cell->info.cell_id, cell, 0, NULL);
+  }
+
   /* we need to setup one default UE for phy-test and do-ra modes in the MAC */
   if (get_softmodem_params()->phy_test > 0 || get_softmodem_params()->do_ra > 0)
     rrc_add_nsa_user(rrc, NULL, assoc_id);
@@ -980,6 +1000,7 @@ static nr_rrc_cell_container_t *update_cell_info(gNB_RRC_INST *rrc, const uint64
 
   // Check if cell_id will change - if so, need to update tree structure
   bool cell_id_changed = (old_nci != new_ci->nr_cellid);
+  NR_MeasurementTimingConfiguration_t *mtc = NULL;
   if (cell_id_changed) {
     // Check if new cell_id would create a duplicate (excluding current cell)
     nr_rrc_cell_container_t *existing = get_cell_by_cell_id(cells, new_ci->nr_cellid);
@@ -987,17 +1008,25 @@ static nr_rrc_cell_container_t *update_cell_info(gNB_RRC_INST *rrc, const uint64
       LOG_E(NR_RRC, "Cannot change cell_id from %ld to %ld: new cell_id already exists\n", old_nci, new_ci->nr_cellid);
       return NULL;
     }
+  }
+  if (new_ci->measurement_timing_config_len > 0) {
+    mtc = extract_mtc(new_ci->measurement_timing_config, new_ci->measurement_timing_config_len);
+    if (mtc == NULL)
+      return NULL;
+  }
+  if (cell_id_changed) {
     // Remove from tree before updating cell_id
     nr_rrc_cell_container_t *removed = RB_REMOVE(rrc_cell_tree, cells, cell);
     AssertFatal(removed == cell, "Failed to remove cell %ld from tree\n", old_nci);
   }
 
-  // Free old MTC before updating
-  if (new_ci->measurement_timing_config_len > 0)
+  f1ap_served_cell_info_t info = *new_ci;
+  info.measurement_timing_config_len = 0;
+  cp_f1_served_cell_info_to_cell(cell, &info);
+  if (mtc != NULL) {
     ASN_STRUCT_FREE(asn_DEF_NR_MeasurementTimingConfiguration, cell->mtc);
-
-  // Update cell information from the new F1AP served cell info
-  cp_f1_served_cell_info_to_cell(cell, new_ci);
+    cell->mtc = mtc;
+  }
 
   // If cell_id changed, re-insert into tree with new cell_id
   if (cell_id_changed) {
@@ -1066,6 +1095,10 @@ void rrc_gNB_process_f1_du_configuration_update(f1ap_gnb_du_configuration_update
 
 
     nr_rrc_cell_container_t *cell = get_cell_by_cell_id(&rrc->cells, old_nci);
+    if (cell == NULL) {
+      LOG_W(NR_RRC, "Unknown cell %lu in gNB-DU configuration update\n", old_nci);
+      return;
+    }
     if (cell->assoc_id != du->assoc_id) {
       LOG_W(NR_RRC,
             "cell %ld belongs to different DU (assoc_id %d vs %d), ignoring gNB-DU configuration update\n",
@@ -1079,7 +1112,6 @@ void rrc_gNB_process_f1_du_configuration_update(f1ap_gnb_du_configuration_update
       LOG_W(NR_RRC, "Failed to update cell %ld, ignoring gNB-DU configuration update\n", old_nci);
       return;
     }
-    rrc_gNB_send_xn_cell_update(rrc, old_nci, cell);
 
     const f1ap_gnb_du_system_info_t *sys_info = conf_up->cell_to_modify[0].sys_info;
 
@@ -1101,6 +1133,7 @@ void rrc_gNB_process_f1_du_configuration_update(f1ap_gnb_du_configuration_update
         LOG_I(NR_RRC, "update system information of DU %ld\n", du->gNB_DU_id);
       }
     }
+    rrc_gNB_send_xn_cell_update(rrc, old_nci, cell, 0, new_ci);
   }
 
   if (conf_up->num_cells_to_delete > 0) {

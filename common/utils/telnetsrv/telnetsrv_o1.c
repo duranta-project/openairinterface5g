@@ -331,16 +331,6 @@ static int set_bwconfig(char *buf, int debug, telnet_printfunc_t prnt)
     ERROR_MSG_RET("unhandled option %s\n", buf);
   }
 
-  nr_cell_sched_t *cell = nr_mac_get_cell_by_idx(RC.nrmac[0], 0);
-  free(cell->sched_ctrlSIB1);
-  cell->sched_ctrlSIB1 = NULL;
-
-  free_MIB_NR(cell->common_channels.mib);
-  cell->common_channels.mib = get_new_MIB_NR(scc);
-
-  const f1ap_served_cell_info_t *info = &mac->f1_config.setup_req->cell[0].info;
-  nr_mac_configure_sib1(cell, &info->plmn, info->nr_cellid, *info->tac);
-
   prnt("OK\n");
   return 0;
 }
@@ -363,7 +353,8 @@ static int stop_modem(char *buf, int debug, telnet_printfunc_t prnt)
   }
   usleep(50000);
 
-  stop_L1(0);
+  if (stop_L1(0) != 0)
+    ERROR_MSG_RET("could not stop nr-softmodem\n");
   running = false;
   prnt("OK\n");
   return 0;

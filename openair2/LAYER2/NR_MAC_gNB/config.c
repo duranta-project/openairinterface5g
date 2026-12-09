@@ -1486,7 +1486,8 @@ void prepare_du_configuration_update(gNB_MAC_INST *mac,
     update.num_cells_to_modify = 1;
     update.cell_to_modify = calloc_or_fail(1, sizeof(*update.cell_to_modify));
     update.cell_to_modify[0].old_nr_cellid = info->nr_cellid;
-    update.cell_to_modify[0].info = *info;
+    update.cell_to_modify[0].old_plmn = info->plmn;
+    update.cell_to_modify[0].info = copy_f1ap_served_cell_info(info);
     update.cell_to_modify[0].sys_info = get_sys_info(mib, sib1, NULL);
   }
   mac->mac_rrc.gnb_du_configuration_update(&update);

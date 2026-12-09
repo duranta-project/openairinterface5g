@@ -294,6 +294,13 @@ XNAP_XnAP_PDU_t *encode_xn_setup_response(const xnap_setup_resp_t *resp)
   ie2->value.present = XNAP_XnSetupResponse_IEs__value_PR_TAISupport_List;
 
   encode_tai_support_list(&ie2->value.choice.TAISupport_List, resp->num_tai, resp->tai_support);
+  if (resp->num_amf_regions) {
+    asn1cSequenceAdd(out->protocolIEs.list, XNAP_XnSetupResponse_IEs_t, ie);
+    ie->id = XNAP_ProtocolIE_ID_id_AMF_Region_Information;
+    ie->criticality = XNAP_Criticality_reject;
+    ie->value.present = XNAP_XnSetupResponse_IEs__value_PR_AMF_Region_Information;
+    encode_amf_region_info(&ie->value.choice.AMF_Region_Information, resp->num_amf_regions, resp->amf_region_info);
+  }
 
   return pdu;
 }
@@ -340,6 +347,11 @@ bool decode_xn_setup_response(xnap_setup_resp_t *out, const XNAP_XnAP_PDU_t *pdu
         decode_tai_support_list(&ie->value.choice.TAISupport_List, &out->num_tai, &out->tai_support);
       } break;
 
+      case XNAP_ProtocolIE_ID_id_AMF_Region_Information:
+        _EQ_CHECK_INT(ie->value.present, XNAP_XnSetupResponse_IEs__value_PR_AMF_Region_Information);
+        decode_amf_region_info(&ie->value.choice.AMF_Region_Information, &out->num_amf_regions, &out->amf_region_info);
+        break;
+
       default:
         AssertError(0, return false, "Unknown XnAP IE id %ld\n", ie->id);
         break;
@@ -372,6 +384,7 @@ void free_xnap_setup_response(const xnap_setup_resp_t *msg)
 {
   DevAssert(msg != NULL);
   free_xnap_tai_support(msg->tai_support, msg->num_tai);
+  free(msg->amf_region_info);
 }
 
 /**
@@ -501,6 +514,10 @@ static bool decode_served_cell_update(xnap_served_cell_update_t *cell, const XNA
 
   *cell = (xnap_served_cell_update_t){0};
   PLMNID_TO_MCC_MNC(&info->cellID.plmn_id, cell->plmn.mcc, cell->plmn.mnc, cell->plmn.mnc_digit_length);
+  plmn_id_t old_plmn = {0};
+  PLMNID_TO_MCC_MNC(&item->old_NR_CGI.plmn_id, old_plmn.mcc, old_plmn.mnc, old_plmn.mnc_digit_length);
+  if (!eq_xnap_plmn(&old_plmn, &cell->plmn))
+    return false;
   BIT_STRING_TO_NR_CELL_IDENTITY(&item->old_NR_CGI.nr_CI, cell->old_nci);
   BIT_STRING_TO_NR_CELL_IDENTITY(&info->cellID.nr_CI, cell->nci);
   cell->pci = info->nrPCI;
@@ -597,12 +614,18 @@ bool decode_xn_configuration_update(xnap_configuration_update_t *out, const XNAP
     const XNAP_NGRANNodeConfigurationUpdate_IEs_t *ie = in->protocolIEs.list.array[i];
     switch (ie->id) {
       case XNAP_ProtocolIE_ID_id_TAISupport_list:
-        _EQ_CHECK_INT(ie->value.present, XNAP_NGRANNodeConfigurationUpdate_IEs__value_PR_TAISupport_List);
+        if (ie->value.present != XNAP_NGRANNodeConfigurationUpdate_IEs__value_PR_TAISupport_List)
+          goto error;
+        if (out->tai_support)
+          goto error;
         decode_tai_support_list(&ie->value.choice.TAISupport_List, &out->num_tai, &out->tai_support);
         break;
 
       case XNAP_ProtocolIE_ID_id_ConfigurationUpdateInitiatingNodeChoice: {
-        _EQ_CHECK_INT(ie->value.present, XNAP_NGRANNodeConfigurationUpdate_IEs__value_PR_ConfigurationUpdateInitiatingNodeChoice);
+        if (ie->value.present != XNAP_NGRANNodeConfigurationUpdate_IEs__value_PR_ConfigurationUpdateInitiatingNodeChoice)
+          goto error;
+        if (has_choice)
+          goto error;
         const XNAP_ConfigurationUpdateInitiatingNodeChoice_t *choice = &ie->value.choice.ConfigurationUpdateInitiatingNodeChoice;
         if (choice->present != XNAP_ConfigurationUpdateInitiatingNodeChoice_PR_gNB || choice->choice.gNB == NULL)
           goto error;
@@ -610,7 +633,7 @@ bool decode_xn_configuration_update(xnap_configuration_update_t *out, const XNAP
         for (int j = 0; j < gnb->list.count; j++) {
           const XNAP_ConfigurationUpdate_gNB_t *gnb_ie = gnb->list.array[j];
           if (gnb_ie->id == XNAP_ProtocolIE_ID_id_servedCellsToUpdate_NR) {
-            if (gnb_ie->value.present != XNAP_ConfigurationUpdate_gNB__value_PR_ServedCellsToUpdate_NR
+            if (out->has_cell || gnb_ie->value.present != XNAP_ConfigurationUpdate_gNB__value_PR_ServedCellsToUpdate_NR
                 || !decode_served_cell_update(&out->cell, &gnb_ie->value.choice.ServedCellsToUpdate_NR))
               goto error;
             out->has_cell = true;
@@ -621,12 +644,18 @@ bool decode_xn_configuration_update(xnap_configuration_update_t *out, const XNAP
       } break;
 
       case XNAP_ProtocolIE_ID_id_AMF_Region_Information_To_Add:
-        _EQ_CHECK_INT(ie->value.present, XNAP_NGRANNodeConfigurationUpdate_IEs__value_PR_AMF_Region_Information);
+        if (ie->value.present != XNAP_NGRANNodeConfigurationUpdate_IEs__value_PR_AMF_Region_Information)
+          goto error;
+        if (out->amf_regions_to_add)
+          goto error;
         decode_amf_region_info(&ie->value.choice.AMF_Region_Information, &out->num_amf_regions_to_add, &out->amf_regions_to_add);
         break;
 
       case XNAP_ProtocolIE_ID_id_AMF_Region_Information_To_Delete:
-        _EQ_CHECK_INT(ie->value.present, XNAP_NGRANNodeConfigurationUpdate_IEs__value_PR_AMF_Region_Information_1);
+        if (ie->value.present != XNAP_NGRANNodeConfigurationUpdate_IEs__value_PR_AMF_Region_Information_1)
+          goto error;
+        if (out->amf_regions_to_delete)
+          goto error;
         decode_amf_region_info(&ie->value.choice.AMF_Region_Information_1,
                                &out->num_amf_regions_to_delete,
                                &out->amf_regions_to_delete);

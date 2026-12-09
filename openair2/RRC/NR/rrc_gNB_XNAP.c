@@ -14,6 +14,7 @@
 #include "rrc_gNB_UE_context.h"
 #include "rrc_gNB_NGAP.h"
 #include "rrc_gNB_du.h"
+#include "openair2/XNAP/lib/xnap_lib_common.h"
 #include "rrc_gNB_security.h"
 #include "rrc_gNB_radio_bearers.h"
 #include "nr_rrc_proto.h"
@@ -747,50 +748,54 @@ int rrc_gNB_process_XNAP_UE_CONTEXT_RELEASE(gNB_RRC_INST *rrc, instance_t instan
   return 0;
 }
 
-/** @brief Apply a served cell change of an Xn neighbour (TS 38.423 §8.4.2) to
- * the neighbour cell configuration */
-void rrc_gNB_process_XNAP_CELL_UPDATE_IND(gNB_RRC_INST *rrc, const xnap_cell_update_ind_t *ind)
+/** @brief Apply a served cell change to configured neighbours (TS 38.423 §8.4.2). */
+bool rrc_gNB_process_XNAP_CELL_UPDATE_IND(gNB_RRC_INST *rrc, const xnap_cell_update_ind_t *ind)
 {
   const xnap_served_cell_update_t *c = &ind->cell;
   NR_MeasurementTimingConfiguration_t *mtc = extract_mtc(c->mtc, c->mtc_len);
-  if (mtc == NULL) {
-    LOG_W(NR_RRC, "gNB_ID 0x%x: cannot decode MTC of updated cell %ld, ignoring\n", ind->gnb_id, c->old_nci);
-    return;
-  }
+  if (mtc == NULL)
+    return false;
   const struct NR_MeasTiming__frequencyAndTiming *ft =
       mtc->criticalExtensions.choice.c1->choice.measTimingConf->measTiming->list.array[0]->frequencyAndTiming;
-  if (ft == NULL) {
-    LOG_W(NR_RRC, "gNB_ID 0x%x: MTC of updated cell %ld has no SSB frequency, ignoring\n", ind->gnb_id, c->old_nci);
-    ASN_STRUCT_FREE(asn_DEF_NR_MeasurementTimingConfiguration, mtc);
-    return;
-  }
-  const int ssb_arfcn = ft->carrierFreq;
-  const int ssb_scs = ft->ssbSubcarrierSpacing;
-  ASN_STRUCT_FREE(asn_DEF_NR_MeasurementTimingConfiguration, mtc);
-
-  int n = 0;
-  if (rrc->neighbour_cell_configuration != NULL) {
+  if (rrc->neighbour_cell_configuration) {
     FOR_EACH_SEQ_ARR(neighbour_cell_configuration_t *, cfg, rrc->neighbour_cell_configuration) {
       FOR_EACH_SEQ_ARR(nr_neighbour_cell_t *, nc, &cfg->neighbour_cells) {
-        if (nc->gNB_ID != ind->gnb_id || nc->nrcell_id != c->old_nci)
+        if (nc->nrcell_id == c->old_nci && eq_xnap_plmn(&nc->plmn, &c->plmn) && nc->gNB_ID != ind->gnb_id) {
+          ASN_STRUCT_FREE(asn_DEF_NR_MeasurementTimingConfiguration, mtc);
+          return false;
+        }
+      }
+    }
+    FOR_EACH_SEQ_ARR(neighbour_cell_configuration_t *, cfg, rrc->neighbour_cell_configuration) {
+      FOR_EACH_SEQ_ARR(nr_neighbour_cell_t *, nc, &cfg->neighbour_cells) {
+        if (nc->nrcell_id != c->old_nci || !eq_xnap_plmn(&nc->plmn, &c->plmn))
           continue;
+        const NR_SSB_MTC_t *timing = &ft->ssb_MeasurementTimingConfiguration;
+        bool changed = nc->physicalCellId != c->pci || nc->absoluteFrequencySSB != ft->carrierFreq
+                       || nc->subcarrierSpacing != ft->ssbSubcarrierSpacing || nc->band != c->band || !nc->xn_timing_valid
+                       || nc->xn_smtc.periodicityAndOffset.present != timing->periodicityAndOffset.present
+                       || nc->xn_smtc.periodicityAndOffset.choice.sf5 != timing->periodicityAndOffset.choice.sf5
+                       || nc->xn_smtc.duration != timing->duration;
         nc->nrcell_id = c->nci;
         nc->physicalCellId = c->pci;
-        nc->absoluteFrequencySSB = ssb_arfcn;
-        nc->subcarrierSpacing = ssb_scs;
+        nc->absoluteFrequencySSB = ft->carrierFreq;
+        nc->subcarrierSpacing = ft->ssbSubcarrierSpacing;
         nc->band = c->band;
         nc->tac = c->tac;
-        n++;
+        nc->xn_smtc = *timing;
+        nc->xn_timing_valid = true;
+        if (changed) {
+          rrc_gNB_ue_context_t *ctx;
+          RB_FOREACH(ctx, rrc_nr_ue_tree_s, &rrc->rrc_ue_head) {
+            const nr_rrc_cell_container_t *serving = rrc_get_pcell_for_ue(rrc, &ctx->ue_context);
+            if (serving && serving->info.cell_id == cfg->nr_cell_id)
+              ctx->ue_context.neighbour_measurement_pending = true;
+          }
+        }
+        LOG_I(NR_RRC, "Xn neighbour gNB 0x%x cell %lu PCI %d SSB ARFCN %ld\n", ind->gnb_id, c->nci, c->pci, ft->carrierFreq);
       }
     }
   }
-  LOG_I(NR_RRC,
-        "gNB_ID 0x%x: cell %ld updated to cell %ld PCI %d SSB ARFCN %d, %d neighbour entr%s updated\n",
-        ind->gnb_id,
-        c->old_nci,
-        c->nci,
-        c->pci,
-        ssb_arfcn,
-        n,
-        n == 1 ? "y" : "ies");
+  ASN_STRUCT_FREE(asn_DEF_NR_MeasurementTimingConfiguration, mtc);
+  return true;
 }

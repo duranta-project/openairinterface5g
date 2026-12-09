@@ -10,6 +10,7 @@
 #define __OPENAIR_RRC_DEFS_NR_H__
 
 
+#include "NR_SSB-MTC.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -130,6 +131,7 @@ typedef enum {
   RRC_REESTABLISH,
   RRC_REESTABLISH_COMPLETE,
   RRC_DEDICATED_RECONF,
+  RRC_NEIGHBOUR_MEASUREMENT_RECONF,
   RRC_PDUSESSION_ESTABLISH,
   RRC_PDUSESSION_MODIFY,
   RRC_PDUSESSION_RELEASE,
@@ -265,6 +267,9 @@ typedef struct gNB_RRC_UE_s {
   uint32_t                           ue_reestablishment_counter;
   uint32_t                           ue_reconfiguration_counter;
   bool ongoing_reconfiguration;
+  bool neighbour_measurement_pending;
+  NR_MeasConfig_t *neighbour_measurement_inflight;
+  time_t neighbour_measurement_deadline;
   bool an_release; // flag if core requested UE release
   bool xn_released; // flag if the Xn handover target released the UE (UE Context Release)
 
@@ -436,6 +441,8 @@ typedef struct {
   int absoluteFrequencySSB;
   // SSB subcarrier spacing (for MeasObjectNR/SIB4)
   int subcarrierSpacing;
+  bool xn_timing_valid;
+  NR_SSB_MTC_t xn_smtc;
   // Frequency band indicator (for MeasObjectNR/SIB4)
   int band;
   // PLMN identity (for target node in NGAP/XnAP handover)

@@ -206,7 +206,10 @@ static void test_xn_setup_response(void)
       .plmn = plmn0,
       .num_tai = 2,
       .tai_support = tai_support,
+      .num_amf_regions = 1,
+      .amf_region_info = calloc_or_fail(1, sizeof(xnap_amf_region_info_t)),
   };
+  orig.amf_region_info[0] = (xnap_amf_region_info_t){.plmn = plmn1, .amf_region_id = 27};
   /* ---------- encode ---------- */
   XNAP_XnAP_PDU_t *xnenc = encode_xn_setup_response(&orig);
   XNAP_XnAP_PDU_t *xndec = xnap_encode_decode(xnenc);
@@ -221,6 +224,8 @@ static void test_xn_setup_response(void)
   /* ---------- equality ---------- */
   ret = eq_xnap_setup_response(&orig, &decoded);
   AssertFatal(ret, "Xn Setup Response mismatch\n");
+  AssertFatal(decoded.num_amf_regions == 1 && decoded.amf_region_info[0].amf_region_id == 27
+              && eq_xnap_plmn(&decoded.amf_region_info[0].plmn, &plmn1), "AMF region missing from Xn Setup Response\n");
   free_xnap_setup_response(&decoded);
   free_xnap_setup_response(&orig);
   printf("%s() successful \n", __func__);

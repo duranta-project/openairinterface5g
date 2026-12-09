@@ -12,6 +12,7 @@
 #include "assertions.h"
 #include "xnap_gNB_encoder.h"
 #include "lib/xnap_gNB_interface_management.h"
+#include "lib/xnap_lib_common.h"
 #include "lib/xnap_gNB_mobility_management.h"
 #include "aper_decoder.h"
 #include "xnap_gNB_itti_messaging.h"
@@ -106,7 +107,76 @@ static int send_xn_pdu(instance_t instance, const xnap_peer_t *peer, XNAP_XnAP_P
   return 0;
 }
 
-/* NG-RAN node Configuration Update from a neighbour (TS 38.423 8.4.2) */
+static bool amf_region_equal(const xnap_amf_region_info_t *a, const xnap_amf_region_info_t *b)
+{
+  return a->amf_region_id == b->amf_region_id && eq_xnap_plmn(&a->plmn, &b->plmn);
+}
+
+/* Stage metadata so a failed cell modification leaves the whole update unapplied. */
+static bool stage_peer_configuration(xnap_peer_t *peer, xnap_configuration_update_t *update)
+{
+  const xnap_setup_resp_t *old = &peer->remote_setup;
+  xnap_amf_region_info_t regions[16]; /* TS 38.423 maxnoofAMFRegions */
+  int count = 0;
+  for (int i = 0; i < old->num_amf_regions; ++i) {
+    bool deleted = false;
+    for (int j = 0; j < update->num_amf_regions_to_delete; ++j)
+      deleted |= amf_region_equal(&old->amf_region_info[i], &update->amf_regions_to_delete[j]);
+    if (!deleted)
+      regions[count++] = old->amf_region_info[i];
+  }
+  for (int i = 0; i < update->num_amf_regions_to_add; ++i) {
+    bool exists = false;
+    for (int j = 0; j < count; ++j)
+      exists |= amf_region_equal(&regions[j], &update->amf_regions_to_add[i]);
+    if (!exists) {
+      if (count == sizeofArray(regions))
+        return false;
+      regions[count++] = update->amf_regions_to_add[i];
+    }
+  }
+
+  xnap_setup_resp_t *next = &peer->pending_setup;
+  next->num_amf_regions = count;
+  if (count) {
+    next->amf_region_info = malloc_or_fail(count * sizeof(*regions));
+    memcpy(next->amf_region_info, regions, count * sizeof(*regions));
+  }
+  next->num_tai = update->num_tai;
+  next->tai_support = update->tai_support;
+  update->num_tai = 0;
+  update->tai_support = NULL;
+  return true;
+}
+
+void xnap_gNB_finish_configuration_update(instance_t instance, xnap_peer_t *peer, bool accepted)
+{
+  peer->cell_update_pending = false;
+  xnap_setup_resp_t *next = &peer->pending_setup;
+  if (accepted) {
+    xnap_setup_resp_t *previous = &peer->remote_setup;
+    if (!next->tai_support) {
+      next->num_tai = previous->num_tai;
+      next->tai_support = previous->tai_support;
+      previous->num_tai = 0;
+      previous->tai_support = NULL;
+    }
+    next->gNB_id = previous->gNB_id;
+    next->plmn = previous->plmn;
+    free_xnap_setup_response(previous);
+    *previous = *next;
+    LOG_I(XNAP, "Applied configuration from gNB 0x%x (%u TAIs, %u AMF regions)\n",
+          peer->remote_gnb_id, previous->num_tai, previous->num_amf_regions);
+    send_xn_pdu(instance, peer, encode_xn_configuration_update_ack(), "NG-RAN node Configuration Update Acknowledge");
+  } else {
+    free_xnap_setup_response(next);
+    const xnap_configuration_update_failure_t fail = {
+        .cause = {.type = XNAP_CAUSE_PROTOCOL, .value = XNAP_CAUSE_PROTOCOL_SEMANTIC_ERROR}};
+    send_xn_pdu(instance, peer, encode_xn_configuration_update_failure(&fail), "NG-RAN node Configuration Update Failure");
+  }
+  *next = (xnap_setup_resp_t){0};
+}
+
 static int xnap_gNB_handle_configuration_update(instance_t instance,
                                                 sctp_assoc_t assoc_id,
                                                 uint32_t stream,
@@ -114,38 +184,22 @@ static int xnap_gNB_handle_configuration_update(instance_t instance,
                                                 xnap_peer_t *peer,
                                                 XNAP_XnAP_PDU_t *pdu)
 {
-  UNUSED(assoc_id);
-  UNUSED(stream);
   UNUSED(inst);
+  if (stream != XNAP_NON_UE_STREAM_ID || peer->state != XNAP_PEER_STATE_CONNECTED || peer->cell_update_pending)
+    return -1;
 
   xnap_configuration_update_t update = {0};
-  if (!decode_xn_configuration_update(&update, pdu)) {
-    LOG_W(XNAP,
-          "[gNB %ld] NG-RAN node Configuration Update from gNB_id 0x%x cannot be applied, sending Failure\n",
-          instance,
-          peer->remote_gnb_id);
-    const xnap_configuration_update_failure_t fail = {
-        .cause = {.type = XNAP_CAUSE_PROTOCOL, .value = XNAP_CAUSE_PROTOCOL_SEMANTIC_ERROR}};
-    return send_xn_pdu(instance, peer, encode_xn_configuration_update_failure(&fail), "NG-RAN node Configuration Update Failure");
-  }
-
-  /* the TAIs and AMF regions of the neighbours are not stored, only the served cell is used */
-  LOG_I(XNAP,
-        "[gNB %ld] NG-RAN node Configuration Update from gNB_id 0x%x: %d TAI(s), %d AMF region(s) added, %d deleted, %s\n",
-        instance,
-        peer->remote_gnb_id,
-        update.num_tai,
-        update.num_amf_regions_to_add,
-        update.num_amf_regions_to_delete,
-        update.has_cell ? "served cell modified" : "no served cell change");
-  if (update.has_cell) {
+  bool valid = decode_xn_configuration_update(&update, pdu) && stage_peer_configuration(peer, &update);
+  if (valid && update.has_cell) {
     MessageDef *msg = itti_alloc_new_message(TASK_XNAP, instance, XNAP_CELL_UPDATE_IND);
-    XNAP_CELL_UPDATE_IND(msg).gnb_id = peer->remote_gnb_id;
-    XNAP_CELL_UPDATE_IND(msg).cell = update.cell;
+    XNAP_CELL_UPDATE_IND(msg) = (xnap_cell_update_ind_t){.gnb_id = peer->remote_gnb_id, .assoc_id = assoc_id, .cell = update.cell};
+    peer->cell_update_pending = true;
     itti_send_msg_to_task(TASK_RRC_GNB, instance, msg);
+  } else {
+    xnap_gNB_finish_configuration_update(instance, peer, valid);
   }
   free_xnap_configuration_update(&update);
-  return send_xn_pdu(instance, peer, encode_xn_configuration_update_ack(), "NG-RAN node Configuration Update Acknowledge");
+  return valid ? 0 : -1;
 }
 
 static int xnap_gNB_handle_configuration_update_ack(instance_t instance,
@@ -158,10 +212,17 @@ static int xnap_gNB_handle_configuration_update_ack(instance_t instance,
   UNUSED(assoc_id);
   UNUSED(stream);
   UNUSED(inst);
-  if (!decode_xn_configuration_update_ack(pdu)) {
+  if (stream != XNAP_NON_UE_STREAM_ID || !peer->update_inflight || !decode_xn_configuration_update_ack(pdu)) {
     LOG_E(XNAP, "[gNB %ld] Failed to decode NG-RAN node Configuration Update Acknowledge\n", instance);
     return -1;
   }
+  xnap_update_tx_t *sent = peer->update_head;
+  peer->update_head = sent->next;
+  if (!peer->update_head)
+    peer->update_tail = NULL;
+  free(sent);
+  peer->update_inflight = false;
+  peer->update_send_at = 0;
   LOG_I(XNAP, "[gNB %ld] NG-RAN node Configuration Update acknowledged by gNB_id 0x%x\n", instance, peer->remote_gnb_id);
   return 0;
 }
@@ -177,10 +238,14 @@ static int xnap_gNB_handle_configuration_update_failure(instance_t instance,
   UNUSED(stream);
   UNUSED(inst);
   xnap_configuration_update_failure_t fail = {0};
-  if (!decode_xn_configuration_update_failure(&fail, pdu)) {
+  if (stream != XNAP_NON_UE_STREAM_ID || !peer->update_inflight || !decode_xn_configuration_update_failure(&fail, pdu)) {
     LOG_E(XNAP, "[gNB %ld] Failed to decode NG-RAN node Configuration Update Failure\n", instance);
     return -1;
   }
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  peer->update_inflight = false;
+  peer->update_send_at = now.tv_sec + (fail.time_to_wait ? fail.time_to_wait : 5) + 1;
   LOG_W(XNAP,
         "[gNB %ld] NG-RAN node Configuration Update rejected by gNB_id 0x%x (cause %d/%d, time to wait %d s)\n",
         instance,
@@ -263,7 +328,10 @@ static int xnap_gNB_handle_xn_setup_request(instance_t instance,
     return send_xn_setup_failure(instance, peer, XNAP_CAUSE_MISC, XNAP_CAUSE_MISC_O_AND_M_INTERVENTION);
   }
 
-  free_xnap_setup_request(&req);
+  free_xnap_setup_response(&peer->remote_setup);
+  peer->remote_setup = (xnap_setup_resp_t){.gNB_id = req.gNB_id, .plmn = req.plmn, .num_tai = req.num_tai,
+                                          .tai_support = req.tai_support, .num_amf_regions = req.num_amf_regions,
+                                          .amf_region_info = req.amf_region_info};
 
   LOG_I(XNAP, "[gNB %ld] XnSetupRequest from peer assoc_id %d (gNB_id 0x%x) — sending XnSetupResponse\n",
         instance, peer->assoc_id, peer->remote_gnb_id);
@@ -273,6 +341,8 @@ static int xnap_gNB_handle_xn_setup_request(instance_t instance,
     .plmn = inst->setup_info.plmn,
     .num_tai = inst->setup_info.num_tai,
     .tai_support = inst->setup_info.tai_support,
+    .num_amf_regions = inst->setup_info.num_amf_regions,
+    .amf_region_info = inst->setup_info.amf_region_info,
   };
 
   XNAP_XnAP_PDU_t *resp_pdu = encode_xn_setup_response(&resp);
@@ -315,8 +385,6 @@ static int xnap_gNB_handle_xn_setup_response(instance_t instance,
   }
 
   peer->remote_gnb_id = resp.gNB_id;
-  free_xnap_setup_response(&resp);
-
   /* Another association to this same remote gNB is already up (e.g. both
    * sides dialled each other simultaneously): keep the existing one, close
    * this redundant association, and don't notify RRC about this one. */
@@ -324,11 +392,14 @@ static int xnap_gNB_handle_xn_setup_response(instance_t instance,
   if (dup != NULL) {
     LOG_W(XNAP, "[gNB %ld] Duplicate Xn association to gNB_id 0x%x: assoc_id %d already connected, closing redundant assoc_id %d\n",
           instance, peer->remote_gnb_id, dup->assoc_id, peer->assoc_id);
+    free_xnap_setup_response(&resp);
     xnap_gNB_itti_send_sctp_close_association(instance, peer->assoc_id);
     xnap_remove_peer(inst, peer);
     return -1;
   }
 
+  free_xnap_setup_response(&peer->remote_setup);
+  peer->remote_setup = resp;
   xnap_handle_xn_setup_message(instance, peer, 0);
   return 0;
 }
