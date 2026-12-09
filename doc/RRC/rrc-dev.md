@@ -711,21 +711,39 @@ sequenceDiagram
   tcucp-->>tcucp: callback: ho_success()
   Note over tcucp: nr_rrc_xn_ho_path_switch() ("on target CU")
   tcucp->>amf: PATH SWITCH REQUEST
-  amf->>tcucp: PATH SWITCH REQUEST ACKNOWLEDGE
-  Note over tcucp: store NH/NCC and N3 UL tunnel (RRC only)
-  Note over tcucp: rrc_gNB_send_XNAP_UE_CONTEXT_RELEASE()
-  tcucp->>scucp: XnAP UE CONTEXT RELEASE
-  Note over scucp: rrc_gNB_process_XNAP_UE_CONTEXT_RELEASE()
-  par
-    scucp->>scuup: E1 Bearer Context Release Command
-  and
-    scucp->>sdu: F1 UE Context Release Command
+  alt no PDU session switched
+    amf->>tcucp: PATH SWITCH REQUEST FAILURE
+    Note over tcucp: rrc_gNB_process_NGAP_PATH_SWITCH_REQUEST_FAILURE()
+    par
+      tcucp->>tcuup: E1 Bearer Context Release Command
+    and
+      tcucp->>tdu: F1 UE Context Release Command
+    end
+    tdu->>tcucp: F1 UE Context Release Complete
+    Note over tcucp: rrc_CU_process_ue_context_release_complete
+    Note over tcucp: NGAP UE context local release (no AMF signalling)
+    Note over tcucp: rrc_remove_ue
+  else PDU sessions switched
+    amf->>tcucp: PATH SWITCH REQUEST ACKNOWLEDGE
+    Note over tcucp: store NH/NCC
+    opt UL NG-U tunnel changed by the core
+      tcucp->>tcuup: E1 Bearer Context Modification Req (NG UL UP TNL Information)
+      tcuup->>tcucp: E1 Bearer Context Modification Resp
+    end
+    Note over tcucp: rrc_gNB_send_XNAP_UE_CONTEXT_RELEASE()
+    tcucp->>scucp: XnAP UE CONTEXT RELEASE
+    Note over scucp: rrc_gNB_process_XNAP_UE_CONTEXT_RELEASE()
+    par
+      scucp->>scuup: E1 Bearer Context Release Command
+    and
+      scucp->>sdu: F1 UE Context Release Command
+    end
+    sdu->>scucp: F1 UE Context Release Complete
+    Note over scucp: rrc_CU_process_ue_context_release_complete
+    Note over scucp: NGAP UE context local release (no AMF signalling)
+    Note over scucp: rrc_remove_ue (if sdu is still the UE's DU)
+    Note over ue,tdu: UE active on target DU
   end
-  sdu->>scucp: F1 UE Context Release Complete
-  Note over scucp: rrc_CU_process_ue_context_release_complete
-  Note over scucp: NGAP UE context local release (no AMF signalling)
-  Note over scucp: rrc_remove_ue (if sdu is still the UE's DU)
-  Note over ue,tdu: UE active on target DU
 ```
 
 The XnAP messages go through `TASK_XNAP` on each side, which is omitted above.

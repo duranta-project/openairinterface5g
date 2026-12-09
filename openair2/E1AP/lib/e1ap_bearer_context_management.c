@@ -553,7 +553,8 @@ static bool eq_pdu_session_item(const pdu_session_to_setup_t *a, const pdu_sessi
 {
   _EQ_CHECK_LONG(a->sessionId, b->sessionId);
   _EQ_CHECK_LONG(a->sessionType, b->sessionType);
-  eq_up_tl_info(&a->UP_TL_information, &b->UP_TL_information);
+  if (!eq_up_tl_info(&a->UP_TL_information, &b->UP_TL_information))
+    return false;
   _EQ_CHECK_INT(a->numDRB2Setup, b->numDRB2Setup);
   for (int i = 0; i < a->numDRB2Setup; i++)
     if (!eq_drb_to_setup(&a->DRBnGRanList[i], &b->DRBnGRanList[i]))
@@ -1455,6 +1456,11 @@ static E1AP_PDU_Session_Resource_To_Modify_Item_t e1_encode_pdu_session_to_mod_i
 {
   E1AP_PDU_Session_Resource_To_Modify_Item_t out = {0};
   out.pDU_Session_ID = in->sessionId;
+  // NG UL UP Transport Layer Information (O)
+  if (in->UP_TL_information) {
+    asn1cCalloc(out.nG_UL_UP_TNL_Information, ul_tnl);
+    *ul_tnl = e1_encode_up_tnl_info(in->UP_TL_information);
+  }
   if (in->numDRB2Modify > 0) {
     out.dRB_To_Modify_List_NG_RAN = calloc_or_fail(1, sizeof(*out.dRB_To_Modify_List_NG_RAN));
   }
@@ -1775,65 +1781,73 @@ static bool e1_decode_pdu_session_to_mod_item(pdu_session_to_mod_t *out, const E
 {
   // PDU Session ID
   out->sessionId = in->pDU_Session_ID;
-  // DRB to modify list
-  E1AP_DRB_To_Modify_List_NG_RAN_t *drb2ModList = in->dRB_To_Modify_List_NG_RAN;
-  out->numDRB2Modify = drb2ModList->list.count;
-  for (int j = 0; j < drb2ModList->list.count; j++) {
-    DRB_nGRAN_to_mod_t *drb = out->DRBnGRanModList + j;
-    // DRB to modify item
-    E1AP_DRB_To_Modify_Item_NG_RAN_t *drb2Mod = drb2ModList->list.array[j];
-    drb->id = drb2Mod->dRB_ID;
-    // PDCP Config (O)
-    if (drb2Mod->pDCP_Configuration) {
-      drb->pdcp_config = calloc_or_fail(1, sizeof(*drb->pdcp_config));
-      CHECK_E1AP_DEC(e1_decode_pdcp_config(drb->pdcp_config, drb2Mod->pDCP_Configuration));
-    }
-    // SDAP Config (O)
-    if (drb2Mod->sDAP_Configuration) {
-      drb->sdap_config = malloc_or_fail(sizeof(*drb->sdap_config));
-      CHECK_E1AP_DEC(e1_decode_sdap_config(drb->sdap_config, drb2Mod->sDAP_Configuration));
-    }
-    // PDCP SN Status Request (O)
-    if (drb2Mod->pDCP_SN_Status_Request && *drb2Mod->pDCP_SN_Status_Request == E1AP_PDCP_SN_Status_Request_requested) {
-      drb->pdcp_sn_status_requested = true;
-    }
-    // PDCP SN Status Information (O)
-    if (drb2Mod->pdcp_SN_Status_Information) {
-      drb->pdcp_status = malloc_or_fail(sizeof(*drb->pdcp_status));
-      *drb->pdcp_status = decode_pdcp_status_info(drb2Mod->pdcp_SN_Status_Information);
-    }
-    // DL UP TNL parameters (O)
-    if (drb2Mod->dL_UP_Parameters) {
-      E1AP_UP_Parameters_t *dl_up_paramList = drb2Mod->dL_UP_Parameters;
-      if ((drb->numDlUpParam = decode_up_parameters(drb->DlUpParamList, dl_up_paramList)) < 0) {
-        PRINT_ERROR("Failed to decode DL UP TNL parameters\n");
-        return false;
+  // NG UL UP Transport Layer Information (O)
+  if (in->nG_UL_UP_TNL_Information) {
+    _EQ_CHECK_INT(in->nG_UL_UP_TNL_Information->present, E1AP_UP_TNL_Information_PR_gTPTunnel);
+    out->UP_TL_information = calloc_or_fail(1, sizeof(*out->UP_TL_information));
+    CHECK_E1AP_DEC(e1_decode_up_tnl_info(out->UP_TL_information, in->nG_UL_UP_TNL_Information));
+  }
+  // DRB To Modify List (O)
+  if (in->dRB_To_Modify_List_NG_RAN) {
+    E1AP_DRB_To_Modify_List_NG_RAN_t *drb2ModList = in->dRB_To_Modify_List_NG_RAN;
+    out->numDRB2Modify = drb2ModList->list.count;
+    for (int j = 0; j < out->numDRB2Modify; j++) {
+      DRB_nGRAN_to_mod_t *drb = out->DRBnGRanModList + j;
+      // DRB to modify item
+      E1AP_DRB_To_Modify_Item_NG_RAN_t *drb2Mod = drb2ModList->list.array[j];
+      drb->id = drb2Mod->dRB_ID;
+      // PDCP Config (O)
+      if (drb2Mod->pDCP_Configuration) {
+        drb->pdcp_config = calloc_or_fail(1, sizeof(*drb->pdcp_config));
+        CHECK_E1AP_DEC(e1_decode_pdcp_config(drb->pdcp_config, drb2Mod->pDCP_Configuration));
       }
-    }
-    // QoS Flows Information To Be Setup (O)
-    if (drb2Mod->flow_Mapping_Information) {
-      E1AP_QoS_Flow_QoS_Parameter_List_t *qos2SetupList = drb2Mod->flow_Mapping_Information;
-      drb->numQosFlowsMod = qos2SetupList->list.count;
-      for (int k = 0; k < qos2SetupList->list.count; k++) {
-        CHECK_E1AP_DEC(e1_decode_qos_flow_to_setup(drb->qosFlows + k, qos2SetupList->list.array[k]));
+      // SDAP Config (O)
+      if (drb2Mod->sDAP_Configuration) {
+        drb->sdap_config = malloc_or_fail(sizeof(*drb->sdap_config));
+        CHECK_E1AP_DEC(e1_decode_sdap_config(drb->sdap_config, drb2Mod->sDAP_Configuration));
       }
-    }
-    if (drb2Mod->iE_Extensions) {
-      E1AP_ProtocolExtensionContainer_6857P49_t *ext = (E1AP_ProtocolExtensionContainer_6857P49_t *)drb2Mod->iE_Extensions;
-      for (int i = 0; i < ext->list.count; i++) {
-        E1AP_DRB_To_Modify_Item_NG_RAN_ExtIEs_t *elt = ext->list.array[i];
-        switch (elt->id) {
-          case E1AP_ProtocolIE_ID_id_PDCP_COUNT_Reset:
-            /* PDCP COUNT reset (O) */
-            /* sanity checks */
-            if (elt->extensionValue.present != E1AP_DRB_To_Modify_Item_NG_RAN_ExtIEs__extensionValue_PR_PDCP_COUNT_Reset
-                || elt->extensionValue.choice.PDCP_COUNT_Reset != E1AP_PDCP_COUNT_Reset_true)
+      // PDCP SN Status Request (O)
+      if (drb2Mod->pDCP_SN_Status_Request && *drb2Mod->pDCP_SN_Status_Request == E1AP_PDCP_SN_Status_Request_requested) {
+        drb->pdcp_sn_status_requested = true;
+      }
+      // PDCP SN Status Information (O)
+      if (drb2Mod->pdcp_SN_Status_Information) {
+        drb->pdcp_status = malloc_or_fail(sizeof(*drb->pdcp_status));
+        *drb->pdcp_status = decode_pdcp_status_info(drb2Mod->pdcp_SN_Status_Information);
+      }
+      // DL UP TNL parameters (O)
+      if (drb2Mod->dL_UP_Parameters) {
+        E1AP_UP_Parameters_t *dl_up_paramList = drb2Mod->dL_UP_Parameters;
+        if ((drb->numDlUpParam = decode_up_parameters(drb->DlUpParamList, dl_up_paramList)) < 0) {
+          PRINT_ERROR("Failed to decode DL UP TNL parameters\n");
+          return false;
+        }
+      }
+      // QoS Flows Information To Be Setup (O)
+      if (drb2Mod->flow_Mapping_Information) {
+        E1AP_QoS_Flow_QoS_Parameter_List_t *qos2SetupList = drb2Mod->flow_Mapping_Information;
+        drb->numQosFlowsMod = qos2SetupList->list.count;
+        for (int k = 0; k < qos2SetupList->list.count; k++) {
+          CHECK_E1AP_DEC(e1_decode_qos_flow_to_setup(drb->qosFlows + k, qos2SetupList->list.array[k]));
+        }
+      }
+      if (drb2Mod->iE_Extensions) {
+        E1AP_ProtocolExtensionContainer_6857P49_t *ext = (E1AP_ProtocolExtensionContainer_6857P49_t *)drb2Mod->iE_Extensions;
+        for (int i = 0; i < ext->list.count; i++) {
+          E1AP_DRB_To_Modify_Item_NG_RAN_ExtIEs_t *elt = ext->list.array[i];
+          switch (elt->id) {
+            case E1AP_ProtocolIE_ID_id_PDCP_COUNT_Reset:
+              /* PDCP COUNT reset (O) */
+              /* sanity checks */
+              if (elt->extensionValue.present != E1AP_DRB_To_Modify_Item_NG_RAN_ExtIEs__extensionValue_PR_PDCP_COUNT_Reset
+                  || elt->extensionValue.choice.PDCP_COUNT_Reset != E1AP_PDCP_COUNT_Reset_true)
+                break;
+              drb->pdcp_count_reset = true;
               break;
-            drb->pdcp_count_reset = true;
-            break;
-          default:
-            /* other unsupported extensions silently ignored */
-            break;
+            default:
+              /* other unsupported extensions silently ignored */
+              break;
+          }
         }
       }
     }

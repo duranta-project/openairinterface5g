@@ -431,6 +431,22 @@ void e1_bearer_context_modif(const e1ap_bearer_mod_req_t *req)
     resp_pdu_mod->numDRBSetup = req_pdu_mod->numDRB2Setup;
     modif.numPDUSessionsMod++;
 
+    /* NG UL UP Transport Layer Information (TS 38.463 §9.3.3.11): the core moved
+     * the uplink N3 endpoint of this PDU session, e.g. on a Path Switch */
+    if (req_pdu_mod->UP_TL_information) {
+      const UP_TL_information_t *ul = req_pdu_mod->UP_TL_information;
+      LOG_I(E1AP,
+            "UE %d: PDU session %ld: N3 UL tunnel moved to TEID 0x%08x\n",
+            req->gNB_cu_up_ue_id,
+            req_pdu_mod->sessionId,
+            ul->teId);
+      GtpuUpdateTunnelOutgoingAddressAndTeid(get_n3_gtp_instance(),
+                                             req->gNB_cu_up_ue_id,
+                                             req_pdu_mod->sessionId,
+                                             ul->tlAddress,
+                                             ul->teId);
+    }
+
     /* DRBs to setup */
     NR_DRB_ToAddModList_t DRB_configList = {0};
     for (int d = 0; d < req_pdu_mod->numDRB2Setup; d++) {
