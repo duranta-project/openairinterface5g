@@ -229,6 +229,8 @@ static int add_pdu_session(char *buf, int debug, telnet_printfunc_t prnt)
   DevAssert(nas->uicc);
   if (nas->uicc->n_pdu_sessions == 0)
     ERROR_MSG_RET("no existing PDU session: no NSSAI info available, reject request\n");
+  if (nas->uicc->n_pdu_sessions >= sizeofArray(nas->uicc->pdu_sessions))
+    ERROR_MSG_RET("PDU session table full, reject request\n");
 
   const pdu_session_config_t *pdu = &nas->uicc->pdu_sessions[0];
   nssai_t nssai = {pdu->nssai.sst, pdu->nssai.sd};
