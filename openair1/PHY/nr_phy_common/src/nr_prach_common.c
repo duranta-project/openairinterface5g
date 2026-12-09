@@ -7,8 +7,7 @@
  */
 #include "PHY/sse_intrin.h"
 #include "PHY/impl_defs_nr.h"
-#include "PHY/NR_TRANSPORT/nr_prach.h"
-#include "PHY/NR_TRANSPORT/nr_transport_common_proto.h"
+#include "PHY/nr_phy_common/inc/nr_prach.h"
 #include "common/utils/LOG/log.h"
 #include "T.h"
 

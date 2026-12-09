@@ -88,21 +88,4 @@ typedef enum {
   transformPrecoder_disabled = 1
 } transformPrecoder_t;
 
-
-/***********************************************************************
-*
-* FUNCTIONALITY    :  Packed Uplink Control Channel aka PUCCH
-*
-* DESCRIPTION      :  interface description for managing PUCCH
-*                     There are two main configurations:
-*                     - a first one in SIB1 which gives configuration (common) for initial access
-*                     - a second one which is send by network for dedicated mode
-*
-************************************************************************/
-
-typedef enum {
-  neither = 0,
-  enable  = 1,
-  disable = 2,
-} pucch_GroupHopping_t;
 #endif /* PHY_IMPL_DEFS_NR_H */

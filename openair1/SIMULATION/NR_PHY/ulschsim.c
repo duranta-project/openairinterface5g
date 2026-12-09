@@ -27,6 +27,7 @@
 #include "nfapi/oai_integration/vendor_ext.h"
 #include "bits.h"
 #include "nfapi/open-nFAPI/fapi/inc/nr_fapi_p5_utils.h"
+#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 
 //#define DEBUG_NR_ULSCHSIM
 

@@ -63,6 +63,12 @@ typedef struct {
 } NR_PUCCH0_LUT_t;
 
 typedef enum {
+  neither = 0,
+  enable  = 1,
+  disable = 2,
+} pucch_GroupHopping_t;
+
+typedef enum {
   NR_NORMAL = 0,
   NR_EXTENDED = 1
 } nr_prefix_type_t;

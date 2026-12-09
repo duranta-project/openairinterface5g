@@ -57,3 +57,6 @@ static const uint16_t prach_root_sequence_map_abc[138] = {
     29, 110, 30, 109, 31, 108, 32, 107, 33, 106, 34, 105, 35, 104, 36, 103, 37, 102, 38, 101, 39, 100, 40, 99,  41, 98,  42, 97,
     43, 96,  44, 95,  45, 94,  46, 93,  47, 92,  48, 91,  49, 90,  50, 89,  51, 88,  52, 87,  53, 86,  54, 85,  55, 84,  56, 83,
     57, 82,  58, 81,  59, 80,  60, 79,  61, 78,  62, 77,  63, 76,  64, 75,  65, 74,  66, 73,  67, 72,  68, 71,  69, 70};
+
+void compute_nr_prach_seq(uint8_t short_sequence, uint8_t num_sequences, uint16_t rootSequenceIndex, c16_t X_u[64][839]);
+void nr_fill_du(uint16_t N_ZC, const uint16_t *prach_root_sequence_map, uint16_t nr_du[NR_PRACH_SEQ_LEN_L - 1]);

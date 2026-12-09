@@ -9,7 +9,6 @@
 
 #include "nr_dci.h"
 #include "nr_dlsch.h"
-#include "nr_sch_dmrs.h"
 #include "PHY/MODULATION/nr_modulation.h"
 #include "common/utils/nr/nr_common.h"
 #include "SCHED_NR/sched_nr.h"
