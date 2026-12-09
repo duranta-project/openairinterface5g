@@ -453,6 +453,40 @@ int get_ssb_arfcn(const struct nr_rrc_cell_container_t *cell)
   return 0;
 }
 
+/** @brief Tell the Xn neighbours that a served cell changed (TS 38.423 §8.4.2) */
+static void rrc_gNB_send_xn_cell_update(const gNB_RRC_INST *rrc, uint64_t old_nci, const nr_rrc_cell_container_t *cell)
+{
+  if (RB_EMPTY(&rrc->xn_candidates))
+    return;
+  const nr_rrc_cell_info_t *info = &cell->info;
+  if (info->mode != NR_MODE_TDD || cell->mtc == NULL) {
+    LOG_W(NR_RRC, "cell %ld: only TDD cells with MTC can be sent to Xn neighbours\n", info->cell_id);
+    return;
+  }
+
+  MessageDef *msg = itti_alloc_new_message(TASK_RRC_GNB, rrc->module_id, XNAP_CELL_UPDATE_REQ);
+  xnap_served_cell_update_t *c = &XNAP_CELL_UPDATE_REQ(msg).cell;
+  *c = (xnap_served_cell_update_t){
+      .plmn = info->plmn,
+      .old_nci = old_nci,
+      .nci = info->cell_id,
+      .pci = info->pci,
+      .tac = info->tac,
+      .nr_arfcn = info->tdd.dlul.arfcn,
+      .band = info->tdd.dlul.band,
+      .scs = info->tdd.dlul.scs,
+      .nrb = info->tdd.dlul.nrb,
+  };
+  asn_enc_rval_t enc = uper_encode_to_buffer(&asn_DEF_NR_MeasurementTimingConfiguration, NULL, cell->mtc, c->mtc, sizeof(c->mtc));
+  if (enc.encoded <= 0) {
+    LOG_E(NR_RRC, "cell %ld: cannot encode MeasurementTimingConfiguration\n", info->cell_id);
+    itti_free(ITTI_MSG_ORIGIN_ID(msg), msg);
+    return;
+  }
+  c->mtc_len = (enc.encoded + 7) / 8;
+  itti_send_msg_to_task(TASK_XNAP, rrc->module_id, msg);
+}
+
 static bool rrc_gNB_plmn_matches(const gNB_RRC_INST *rrc, const f1ap_served_cell_info_t *info)
 {
   const nr_rrc_config_t *conf = &rrc->configuration;
@@ -491,7 +525,7 @@ static bool extract_sys_info(const f1ap_gnb_du_system_info_t *sys_info, NR_MIB_t
   return true;
 }
 
-static NR_MeasurementTimingConfiguration_t *extract_mtc(uint8_t *buf, int buf_len)
+NR_MeasurementTimingConfiguration_t *extract_mtc(const uint8_t *buf, int buf_len)
 {
   NR_MeasurementTimingConfiguration_t *mtc = NULL;
   asn_dec_rval_t dec_rval = uper_decode_complete(NULL, &asn_DEF_NR_MeasurementTimingConfiguration, (void **)&mtc, buf, buf_len);
@@ -1045,6 +1079,7 @@ void rrc_gNB_process_f1_du_configuration_update(f1ap_gnb_du_configuration_update
       LOG_W(NR_RRC, "Failed to update cell %ld, ignoring gNB-DU configuration update\n", old_nci);
       return;
     }
+    rrc_gNB_send_xn_cell_update(rrc, old_nci, cell);
 
     const f1ap_gnb_du_system_info_t *sys_info = conf_up->cell_to_modify[0].sys_info;
 

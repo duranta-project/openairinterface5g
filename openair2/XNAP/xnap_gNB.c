@@ -16,6 +16,7 @@
 #include "xnap_common.h"
 #include "xnap_gNB.h"
 #include "lib/xnap_gNB_interface_management.h"
+#include "lib/xnap_lib_common.h"
 #include "lib/xnap_gNB_mobility_management.h"
 #include "xnap_ids.h"
 #include "xnap_gNB_itti_messaging.h"
@@ -348,6 +349,73 @@ static void xnap_gNB_generate_handover_cancel(instance_t instance, xnap_handover
   xnap_gNB_itti_send_sctp_data(instance, msg->assoc_id, buffer, length, XNAP_NON_UE_STREAM_ID);
 }
 
+/* Send an NG-RAN node Configuration Update (TS 38.423 §8.4.2) to every Xn neighbour */
+static void xnap_gNB_send_configuration_update(instance_t instance,
+                                               xnap_gnb_inst_t *inst,
+                                               const xnap_configuration_update_t *update)
+{
+  XNAP_XnAP_PDU_t *pdu = encode_xn_configuration_update(update);
+  if (pdu == NULL) {
+    LOG_E(XNAP, "[gNB %ld] Failed to build the NG-RAN node Configuration Update\n", instance);
+    return;
+  }
+  int n = 0;
+  xnap_peer_t *peer;
+  RB_FOREACH (peer, xnap_peer_map, &inst->peers) {
+    if (peer->state != XNAP_PEER_STATE_CONNECTED)
+      continue;
+    uint8_t *buffer = NULL;
+    uint32_t length = 0;
+    if (xnap_gNB_encode_pdu(pdu, &buffer, &length) < 0) {
+      LOG_E(XNAP, "[gNB %ld] Failed to encode the NG-RAN node Configuration Update\n", instance);
+      break;
+    }
+    xnap_gNB_itti_send_sctp_data(instance, peer->assoc_id, buffer, length, XNAP_NON_UE_STREAM_ID);
+    n++;
+  }
+  ASN_STRUCT_FREE(asn_DEF_XNAP_XnAP_PDU, pdu);
+  LOG_I(XNAP, "[gNB %ld] Sent NG-RAN node Configuration Update to %d Xn neighbour(s)\n", instance, n);
+}
+
+static bool amf_region_in(const xnap_amf_region_info_t *r, int n, const xnap_amf_region_info_t *list)
+{
+  for (int i = 0; i < n; i++)
+    if (eq_xnap_plmn(&r->plmn, &list[i].plmn) && r->amf_region_id == list[i].amf_region_id)
+      return true;
+  return false;
+}
+
+/* Tell the Xn neighbours how the NG setup information changed: the new TAI Support List,
+ * and the AMF regions added and deleted (TS 38.423 §8.4.2) */
+static void xnap_gNB_send_ng_setup_change(instance_t instance,
+                                          xnap_gnb_inst_t *inst,
+                                          const xnap_setup_req_t *old,
+                                          const xnap_setup_req_t *new)
+{
+  xnap_configuration_update_t update = {0};
+  bool tai_changed = old->num_tai != new->num_tai;
+  for (int i = 0; !tai_changed && i < new->num_tai; i++)
+    tai_changed = !eq_xnap_tai_support(&old->tai_support[i], &new->tai_support[i]);
+  if (tai_changed) {
+    update.num_tai = new->num_tai;
+    update.tai_support = new->tai_support;
+  }
+  update.amf_regions_to_add = calloc_or_fail(new->num_amf_regions + 1, sizeof(*update.amf_regions_to_add));
+  for (int i = 0; i < new->num_amf_regions; i++)
+    if (!amf_region_in(&new->amf_region_info[i], old->num_amf_regions, old->amf_region_info))
+      update.amf_regions_to_add[update.num_amf_regions_to_add++] = new->amf_region_info[i];
+  update.amf_regions_to_delete = calloc_or_fail(old->num_amf_regions + 1, sizeof(*update.amf_regions_to_delete));
+  for (int i = 0; i < old->num_amf_regions; i++)
+    if (!amf_region_in(&old->amf_region_info[i], new->num_amf_regions, new->amf_region_info))
+      update.amf_regions_to_delete[update.num_amf_regions_to_delete++] = old->amf_region_info[i];
+
+  if (update.num_tai > 0 || update.num_amf_regions_to_add > 0 || update.num_amf_regions_to_delete > 0)
+    xnap_gNB_send_configuration_update(instance, inst, &update);
+  /* the TAI Support List belongs to new */
+  free(update.amf_regions_to_add);
+  free(update.amf_regions_to_delete);
+}
+
 /* Create the Xn instance, bind a local SCTP listener (for incoming Xn
  * connections), and dial every configured candidate gNB */
 static void xnap_gNB_handle_register_gnb(instance_t instance, xnap_register_gnb_req_t *req)
@@ -357,9 +425,7 @@ static void xnap_gNB_handle_register_gnb(instance_t instance, xnap_register_gnb_
     /* NG Setup was done again (AMF reconnection): keep the Xn listener and
      * associations, Xn does not depend on NG availability (TS 38.423) */
     if (!eq_xnap_setup_request(&existing->setup_info, &req->ng_setup_info))
-      LOG_W(XNAP,
-            "[gNB %ld] NG setup information changed: Xn peers keep the previous one (no NG-RAN node Configuration Update)\n",
-            instance);
+      xnap_gNB_send_ng_setup_change(instance, existing, &existing->setup_info, &req->ng_setup_info);
     free_xnap_setup_request(&existing->setup_info);
     existing->setup_info = req->ng_setup_info;
     free(req->net_config.gnb_xn_interface_ip_address);
@@ -568,6 +634,16 @@ void *xnap_task(void *args)
       case XNAP_HANDOVER_CANCEL:
         xnap_gNB_generate_handover_cancel(instance, &XNAP_HANDOVER_CANCEL(msg));
         break;
+
+      case XNAP_CELL_UPDATE_REQ: {
+        xnap_gnb_inst_t *inst = xnap_get_inst(instance);
+        if (inst == NULL) {
+          LOG_W(XNAP, "[gNB %ld] Served cell changed before Xn registration, not sent to Xn neighbours\n", instance);
+          break;
+        }
+        const xnap_configuration_update_t update = {.has_cell = true, .cell = XNAP_CELL_UPDATE_REQ(msg).cell};
+        xnap_gNB_send_configuration_update(instance, inst, &update);
+      } break;
 
       default:
         LOG_E(XNAP, "Unknown message type %d (%s)\n", msgType, ITTI_MSG_NAME(msg));

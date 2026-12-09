@@ -4254,6 +4254,10 @@ void *rrc_gnb_task(void *args_p)
         rrc_remove_xn_candidate(RC.nrrrc[instance], XNAP_PEER_SHUTDOWN_IND(msg_p).gnb_id);
         break;
 
+      case XNAP_CELL_UPDATE_IND:
+        rrc_gNB_process_XNAP_CELL_UPDATE_IND(RC.nrrrc[instance], &XNAP_CELL_UPDATE_IND(msg_p));
+        break;
+
       case XNAP_HANDOVER_REQ:
         rrc_gNB_process_XNAP_HANDOVER_REQUEST(RC.nrrrc[instance], &XNAP_HANDOVER_REQ(msg_p));
         free_xnap_handover_request(&XNAP_HANDOVER_REQ(msg_p));
