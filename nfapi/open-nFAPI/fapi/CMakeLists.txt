@@ -20,10 +20,6 @@ add_library(nr_fapi_p7
 target_include_directories(nr_fapi_p7 PUBLIC inc)
 target_link_libraries(nr_fapi_p7 PUBLIC nr_fapi_common)
 
-if (NOT OAI_AERIAL)
-    target_compile_definitions(nr_fapi_p5 PRIVATE ENABLE_10_02)
-endif ()
-
 if(OAI_WLS)
     target_compile_definitions(nr_fapi_common PRIVATE ENABLE_WLS)
 else()
