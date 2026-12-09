@@ -487,7 +487,7 @@ rb_found:
   } else {
     MessageDef *msg = itti_alloc_new_message(TASK_RLC_ENB, 0, NR_RRC_RAW_PDCP);
     AssertFatal(msg != NULL, "OUT OF MEMORY\n");
-    uint8_t *message_buffer = itti_malloc (TASK_RLC_ENB, NR_RRC_RAW_PDCP, size);
+    uint8_t *message_buffer = itti_malloc (TASK_RLC_ENB, TASK_RRC_NRUE, size);
     memcpy (message_buffer, buf, size);
     NR_RRC_RAW_PDCP(msg).ue_id = pdcp_ue_id;
     NR_RRC_RAW_PDCP(msg).rb_id = rb_id;
