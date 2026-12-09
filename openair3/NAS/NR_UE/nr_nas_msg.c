@@ -2869,6 +2869,10 @@ void *nas_nrue(void *args_p)
       case NAS_PDU_SESSION_REQ: {
         as_nas_info_t pduEstablishMsg = {0};
         nas_pdu_session_req_t *pduReq = &NAS_PDU_SESSION_REQ(msg_p);
+        if (nas->fiveGMM_state != FGS_REGISTERED || !nas->security_container) {
+          LOG_W(NAS, "[UE %ld] Not registered, ignoring PDU session %d request\n", nas->UE_id, pduReq->pdusession_id);
+          break;
+        }
         generatePduSessionEstablishRequest(nas, &pduEstablishMsg, pduReq);
         if (pduEstablishMsg.length > 0) {
           send_nas_uplink_data_req(nas, &pduEstablishMsg);
