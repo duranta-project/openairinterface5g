@@ -318,7 +318,8 @@ static void nr_rx_pdcch_symbol(PHY_VARS_NR_UE *ue,
                               pdcch_est_size,
                               pdcch_dl_ch_estimates,
                               rxdataF,
-                              pilot);
+                              pilot,
+                              NULL);
 
   const int32_t rx_size = ceil_mod(fp->N_RB_DL * 12, 32);
   __attribute__((aligned(32))) c16_t rxdataF_ext[fp->nb_antennas_rx][rx_size];
