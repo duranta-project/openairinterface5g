@@ -76,7 +76,7 @@ ngran_node_t get_node_type()
   return ngran_gNB_CUUP;
 }
 
-int nr_rlc_data_req(const protocol_ctxt_t *const ctxt_pP,
+int nr_rlc_data_req(int ue_id,
                     const srb_flag_t srb_flagP,
                     const rb_id_t rb_idP,
                     const mui_t muiP,

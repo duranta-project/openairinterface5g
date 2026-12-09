@@ -28,7 +28,7 @@
  */
 
 typedef struct {
-  protocol_ctxt_t ctxt_pP;
+  int ue_id;
   srb_flag_t srb_flagP;
   rb_id_t rb_idP;
   int sdu_id;
@@ -72,10 +72,10 @@ static void *nr_rlc_data_req_queue_thread(void *_)
 
     nr_rlc_data_req_queue_item *item = &g_nr_rlc_data_req_queue.q[i];
     /* PDU present: push. NULL PDU: DBS refresh only. */
-    int desired_buffer_size = nr_rlc_data_req(&item->ctxt_pP, item->srb_flagP, item->rb_idP, item->sdu_id, item->sdu_sizeP, item->sdu_pP);
+    int desired_buffer_size = nr_rlc_data_req(item->ue_id, item->srb_flagP, item->rb_idP, item->sdu_id, item->sdu_sizeP, item->sdu_pP);
     LOG_D(RLC,
-          "UE %ld %s %ld: desired_buffer_size=%d\n",
-          item->ctxt_pP.rntiMaybeUEid,
+          "UE %d %s %ld: desired_buffer_size=%d\n",
+          item->ue_id,
           item->srb_flagP ? "SRB" : "DRB",
           item->rb_idP,
           desired_buffer_size);
@@ -113,7 +113,7 @@ void nr_rlc_data_req_queue_init(void)
   }
 }
 
-void nr_rlc_enqueue_data_req(const protocol_ctxt_t *ctxt_pP,
+void nr_rlc_enqueue_data_req(int ue_id,
                              srb_flag_t srb_flagP,
                              rb_id_t rb_idP,
                              int sdu_id,
@@ -141,7 +141,7 @@ void nr_rlc_enqueue_data_req(const protocol_ctxt_t *ctxt_pP,
   i = (g_nr_rlc_data_req_queue.start + g_nr_rlc_data_req_queue.length) % NR_RLC_DATA_REQ_QUEUE_SIZE;
   g_nr_rlc_data_req_queue.length++;
 
-  g_nr_rlc_data_req_queue.q[i].ctxt_pP = *ctxt_pP;
+  g_nr_rlc_data_req_queue.q[i].ue_id = ue_id;
   g_nr_rlc_data_req_queue.q[i].srb_flagP = srb_flagP;
   g_nr_rlc_data_req_queue.q[i].rb_idP = rb_idP;
   g_nr_rlc_data_req_queue.q[i].sdu_id = sdu_id;
