@@ -24,8 +24,18 @@ int nr_prs_channel_estimation(uint8_t gNB_id,
 /* Generic function to find the peak of channel estimation buffer */
 void peak_estimator(c16_t *buffer, int32_t buf_len, int32_t *peak_idx, int32_t *peak_val, int32_t mean_val);
 
+/// PDCCH DMRS statistics of one RB in one OFDM symbol, summed over the RX antennas
+/// Built from the least-squares estimates h0, h1, h2 of the 3 DMRS REs of the RB (4 subcarriers apart)
+typedef struct {
+  float c_re; ///< real part of the lag-1 correlation h0 h1* + h1 h2*
+  float c_im; ///< imaginary part of the lag-1 correlation
+  float ep; ///< energy of the correlated pairs: (|h0|^2 + |h1|^2) / 2 + (|h1|^2 + |h2|^2) / 2
+  float e; ///< DMRS energy |h0|^2 + |h1|^2 + |h2|^2
+} nr_pdcch_dmrs_rb_stats_t;
+
 /*!
 \brief This function performs channel estimation including frequency and temporal interpolation
+\param dmrs_stats if not NULL, filled with nb_rb DMRS statistics (see nr_pdcch_dmrs_rb_stats_t)
 */
 void nr_pdcch_channel_estimation(const NR_DL_FRAME_PARMS *frame_parms,
                                  int nb_rb,
@@ -35,7 +45,8 @@ void nr_pdcch_channel_estimation(const NR_DL_FRAME_PARMS *frame_parms,
                                  int32_t pdcch_est_size,
                                  c16_t pdcch_dl_ch_estimates[][pdcch_est_size],
                                  c16_t rxdataF[frame_parms->nb_antennas_rx][frame_parms->ofdm_symbol_size],
-                                 c16_t *pilot);
+                                 c16_t *pilot,
+                                 nr_pdcch_dmrs_rb_stats_t *dmrs_stats);
 
 c32_t nr_pbch_dmrs_correlation(const NR_DL_FRAME_PARMS *frame_parms,
                                const int symbol,

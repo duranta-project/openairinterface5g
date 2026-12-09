@@ -676,6 +676,23 @@ int nr_pbch_channel_estimation(const NR_DL_FRAME_PARMS *frame_parms,
   return(0);
 }
 
+/* Accumulates the DMRS statistics of one RB from its 3 least-squares estimates (see nr_pdcch_dmrs_rb_stats_t).
+ * The lag-1 correlation keeps the phase rotation between DMRS REs due to delay, which is the same for all
+ * antennas and REG bundles, so it can be summed coherently over antennas, symbols and bundles (even with a
+ * different precoder per bundle). Where the expected DMRS is absent (empty REGs, other UE's PDCCH with a
+ * different scrambling ID), the estimates have random phases and the correlation averages out. */
+static inline void pdcch_dmrs_rb_stats(nr_pdcch_dmrs_rb_stats_t *st, const c16_t h[3])
+{
+  const float e0 = (float)h[0].r * h[0].r + (float)h[0].i * h[0].i;
+  const float e1 = (float)h[1].r * h[1].r + (float)h[1].i * h[1].i;
+  const float e2 = (float)h[2].r * h[2].r + (float)h[2].i * h[2].i;
+  // h0 h1* + h1 h2*
+  st->c_re += (float)h[0].r * h[1].r + (float)h[0].i * h[1].i + (float)h[1].r * h[2].r + (float)h[1].i * h[2].i;
+  st->c_im += (float)h[0].i * h[1].r - (float)h[0].r * h[1].i + (float)h[1].i * h[2].r - (float)h[1].r * h[2].i;
+  st->ep += 0.5f * e0 + e1 + 0.5f * e2;
+  st->e += e0 + e1 + e2;
+}
+
 void nr_pdcch_channel_estimation(const NR_DL_FRAME_PARMS *frame_parms,
                                  int nb_rb_coreset,
                                  int coreset_start_rb,
@@ -684,9 +701,12 @@ void nr_pdcch_channel_estimation(const NR_DL_FRAME_PARMS *frame_parms,
                                  int32_t pdcch_est_size,
                                  c16_t pdcch_dl_ch_estimates[][pdcch_est_size],
                                  c16_t rxdataF[frame_parms->nb_antennas_rx][frame_parms->ofdm_symbol_size],
-                                 c16_t *pilot)
+                                 c16_t *pilot,
+                                 nr_pdcch_dmrs_rb_stats_t *dmrs_stats)
 {
   const int symb_sz = frame_parms->ofdm_symbol_size;
+  if (dmrs_stats)
+    memset(dmrs_stats, 0, sizeof(*dmrs_stats) * nb_rb_coreset);
 
 #ifdef DEBUG_PDCCH
   printf("pdcch_channel_estimation: BWPStart %d, coreset_start_rb %d, coreset_nb_rb %d\n",
@@ -719,37 +739,52 @@ void nr_pdcch_channel_estimation(const NR_DL_FRAME_PARMS *frame_parms,
   #if CH_INTERP
     //    if ((frame_parms->N_RB_DL&1)==0) {
     // Treat first 2 pilots specially (left edge)
-    multadd_real_vector_complex_scalar(fl, c16mulShift(*pil++, rxF[k], 15), dl_ch, 16);
+    c16_t h[3];
+    h[0] = c16mulShift(*pil++, rxF[k], 15);
+    multadd_real_vector_complex_scalar(fl, h[0], dl_ch, 16);
     k += 2;
 
-    multadd_real_vector_complex_scalar(fm, c16mulShift(*pil++, rxF[k], 15), dl_ch, 16);
+    h[1] = c16mulShift(*pil++, rxF[k], 15);
+    multadd_real_vector_complex_scalar(fm, h[1], dl_ch, 16);
     k += 4;
 
-    multadd_real_vector_complex_scalar(fr, c16mulShift(*pil++, rxF[k], 15), dl_ch, 16);
+    h[2] = c16mulShift(*pil++, rxF[k], 15);
+    multadd_real_vector_complex_scalar(fr, h[2], dl_ch, 16);
+    if (dmrs_stats)
+      pdcch_dmrs_rb_stats(&dmrs_stats[0], h);
     dl_ch += 12;
     k += 4;
 
     for (int pilot_cnt = 3; pilot_cnt < (3 * nb_rb_coreset); pilot_cnt += 3) {
-      multadd_real_vector_complex_scalar(fl, c16mulShift(*pil++, rxF[k], 15), dl_ch, 16);
+      h[0] = c16mulShift(*pil++, rxF[k], 15);
+      multadd_real_vector_complex_scalar(fl, h[0], dl_ch, 16);
       k += 4;
 
-      multadd_real_vector_complex_scalar(fm, c16mulShift(*pil++, rxF[k], 15), dl_ch, 16);
+      h[1] = c16mulShift(*pil++, rxF[k], 15);
+      multadd_real_vector_complex_scalar(fm, h[1], dl_ch, 16);
       k += 4;
 
-      multadd_real_vector_complex_scalar(fr, c16mulShift(*pil++, rxF[k], 15), dl_ch, 16);
+      h[2] = c16mulShift(*pil++, rxF[k], 15);
+      multadd_real_vector_complex_scalar(fr, h[2], dl_ch, 16);
+      if (dmrs_stats)
+        pdcch_dmrs_rb_stats(&dmrs_stats[pilot_cnt / 3], h);
       dl_ch += 12;
       k += 4;
     }
 #else //ELSE CH_INTERP
     c32_t ch_sum = {0, 0};
+    c16_t h[3];
 
     for (int pilot_cnt = 0; pilot_cnt < 3 * nb_rb_coreset; pilot_cnt++) {
       c16_t ch = c16mulShift(*pil++, rxF[k], 15);
+      h[pilot_cnt % 3] = ch;
       ch_sum.r += ch.r;
       ch_sum.i += ch.i;
       k += 4;
 
       if (pilot_cnt % 3 == 2) {
+        if (dmrs_stats)
+          pdcch_dmrs_rb_stats(&dmrs_stats[pilot_cnt / 3], h);
         ch.r = ch_sum.r / 3;
         ch.i = ch_sum.i / 3;
         // Replicate the RB average exactly, without the unity filter's fixed-point truncation.
