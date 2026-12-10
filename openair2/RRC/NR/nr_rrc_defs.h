@@ -89,6 +89,9 @@ typedef struct pdusession_s {
   nssai_t nssai;
   // PDU Session specific SDAP configuration
   nr_sdap_configuration_t sdap_config;
+  // QoS flows of the setup request that were refused (not in qos): reported as failed to set up
+  int nb_qos_refused;
+  uint8_t qos_refused_qfi[MAX_QOS_FLOWS];
 } pdusession_t;
 
 typedef struct pdu_session_param_s {

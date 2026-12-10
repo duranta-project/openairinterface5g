@@ -370,6 +370,16 @@ byte_array_t encode_ngap_pdusession_setup_response_transfer(const pdusession_set
     qos_item->qosFlowIdentifier = pdusession->associated_qos_flows[j].qfi;
   }
 
+  // QoS Flow Failed to Setup List (Optional)
+  if (pdusession->nb_qos_failed > 0) {
+    asn1cCalloc(pdusessionTransfer.qosFlowFailedToSetupList, failed);
+    for (int j = 0; j < pdusession->nb_qos_failed; j++) {
+      asn1cSequenceAdd(failed->list, NGAP_QosFlowWithCauseItem_t, item);
+      item->qosFlowIdentifier = pdusession->qos_failed[j].qfi;
+      encode_ngap_cause(&item->cause, &pdusession->qos_failed[j].cause);
+    }
+  }
+
   void *buf = NULL;
   ssize_t encoded =
       aper_encode_to_new_buffer(&asn_DEF_NGAP_PDUSessionResourceSetupResponseTransfer, NULL, &pdusessionTransfer, &buf);

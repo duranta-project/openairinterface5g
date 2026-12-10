@@ -117,6 +117,38 @@ static void test_ngap_guami_decode(void)
   LOG_A(NGAP, "decode_ngap_guami() test passed\n");
 }
 
+/** @brief PDU Session Resource Setup Response Transfer with associated and failed QoS flows: encode, decode, compare */
+static void test_ngap_pdusession_setup_response_transfer(void)
+{
+  pdusession_setup_t in = {.pdusession_id = 5, .nb_of_qos_flow = 1, .nb_qos_failed = 2};
+  in.n3_outgoing.teid = 0x12345678;
+  in.n3_outgoing.addr.length = 4;
+  in.n3_outgoing.addr.buffer[0] = 192;
+  in.associated_qos_flows[0].qfi = 1;
+  in.qos_failed[0].qfi = 2;
+  in.qos_failed[0].cause =
+      (ngap_cause_t){.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_NOT_SUPPORTED_5QI_VALUE};
+  in.qos_failed[1].qfi = 3;
+  in.qos_failed[1].cause =
+      (ngap_cause_t){.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_RADIO_RESOURCES_NOT_AVAILABLE};
+  byte_array_t enc = encode_ngap_pdusession_setup_response_transfer(&in);
+  AssertFatal(enc.len > 0, "encoding failed\n");
+
+  NGAP_PDUSessionResourceSetupResponseTransfer_t *dec = NULL;
+  asn_dec_rval_t r =
+      aper_decode_complete(NULL, &asn_DEF_NGAP_PDUSessionResourceSetupResponseTransfer, (void **)&dec, enc.buf, enc.len);
+  AssertFatal(r.code == RC_OK, "decoding failed\n");
+  AssertFatal(dec->dLQosFlowPerTNLInformation.associatedQosFlowList.list.count == 1, "associated QoS flows\n");
+  AssertFatal(dec->qosFlowFailedToSetupList != NULL && dec->qosFlowFailedToSetupList->list.count == 2, "failed QoS flows\n");
+  const NGAP_QosFlowWithCauseItem_t *f = dec->qosFlowFailedToSetupList->list.array[1];
+  AssertFatal(f->qosFlowIdentifier == 3 && f->cause.present == NGAP_Cause_PR_radioNetwork
+                  && f->cause.choice.radioNetwork == NGAP_CAUSE_RADIO_NETWORK_RADIO_RESOURCES_NOT_AVAILABLE,
+              "failed QoS flow item\n");
+  ASN_STRUCT_FREE(asn_DEF_NGAP_PDUSessionResourceSetupResponseTransfer, dec);
+  free_byte_array(enc);
+  printf("%s() successful\n", __func__);
+}
+
 // Stub for uniqCfg required by logging/config system
 configmodule_interface_t *uniqCfg = NULL;
 
@@ -128,6 +160,7 @@ int main(void)
 
   test_ngap_paging_encode_decode();
   test_ngap_guami_decode();
+  test_ngap_pdusession_setup_response_transfer();
   LOG_A(NGAP, "All NGAP tests passed!\n");
   return 0;
 }
