@@ -11,7 +11,7 @@
 extern "C" {
 #include "pktbuf.h"
 #include "common/utils/ds/spsc_q.h"
-uint64_t heap_allocs(void);
+#include "l2_alloc.h"
 }
 
 static const pktbuf_class_cfg_t small_mtu[] = {{256, 4}, {2048, 4}, {9216, 0}};
@@ -173,7 +173,7 @@ TEST(pktbuf, no_heap_in_steady_state)
   pktbuf_pool_t *pool = pktbuf_pool_create("test", cfg, 2);
   pkt_t *p[64];
   for (int warm = 0; warm < 2; warm++) {
-    uint64_t before = heap_allocs();
+    uint64_t before = l2_alloc_count();
     for (int round = 0; round < 1000; round++) {
       for (int i = 0; i < 64; i++)
         p[i] = pkt_alloc(pool, PKTBUF_HEADROOM, (i % 2) ? 40 : 1500);
@@ -181,7 +181,7 @@ TEST(pktbuf, no_heap_in_steady_state)
         pkt_free(x);
     }
     if (warm) {
-      EXPECT_EQ(heap_allocs() - before, 0u);
+      EXPECT_EQ(l2_alloc_count() - before, 0u);
     }
   }
   pktbuf_pool_destroy(pool);

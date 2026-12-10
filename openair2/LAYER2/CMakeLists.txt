@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: LicenseRef-CSSL-1.0
 
+# first: defines l2_add_test() and l2_add_alloc_counting() for the L2 tests
+if(ENABLE_TESTS)
+  add_subdirectory(tests/l2_harness)
+endif()
 add_subdirectory(nr_rlc)
 add_subdirectory(nr_pdcp)
 add_subdirectory(NR_MAC_COMMON)

@@ -23,3 +23,6 @@ target_link_libraries(benchmark_nr_rlc_am_entity PRIVATE benchmark::benchmark nr
 add_dependencies(tests benchmark_nr_rlc_am_entity)
 add_test(NAME benchmark_nr_rlc_am_entity
   COMMAND ./benchmark_nr_rlc_am_entity)
+
+set_tests_properties(nr_rlc_tests test_nr_rlc_am_entity PROPERTIES LABELS l2)
+set_tests_properties(benchmark_nr_rlc_am_entity PROPERTIES LABELS benchmark)

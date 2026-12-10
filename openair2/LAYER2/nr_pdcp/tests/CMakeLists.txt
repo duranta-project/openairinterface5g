@@ -22,3 +22,5 @@ target_link_libraries(nea2_tests PRIVATE minimal_lib SECURITY)
 add_test(NAME nea2_tests
          COMMAND nea2_tests)
 add_dependencies(tests nea2_tests)
+
+set_tests_properties(snow3g_tests test_nr_pdcp_rx nea2_tests PROPERTIES LABELS l2)
