@@ -225,6 +225,8 @@ void rrc_gNB_send_NGAP_NAS_FIRST_REQ(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, NR_RRC
           "Failed to send Initial UE Message: selected PLMN index (%d) is out of bounds [0..%d)\n",
           idx,
           rrc->configuration.num_plmn);
+    free_byte_array(req->nas_pdu);
+    itti_free(TASK_RRC_GNB, message_p);
     return;
   }
   req->plmn = rrc->configuration.plmn[idx]; // Select from the stored list

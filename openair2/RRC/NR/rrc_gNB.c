@@ -1627,7 +1627,9 @@ static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
   if (!UE->as_security_active) {
     /* no active security context, need to restart entire connection */
     LOG_E(NR_RRC, "UE requested Reestablishment without activated AS security\n");
-    ngap_cause = NGAP_CAUSE_RADIO_NETWORK_RELEASE_DUE_TO_NGRAN_GENERATED_REASON;
+    /* the request cannot be authenticated (no shortMAC-I to check): the UE that owns this C-RNTI is left untouched,
+       anybody can send its C-RNTI and PCI */
+    ue_context_p = NULL;
     goto fallback_rrc_setup;
   }
 
@@ -1834,9 +1836,8 @@ static void process_Periodical_Measurement_Report(gNB_RRC_UE_t *ue_ctxt, NR_Meas
   const NR_MeasId_t id = measurementReport->criticalExtensions.choice.measurementReport->measResults.measId;
   AssertFatal(id, "unexpected MeasResult for MeasurementId %ld received\n", id);
   asn1cCallocOne(ue_ctxt->measResults, measurementReport->criticalExtensions.choice.measurementReport->measResults);
-  /* we "keep" the measurement report, so set to 0 */
-  free(measurementReport->criticalExtensions.choice.measurementReport);
-  measurementReport->criticalExtensions.choice.measurementReport = NULL;
+  /* we "keep" the measurement results: clear them in the message, which the caller frees with its extensions */
+  memset(&measurementReport->criticalExtensions.choice.measurementReport->measResults, 0, sizeof(NR_MeasResults_t));
 }
 
 /* Reads the PCI and cell RSRP (in dBm) of a measurement result. physCellId, the SSB and
@@ -1936,6 +1937,8 @@ static void process_Event_Based_Measurement_Report(gNB_RRC_INST *rrc,
 
         // Resolve target cell via neighbour configuration
         const neighbour_cell_configuration_t *cell = get_neighbour_cell_config(rrc, source_cell->info.cell_id);
+        if (!cell)
+          continue;
         const nr_neighbour_cell_t *neighbour = get_neighbour_cell_by_pci(cell, neighbour_pci);
         const nr_rrc_cell_container_t *target_cell = NULL;
         if (neighbour != NULL) {
@@ -2064,6 +2067,11 @@ static void handle_rrcReestablishmentComplete(gNB_RRC_INST *rrc,
   NR_RRCReestablishmentComplete__criticalExtensions_PR p = cplt->criticalExtensions.present;
   if (p != NR_RRCReestablishmentComplete__criticalExtensions_PR_rrcReestablishmentComplete) {
     LOG_E(NR_RRC, "UE %d: expected presence of rrcReestablishmentComplete, but message has %d\n", UE->rrc_ue_id, p);
+    return;
+  }
+  // only the answer to an RRCReestablishment we sent: the UE decides what it sends, and when
+  if (UE->xids[cplt->rrc_TransactionIdentifier] != RRC_REESTABLISH) {
+    LOG_E(NR_RRC, "UE %d: RRCReestablishmentComplete without RRCReestablishment, ignoring\n", UE->rrc_ue_id);
     return;
   }
 
@@ -2244,6 +2252,11 @@ static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, 
 static void handle_rrcSetupComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const NR_RRCSetupComplete_t *setup_complete)
 {
   uint8_t xid = setup_complete->rrc_TransactionIdentifier;
+  // only the answer to the RRCSetup we sent: a second one would reset the state of an established UE
+  if (UE->xids[xid] != RRC_SETUP) {
+    LOG_E(NR_RRC, "UE %d: RRCSetupComplete without RRCSetup, ignoring\n", UE->rrc_ue_id);
+    return;
+  }
   UE->xids[xid] = RRC_ACTION_NONE;
   UE->setup_complete_pending = false;
 
@@ -3627,7 +3640,11 @@ static void rrc_gNB_process_e1_bearer_context_setup_resp(e1ap_bearer_setup_resp_
   // If HO Preparation Info is stored, N2 handover is ongoing
   if (UE->ho_context) {
     LOG_I(NR_RRC, "Received Bearer Context Setup Response for UE %d with valid HO Context\n", UE->rrc_ue_id);
-    UE->ho_context->target->ho_trigger(rrc, UE);
+    // no trigger on the source side, nor for an F1 handover: this response then answers a PDU session setup
+    if (UE->ho_context->target != NULL && UE->ho_context->target->ho_trigger != NULL)
+      UE->ho_context->target->ho_trigger(rrc, UE);
+    else
+      LOG_E(NR_RRC, "UE %d: PDU session setup during a handover is not handled, bearers not set up\n", UE->rrc_ue_id);
     return;
   }
 
