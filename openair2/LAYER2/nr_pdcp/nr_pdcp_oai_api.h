@@ -14,23 +14,18 @@
 #include "nr_pdcp_entity.h"
 #include "nr_pdcp_integrity_data.h"
 #include "nr_pdcp_ue_manager.h"
+#include "openair2/LAYER2/nr_l2_pool/nr_l2_pool.h"
 struct NR_DRB_ToAddMod;
 struct NR_SRB_ToAddMod;
 struct sdap_configuration_s;
 
 void nr_pdcp_layer_init(void);
 
-bool nr_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
-                      const srb_flag_t srb_flagP,
-                      const rb_id_t rb_id,
-                      const sdu_size_t sdu_buffer_size,
-                      uint8_t *const sdu_buffer);
+/* queues pdu for the PDCP thread; takes ownership of it, pdu must not be borrowed */
+bool nr_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_flagP, const rb_id_t rb_id, pkt_t *pdu);
 
-void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
-                      const srb_flag_t srb_flagP,
-                      const rb_id_t rb_id,
-                      const sdu_size_t sdu_buffer_size,
-                      uint8_t *const sdu_buffer);
+/* processes pdu on the calling thread; takes ownership of it */
+void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_flagP, const rb_id_t rb_id, pkt_t *pdu);
 
 void nr_pdcp_add_srbs(eNB_flag_t enb_flag,
                       ue_id_t UEid,

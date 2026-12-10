@@ -59,11 +59,11 @@ static void nr_up_direct_dds(const nr_up_data_delivery_status_req_t *req)
  * @param rlc_ue_id  RLC/MAC UE id
  * @param tx_space   RLC TX space, read by the caller under the RLC lock
  */
-void nr_up_direct_dds_user_data(protocol_ctxt_t *ctxt, ue_id_t rlc_ue_id, rb_id_t drb_id, uint8_t *buf, size_t len, int tx_space)
+void nr_up_direct_dds_user_data(protocol_ctxt_t *ctxt, ue_id_t rlc_ue_id, rb_id_t drb_id, pkt_t *sdu, int tx_space)
 {
   UNUSED(rlc_ue_id);
   DevAssert(ctxt != NULL);
-  DevAssert(buf != NULL || len == 0);
+  DevAssert(sdu != NULL);
 
   const ue_id_t pdcp_ue_id = ctxt->rntiMaybeUEid;
   uint32_t space = 0;
@@ -71,13 +71,13 @@ void nr_up_direct_dds_user_data(protocol_ctxt_t *ctxt, ue_id_t rlc_ue_id, rb_id_
     space = tx_space;
   nr_up_data_delivery_status(pdcp_ue_id, drb_id, space, false, NULL, 0);
 
-  uint8_t *memblock = malloc16(len);
-  if (memblock == NULL) {
-    LOG_E(NR_UP, "%s(): malloc16 failed size %zu\n", __func__, len);
+  /* the PDCP thread keeps the packet: a borrowed one is copied */
+  pkt_t *pdu = pkt_keep(nr_l2_pool(false), sdu);
+  if (pdu == NULL) {
+    LOG_E(NR_UP, "%s(): no packet buffer for %u B, drop\n", __func__, pkt_len(sdu));
     return;
   }
-  memcpy(memblock, buf, len);
-  if (!nr_pdcp_data_ind(ctxt, SRB_FLAG_NO, drb_id, len, memblock)) {
+  if (!nr_pdcp_data_ind(ctxt, SRB_FLAG_NO, drb_id, pdu)) {
     LOG_E(NR_UP, "%s(): nr_pdcp_data_ind failed ue %lx drb %ld\n", __func__, pdcp_ue_id, drb_id);
   }
 }

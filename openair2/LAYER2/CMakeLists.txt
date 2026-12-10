@@ -4,6 +4,7 @@
 if(ENABLE_TESTS)
   add_subdirectory(tests/l2_harness)
 endif()
+add_subdirectory(nr_l2_pool)
 add_subdirectory(nr_rlc)
 add_subdirectory(nr_pdcp)
 add_subdirectory(NR_MAC_COMMON)

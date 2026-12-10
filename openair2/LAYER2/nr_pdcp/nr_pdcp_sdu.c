@@ -7,19 +7,20 @@
 #include <stdlib.h>
 #include <string.h>
 
-nr_pdcp_sdu_t *nr_pdcp_new_sdu(uint32_t count, char *buffer, int size,
-                               const nr_pdcp_integrity_data_t *msg_integrity)
+nr_pdcp_sdu_t *nr_pdcp_new_sdu(nr_pdcp_sdu_t **cache, uint32_t count, pkt_t *pkt, const nr_pdcp_integrity_data_t *msg_integrity)
 {
-  nr_pdcp_sdu_t *ret = calloc(1, sizeof(nr_pdcp_sdu_t));
-  if (ret == NULL)
-    exit(1);
+  nr_pdcp_sdu_t *ret = *cache;
+  if (ret != NULL) {
+    *cache = ret->next;
+  } else {
+    ret = malloc(sizeof(*ret));
+    if (ret == NULL)
+      exit(1);
+  }
   ret->count = count;
-  ret->buffer = malloc(size);
-  if (ret->buffer == NULL)
-    exit(1);
-  memcpy(ret->buffer, buffer, size);
-  ret->size = size;
-  memcpy(&ret->msg_integrity, msg_integrity, sizeof(*msg_integrity));
+  ret->pkt = pkt;
+  ret->msg_integrity = *msg_integrity;
+  ret->next = NULL;
   return ret;
 }
 
@@ -56,8 +57,18 @@ int nr_pdcp_sdu_in_list(nr_pdcp_sdu_t *l, uint32_t count)
   return 0;
 }
 
-void nr_pdcp_free_sdu(nr_pdcp_sdu_t *sdu)
+void nr_pdcp_free_sdu(nr_pdcp_sdu_t **cache, nr_pdcp_sdu_t *sdu)
 {
-  free(sdu->buffer);
-  free(sdu);
+  sdu->pkt = NULL;
+  sdu->next = *cache;
+  *cache = sdu;
+}
+
+void nr_pdcp_free_sdu_cache(nr_pdcp_sdu_t **cache)
+{
+  while (*cache != NULL) {
+    nr_pdcp_sdu_t *next = (*cache)->next;
+    free(*cache);
+    *cache = next;
+  }
 }

@@ -181,11 +181,11 @@ void nr_up_data_delivery_status(ue_id_t ue_id, rb_id_t drb_id, uint32_t space, b
 }
 
 /** @brief RLC to PDCP DRB delivery through the active nr-up backend (F1-U or mono/UE). */
-void nr_up_dds_user_data(protocol_ctxt_t *ctxt, ue_id_t rlc_ue_id, rb_id_t drb_id, uint8_t *buf, size_t len, int tx_space)
+void nr_up_dds_user_data(protocol_ctxt_t *ctxt, ue_id_t rlc_ue_id, rb_id_t drb_id, pkt_t *sdu, int tx_space)
 {
   nr_up_if_t *iface = get_nr_up_if();
   DevAssert(iface != NULL && iface->dds_user_data != NULL);
-  iface->dds_user_data(ctxt, rlc_ue_id, drb_id, buf, len, tx_space);
+  iface->dds_user_data(ctxt, rlc_ue_id, drb_id, sdu, tx_space);
 }
 
 /** @brief Set the cached per-DRB TX desired buffer size.

@@ -118,14 +118,11 @@ int CU_handle_UL_RRC_MESSAGE_TRANSFER(instance_t instance, sctp_assoc_t assoc_id
         ctxt.rntiMaybeUEid,
         msg.srb_id,
         msg.rrc_container_length);
-  uint8_t *mb = malloc16(msg.rrc_container_length);
-  memcpy(mb, msg.rrc_container, msg.rrc_container_length);
-
-  nr_pdcp_data_ind(&ctxt,
-                   1, // srb_flag
-                   msg.srb_id,
-                   msg.rrc_container_length,
-                   mb);
+  pkt_t *rrc_pdu = pkt_copy_in(nr_l2_pool(true), 0, msg.rrc_container, msg.rrc_container_length);
+  if (rrc_pdu != NULL)
+    nr_pdcp_data_ind(&ctxt, SRB_FLAG_YES, msg.srb_id, rrc_pdu);
+  else
+    LOG_E(F1AP, "UE %lx: no packet buffer for UL RRC message of %d B, drop\n", ctxt.rntiMaybeUEid, msg.rrc_container_length);
   /* Free UL RRC Message Transfer */
   free_ul_rrc_message_transfer(&msg);
   return 0;

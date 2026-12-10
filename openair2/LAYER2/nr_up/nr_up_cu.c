@@ -55,7 +55,8 @@ bool nr_up_f1u_ul_user_data_recv(protocol_ctxt_t *ctxt_pP,
   UNUSED(destinationL2Id);
   UNUSED(is_poll);
 
-  do_pdcp_data_ind(ctxt_pP, srb_flagP, rb_idP, sdu_buffer_sizeP, sdu_buffer_pP);
+  pkt_t pdu = pkt_borrow(sdu_buffer_pP, sdu_buffer_sizeP);
+  do_pdcp_data_ind(ctxt_pP, srb_flagP, rb_idP, &pdu);
   return true;
 }
 

@@ -427,7 +427,6 @@ static void deliver_sdu(void *_ue, nr_rlc_entity_t *entity, char *buf, int size)
   int is_srb;
   int rb_id;
   protocol_ctxt_t ctx;
-  uint8_t *memblock;
   int i;
 
   /* is it SRB? */
@@ -506,19 +505,19 @@ rb_found:
 
   /* DRB UL: nr-up backend (F1-U or mono/UE direct) */
   if (!is_srb) {
-    nr_up_dds_user_data(&ctx, ue->ue_id, rb_id, (uint8_t *)buf, size, entity->available_tx_space(entity));
+    pkt_t sdu = pkt_borrow(buf, size);
+    nr_up_dds_user_data(&ctx, ue->ue_id, rb_id, &sdu, entity->available_tx_space(entity));
     return;
   }
 
   /* SRB: UE or monolithic direct RLC to local PDCP */
-  memblock = malloc16(size);
-  if (memblock == NULL) {
-    LOG_E(RLC, "%s:%d:%s: ERROR: malloc16 failed\n", __FILE__, __LINE__, __FUNCTION__);
-    exit(1);
+  pkt_t *pdu = pkt_copy_in(nr_l2_pool(true), 0, buf, size);
+  if (pdu == NULL) {
+    LOG_E(RLC, "UE %d SRB %d: no packet buffer for %d B, drop\n", ue->ue_id, rb_id, size);
+    return;
   }
-  memcpy(memblock, buf, size);
   LOG_D(PDCP, "Calling PDCP layer from RLC in %s\n", __FUNCTION__);
-  if (!nr_pdcp_data_ind(&ctx, is_srb, rb_id, size, memblock)) {
+  if (!nr_pdcp_data_ind(&ctx, is_srb, rb_id, pdu)) {
     LOG_E(RLC, "%s:%d:%s: ERROR: pdcp_data_ind failed\n", __FILE__, __LINE__, __FUNCTION__);
     /* what to do in case of failure? for the moment: nothing */
   }

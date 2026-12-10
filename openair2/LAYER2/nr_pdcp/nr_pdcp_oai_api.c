@@ -99,8 +99,7 @@ typedef struct {
   protocol_ctxt_t ctxt_pP;
   srb_flag_t      srb_flagP;
   rb_id_t         rb_id;
-  sdu_size_t      sdu_buffer_size;
-  uint8_t *sdu_buffer;
+  pkt_t *pdu;
 } pdcp_data_ind_queue_item;
 
 #define PDCP_DATA_IND_QUEUE_SIZE 10000
@@ -115,11 +114,7 @@ typedef struct {
 
 static pdcp_data_ind_queue pq;
 
-void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
-                      const srb_flag_t srb_flagP,
-                      const rb_id_t rb_id,
-                      const sdu_size_t sdu_buffer_size,
-                      uint8_t *const sdu_buffer)
+void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_flagP, const rb_id_t rb_id, pkt_t *pdu)
 {
   nr_pdcp_ue_t *ue;
   nr_pdcp_entity_t *rb;
@@ -135,16 +130,17 @@ void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
   }
 
   if (ctxt_pP->enb_flag)
-    T(T_ENB_PDCP_UL, T_INT(ctxt_pP->module_id), T_INT(UEid), T_INT(rb_id), T_INT(sdu_buffer_size));
+    T(T_ENB_PDCP_UL, T_INT(ctxt_pP->module_id), T_INT(UEid), T_INT(rb_id), T_INT(pkt_len(pdu)));
 
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
   ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, UEid);
   rb = nr_pdcp_get_rb(ue, rb_id, srb_flagP);
 
   if (rb != NULL) {
-    rb->recv_pdu(rb, (char *)sdu_buffer, sdu_buffer_size);
+    rb->recv_pdu(rb, pdu);
   } else {
     LOG_E(PDCP, "pdcp_data_ind: no RB found (rb_id %ld, srb_flag %d)\n", rb_id, srb_flagP);
+    pkt_free(pdu);
   }
 
   nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
@@ -162,12 +158,7 @@ static void *pdcp_data_ind_thread(void *_)
     i = pq.start;
     if (pthread_mutex_unlock(&pq.m) != 0) abort();
 
-    do_pdcp_data_ind(&pq.q[i].ctxt_pP,
-                     pq.q[i].srb_flagP,
-                     pq.q[i].rb_id,
-                     pq.q[i].sdu_buffer_size,
-                     pq.q[i].sdu_buffer);
-    free(pq.q[i].sdu_buffer);
+    do_pdcp_data_ind(&pq.q[i].ctxt_pP, pq.q[i].srb_flagP, pq.q[i].rb_id, pq.q[i].pdu);
 
     if (pthread_mutex_lock(&pq.m) != 0) abort();
 
@@ -192,11 +183,7 @@ static void init_nr_pdcp_data_ind_queue(void)
   }
 }
 
-static void enqueue_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
-                                  const srb_flag_t srb_flagP,
-                                  const rb_id_t rb_id,
-                                  const sdu_size_t sdu_buffer_size,
-                                  uint8_t *const sdu_buffer)
+static void enqueue_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_flagP, const rb_id_t rb_id, pkt_t *pdu)
 {
   int i;
   int logged = 0;
@@ -226,20 +213,16 @@ static void enqueue_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
   pq.q[i].ctxt_pP         = *ctxt_pP;
   pq.q[i].srb_flagP       = srb_flagP;
   pq.q[i].rb_id           = rb_id;
-  pq.q[i].sdu_buffer_size = sdu_buffer_size;
-  pq.q[i].sdu_buffer      = sdu_buffer;
+  pq.q[i].pdu             = pdu;
 
   if (pthread_cond_signal(&pq.c) != 0) abort();
   if (pthread_mutex_unlock(&pq.m) != 0) abort();
 }
 
-bool nr_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
-                      const srb_flag_t srb_flagP,
-                      const rb_id_t rb_id,
-                      const sdu_size_t sdu_buffer_size,
-                      uint8_t *const sdu_buffer)
+bool nr_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_flagP, const rb_id_t rb_id, pkt_t *pdu)
 {
-  enqueue_pdcp_data_ind(ctxt_pP, srb_flagP, rb_id, sdu_buffer_size, sdu_buffer);
+  DevAssert(!pkt_is_borrowed(pdu));
+  enqueue_pdcp_data_ind(ctxt_pP, srb_flagP, rb_id, pdu);
   return true;
 }
 
@@ -299,11 +282,11 @@ void nr_pdcp_layer_init(void)
 #include "common/utils/tuntap_if.h"
 #include "openair2/SDAP/nr_sdap/nr_sdap.h"
 
-static void deliver_sdu_drb(void *_ue, nr_pdcp_entity_t *entity,
-                            char *buf, int size,
-                            const nr_pdcp_integrity_data_t *msg_integrity)
+static void deliver_sdu_drb(void *_ue, nr_pdcp_entity_t *entity, pkt_t *sdu, const nr_pdcp_integrity_data_t *msg_integrity)
 {
   nr_pdcp_ue_t *ue = _ue;
+  char *buf = (char *)pkt_data(sdu);
+  int size = pkt_len(sdu);
   int rb_id;
   int i;
 
@@ -330,13 +313,14 @@ static void deliver_sdu_drb(void *_ue, nr_pdcp_entity_t *entity,
       sdap_data_ind(rb_id, ue->drb[rb_id - 1]->is_gnb, ue->drb[rb_id - 1]->pdusession_id, ue->ue_id, buf, size);
     }
   }
+  pkt_free(sdu);
 }
 
-static void deliver_sdu_srb(void *_ue, nr_pdcp_entity_t *entity,
-                            char *buf, int size,
-                            const nr_pdcp_integrity_data_t *msg_integrity)
+static void deliver_sdu_srb(void *_ue, nr_pdcp_entity_t *entity, pkt_t *sdu, const nr_pdcp_integrity_data_t *msg_integrity)
 {
   nr_pdcp_ue_t *ue = _ue;
+  char *buf = (char *)pkt_data(sdu);
+  int size = pkt_len(sdu);
   int srb_id;
   int i;
 
@@ -380,6 +364,7 @@ srb_found:
     ue_id_t ue_id = ue->ue_id;
     itti_send_msg_to_task(TASK_RRC_NRUE, ue_id, message_p);
   }
+  pkt_free(sdu);
 }
 
 /** @brief Hands a PDCP SRB PDU to RLC asynchronously */

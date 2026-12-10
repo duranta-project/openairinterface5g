@@ -85,7 +85,8 @@ typedef struct nr_pdcp_entity_s {
   nr_pdcp_entity_type_t type;
 
   /* functions provided by the PDCP module */
-  void (*recv_pdu)(struct nr_pdcp_entity_s *entity, char *buffer, int size);
+  /* takes ownership of pdu; deciphers it in place */
+  void (*recv_pdu)(struct nr_pdcp_entity_s *entity, pkt_t *pdu);
   int (*process_sdu)(struct nr_pdcp_entity_s *entity, char *buffer, int size, int sdu_id, char *pdu_buffer, int pdu_max_size);
   void (*delete_entity)(struct nr_pdcp_entity_s *entity);
   void (*release_entity)(struct nr_pdcp_entity_s *entity);
@@ -107,10 +108,10 @@ typedef struct nr_pdcp_entity_s {
   void (*set_time)(struct nr_pdcp_entity_s *entity, uint64_t now);
 
   /* callbacks provided to the PDCP module */
+  /* takes ownership of sdu */
   void (*deliver_sdu)(void *deliver_sdu_data,
                       struct nr_pdcp_entity_s *entity,
-                      char *buf,
-                      int size,
+                      pkt_t *sdu,
                       const nr_pdcp_integrity_data_t *msg_integrity);
   void *deliver_sdu_data;
   void (*max_count_reached)(nr_pdpc_max_count_reached_data_t max_count_reached_data);
@@ -176,6 +177,7 @@ typedef struct nr_pdcp_entity_s {
   /* rx management */
   nr_pdcp_sdu_t *rx_list;
   nr_pdcp_sdu_t *rx_list_tail; /* last SDU of rx_list, valid only when rx_list != NULL */
+  nr_pdcp_sdu_t *sdu_cache; /* rx_list entries to reuse */
   int           rx_size;
   int           rx_maxsize;
   nr_pdcp_statistics_t stats;
@@ -200,8 +202,7 @@ nr_pdcp_entity_t *new_nr_pdcp_entity(
     bool has_sdap_tx,
     void (*deliver_sdu)(void *deliver_sdu_data,
                         struct nr_pdcp_entity_s *entity,
-                        char *buf,
-                        int size,
+                        pkt_t *sdu,
                         const nr_pdcp_integrity_data_t *msg_integrity),
     void *deliver_sdu_data,
     void (*max_count_reached)(nr_pdpc_max_count_reached_data_t max_count_reached_data),

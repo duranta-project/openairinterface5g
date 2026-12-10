@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LicenseRef-CSSL-1.0
 
 add_library(nr_up STATIC nr_up.c nr_up_data_delivery_status.c)
-target_link_libraries(nr_up PRIVATE ds log_headers)
+target_link_libraries(nr_up PUBLIC pktbuf PRIVATE ds log_headers)
 
 add_library(nr_up_transfer_user_data STATIC nr_up_transfer_user_data.c)
 target_link_libraries(nr_up_transfer_user_data PUBLIC nr_up PRIVATE ds log_headers)

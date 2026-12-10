@@ -14,6 +14,7 @@
 #include "nr_pdcp_integrity_nia2.h"
 #include "nr_pdcp_integrity_nia1.h"
 #include "nr_pdcp_sdu.h"
+#include "openair2/LAYER2/nr_l2_pool/nr_l2_pool.h"
 
 #include "LOG/log.h"
 
@@ -53,10 +54,24 @@ static void rx_list_add(nr_pdcp_entity_t *entity, nr_pdcp_sdu_t *sdu)
   }
 }
 
-static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
-                                    char *_buffer, int size)
+/* pops the first SDU of rx_list and delivers it */
+static void deliver_first(nr_pdcp_entity_t *entity)
 {
-  unsigned char    *buffer = (unsigned char *)_buffer;
+  nr_pdcp_sdu_t *cur = entity->rx_list;
+  pkt_t *pkt = cur->pkt;
+  entity->rx_list = cur->next;
+  entity->rx_size -= pkt_len(pkt);
+  entity->stats.txsdu_pkts++;
+  entity->stats.txsdu_bytes += pkt_len(pkt);
+  nr_pdcp_integrity_data_t msg_integrity = cur->msg_integrity;
+  nr_pdcp_free_sdu(&entity->sdu_cache, cur);
+  entity->deliver_sdu(entity->deliver_sdu_data, entity, pkt, &msg_integrity);
+}
+
+static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity, pkt_t *pdu)
+{
+  unsigned char    *buffer = pkt_data(pdu);
+  int              size = pkt_len(pdu);
   nr_pdcp_sdu_t    *sdu;
   int              rcvd_sn;
   uint32_t         rcvd_hfn;
@@ -72,11 +87,13 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
           "PDCP entity (%s) %d is suspended. Quit RX procedure.\n",
           entity->type > NR_PDCP_DRB_UM ? "SRB" : "DRB",
           entity->rb_id);
+    pkt_free(pdu);
     return;
   }
 
   if (size < 1) {
     LOG_E(PDCP, "bad PDU received (size = %d)\n", size);
+    pkt_free(pdu);
     return;
   }
 
@@ -119,6 +136,7 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
     entity->stats.rxpdu_dd_pkts++;
     entity->stats.rxpdu_dd_bytes += size;
 
+    pkt_free(pdu);
     return;
   }
 
@@ -161,6 +179,7 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
       entity->stats.rxpdu_dd_pkts++;
       entity->stats.rxpdu_dd_bytes += size;
 
+      pkt_free(pdu);
       return;
     }
   }
@@ -176,7 +195,24 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
     entity->stats.rxpdu_dd_pkts++;
     entity->stats.rxpdu_dd_bytes += size;
 
+    pkt_free(pdu);
     return;
+  }
+
+  /* the SDU is the PDU without header and MAC-I */
+  pkt_pull_head(pdu, header_size);
+  pkt_trim_tail(pdu, integrity_size);
+  int sdu_size = pkt_len(pdu);
+  bool in_order = rcvd_count == entity->rx_deliv;
+  if (!in_order) {
+    /* kept in the window: a borrowed PDU is copied */
+    pdu = pkt_keep(nr_l2_pool(entity->type == NR_PDCP_SRB), pdu);
+    if (pdu == NULL) {
+      LOG_E(PDCP, "discard NR PDU, no packet buffer left\n");
+      entity->stats.rxpdu_dd_pkts++;
+      entity->stats.rxpdu_dd_bytes += size;
+      return;
+    }
   }
 
   if (rcvd_count >= entity->rx_next) {
@@ -185,13 +221,17 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
 
   /* TODO(?): out of order delivery */
 
-  if (rcvd_count == entity->rx_deliv && entity->rx_list == NULL) {
-    /* in order and nothing stored: deliver from the PDU, without storing a copy */
-    int sdu_size = size - header_size - integrity_size;
-    entity->deliver_sdu(entity->deliver_sdu_data, entity, (char *)buffer + header_size, sdu_size, &msg_integrity);
+  if (in_order) {
+    /* deliver the PDU itself, then the SDUs it unblocks (5.2.2.1) */
     entity->stats.txsdu_pkts++;
     entity->stats.txsdu_bytes += sdu_size;
-    entity->rx_deliv = rcvd_count + 1;
+    entity->deliver_sdu(entity->deliver_sdu_data, entity, pdu, &msg_integrity);
+    uint32_t count = rcvd_count + 1;
+    while (entity->rx_list != NULL && count == entity->rx_list->count) {
+      deliver_first(entity);
+      count++;
+    }
+    entity->rx_deliv = count;
     LOG_D(PDCP,
           "%s: entity (%s) %d - rx_deliv = %d, rcvd_sn = %d\n",
           __func__,
@@ -200,35 +240,9 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
           entity->rx_deliv,
           rcvd_sn);
   } else {
-    sdu = nr_pdcp_new_sdu(rcvd_count, (char *)buffer + header_size, size - header_size - integrity_size, &msg_integrity);
+    sdu = nr_pdcp_new_sdu(&entity->sdu_cache, rcvd_count, pdu, &msg_integrity);
     rx_list_add(entity, sdu);
-    entity->rx_size += sdu->size;
-  }
-
-  if (rcvd_count == entity->rx_deliv) {
-    /* deliver all SDUs starting from rx_deliv up to discontinuity or end of list */
-    uint32_t count = entity->rx_deliv;
-    while (entity->rx_list != NULL && count == entity->rx_list->count) {
-      nr_pdcp_sdu_t *cur = entity->rx_list;
-      entity->deliver_sdu(entity->deliver_sdu_data, entity,
-                          cur->buffer, cur->size,
-                          &cur->msg_integrity);
-      entity->rx_list = cur->next;
-      entity->rx_size -= cur->size;
-      entity->stats.txsdu_pkts++;
-      entity->stats.txsdu_bytes += cur->size;
-
-      nr_pdcp_free_sdu(cur);
-      count++;
-    }
-    entity->rx_deliv = count;
-    LOG_D(PDCP,
-          "%s: entity (%s) %d - rx_deliv = %d, rcvd_sn = %d \n",
-          __func__,
-          entity->type == NR_PDCP_DRB_AM ? "DRB" : "SRB",
-          entity->rb_id,
-          entity->rx_deliv,
-          rcvd_sn);
+    entity->rx_size += sdu_size;
   }
 
   if (entity->t_reordering_start != 0 && entity->rx_deliv >= entity->rx_reord) {
@@ -462,29 +476,13 @@ static void check_t_reordering(nr_pdcp_entity_t *entity)
 
   /* deliver all SDUs with count < rx_reord */
   while (entity->rx_list != NULL && entity->rx_list->count < entity->rx_reord) {
-    nr_pdcp_sdu_t *cur = entity->rx_list;
-    entity->deliver_sdu(entity->deliver_sdu_data, entity,
-                        cur->buffer, cur->size,
-                        &cur->msg_integrity);
-    entity->rx_list = cur->next;
-    entity->rx_size -= cur->size;
-    entity->stats.txsdu_pkts++;
-    entity->stats.txsdu_bytes += cur->size;
-    nr_pdcp_free_sdu(cur);
+    deliver_first(entity);
   }
 
   /* deliver all SDUs starting from rx_reord up to discontinuity or end of list */
   count = entity->rx_reord;
   while (entity->rx_list != NULL && count == entity->rx_list->count) {
-    nr_pdcp_sdu_t *cur = entity->rx_list;
-    entity->deliver_sdu(entity->deliver_sdu_data, entity,
-                        cur->buffer, cur->size,
-                        &cur->msg_integrity);
-    entity->rx_list = cur->next;
-    entity->rx_size -= cur->size;
-    entity->stats.txsdu_pkts++;
-    entity->stats.txsdu_bytes += cur->size;
-    nr_pdcp_free_sdu(cur);
+    deliver_first(entity);
     count++;
   }
 
@@ -507,15 +505,7 @@ void nr_pdcp_deliver_all_sdus(nr_pdcp_entity_t *entity)
 {
   // deliver the PDCP SDUs stored in the receiving PDCP entity to upper layers
   while (entity->rx_list != NULL) {
-    nr_pdcp_sdu_t *cur = entity->rx_list;
-    entity->deliver_sdu(entity->deliver_sdu_data, entity,
-                        cur->buffer, cur->size,
-                        &cur->msg_integrity);
-    entity->rx_list = cur->next;
-    entity->rx_size -= cur->size;
-    entity->stats.txsdu_pkts++;
-    entity->stats.txsdu_bytes += cur->size;
-    nr_pdcp_free_sdu(cur);
+    deliver_first(entity);
   }
 }
 
@@ -553,8 +543,9 @@ static void free_rx_list(nr_pdcp_entity_t *entity)
   while (cur != NULL) {
     nr_pdcp_sdu_t *next = cur->next;
     entity->stats.rxpdu_dd_pkts++;
-    entity->stats.rxpdu_dd_bytes += cur->size;
-    nr_pdcp_free_sdu(cur);
+    entity->stats.rxpdu_dd_bytes += pkt_len(cur->pkt);
+    pkt_free(cur->pkt);
+    nr_pdcp_free_sdu(&entity->sdu_cache, cur);
     cur = next;
   }
   entity->rx_list = NULL;
@@ -639,6 +630,7 @@ static void nr_pdcp_entity_release(nr_pdcp_entity_t *entity)
 static void nr_pdcp_entity_delete(nr_pdcp_entity_t *entity)
 {
   free_rx_list(entity);
+  nr_pdcp_free_sdu_cache(&entity->sdu_cache);
   if (entity->free_security != NULL)
     entity->free_security(entity->security_context);
   if (entity->free_integrity != NULL)
@@ -754,8 +746,7 @@ nr_pdcp_entity_t *new_nr_pdcp_entity(
     bool has_sdap_tx,
     void (*deliver_sdu)(void *deliver_sdu_data,
                         nr_pdcp_entity_t *entity,
-                        char *buf,
-                        int size,
+                        pkt_t *sdu,
                         const nr_pdcp_integrity_data_t *msg_integrity),
     void *deliver_sdu_data,
     void (*max_count_reached)(nr_pdpc_max_count_reached_data_t max_count_reached_data),

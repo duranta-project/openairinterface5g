@@ -11,6 +11,7 @@
 #include "gtest/gtest.h"
 extern "C" {
 #include "openair2/LAYER2/nr_pdcp/nr_pdcp_entity.h"
+#include "openair2/LAYER2/nr_l2_pool/nr_l2_pool.h"
 #include "common/utils/LOG/log.h"
 }
 #include <algorithm>
@@ -19,6 +20,7 @@ extern "C" {
 #include <cstring>
 #include <numeric>
 #include <random>
+#include <set>
 #include <vector>
 
 typedef std::vector<uint8_t> bytes_t;
@@ -49,8 +51,10 @@ class pdcp_link {
   nr_pdcp_entity_t *rx;
   std::vector<bytes_t> sdus;
   std::vector<nr_pdcp_integrity_data_t> integrity;
-  /* SDU delivered from the PDU given to recv_pdu, not from a copy */
+  /* SDU delivered in the packet given to recv_pdu, not in a copy */
   std::vector<bool> from_pdu;
+  /* send() passes borrowed packets, as F1-U on the CU does */
+  bool borrowed = false;
 
   pdcp_link(nr_pdcp_entity_type_t type, int nea, int nia, int sn_size = 12)
   {
@@ -96,9 +100,17 @@ class pdcp_link {
   /* recv_pdu works in place: it gets a copy so a PDU can be sent again */
   void send(bytes_t pdu)
   {
-    rx_pdu = &pdu;
-    rx->recv_pdu(rx, (char *)pdu.data(), pdu.size());
-    rx_pdu = NULL;
+    if (borrowed) {
+      pkt_t b = pkt_borrow(pdu.data(), pdu.size());
+      sent.insert(&b);
+      rx->recv_pdu(rx, &b);
+      sent.erase(&b);
+      return;
+    }
+    pkt_t *p = pkt_copy_in(nr_l2_pool(false), 0, pdu.data(), pdu.size());
+    ASSERT_NE(p, nullptr);
+    sent.insert(p);
+    rx->recv_pdu(rx, p);
   }
 
   void advance(int ms)
@@ -123,17 +135,17 @@ class pdcp_link {
 
  private:
   uint64_t now = 0;
-  const bytes_t *rx_pdu = NULL;
+  /* packets given to recv_pdu and not delivered yet */
+  std::set<const pkt_t *> sent;
 
-  static void deliver_sdu(void *data, nr_pdcp_entity_t *entity, char *buf, int size, const nr_pdcp_integrity_data_t *msg_integrity)
+  static void deliver_sdu(void *data, nr_pdcp_entity_t *entity, pkt_t *sdu, const nr_pdcp_integrity_data_t *msg_integrity)
   {
     UNUSED(entity);
     pdcp_link *l = (pdcp_link *)data;
-    l->sdus.emplace_back((uint8_t *)buf, (uint8_t *)buf + size);
+    l->sdus.emplace_back(pkt_data(sdu), pkt_data(sdu) + pkt_len(sdu));
     l->integrity.push_back(*msg_integrity);
-    /* NULL when delivered on t-Reordering expiry */
-    const bytes_t *pdu = l->rx_pdu;
-    l->from_pdu.push_back(pdu && (uint8_t *)buf >= pdu->data() && (uint8_t *)buf + size <= pdu->data() + pdu->size());
+    l->from_pdu.push_back(l->sent.erase(sdu) == 1);
+    pkt_free(sdu);
   }
 };
 
@@ -197,6 +209,42 @@ TEST(nr_pdcp_rx, integrity_failure)
   EXPECT_EQ(l.sdus, sdus_of({0}));
   l.advance(t_reordering + 1);
   EXPECT_EQ(l.sdus, sdus_of({0, 2}));
+}
+
+static uint64_t drb_packets_in_use()
+{
+  pktbuf_pool_t *pool = nr_l2_pool(false);
+  uint64_t n = 0;
+  for (int c = 0; c < pktbuf_pool_classes(pool); c++) {
+    pktbuf_stats_t st;
+    pktbuf_pool_stats(pool, c, &st);
+    n += st.in_use;
+  }
+  return n;
+}
+
+/* an SDU held for reordering stays in the packet it arrived in, unless the
+ * packet was borrowed */
+TEST(nr_pdcp_rx, held_without_copy)
+{
+  uint64_t in_use = drb_packets_in_use();
+  for (bool borrowed : {false, true}) {
+    pdcp_link l(NR_PDCP_DRB_AM, 2, 2);
+    l.borrowed = borrowed;
+    std::vector<bytes_t> pdus = l.make_pdus(4);
+    l.send(pdus[1]);
+    l.send(pdus[3]);
+    l.send(pdus[2]);
+    EXPECT_TRUE(l.sdus.empty());
+    l.send(pdus[0]);
+    EXPECT_EQ(l.sdus, sdus_of({0, 1, 2, 3}));
+    EXPECT_EQ(l.from_pdu, std::vector<bool>({true, !borrowed, !borrowed, !borrowed}));
+    /* held SDUs are freed with the entity */
+    l.send(pdus[3]);
+    std::vector<bytes_t> more = l.make_pdus(6);
+    l.send(more[5]);
+  }
+  EXPECT_EQ(drb_packets_in_use(), in_use);
 }
 
 /* past the first SN wrap (HFN 0 -> 1), with a gap across it */
@@ -270,18 +318,20 @@ class reorder_link {
       hdr = 3;
     }
     memcpy(pdu + hdr, &count, sizeof(count));
-    e->recv_pdu(e, (char *)pdu, hdr + 64);
+    pkt_t *p = pkt_copy_in(nr_l2_pool(false), 0, pdu, hdr + 64);
+    ASSERT_NE(p, nullptr);
+    e->recv_pdu(e, p);
   }
 
  private:
-  static void deliver_sdu(void *data, nr_pdcp_entity_t *entity, char *buf, int size, const nr_pdcp_integrity_data_t *msg_integrity)
+  static void deliver_sdu(void *data, nr_pdcp_entity_t *entity, pkt_t *sdu, const nr_pdcp_integrity_data_t *msg_integrity)
   {
     UNUSED(entity);
-    UNUSED(size);
     UNUSED(msg_integrity);
     uint32_t count;
-    memcpy(&count, buf, sizeof(count));
+    memcpy(&count, pkt_data(sdu), sizeof(count));
     ((reorder_link *)data)->out.push_back(count);
+    pkt_free(sdu);
   }
 };
 
@@ -344,7 +394,8 @@ TEST(nr_pdcp_rx, gap_in_middle)
 /* every SDU waits in rx_list until COUNT 0 arrives last */
 TEST(nr_pdcp_rx, gap_at_head)
 {
-  const int n = 50000;
+  /* held SDUs are bounded by the packet pool, not by the window */
+  const int n = 4000;
   reorder_link l(18);
   auto t0 = std::chrono::steady_clock::now();
   for (int c = 1; c < n; c++)

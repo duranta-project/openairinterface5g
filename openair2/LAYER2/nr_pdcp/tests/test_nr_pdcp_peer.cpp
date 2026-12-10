@@ -12,6 +12,7 @@
 #include "gtest/gtest.h"
 extern "C" {
 #include "openair2/LAYER2/nr_pdcp/nr_pdcp_entity.h"
+#include "openair2/LAYER2/nr_l2_pool/nr_l2_pool.h"
 #include "common/utils/LOG/log.h"
 }
 #include <cstring>
@@ -27,11 +28,12 @@ static const int t_reordering = 100;
 
 /* ---- entity API adapter ---- */
 
-/* recv_pdu works in place: the entity gets a copy */
+/* recv_pdu takes a packet and works in place: the entity gets a copy */
 static void rx_pdu(nr_pdcp_entity_t *e, const l2::Bytes &pdu)
 {
-  l2::Bytes copy = pdu;
-  e->recv_pdu(e, (char *)copy.data(), copy.size());
+  pkt_t *p = pkt_copy_in(nr_l2_pool(e->type == NR_PDCP_SRB), 0, pdu.data(), pdu.size());
+  ASSERT_NE(p, nullptr);
+  e->recv_pdu(e, p);
 }
 
 /* empty when the entity refuses the SDU */
@@ -50,12 +52,13 @@ struct delivered_t {
   std::vector<nr_pdcp_integrity_data_t> integrity;
 };
 
-static void deliver_sdu_shim(void *data, nr_pdcp_entity_t *e, char *buf, int size, const nr_pdcp_integrity_data_t *msg_integrity)
+static void deliver_sdu_shim(void *data, nr_pdcp_entity_t *e, pkt_t *sdu, const nr_pdcp_integrity_data_t *msg_integrity)
 {
   UNUSED(e);
   delivered_t *d = (delivered_t *)data;
-  d->sdus.emplace_back((uint8_t *)buf, (uint8_t *)buf + size);
+  d->sdus.emplace_back(pkt_data(sdu), pkt_data(sdu) + pkt_len(sdu));
   d->integrity.push_back(*msg_integrity);
+  pkt_free(sdu);
 }
 
 /* max_count_reached has no user pointer */

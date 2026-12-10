@@ -15,13 +15,14 @@
 #include "openair2/LAYER2/nr_rlc/nr_rlc_oai_api.h"
 
 /** @brief F1-U UL: send G-PDU, piggyback DDDS when policy requires (TS 38.425 clause 5.4.2.1) */
-static void nr_up_f1u_ddds_user_data(protocol_ctxt_t *ctxt, ue_id_t rlc_ue_id, rb_id_t drb_id, uint8_t *buf, size_t len, int tx_space)
+static void nr_up_f1u_ddds_user_data(protocol_ctxt_t *ctxt, ue_id_t rlc_ue_id, rb_id_t drb_id, pkt_t *sdu, int tx_space)
 {
   UNUSED(ctxt);
   uint32_t space = 0;
   if (tx_space > 0)
     space = tx_space;
-  nr_up_data_delivery_status(rlc_ue_id, drb_id, space, false, buf, len);
+  nr_up_data_delivery_status(rlc_ue_id, drb_id, space, false, pkt_data(sdu), pkt_len(sdu));
+  pkt_free(sdu);
 }
 
 /** @brief F1-U TX: G-PDU and/or DDDS (piggyback, TS 38.425 clause 5.4.2.1) */
