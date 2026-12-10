@@ -377,10 +377,10 @@ int nr_prs_channel_estimation(uint8_t gNB_id,
     openair0_config_t *cfg = &openair0_cfg_g[ue->rf_map.card];
     // adjusting the rx_gains for channel peak power
     double ch_pwr_dbm = 10 * log10(ch_pwr) + 30 - SQ15_SQUARED_NORM_FACTOR_DB - ((int)cfg->rx_gain[0] - (int)cfg->rx_gain_offset[0])
-                        - dB_fixed(symb_sz);
+                        - 10 * log10(symb_sz);
 
     prs_meas[rxAnt]->rsrp_dBm = 10 * log10(prs_meas[rxAnt]->rsrp) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
-                                - ((int)cfg->rx_gain[0] - (int)cfg->rx_gain_offset[0]) - dB_fixed(symb_sz);
+                                - ((int)cfg->rx_gain[0] - (int)cfg->rx_gain_offset[0]) - 10 * log10(symb_sz);
 
     // prs measurements
     prs_meas[rxAnt]->gNB_id     = gNB_id;

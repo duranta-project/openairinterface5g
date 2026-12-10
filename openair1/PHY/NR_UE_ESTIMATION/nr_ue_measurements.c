@@ -198,9 +198,9 @@ void nr_ue_ssb_rsrp_measurements(PHY_VARS_NR_UE *ue,
   if (rsrp_avg == 0)
     ue->measurements.ssb_rsrp_dBm[ssb_index] = -200; // lower than any value to be reported per Table 10.1.6.1-1 of 38.133
   else
-    ue->measurements.ssb_rsrp_dBm[ssb_index] = rsrp_db_per_re + 30 - SQ15_SQUARED_NORM_FACTOR_DB
-                                               - ((int)cfg->rx_gain[0] - (int)cfg->rx_gain_offset[0])
-                                               - dB_fixed(fp->ofdm_symbol_size);
+    ue->measurements.ssb_rsrp_dBm[ssb_index] =
+        lround(rsrp_db_per_re + 30 - SQ15_SQUARED_NORM_FACTOR_DB - ((int)cfg->rx_gain[0] - (int)cfg->rx_gain_offset[0])
+               - 10 * log10(fp->ofdm_symbol_size));
 
   // to obtain non-integer dB value with a resoluion of 0.5dB
   uint32_t signal_pwr = rsrp_avg > ue->measurements.n0_power_avg ? rsrp_avg - ue->measurements.n0_power_avg : 0;
@@ -548,10 +548,13 @@ static void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_N
     uint8_t sss_symbol = SSS_SYMBOL_NB - PSS_SYMBOL_NB;
     neighboring_cell_info->ssb_rsrp = nr_ue_calculate_ssb_rsrp(frame_parms, rxdataF[sss_symbol], frame_parms->ssb_start_subcarrier);
 
-    neighboring_cell_info->ssb_rsrp_dBm =
-        10 * log10(neighboring_cell_info->ssb_rsrp) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
-        - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
-        - dB_fixed(ue->frame_parms.ofdm_symbol_size);
+    if (neighboring_cell_info->ssb_rsrp == 0)
+      neighboring_cell_info->ssb_rsrp_dBm = -200; // lower than any value to be reported per Table 10.1.6.1-1 of 38.133
+    else
+      neighboring_cell_info->ssb_rsrp_dBm =
+          lround(10 * log10(neighboring_cell_info->ssb_rsrp) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
+                 - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
+                 - 10 * log10(ue->frame_parms.ofdm_symbol_size));
 
     // Send SS measurements to RRC directly
     send_neighbor_cell_meas(ue, proc, neighbor_cell->Nid_cell, neighboring_cell_info->ssb_rsrp_dBm);
@@ -644,7 +647,9 @@ void nr_ue_rrc_measurements(PHY_VARS_NR_UE *ue,
   #ifdef DEBUG_MEAS_RRC
   const int psd_awgn = -174;
   const int scs = 15000 * (1 << ue->frame_parms.numerology_index);
-  const int nf_usrp = ue->measurements.n0_power_tot_dB + 3 + 30 - ((int)rx_gain - (int)rx_gain_offset) - SQ15_SQUARED_NORM_FACTOR_DB - (psd_awgn + dB_fixed(scs) + dB_fixed(ue->frame_parms.ofdm_symbol_size));
+  const int nf_usrp =
+      lround(ue->measurements.n0_power_tot_dB + 3 + 30 - ((int)rx_gain - (int)rx_gain_offset) - SQ15_SQUARED_NORM_FACTOR_DB
+             - (psd_awgn + 10 * log10((double)scs * ue->frame_parms.ofdm_symbol_size)));
   LOG_D(PHY, "In [%s][slot:%d] NF USRP %d dB\n", __FUNCTION__, slot, nf_usrp);
   #endif
 
@@ -654,7 +659,7 @@ void nr_ue_rrc_measurements(PHY_VARS_NR_UE *ue,
         slot,
         ue->measurements.n0_power_tot,
         ue->measurements.n0_power_tot_dB,
-        ue->measurements.n0_power_tot_dB + 30 - SQ15_SQUARED_NORM_FACTOR_DB - dB_fixed(ue->frame_parms.ofdm_symbol_size)
+        ue->measurements.n0_power_tot_dB + 30 - SQ15_SQUARED_NORM_FACTOR_DB - 10 * log10(ue->frame_parms.ofdm_symbol_size)
             - ((int)rx_gain - (int)rx_gain_offset));
 }
 
@@ -713,10 +718,14 @@ int nr_sl_psbch_rsrp_measurements(PHY_VARS_NR_UE *ue,
   // Average of all REs in slot
   if (symbol == maxsym - 1) {
     psbch_rx->rsrp_dB_per_RE = 10 * log10(psbch_rx->rsrp_sum / psbch_rx->rsrp_re_sum);
-    psbch_rx->rsrp_dBm_per_RE =
-        psbch_rx->rsrp_dB_per_RE + 30 - SQ15_SQUARED_NORM_FACTOR_DB
-        - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
-        - dB_fixed(fp->ofdm_symbol_size);
+    const int rsrp_per_re = psbch_rx->rsrp_sum / psbch_rx->rsrp_re_sum;
+    if (rsrp_per_re <= 0)
+      psbch_rx->rsrp_dBm_per_RE = -200;
+    else
+      psbch_rx->rsrp_dBm_per_RE =
+          lround(10 * log10(rsrp_per_re) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
+                 - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
+                 - 10 * log10(fp->ofdm_symbol_size));
     adjust_rxgain = TARGET_RX_POWER - psbch_rx->rsrp_dB_per_RE;
     LOG_D(PHY,
           "PSBCH RSRP (DMRS REs): numREs:%d RSRP :%d dB/RE ,RSRP:%d dBm/RE, adjust_rxgain:%d dB\n",
