@@ -557,6 +557,13 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
         LOG_W(NR_RRC, "UE %d: InitialContextSetup contains already active PDU session ID %d\n", UE->rrc_ue_id, src->pdusession_id);
         continue;
       }
+      bool repeated = false;
+      for (int j = 0; j < ps_count; j++)
+        repeated |= psessions[j].pdusession_id == src->pdusession_id;
+      if (repeated) {
+        LOG_W(NR_RRC, "UE %d: InitialContextSetup contains PDU session ID %d twice\n", UE->rrc_ue_id, src->pdusession_id);
+        continue;
+      }
 
       /* This is a PDU session that is not yet active for this UE: add it to the list */
       DevAssert(ps_count < req->nb_of_pdusessions);
@@ -896,7 +903,9 @@ void rrc_gNB_process_NGAP_PDUSESSION_SETUP_REQ(MessageDef *msg_p, instance_t ins
   // might be more work than is worth it. See 8.2.1.4 in 38.413
   for (int i = 0; i < msg->nb_pdusessions_tosetup; ++i) {
     const pdusession_resource_item_t *p = &msg->pdusession[i];
-    rrc_pdu_session_param_t *exist = find_pduSession(&UE->pduSessions, p->pdusession_id);
+    bool exist = find_pduSession(&UE->pduSessions, p->pdusession_id) != NULL;
+    for (int j = 0; j < i; j++) // the same ID twice in the request
+      exist |= msg->pdusession[j].pdusession_id == p->pdusession_id;
     if (exist) {
       LOG_E(NR_RRC, "UE %d: already has existing PDU session %d rejecting PDU Session Resource Setup Request\n", UE->rrc_ue_id, p->pdusession_id);
       ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_MULTIPLE_PDU_SESSION_ID_INSTANCES};
