@@ -2333,12 +2333,20 @@ static void handle_rrcSetupComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const N
 static void handle_rrcReconfigurationComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const NR_RRCReconfigurationComplete_t *reconfig_complete)
 {
   uint8_t xid = reconfig_complete->rrc_TransactionIdentifier;
+  /* The UE names the transaction it answers. One that is not a reconfiguration (RRCSetup, security mode command,
+     capability enquiry, re-establishment) is left pending for its own answer: this message is ignored. */
+  const rrc_action_t action = UE->xids[xid];
+  if (action == RRC_SETUP || action == RRC_SETUP_FOR_REESTABLISHMENT || action == RRC_REESTABLISH
+      || action == RRC_UECAPABILITY_ENQUIRY || action == RRC_SECURITY_MODE_COMMAND) {
+    LOG_E(RRC, "UE %d: RRC Reconfiguration Complete with xid %d of transaction type %d, ignoring\n", UE->rrc_ue_id, xid, action);
+    return;
+  }
   UE->ue_reconfiguration_counter++;
   UE->ongoing_reconfiguration = false;
 
   bool start_nrdc = false;
 
-  switch (UE->xids[xid]) {
+  switch (action) {
     case RRC_PDUSESSION_RELEASE: {
       rrc_gNB_send_NGAP_PDUSESSION_RELEASE_RESPONSE(rrc, UE, xid);
       reset_delayed_action(&UE->delayed_action);
@@ -2391,8 +2399,9 @@ static void handle_rrcReconfigurationComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *U
     }
   }
 
-  // target is NULL on the source side of an N2/Xn handover: this complete then answers another reconfiguration
-  if (UE->ho_context != NULL && UE->ho_context->target != NULL) {
+  /* target is NULL on the source side of an N2/Xn handover. The handover is complete only with the answer to its
+     reconfiguration (RRC_DEDICATED_RECONF): not with one the UE sends on its own during the preparation. */
+  if (UE->ho_context != NULL && UE->ho_context->target != NULL && action == RRC_DEDICATED_RECONF) {
     LOG_A(NR_RRC, "handover for UE %d/RNTI %04x complete!\n", UE->rrc_ue_id, UE->rnti);
 
     UE->ho_context->target->ho_success(rrc, UE);
