@@ -1039,6 +1039,14 @@ int get_ssb_index_in_symbol(const PHY_VARS_NR_UE *ue, const int symbIdxInFrame, 
   return -1;
 }
 
+static bool slot_has_serving_ssb(const PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc)
+{
+  for (int symbol = 0; symbol < NR_SYMBOLS_PER_SLOT; symbol++)
+    if (get_ssb_index_in_symbol(ue, symbol + NR_SYMBOLS_PER_SLOT * proc->nr_slot_rx, proc->nr_slot_rx, proc->frame_rx) >= 0)
+      return true;
+  return false;
+}
+
 /* Description: Generates PBCH LLRs from frequency domain signal for one OFDM symbol.
                 Generates PBCH time domain channel response.
    Returns    : SSB index if symbol contains SSB. Else returns -1. */
@@ -1296,13 +1304,15 @@ int pbch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_da
   PHY_NR_MEASUREMENTS *measurements = &ue->measurements;
 
   // Measurements on known neighboring cells, at most once per measurement period: TS 38.133 9.2.5.1, the intra-frequency
-  // SSB measurement period is at least 200 ms
+  // SSB measurement period is at least 200 ms. The task searches the samples of the current slot only, so it starts in a
+  // slot carrying the serving SSB, where the SSB of a synchronized intra-frequency neighbor is too
   const int spf = ue->frame_parms.slots_per_frame;
   const int cycle = 1024 * spf;
   const int now = proc->frame_rx * spf + proc->nr_slot_rx;
   const bool meas_period_elapsed =
       measurements->last_meas_slot < 0 || (now - measurements->last_meas_slot + cycle) % cycle >= NR_UE_MEAS_PERIOD_MS * spf / 10;
-  if (meas_period_elapsed && check_neighboring_cells_task(ue, measurements->meas_request_pending)) {
+  if (meas_period_elapsed && slot_has_serving_ssb(ue, proc)
+      && check_neighboring_cells_task(ue, measurements->meas_request_pending)) {
     measurements->meas_request_pending = true;
     measurements->last_meas_slot = now;
     nr_meas_task_args_t *args = create_meas_task_args(proc, ue);
