@@ -319,7 +319,9 @@ static bool eq_drb_id(const void *vval, const void *vit)
  *  @return pointer to the found DRB, NULL if not found */
 drb_t *get_drb(seq_arr_t *seq, int id)
 {
-  DevAssert(id > 0 && id <= MAX_DRBS_PER_UE);
+  // the id may come from a peer (DRB-ID is extensible in E1AP): out of range is not found
+  if (id <= 0 || id > MAX_DRBS_PER_UE)
+    return NULL;
   elm_arr_t elm = find_if(seq, &id, eq_drb_id);
   if (elm.found)
     return (drb_t *)elm.it;
