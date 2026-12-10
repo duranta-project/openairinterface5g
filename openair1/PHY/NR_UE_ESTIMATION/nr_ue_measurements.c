@@ -316,9 +316,6 @@ static bool search_neighboring_cell(UE_nr_rxtx_proc_t *proc,
           search_params.pss_res.peak,
           search_params.pss_res.avg);
 
-    // Update search window
-    neighboring_cell_info->pss_search_start = search_params.pss_res.pos - 16;
-    neighboring_cell_info->pss_search_length = 32 + frame_parms->ofdm_symbol_size;
     neighboring_cell_info->ssb_slot = proc->nr_slot_rx;
   }
 
@@ -407,8 +404,6 @@ static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
   nr_neighboring_cell->is_candidate = false;
   neighboring_cell_info->consec_fail = 0;
   neighboring_cell_info->valid_meas = true;
-  neighboring_cell_info->pss_search_start += pss_res.pos - 16;
-  neighboring_cell_info->pss_search_length = 32 + frame_parms->ofdm_symbol_size;
   neighboring_cell_info->ssb_slot = slot;
 
   return true;
