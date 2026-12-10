@@ -141,8 +141,11 @@ static int16_t ssb_index_from_prach(nr_cell_sched_t *cell,
   else if (num_ssb_per_RO > 1) {
     index = (prach_occasion_id * (int)num_ssb_per_RO) % num_active_ssb;
     for(int j = 0; j < num_ssb_per_RO; j++) {
-      if(preamble_index <  ((j + 1) * cc->cb_preambles_per_ssb))
-        index = index + j;
+      // the SSB of the preamble: the first range it falls in
+      if (preamble_index < ((j + 1) * cc->cb_preambles_per_ssb)) {
+        index = (index + j) % num_active_ssb;
+        break;
+      }
     }
   }
 
