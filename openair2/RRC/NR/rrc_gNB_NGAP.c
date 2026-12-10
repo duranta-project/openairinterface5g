@@ -522,7 +522,8 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
   UE->ue_specific_drx_rf = req->has_ue_specific_drx ? req->ue_specific_drx_rf : 0;
 
   /* NAS PDU */
-  // this is malloced pointers, we pass it for later free()
+  // this is malloced pointers, we pass it for later free(); a NAS PDU not yet sent is replaced
+  free_byte_array(UE->nas_pdu);
   UE->nas_pdu = req->nas_pdu;
 
   /* TS 38.413 8.3.1.2: store the UE Aggregate Maximum Bit Rate when received, even without PDU session to set up:
@@ -559,6 +560,8 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
     }
 
     UE->n_initial_pdu = 0;
+    free(UE->initial_pdus); // a second Initial Context Setup before the first one completed
+    UE->initial_pdus = NULL;
     if (ps_count > 0) {
       UE->initial_pdus = calloc_or_fail(ps_count, sizeof(*UE->initial_pdus));
       memcpy(UE->initial_pdus, psessions, ps_count * sizeof(*UE->initial_pdus));
@@ -745,6 +748,7 @@ int rrc_gNB_process_NGAP_DOWNLINK_NAS(MessageDef *msg_p, instance_t instance)
     UE->ambr.dl_br = req->ue_ambr.br_dl;
     UE->ambr.ul_br = req->ue_ambr.br_ul;
   }
+  free_byte_array(UE->nas_pdu);
   UE->nas_pdu = req->nas_pdu;
   rrc_forward_ue_nas_message(rrc, UE);
   return 0;
@@ -2016,6 +2020,7 @@ int rrc_gNB_process_NGAP_PDUSESSION_RELEASE_COMMAND(ngap_pdusession_release_comm
   } else {
     /* If present, store NAS-PDU in the UE context for later inclusion in RRCReconfiguration */
     if (cmd->nas_pdu.len > 0) {
+      free_byte_array(UE->nas_pdu);
       UE->nas_pdu = copy_byte_array(cmd->nas_pdu);
     }
     LOG_I(NR_RRC, "Send F1 Bearer Context Modification Request with PDU Session release \n");
