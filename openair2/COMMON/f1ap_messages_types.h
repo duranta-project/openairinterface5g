@@ -39,6 +39,7 @@
 #define F1AP_UL_RRC_MESSAGE(mSGpTR)                (mSGpTR)->ittiMsg.f1ap_ul_rrc_message
 #define F1AP_UE_CONTEXT_SETUP_REQ(mSGpTR)          (mSGpTR)->ittiMsg.f1ap_ue_context_setup_req
 #define F1AP_UE_CONTEXT_SETUP_RESP(mSGpTR)         (mSGpTR)->ittiMsg.f1ap_ue_context_setup_resp
+#define F1AP_UE_CONTEXT_SETUP_FAILURE(mSGpTR) (mSGpTR)->ittiMsg.f1ap_ue_context_setup_failure
 #define F1AP_UE_CONTEXT_MODIFICATION_REQ(mSGpTR)   (mSGpTR)->ittiMsg.f1ap_ue_context_mod_req
 #define F1AP_UE_CONTEXT_MODIFICATION_RESP(mSGpTR)  (mSGpTR)->ittiMsg.f1ap_ue_context_modification_resp
 #define F1AP_UE_CONTEXT_MODIFICATION_FAIL(mSGpTR)  (mSGpTR)->ittiMsg.f1ap_ue_context_modification_fail
@@ -591,6 +592,13 @@ typedef struct f1ap_ue_context_modif_confirm_s {
   uint32_t gNB_DU_ue_id;
   byte_array_t *rrc_container;
 } f1ap_ue_context_modif_confirm_t;
+
+/* UE Context Setup Failure (TS 38.473 9.2.2.3): the optional gNB-DU UE F1AP ID is not sent, the DU has no UE */
+typedef struct f1ap_ue_context_setup_failure_s {
+  uint32_t gNB_CU_ue_id;
+  f1ap_Cause_t cause;
+  long cause_value;
+} f1ap_ue_context_setup_failure_t;
 
 typedef struct f1ap_ue_context_modif_refuse_s {
   uint32_t gNB_CU_ue_id;
