@@ -1460,6 +1460,10 @@ static int Gtpv1uHandleGpdu(int h, uint8_t *msgBuf, uint32_t msgBufLen, const st
     int extension_header_length;
 
     while (next_extension_header_type != NO_MORE_EXT_HDRS) {
+      if (offset >= msgBufLen) {
+        LOG_E(GTPU, "gtp-u received header is malformed, ignore gtp packet\n");
+        return GTPNOK;
+      }
       extension_header_length = msgBuf[offset];
       /* TS 29.281 §5.2.1: Extension Header Length is expressed in 4-octet
        * units and must be >= 1. Reject 0 (would stall offset, causing an
@@ -1529,8 +1533,11 @@ static int Gtpv1uHandleGpdu(int h, uint8_t *msgBuf, uint32_t msgBufLen, const st
                   uedata.incoming_rb_id,
                   ddds.desired_buffer_size,
                   ddds.highest_transmitted_nr_pdcp_sn_present ? ddds.highest_transmitted_nr_pdcp_sn : 0u);
-            DevAssert(uedata.dddsCallBack != nullptr);
-            uedata.dddsCallBack(uedata.ue_id, uedata.incoming_rb_id, ddds.desired_buffer_size);
+            // the peer decides what it sends: a tunnel without flow control (N3, F1-U of the DU) ignores the status
+            if (uedata.dddsCallBack != nullptr)
+              uedata.dddsCallBack(uedata.ue_id, uedata.incoming_rb_id, ddds.desired_buffer_size);
+            else
+              LOG_W(GTPU, "DL DATA DELIVERY STATUS on a tunnel that does not use it (ue %lx), ignoring\n", uedata.ue_id);
           } else {
             LOG_W(GTPU, "NR-RAN container type: %d not supported \n", PDU_type);
           }
@@ -1583,13 +1590,14 @@ static int Gtpv1uHandleGpdu(int h, uint8_t *msgBuf, uint32_t msgBufLen, const st
     }
   } else if (uedata.callBack && (sdu_buffer_size > 0 || report_polling)) {
     /* Non-SDAP: deliver PDU and/or empty Report Polling to nr-up (TS 38.425 §5.4).
-     * QFI must be absent on this path. */
-    AssertFatal(qfi == NO_QFI,
-                "[%d] Non-SDAP callback configured but QFI=%d is present (ue=%lu teid=0x%x)\n",
-                h,
-                qfi,
-                uedata.ue_id,
-                ntohl(msgHdr->teid));
+     * QFI should be absent on this path: the peer decides, ignore it. */
+    if (qfi != NO_QFI)
+      LOG_W(GTPU,
+            "[%d] QFI %d on a tunnel without SDAP (ue=%lu teid=0x%x), ignoring it\n",
+            h,
+            qfi,
+            uedata.ue_id,
+            ntohl(msgHdr->teid));
     if (!uedata.callBack(&ctxt,
                          srb_flag,
                          rb_id,
