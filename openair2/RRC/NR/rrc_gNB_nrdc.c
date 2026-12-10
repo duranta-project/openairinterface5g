@@ -585,6 +585,13 @@ void rrc_gnb_nrdc_ue_capabilities_received(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, 
     rrc_gnb_free_nrdc(ue);
     return;
   }
+  if (!cell->mtc) {
+    LOG_E(NR_RRC,
+          "no MeasurementTimingConfiguration for the SCG cell, cancelling NR-DC activation procedure for UE %d\n",
+          ue->rrc_ue_id);
+    rrc_gnb_free_nrdc(ue);
+    return;
+  }
   NR_MeasTimingList_t *mtlist = cell->mtc->criticalExtensions.choice.c1->choice.measTimingConf->measTiming;
   NR_SSB_MTC_t *ssb_mtc = &mtlist->list.array[0]->frequencyAndTiming->ssb_MeasurementTimingConfiguration;
 

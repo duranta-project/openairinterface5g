@@ -449,8 +449,9 @@ int get_ssb_arfcn(const struct nr_rrc_cell_container_t *cell)
   DevAssert(cell != NULL);
   if (cell->mtc != NULL)
     return ssb_arfcn_mtc(cell->mtc);
-  AssertFatal(false, "no mtc found for cell %ld\n", cell->info.cell_id);
-  return 0;
+  // the DU did not send a MeasurementTimingConfiguration we could decode (tolerated, see valid_du_in_neighbour_configs())
+  LOG_E(NR_RRC, "no MeasurementTimingConfiguration for cell %ld: SSB ARFCN unknown\n", cell->info.cell_id);
+  return -1;
 }
 
 static bool rrc_gNB_plmn_matches(const gNB_RRC_INST *rrc, const f1ap_served_cell_info_t *info)
@@ -545,7 +546,7 @@ static bool valid_du_in_neighbour_configs(const seq_arr_t *neighbour_cell_config
   // MTC is mandatory, but some DUs don't send it in the F1 Setup Request, so
   // "tolerate" this behavior, despite it being mandatory
   NR_MeasurementTimingConfiguration_t *mtc = extract_mtc(cell->measurement_timing_config, cell->measurement_timing_config_len);
-  int ssb_arfcn = ssb_arfcn_mtc(mtc);
+  const int ssb_arfcn = mtc ? ssb_arfcn_mtc(mtc) : -1; // -1: not checked below
   ASN_STRUCT_FREE(asn_DEF_NR_MeasurementTimingConfiguration, mtc);
 
   FOR_EACH_SEQ_ARR(const neighbour_cell_configuration_t *, neighbour_config, neighbour_cell_configuration) {
@@ -561,7 +562,7 @@ static bool valid_du_in_neighbour_configs(const seq_arr_t *neighbour_cell_config
         LOG_W(NR_RRC, "Cell %ld in neighbour config: TAC mismatch (%d vs %d)\n", cell->nr_cellid, *cell->tac, nc->tac);
         return false;
       }
-      if (ssb_arfcn != nc->absoluteFrequencySSB) {
+      if (ssb_arfcn >= 0 && ssb_arfcn != nc->absoluteFrequencySSB) {
         LOG_W(NR_RRC,
               "Cell %ld in neighbour config: SSB ARFCN mismatch (%d vs %d)\n",
               cell->nr_cellid,
@@ -633,9 +634,13 @@ static void cp_f1_served_cell_info_to_cell(nr_rrc_cell_container_t *dst, const f
     dst->info.fdd.ul.nrb = src->fdd.ul_tbw.nrb;
   }
 
-  // Extract and store MTC
+  // Extract and store MTC: an update that does not decode keeps the MTC the cell has
   if (src->measurement_timing_config_len > 0) {
-    dst->mtc = extract_mtc(src->measurement_timing_config, src->measurement_timing_config_len);
+    NR_MeasurementTimingConfiguration_t *mtc = extract_mtc(src->measurement_timing_config, src->measurement_timing_config_len);
+    if (mtc != NULL) {
+      ASN_STRUCT_FREE(asn_DEF_NR_MeasurementTimingConfiguration, dst->mtc);
+      dst->mtc = mtc;
+    }
   }
 }
 
@@ -827,6 +832,8 @@ void rrc_gNB_process_f1_setup_req(f1ap_setup_req_t *req, sctp_assoc_t assoc_id)
               break;
             const seq_arr_t *neigh_cells = &neighbour_config->neighbour_cells;
 
+            if (get_ssb_arfcn(new) < 0)
+              break;
             NR_SIB3_t *sib3 = get_sib3_intra_freq_neighbors(neigh_cells, get_ssb_arfcn(new));
             if (!sib3)
               break;
@@ -849,6 +856,8 @@ void rrc_gNB_process_f1_setup_req(f1ap_setup_req_t *req, sctp_assoc_t assoc_id)
             if (!neighbour_cfg)
               break;
 
+            if (get_ssb_arfcn(new) < 0)
+              break;
             NR_SIB4_t *sib4 = get_sib4_inter_freq_neighbors(neighbour_cfg, &rrc->inter_freqs, get_ssb_arfcn(new));
             if (!sib4) {
               LOG_W(NR_RRC, "SIB4: could not build from neighbours, skipping\n");
@@ -980,10 +989,6 @@ static nr_rrc_cell_container_t *update_cell_info(gNB_RRC_INST *rrc, const uint64
     nr_rrc_cell_container_t *removed = RB_REMOVE(rrc_cell_tree, cells, cell);
     AssertFatal(removed == cell, "Failed to remove cell %ld from tree\n", old_nci);
   }
-
-  // Free old MTC before updating
-  if (new_ci->measurement_timing_config_len > 0)
-    ASN_STRUCT_FREE(asn_DEF_NR_MeasurementTimingConfiguration, cell->mtc);
 
   // Update cell information from the new F1AP served cell info
   cp_f1_served_cell_info_to_cell(cell, new_ci);

@@ -2895,9 +2895,13 @@ static void rrc_CU_process_ue_context_setup_response(MessageDef *msg_p, instance
   if (UE->ho_context && UE->ho_context->do_full_config) {
     nr_rrc_cell_container_t *ue_cell = rrc_get_pcell_for_ue(rrc, UE);
     AssertFatal(ue_cell != NULL, "cannot get source cell for UE %u\n", UE->rrc_ue_id);
-    uint32_t ssb_arfcn = get_ssb_arfcn(ue_cell);
-    const uint8_t *base_key = UE->kgnb;
-    nr_derive_key_ng_ran_star(ue_cell->info.pci, ssb_arfcn, base_key, UE->kgnb);
+    const int ssb_arfcn = get_ssb_arfcn(ue_cell);
+    if (ssb_arfcn >= 0) {
+      const uint8_t *base_key = UE->kgnb;
+      nr_derive_key_ng_ran_star(ue_cell->info.pci, ssb_arfcn, base_key, UE->kgnb);
+    } else {
+      LOG_E(NR_RRC, "UE %d: K_gNB* not derived without the SSB ARFCN of the cell\n", UE->rrc_ue_id);
+    }
   }
 
   if (resp->drbs_len > 0) {
