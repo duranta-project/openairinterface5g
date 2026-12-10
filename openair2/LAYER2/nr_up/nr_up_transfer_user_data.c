@@ -68,8 +68,10 @@ void nr_up_transfer_user_data(const nr_up_transfer_user_data_req_t *req)
 {
   DevAssert(req);
   nr_up_transfer_user_data_req_t local = *req;
-  if (!nr_up_report_polling(&local))
+  if (!nr_up_report_polling(&local)) {
+    pkt_free(local.pdu);
     return;
+  }
 
   nr_up_if_t *iface = get_nr_up_if();
   DevAssert(iface);

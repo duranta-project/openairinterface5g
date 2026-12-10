@@ -12,6 +12,7 @@
 #include "LOG/log.h"
 #include "common/utils/time_stat.h"
 #include "common/utils/utils.h"
+#include "openair2/LAYER2/nr_l2_pool/nr_l2_pool.h"
 #include "common/platform_types.h"
 #include "common/utils/assertions.h"
 
@@ -131,7 +132,7 @@ static int sdu_has_missing_bytes(nr_rlc_entity_um_t *entity, int sn)
 static void reassemble_and_deliver(nr_rlc_entity_um_t *entity, int sn)
 {
   nr_rlc_pdu_t *pdu;
-  char sdu[NR_SDU_MAX];
+  pkt_t *sdu = NULL;
   int so = 0;
   int bad_sdu = 0;
 
@@ -139,6 +140,24 @@ static void reassemble_and_deliver(nr_rlc_entity_um_t *entity, int sn)
   pdu = entity->rx_list;
   while (pdu->sn != sn)
     pdu = pdu->next;
+
+  /* the SDU ends where its segment reaching furthest ends: segments are in SO
+   * order, but duplicates may overlap */
+  int sdu_size = 0;
+  for (nr_rlc_pdu_t *cur = pdu; cur != NULL && cur->sn == sn; cur = cur->next)
+    sdu_size = max(sdu_size, cur->so + cur->size);
+  if (sdu_size > NR_SDU_MAX) {
+    LOG_E(RLC, "%s:%d:%s: bad SDU, too big, discarding\n", __FILE__, __LINE__, __FUNCTION__);
+    bad_sdu = 1;
+  } else {
+    sdu = pkt_alloc(entity->common.pool, 0, sdu_size);
+    if (sdu == NULL) {
+      LOG_W(RLC, "no packet buffer for a %d B SDU, discarding\n", sdu_size);
+      bad_sdu = 1;
+    } else {
+      pkt_trim_tail(sdu, sdu_size);
+    }
+  }
 
   /* reassemble - free 'data' of each segment after processing */
   while (pdu != NULL && pdu->sn == sn) {
@@ -149,29 +168,29 @@ static void reassemble_and_deliver(nr_rlc_entity_um_t *entity, int sn)
       bad_sdu = 1;
     }
     int len = pdu->size - (so - pdu->so);
-    if (so + len > NR_SDU_MAX && !bad_sdu) {
-      LOG_E(RLC, "%s:%d:%s: bad SDU, too big, discarding\n",
-            __FILE__, __LINE__, __FUNCTION__);
+    if (so + len > sdu_size && !bad_sdu) {
+      LOG_E(RLC, "%s:%d:%s: inconsistent SDU, discarding\n", __FILE__, __LINE__, __FUNCTION__);
       bad_sdu = 1;
     }
     if (!bad_sdu && len > 0) {
-      memcpy(sdu + so, pdu->data + so - pdu->so, len);
+      memcpy(pkt_push_tail(sdu, len), pdu->data + so - pdu->so, len);
       so += len;
     }
-    free(pdu->data);
+    pkt_free(pdu->pkt);
+    pdu->pkt = NULL;
     pdu->data = NULL;
     entity->rx_size -= pdu->size;
     pdu->size = 0;
     pdu = pdu->next;
   }
 
-  if (bad_sdu)
+  if (bad_sdu) {
+    pkt_free(sdu);
     return;
+  }
 
   /* deliver */
-  entity->common.deliver_sdu(entity->common.deliver_sdu_data,
-                             (nr_rlc_entity_t *)entity,
-                             sdu, so);
+  entity->common.deliver_sdu(entity->common.deliver_sdu_data, (nr_rlc_entity_t *)entity, sdu);
 
   entity->common.stats.txsdu_pkts++;
   entity->common.stats.txsdu_bytes += so;
@@ -213,7 +232,7 @@ static void reception_actions(nr_rlc_entity_um_t *entity, nr_rlc_pdu_t *pdu)
         /* we don't count PDU header bytes here, so be it */
         entity->common.stats.rxpdu_ow_bytes += p->size;
 
-        nr_rlc_free_pdu(p);
+        nr_rlc_free_pdu(&entity->common.cache, p);
       }
 
       /* if rx_next_reassembly not in reassembly window */
@@ -263,8 +282,7 @@ static void reception_actions(nr_rlc_entity_um_t *entity, nr_rlc_pdu_t *pdu)
   }
 }
 
-void nr_rlc_entity_um_recv_pdu(nr_rlc_entity_t *_entity,
-                               char *buffer, int size)
+void nr_rlc_entity_um_recv_pdu(nr_rlc_entity_t *_entity, pkt_t *rx)
 {
 #define R(d) do { if (nr_rlc_pdu_decoder_in_error(&d)) goto err; } while (0)
   nr_rlc_entity_um_t *entity = (nr_rlc_entity_um_t *)_entity;
@@ -276,6 +294,9 @@ void nr_rlc_entity_um_recv_pdu(nr_rlc_entity_t *_entity,
   int data_size;
   int is_first;
   int is_last;
+
+  char *buffer = (char *)pkt_data(rx);
+  int size = pkt_len(rx);
 
   entity->common.stats.rxpdu_pkts++;
   entity->common.stats.rxpdu_bytes += size;
@@ -295,9 +316,8 @@ void nr_rlc_entity_um_recv_pdu(nr_rlc_entity_t *_entity,
       goto discard;
     }
     /* deliver */
-    entity->common.deliver_sdu(entity->common.deliver_sdu_data,
-                               (nr_rlc_entity_t *)entity,
-                               buffer + 1, size - 1);
+    pkt_pull_head(rx, 1);
+    entity->common.deliver_sdu(entity->common.deliver_sdu_data, (nr_rlc_entity_t *)entity, rx);
 
     entity->common.stats.txsdu_pkts++;
     entity->common.stats.txsdu_bytes += size - 1;
@@ -346,9 +366,14 @@ void nr_rlc_entity_um_recv_pdu(nr_rlc_entity_t *_entity,
   }
 
   /* put in pdu reception list */
+  pkt_pull_head(rx, size - data_size);
+  rx = pkt_keep(entity->common.pool, rx);
+  if (rx == NULL) {
+    LOG_W(RLC, "no packet buffer for a %d B segment, discard PDU\n", data_size);
+    goto discard;
+  }
   entity->rx_size += data_size;
-  pdu = nr_rlc_new_pdu(sn, so, is_first, is_last,
-                       buffer + size - data_size, data_size);
+  pdu = nr_rlc_new_pdu(&entity->common.cache, sn, so, is_first, is_last, rx);
   entity->rx_list = nr_rlc_pdu_list_add(sn_compare_rx, entity,
                                         entity->rx_list, pdu);
 
@@ -362,6 +387,7 @@ err:
   goto discard;
 
 discard:
+  pkt_free(rx);
   entity->common.stats.rxpdu_dd_pkts++;
   entity->common.stats.rxpdu_dd_bytes += size;
 
@@ -431,12 +457,7 @@ static nr_rlc_sdu_segment_t *resegment(nr_rlc_sdu_segment_t *sdu,
   if (pdu_header_size + 1 > pdu_size)
     return NULL;
 
-  next = calloc(1, sizeof(nr_rlc_sdu_segment_t));
-  if (next == NULL) {
-    LOG_E(RLC, "%s:%d:%s: out of memory\n", __FILE__, __LINE__,  __FUNCTION__);
-    exit(1);
-  }
-  *next = *sdu;
+  next = nr_rlc_copy_sdu_segment(&entity->common.cache, sdu);
 
   over_size = pdu_header_size + sdu->size - pdu_size;
 
@@ -530,7 +551,7 @@ static int generate_tx_pdu(nr_rlc_entity_um_t *entity, char *buffer, int size)
     time_average_add(entity->common.txsdu_avg_time_to_tx, time_now, waited_time);
   }
 
-  nr_rlc_free_sdu_segment(sdu);
+  nr_rlc_free_sdu_segment(&entity->common.cache, sdu);
 
   return ret;
 }
@@ -560,10 +581,9 @@ int nr_rlc_entity_um_generate_pdu(nr_rlc_entity_t *_entity,
 /* SDU RX functions                                                      */
 /*************************************************************************/
 
-void nr_rlc_entity_um_recv_sdu(nr_rlc_entity_t *_entity,
-                               char *buffer, int size,
-                               int sdu_id)
+void nr_rlc_entity_um_recv_sdu(nr_rlc_entity_t *_entity, pkt_t *in, int sdu_id)
 {
+  int size = pkt_len(in);
   nr_rlc_entity_um_t *entity = (nr_rlc_entity_um_t *)_entity;
   nr_rlc_sdu_segment_t *sdu;
 
@@ -590,12 +610,19 @@ void nr_rlc_entity_um_recv_sdu(nr_rlc_entity_t *_entity,
     entity->common.stats.rxsdu_dd_pkts++;
     entity->common.stats.rxsdu_dd_bytes += size;
 
+    pkt_free(in);
     return;
   }
 
   entity->tx_size += size;
 
-  sdu = nr_rlc_new_sdu(buffer, size, sdu_id);
+  in = pkt_keep(entity->common.pool, in);
+  if (in == NULL) {
+    LOG_W(RLC, "no packet buffer for a %d B SDU, SDU dropped\n", size);
+    entity->tx_size -= size;
+    return;
+  }
+  sdu = nr_rlc_new_sdu(&entity->common.cache, in, sdu_id);
 
   nr_rlc_sdu_segment_list_append(&entity->tx_list, &entity->tx_end, sdu);
 
@@ -617,7 +644,7 @@ static void check_t_reassembly(nr_rlc_entity_um_t *entity)
 
   /* is t_reassembly running and if yes has it expired? */
   if (entity->t_reassembly_start == 0 ||
-      entity->t_current <= entity->t_reassembly_start + entity->t_reassembly)
+      entity->t_current < entity->t_reassembly_start + entity->t_reassembly)
     return;
 
   /* stop timer */
@@ -646,7 +673,7 @@ static void check_t_reassembly(nr_rlc_entity_um_t *entity)
     /* we don't count PDU header bytes here, so be it */
     entity->common.stats.rxpdu_dd_bytes += p->size;
 
-    nr_rlc_free_pdu(p);
+    nr_rlc_free_pdu(&entity->common.cache, p);
   }
 
   if (sn_compare_rx(entity, entity->rx_next_highest,
@@ -709,7 +736,9 @@ void nr_rlc_entity_um_discard_sdu(nr_rlc_entity_t *_entity, int sdu_id)
   entity->common.bstatus.tx_size -= compute_pdu_header_size(entity, cur)
                                     + cur->size;
 
-  nr_rlc_free_sdu_segment(cur);
+  entity->tx_size -= cur->sdu->size;
+
+  nr_rlc_free_sdu_segment(&entity->common.cache, cur);
 }
 
 static void clear_entity(nr_rlc_entity_um_t *entity)
@@ -733,12 +762,12 @@ static void clear_entity(nr_rlc_entity_um_t *entity)
   while (cur_rx != NULL) {
     nr_rlc_pdu_t *p = cur_rx;
     cur_rx = cur_rx->next;
-    nr_rlc_free_pdu(p);
+    nr_rlc_free_pdu(&entity->common.cache, p);
   }
   entity->rx_list = NULL;
   entity->rx_size = 0;
 
-  nr_rlc_free_sdu_segment_list(entity->tx_list);
+  nr_rlc_free_sdu_segment_list(&entity->common.cache, entity->tx_list);
 
   entity->tx_list         = NULL;
   entity->tx_end          = NULL;
@@ -757,6 +786,7 @@ void nr_rlc_entity_um_delete(nr_rlc_entity_t *_entity)
 {
   nr_rlc_entity_um_t *entity = (nr_rlc_entity_um_t *)_entity;
   clear_entity(entity);
+  nr_rlc_header_cache_free(&entity->common.cache);
   time_average_free(entity->common.txsdu_avg_time_to_tx);
   free(entity);
 }
@@ -764,6 +794,9 @@ void nr_rlc_entity_um_delete(nr_rlc_entity_t *_entity)
 int nr_rlc_entity_um_available_tx_space(nr_rlc_entity_t *_entity)
 {
   nr_rlc_entity_um_t *entity = (nr_rlc_entity_um_t *)_entity;
+  /* the pool holds the SDUs of every entity: no room while it runs low */
+  if (pktbuf_pool_low(entity->common.pool, NR_L2_POOL_TX_RESERVE_SHIFT))
+    return 0;
   return max(0, entity->tx_maxsize - entity->tx_size);
 }
 

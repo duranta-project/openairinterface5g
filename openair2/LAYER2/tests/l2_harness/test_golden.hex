@@ -1,0 +1,5 @@
+# golden file used by test_l2_harness
+8001 0203
+
+# comment and blank line above are skipped
+  ff

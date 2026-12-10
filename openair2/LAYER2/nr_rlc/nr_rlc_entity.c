@@ -3,6 +3,7 @@
  */
 
 #include "nr_rlc_entity.h"
+#include "openair2/LAYER2/nr_l2_pool/nr_l2_pool.h"
 
 #include <stdlib.h>
 
@@ -56,7 +57,7 @@ static void nr_rlc_entity_get_stats(
 
 nr_rlc_entity_t *new_nr_rlc_entity_am(int rx_maxsize,
                                       int tx_maxsize,
-                                      void (*deliver_sdu)(void *deliver_sdu_data, nr_rlc_entity_t *entity, char *buf, int size),
+                                      void (*deliver_sdu)(void *deliver_sdu_data, nr_rlc_entity_t *entity, pkt_t *sdu),
                                       void *deliver_sdu_data,
                                       void (*sdu_successful_delivery)(void *sdu_successful_delivery_data,
                                                                       nr_rlc_entity_t *entity,
@@ -110,6 +111,7 @@ nr_rlc_entity_t *new_nr_rlc_entity_am(int rx_maxsize,
 
   ret->common.deliver_sdu                  = deliver_sdu;
   ret->common.deliver_sdu_data             = deliver_sdu_data;
+  ret->common.pool                         = nr_l2_pool(false);
   ret->common.sdu_successful_delivery      = sdu_successful_delivery;
   ret->common.sdu_successful_delivery_data = sdu_successful_delivery_data;
   ret->common.max_retx_reached             = max_retx_reached;
@@ -132,7 +134,7 @@ nr_rlc_entity_t *new_nr_rlc_entity_am(int rx_maxsize,
 
 nr_rlc_entity_t *new_nr_rlc_entity_um(int rx_maxsize,
                                       int tx_maxsize,
-                                      void (*deliver_sdu)(void *deliver_sdu_data, nr_rlc_entity_t *entity, char *buf, int size),
+                                      void (*deliver_sdu)(void *deliver_sdu_data, nr_rlc_entity_t *entity, pkt_t *sdu),
                                       void *deliver_sdu_data,
                                       int t_reassembly,
                                       int sn_field_length)
@@ -170,6 +172,7 @@ nr_rlc_entity_t *new_nr_rlc_entity_um(int rx_maxsize,
 
   ret->common.deliver_sdu                  = deliver_sdu;
   ret->common.deliver_sdu_data             = deliver_sdu_data;
+  ret->common.pool                         = nr_l2_pool(false);
 
   ret->common.stats.mode = NR_RLC_UM;
 
@@ -182,7 +185,7 @@ nr_rlc_entity_t *new_nr_rlc_entity_um(int rx_maxsize,
 }
 
 nr_rlc_entity_t *new_nr_rlc_entity_tm(int tx_maxsize,
-                                      void (*deliver_sdu)(void *deliver_sdu_data, nr_rlc_entity_t *entity, char *buf, int size),
+                                      void (*deliver_sdu)(void *deliver_sdu_data, nr_rlc_entity_t *entity, pkt_t *sdu),
                                       void *deliver_sdu_data)
 {
   nr_rlc_entity_tm_t *ret;
@@ -209,6 +212,7 @@ nr_rlc_entity_t *new_nr_rlc_entity_tm(int tx_maxsize,
 
   ret->common.deliver_sdu                  = deliver_sdu;
   ret->common.deliver_sdu_data             = deliver_sdu_data;
+  ret->common.pool                         = nr_l2_pool(false);
 
   ret->common.stats.mode = NR_RLC_TM;
 

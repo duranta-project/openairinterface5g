@@ -90,24 +90,23 @@ static void release_rlc_entity_from_lcid(nr_rlc_ue_t *ue, logical_chan_id_t chan
 
 logical_chan_id_t nr_rlc_get_lcid_from_rb(int ue_id, bool is_srb, int rb_id)
 {
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
   for (logical_chan_id_t id = 1; id <= 32; id++) {
     nr_lcid_rb_t *rb = &ue->lcid2rb[id - 1];
     if (is_srb) {
       if (rb->type == NR_LCID_SRB && rb->choice.srb_id == rb_id) {
-        nr_rlc_manager_unlock(nr_rlc_ue_manager);
+        nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
         return id;
       }
     } else {
       if (rb->type == NR_LCID_DRB && rb->choice.drb_id == rb_id) {
-        nr_rlc_manager_unlock(nr_rlc_ue_manager);
+        nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
         return id;
       }
     }
   }
   LOG_E(RLC, "Couldn't find LCID corresponding to %s %d\n", is_srb ? "SRB" : "DRB", rb_id);
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
   return 0;
 }
 
@@ -131,8 +130,7 @@ static nr_rlc_entity_t *get_rlc_entity_from_lcid(nr_rlc_ue_t *ue, logical_chan_i
 
 void nr_rlc_release_entity(int ue_id, logical_chan_id_t channel_id)
 {
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
   if (channel_id == 0) {
     if (ue->srb0 != NULL) {
       free(ue->srb0->deliver_sdu_data);
@@ -143,7 +141,7 @@ void nr_rlc_release_entity(int ue_id, logical_chan_id_t channel_id)
   } else {
     release_rlc_entity_from_lcid(ue, channel_id);
   }
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 }
 
 void nr_mac_rlc_data_ind(const module_id_t  module_idP,
@@ -156,14 +154,13 @@ void nr_mac_rlc_data_ind(const module_id_t  module_idP,
     for (int i = 0; i < num_data; ++i)
       T(T_ENB_RLC_MAC_UL, T_INT(module_idP), T_INT(ue_id), T_INT(data[i].ch), T_INT(data[i].len));
 
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
 
   /* Possible since the MAC hands UL PDUs over after releasing sched_lock: the UE may have
      been released in between.  get_rlc_entity_from_lcid() would dereference NULL. */
   if (ue == NULL) {
     LOG_I(RLC, "RLC instance for UE %04x not found, dropping %d UL PDU(s)\n", ue_id, num_data);
-    nr_rlc_manager_unlock(nr_rlc_ue_manager);
+    nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
     return;
   }
 
@@ -173,13 +170,14 @@ void nr_mac_rlc_data_ind(const module_id_t  module_idP,
     if (rb != NULL) {
       LOG_D(RLC, "RB found! (instance %d channel ID %d) \n", module_idP, ch);
       rb->set_time(rb, get_nr_rlc_current_time());
-      rb->recv_pdu(rb, (char *)data[i].buf, data[i].len);
+      pkt_t pdu = pkt_borrow(data[i].buf, data[i].len);
+      rb->recv_pdu(rb, &pdu);
     } else {
       LOG_W(RLC, "no RB found (channel ID %d UE ID %d)\n", ch, ue_id);
     }
   }
 
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 }
 
 int nr_mac_rlc_multi_data_req(const module_id_t module_idP,
@@ -193,8 +191,7 @@ int nr_mac_rlc_multi_data_req(const module_id_t module_idP,
 {
   int ret = 0;
 
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
   nr_rlc_entity_t *rb = get_rlc_entity_from_lcid(ue, channel_idP);
 
   if (rb != NULL) {
@@ -217,7 +214,7 @@ int nr_mac_rlc_multi_data_req(const module_id_t module_idP,
     ret = 0;
   }
 
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 
   if (gnb_flagP)
     T(T_ENB_RLC_MAC_DL, T_INT(module_idP), T_INT(ue_id),
@@ -236,8 +233,7 @@ tbs_size_t nr_mac_rlc_data_req(const module_id_t  module_idP,
   int ret;
   int maxsize;
 
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
   nr_rlc_entity_t *rb = get_rlc_entity_from_lcid(ue, channel_idP);
 
   if (rb != NULL) {
@@ -250,7 +246,7 @@ tbs_size_t nr_mac_rlc_data_req(const module_id_t  module_idP,
     ret = 0;
   }
 
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 
   if (gnb_flagP)
     T(T_ENB_RLC_MAC_DL, T_INT(module_idP), T_INT(ue_id), T_INT(channel_idP), T_INT(ret));
@@ -290,21 +286,16 @@ static mac_rlc_status_resp_t _nr_rlc_status_ind(nr_rlc_ue_t *ue, frame_t frame, 
 
 void nr_mac_rlc_status_ind(uint16_t ue_id, frame_t frame, int n_ch, const logical_chan_id_t *ch, mac_rlc_status_resp_t *ret)
 {
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
   for (int i = 0; i < n_ch; ++i) {
     ret[i] = _nr_rlc_status_ind(ue, frame, ch[i]);
   }
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 }
 
-int nr_rlc_data_req(const protocol_ctxt_t *const ctxt_pP,
-                    const srb_flag_t srb_flagP,
-                    const rb_id_t rb_idP,
-                    const mui_t muiP,
-                    sdu_size_t sdu_sizeP,
-                    uint8_t *sdu_pP)
+int nr_rlc_data_req(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_flagP, const rb_id_t rb_idP, const mui_t muiP, pkt_t *sdu)
 {
+  sdu_size_t sdu_sizeP = sdu ? pkt_len(sdu) : 0;
   int ue_id = ctxt_pP->rntiMaybeUEid;
   nr_rlc_ue_t *ue;
   nr_rlc_entity_t *rb;
@@ -315,8 +306,7 @@ int nr_rlc_data_req(const protocol_ctxt_t *const ctxt_pP,
   if (ctxt_pP->enb_flag)
     T(T_ENB_RLC_DL, T_INT(ctxt_pP->module_id), T_INT(ctxt_pP->rntiMaybeUEid), T_INT(rb_idP), T_INT(sdu_sizeP));
 
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
 
   rb = NULL;
 
@@ -331,17 +321,19 @@ int nr_rlc_data_req(const protocol_ctxt_t *const ctxt_pP,
   if (rb != NULL) {
     rb->set_time(rb, get_nr_rlc_current_time());
     /* SDU present: normal PDU. NULL/0: DBS refresh only. */
-    if (sdu_pP != NULL && sdu_sizeP > 0)
-      rb->recv_sdu(rb, (char *)sdu_pP, sdu_sizeP, muiP);
+    if (sdu_sizeP > 0) {
+      rb->recv_sdu(rb, sdu, muiP);
+      sdu = NULL;
+    }
     tx_space = rb->available_tx_space(rb);
   } else {
     LOG_E(RLC, "%s:%d:%s: fatal: SDU sent to unknown RB\n", __FILE__, __LINE__, __FUNCTION__);
     tx_space = -1;
   }
 
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 
-  free(sdu_pP);
+  pkt_free(sdu);
 
   return tx_space;
 }
@@ -350,8 +342,7 @@ int nr_rlc_get_available_tx_space(const int ue_id, const logical_chan_id_t chann
 {
   int ret;
 
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
   nr_rlc_entity_t *rb = get_rlc_entity_from_lcid(ue, channel_idP);
 
   if (rb != NULL) {
@@ -361,7 +352,7 @@ int nr_rlc_get_available_tx_space(const int ue_id, const logical_chan_id_t chann
     ret = -1;
   }
 
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 
   return ret;
 }
@@ -371,8 +362,7 @@ int nr_rlc_tx_list_occupancy(int ue_id, logical_chan_id_t lcid)
 {
   int ret;
 
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
   nr_rlc_entity_t *rb = get_rlc_entity_from_lcid(ue, lcid);
 
   if (rb != NULL) {
@@ -381,7 +371,7 @@ int nr_rlc_tx_list_occupancy(int ue_id, logical_chan_id_t lcid)
     ret = 0;
   }
 
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 
   return ret;
 }
@@ -421,13 +411,13 @@ int nr_rlc_module_init(nr_rlc_op_mode_t mode)
   return 0;
 }
 
-static void deliver_sdu(void *_ue, nr_rlc_entity_t *entity, char *buf, int size)
+static void deliver_sdu(void *_ue, nr_rlc_entity_t *entity, pkt_t *sdu)
 {
   nr_rlc_ue_t *ue = _ue;
+  int size = pkt_len(sdu);
   int is_srb;
   int rb_id;
   protocol_ctxt_t ctx;
-  uint8_t *memblock;
   int i;
 
   /* is it SRB? */
@@ -492,7 +482,8 @@ rb_found:
         MessageDef *msg;
         msg = itti_alloc_new_message(TASK_RLC_ENB, 0, F1AP_UL_RRC_MESSAGE);
         uint8_t *message_buffer = itti_malloc (TASK_RLC_ENB, TASK_DU_F1, size);
-        memcpy (message_buffer, buf, size);
+        memcpy(message_buffer, pkt_data(sdu), size);
+        pkt_free(sdu);
         F1AP_UL_RRC_MESSAGE(msg).gNB_CU_ue_id = ctx.rntiMaybeUEid;
         F1AP_UL_RRC_MESSAGE(msg).gNB_DU_ue_id = ue->ue_id;
         F1AP_UL_RRC_MESSAGE(msg).srb_id = rb_id;
@@ -506,19 +497,18 @@ rb_found:
 
   /* DRB UL: nr-up backend (F1-U or mono/UE direct) */
   if (!is_srb) {
-    nr_up_dds_user_data(&ctx, ue->ue_id, rb_id, (uint8_t *)buf, size, entity->available_tx_space(entity));
+    nr_up_dds_user_data(&ctx, ue->ue_id, rb_id, sdu, entity->available_tx_space(entity));
     return;
   }
 
   /* SRB: UE or monolithic direct RLC to local PDCP */
-  memblock = malloc16(size);
-  if (memblock == NULL) {
-    LOG_E(RLC, "%s:%d:%s: ERROR: malloc16 failed\n", __FILE__, __LINE__, __FUNCTION__);
-    exit(1);
+  pkt_t *pdu = pkt_keep(nr_l2_pool(true), sdu);
+  if (pdu == NULL) {
+    LOG_E(RLC, "UE %d SRB %d: no packet buffer for %d B, drop\n", ue->ue_id, rb_id, size);
+    return;
   }
-  memcpy(memblock, buf, size);
   LOG_D(PDCP, "Calling PDCP layer from RLC in %s\n", __FUNCTION__);
-  if (!nr_pdcp_data_ind(&ctx, is_srb, rb_id, size, memblock)) {
+  if (!nr_pdcp_data_ind(&ctx, is_srb, rb_id, pdu)) {
     LOG_E(RLC, "%s:%d:%s: ERROR: pdcp_data_ind failed\n", __FILE__, __LINE__, __FUNCTION__);
     /* what to do in case of failure? for the moment: nothing */
   }
@@ -621,20 +611,18 @@ rb_found:
 
 void nr_rlc_set_rlf_handler(int ue_id, rlf_handler_t rlf_h)
 {
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
   ue->rlf_handler = rlf_h;
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 }
 
 void nr_rlc_reestablish_entity(int ue_id, int lc_id)
 {
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
 
   if (ue == NULL) {
     LOG_E(RLC, "RLC instance for the given UE was not found \n");
-    nr_rlc_manager_unlock(nr_rlc_ue_manager);
+    nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
     return;
   }
   nr_rlc_entity_t *rb = get_rlc_entity_from_lcid(ue, lc_id);
@@ -645,13 +633,12 @@ void nr_rlc_reestablish_entity(int ue_id, int lc_id)
   } else {
     LOG_E(RLC, "no RLC entity found (channel ID %d) for reestablishment\n", lc_id);
   }
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 }
 
 void nr_rlc_reconfigure_entity(int ue_id, int lc_id, NR_RLC_Config_t *rlc_Config)
 {
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
 
   if (ue == NULL)
     LOG_E(RLC, "RLC instance for the given UE was not found \n");
@@ -719,7 +706,7 @@ void nr_rlc_reconfigure_entity(int ue_id, int lc_id, NR_RLC_Config_t *rlc_Config
                                  8, //max_retx_threshold
                                  &sn_field_length);
   }
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 }
 
 void nr_rlc_add_srb(int ue_id, int srb_id, const NR_RLC_BearerConfig_t *rlc_BearerConfig)
@@ -761,8 +748,7 @@ void nr_rlc_add_srb(int ue_id, int srb_id, const NR_RLC_BearerConfig_t *rlc_Bear
     sn_field_length = 12;
   }
 
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
   AssertFatal(rlc_BearerConfig->servedRadioBearer &&
               (rlc_BearerConfig->servedRadioBearer->present ==
               NR_RLC_BearerConfig__servedRadioBearer_PR_srb_Identity),
@@ -782,11 +768,12 @@ void nr_rlc_add_srb(int ue_id, int srb_id, const NR_RLC_BearerConfig_t *rlc_Bear
                                                       t_reassembly, t_status_prohibit,
                                                       poll_pdu, poll_byte, max_retx_threshold,
                                                       sn_field_length);
+    nr_rlc_am->pool = nr_l2_pool(true);
     nr_rlc_ue_add_srb_rlc_entity(ue, srb_id, nr_rlc_am);
 
     LOG_I(RLC, "Added srb %d to UE %d\n", srb_id, ue_id);
   }
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 }
 
 static void add_drb_am(int ue_id, int drb_id, const NR_RLC_BearerConfig_t *rlc_BearerConfig)
@@ -826,8 +813,7 @@ static void add_drb_am(int ue_id, int drb_id, const NR_RLC_BearerConfig_t *rlc_B
     exit(1);
   }
 
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
   AssertFatal(rlc_BearerConfig->servedRadioBearer &&
               (rlc_BearerConfig->servedRadioBearer->present ==
               NR_RLC_BearerConfig__servedRadioBearer_PR_drb_Identity),
@@ -851,7 +837,7 @@ static void add_drb_am(int ue_id, int drb_id, const NR_RLC_BearerConfig_t *rlc_B
 
     LOG_I(RLC, "Added drb %d to UE %d\n", drb_id, ue_id);
   }
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 }
 
 static void add_drb_am_sl(int src_id, int drb_id, const NR_SL_RLC_BearerConfig_r16_t *rlc_BearerConfig)
@@ -895,8 +881,7 @@ static void add_drb_am_sl(int src_id, int drb_id, const NR_SL_RLC_BearerConfig_r
   max_retx_threshold = decode_max_retx_threshold(am->sl_MaxRetxThreshold_r16);
   sn_field_length    = decode_sn_field_length_am(*am->sl_SN_FieldLengthAM_r16);
 
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, src_id);
+  ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, src_id);
   int local_id = 4 - 1; // TODO should not be hardcoded, but I don't find LCID?! LCID 0 for SRB 0 not mapped
   ue->lcid2rb[local_id].type = NR_LCID_DRB;
   ue->lcid2rb[local_id].choice.drb_id = drb_id;
@@ -916,7 +901,7 @@ static void add_drb_am_sl(int src_id, int drb_id, const NR_SL_RLC_BearerConfig_r
 
     LOG_I(RLC, "%s:%d:%s: added drb %d to UE with SRCID 0x%x\n", __FILE__, __LINE__, __FUNCTION__, drb_id, src_id);
   }
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 }
 
 static void add_drb_um(int ue_id, int drb_id, const NR_RLC_BearerConfig_t *rlc_BearerConfig)
@@ -946,8 +931,7 @@ static void add_drb_um(int ue_id, int drb_id, const NR_RLC_BearerConfig_t *rlc_B
     exit(1);
   }
 
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
   AssertFatal(rlc_BearerConfig->servedRadioBearer &&
               (rlc_BearerConfig->servedRadioBearer->present ==
               NR_RLC_BearerConfig__servedRadioBearer_PR_drb_Identity),
@@ -967,7 +951,7 @@ static void add_drb_um(int ue_id, int drb_id, const NR_RLC_BearerConfig_t *rlc_B
 
     LOG_D(RLC, "Added drb %d to UE %d\n", drb_id, ue_id);
   }
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 }
 
 static void add_drb_um_sl(int src_id, int drb_id, const NR_SL_RLC_BearerConfig_r16_t *rlc_BearerConfig)
@@ -1001,8 +985,7 @@ static void add_drb_um_sl(int src_id, int drb_id, const NR_SL_RLC_BearerConfig_r
   t_reassembly = 35; // up to UE implementation, choose 35ms
   sn_field_length = decode_sn_field_length_um(*um->sl_SN_FieldLengthUM_r16);
 
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, src_id);
+  ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, src_id);
   int local_id = 4 - 1; // TODO should not be hardcoded, but I don't find LCID?! LCID 0 for SRB 0 not mapped
   ue->lcid2rb[local_id].type = NR_LCID_DRB;
   ue->lcid2rb[local_id].choice.drb_id = drb_id;
@@ -1018,7 +1001,7 @@ static void add_drb_um_sl(int src_id, int drb_id, const NR_SL_RLC_BearerConfig_r
 
     LOG_D(RLC, "%s:%d:%s: added drb %d to UE with SRCID 0x%x\n", __FILE__, __LINE__, __FUNCTION__, drb_id, src_id);
   }
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 }
 
 void nr_rlc_add_drb(int ue_id, int drb_id, const NR_RLC_BearerConfig_t *rlc_BearerConfig)
@@ -1060,22 +1043,22 @@ struct srb0_data {
   void (*send_initial_ul_rrc_message)(int ue_id, const uint8_t *sdu, sdu_size_t sdu_len, void *data);
 };
 
-void deliver_sdu_srb0(void *deliver_sdu_data, nr_rlc_entity_t *entity, char *buf, int size)
+void deliver_sdu_srb0(void *deliver_sdu_data, nr_rlc_entity_t *entity, pkt_t *sdu)
 {
   UNUSED(entity);
   struct srb0_data *s0 = (struct srb0_data *)deliver_sdu_data;
-  s0->send_initial_ul_rrc_message(s0->ue_id, (unsigned char *)buf, size, s0->data);
+  s0->send_initial_ul_rrc_message(s0->ue_id, pkt_data(sdu), pkt_len(sdu), s0->data);
+  pkt_free(sdu);
 }
 
 bool nr_rlc_activate_srb0(int ue_id,
                           void *data,
                           void (*send_initial_ul_rrc_message)(int ue_id, const uint8_t *sdu, sdu_size_t sdu_len, void *data))
 {
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
   if (ue->srb0 != NULL) {
     LOG_W(RLC, "SRB0 already exists for UE %x, do nothing\n", ue_id);
-    nr_rlc_manager_unlock(nr_rlc_ue_manager);
+    nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
     return false;
   }
   struct srb0_data *srb0_data = calloc(1, sizeof(struct srb0_data));
@@ -1086,10 +1069,11 @@ bool nr_rlc_activate_srb0(int ue_id,
   srb0_data->send_initial_ul_rrc_message = send_initial_ul_rrc_message;
 
   nr_rlc_entity_t *nr_rlc_tm = new_nr_rlc_entity_tm(10000, deliver_sdu_srb0, srb0_data);
+  nr_rlc_tm->pool = nr_l2_pool(true);
   nr_rlc_ue_add_srb_rlc_entity(ue, 0, nr_rlc_tm);
 
   LOG_I(RLC, "Activated srb0 for UE %d\n", ue_id);
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
   return true;
 }
 
@@ -1103,21 +1087,18 @@ void nr_rlc_remove_ue(int ue_id)
 
 bool nr_rlc_update_id(int from_id, int to_id)
 {
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, from_id);
+  /* lookups read ue_id under the manager lock */
   nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, from_id);
-  if (ue == NULL) {
-    nr_rlc_manager_unlock(nr_rlc_ue_manager);
-    LOG_E(RLC, "Cannot find RLC entity for UE %d\n", from_id);
-    return false;
-  }
   ue->ue_id = to_id;
+  nr_rlc_manager_unlock(nr_rlc_ue_manager);
   LOG_I(RLC, "Update old UE ID %d context to ID %d\n", from_id, to_id);
   /* re-establish RLC for SRB1: according to 5.3.7.4 of TS 38.331 */
   if (ue->srb[0]) {
     LOG_I(RLC, "Re-establish RLC for SRB 1\n");
     ue->srb[0]->reestablishment(ue->srb[0]);
   }
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
   return true;
 }
 
@@ -1131,10 +1112,9 @@ bool nr_rlc_update_id(int from_id, int to_id)
  */
 void nr_rlc_test_trigger_reestablishment(int ue_id)
 {
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
   if (ue == NULL) {
-    nr_rlc_manager_unlock(nr_rlc_ue_manager);
+    nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
     LOG_E(RLC, "Cannot find RLC entity for UE %04x\n", ue_id);
     return;
   }
@@ -1150,7 +1130,7 @@ void nr_rlc_test_trigger_reestablishment(int ue_id)
     LOG_W(RLC, "DRB[0] is NULL for UE %04x\n", ue_id);
   }
 
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 }
 
 void nr_rlc_ms_tick(void)
@@ -1165,8 +1145,7 @@ void nr_rlc_activate_avg_time_to_tx(const int ue_id,
                                     const bool is_on)
 {
   nr_rlc_entity_t *rb;
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
 
   switch (channel_id) {
   case 1 ... 3: rb = ue->srb[channel_id - 1]; break;
@@ -1181,15 +1160,14 @@ void nr_rlc_activate_avg_time_to_tx(const int ue_id,
     LOG_E(RLC, "Radio Bearer (channel ID %d) is NULL for UE %d\n", channel_id, ue_id);
   }
 
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 }
 
 /* returns false in case of error, true if everything ok */
 bool nr_rlc_get_statistics(int ue_id, int srb_flag, int rb_id, nr_rlc_statistics_t *out)
 {
   bool ret;
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
 
   nr_rlc_entity_t *rb = NULL;
 
@@ -1214,7 +1192,7 @@ bool nr_rlc_get_statistics(int ue_id, int srb_flag, int rb_id, nr_rlc_statistics
     ret = false;
   }
 
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 
   return ret;
 }
@@ -1223,8 +1201,7 @@ void nr_rlc_srb_recv_sdu(const int ue_id, const logical_chan_id_t channel_id, un
 {
   T(T_ENB_RLC_DL, T_INT(0), T_INT(ue_id), T_INT(0), T_INT(size));
 
-  nr_rlc_manager_lock(nr_rlc_ue_manager);
-  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager, ue_id);
 
   nr_rlc_entity_t *rb = NULL;
   if (channel_id == 0) {
@@ -1236,7 +1213,8 @@ void nr_rlc_srb_recv_sdu(const int ue_id, const logical_chan_id_t channel_id, un
   AssertFatal(rb != NULL, "SDU sent to unknown RB UE-ID %d SRB %d\n", ue_id, channel_id);
 
   rb->set_time(rb, get_nr_rlc_current_time());
-  rb->recv_sdu(rb, (char *)buf, size, -1);
+  pkt_t sdu = pkt_borrow(buf, size);
+  rb->recv_sdu(rb, &sdu, -1);
 
-  nr_rlc_manager_unlock(nr_rlc_ue_manager);
+  nr_rlc_manager_put_ue(nr_rlc_ue_manager, ue);
 }

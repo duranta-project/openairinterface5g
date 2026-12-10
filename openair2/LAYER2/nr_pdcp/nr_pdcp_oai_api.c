@@ -99,27 +99,28 @@ typedef struct {
   protocol_ctxt_t ctxt_pP;
   srb_flag_t      srb_flagP;
   rb_id_t         rb_id;
-  sdu_size_t      sdu_buffer_size;
-  uint8_t *sdu_buffer;
+  pkt_t *pdu;
 } pdcp_data_ind_queue_item;
 
-#define PDCP_DATA_IND_QUEUE_SIZE 10000
+/* RX PDUs are queued to one of PDCP_RX_WORKERS threads chosen by UE ID, so
+ * the PDUs of a UE are processed in order and UEs do not wait for each other */
+#define PDCP_RX_WORKERS 2
+#define PDCP_DATA_IND_QUEUE_SIZE 4096
 
 typedef struct {
   pdcp_data_ind_queue_item q[PDCP_DATA_IND_QUEUE_SIZE];
-  volatile int start;
-  volatile int length;
+  int start;
+  int length;
   pthread_mutex_t m;
-  pthread_cond_t c;
+  pthread_cond_t not_empty;
+  pthread_cond_t not_full;
+  unsigned int full_count;
+  uint64_t t_log_full;
 } pdcp_data_ind_queue;
 
-static pdcp_data_ind_queue pq;
+static pdcp_data_ind_queue pq[PDCP_RX_WORKERS];
 
-void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
-                      const srb_flag_t srb_flagP,
-                      const rb_id_t rb_id,
-                      const sdu_size_t sdu_buffer_size,
-                      uint8_t *const sdu_buffer)
+void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_flagP, const rb_id_t rb_id, pkt_t *pdu)
 {
   nr_pdcp_ue_t *ue;
   nr_pdcp_entity_t *rb;
@@ -135,111 +136,92 @@ void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
   }
 
   if (ctxt_pP->enb_flag)
-    T(T_ENB_PDCP_UL, T_INT(ctxt_pP->module_id), T_INT(UEid), T_INT(rb_id), T_INT(sdu_buffer_size));
+    T(T_ENB_PDCP_UL, T_INT(ctxt_pP->module_id), T_INT(UEid), T_INT(rb_id), T_INT(pkt_len(pdu)));
 
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, UEid);
+  ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, UEid);
   rb = nr_pdcp_get_rb(ue, rb_id, srb_flagP);
 
   if (rb != NULL) {
-    rb->recv_pdu(rb, (char *)sdu_buffer, sdu_buffer_size);
+    rb->recv_pdu(rb, pdu);
   } else {
     LOG_E(PDCP, "pdcp_data_ind: no RB found (rb_id %ld, srb_flag %d)\n", rb_id, srb_flagP);
+    pkt_free(pdu);
   }
 
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
 }
 
-static void *pdcp_data_ind_thread(void *_)
+static void *pdcp_data_ind_thread(void *arg)
 {
-  int i;
+  pdcp_data_ind_queue *q = arg;
+  pdcp_data_ind_queue_item item;
 
-  pthread_setname_np(pthread_self(), "PDCP data ind");
   while (1) {
-    if (pthread_mutex_lock(&pq.m) != 0) abort();
-    while (pq.length == 0)
-      if (pthread_cond_wait(&pq.c, &pq.m) != 0) abort();
-    i = pq.start;
-    if (pthread_mutex_unlock(&pq.m) != 0) abort();
+    if (pthread_mutex_lock(&q->m) != 0) abort();
+    while (q->length == 0)
+      if (pthread_cond_wait(&q->not_empty, &q->m) != 0) abort();
+    item = q->q[q->start];
+    q->start = (q->start + 1) % PDCP_DATA_IND_QUEUE_SIZE;
+    q->length--;
+    if (pthread_cond_signal(&q->not_full) != 0) abort();
+    if (pthread_mutex_unlock(&q->m) != 0) abort();
 
-    do_pdcp_data_ind(&pq.q[i].ctxt_pP,
-                     pq.q[i].srb_flagP,
-                     pq.q[i].rb_id,
-                     pq.q[i].sdu_buffer_size,
-                     pq.q[i].sdu_buffer);
-    free(pq.q[i].sdu_buffer);
-
-    if (pthread_mutex_lock(&pq.m) != 0) abort();
-
-    pq.length--;
-    pq.start = (pq.start + 1) % PDCP_DATA_IND_QUEUE_SIZE;
-
-    if (pthread_cond_signal(&pq.c) != 0) abort();
-    if (pthread_mutex_unlock(&pq.m) != 0) abort();
+    do_pdcp_data_ind(&item.ctxt_pP, item.srb_flagP, item.rb_id, item.pdu);
   }
+  return NULL;
 }
 
 static void init_nr_pdcp_data_ind_queue(void)
 {
-  pthread_t t;
-
-  pthread_mutex_init(&pq.m, NULL);
-  pthread_cond_init(&pq.c, NULL);
-
-  if (pthread_create(&t, NULL, pdcp_data_ind_thread, NULL) != 0) {
-    LOG_E(PDCP, "%s:%d:%s: fatal\n", __FILE__, __LINE__, __FUNCTION__);
-    exit(1);
-  }
-}
-
-static void enqueue_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
-                                  const srb_flag_t srb_flagP,
-                                  const rb_id_t rb_id,
-                                  const sdu_size_t sdu_buffer_size,
-                                  uint8_t *const sdu_buffer)
-{
-  int i;
-  int logged = 0;
-
-  if (pthread_mutex_lock(&pq.m) != 0) abort();
-  while (pq.length == PDCP_DATA_IND_QUEUE_SIZE) {
-    if (!logged) {
-      logged = 1;
-      static unsigned int queue_full_count = 0;
-      static uint64_t t_log_queue_full = 0;
-      uint64_t now = nr_pdcp_current_time();
-
-      /* 1280 ms = 128 frames @ 10 ms, to match MAC cadence */
-      if (queue_full_count != 0 && now > t_log_queue_full + 1280) {
-        LOG_W(PDCP, "%s: pdcp_data_ind queue is full (%u times)\n", __FUNCTION__, queue_full_count);
-        queue_full_count = 0;
-        t_log_queue_full = now;
-      }
-      queue_full_count++;
+  for (int w = 0; w < PDCP_RX_WORKERS; w++) {
+    pdcp_data_ind_queue *q = &pq[w];
+    pthread_mutex_init(&q->m, NULL);
+    pthread_cond_init(&q->not_empty, NULL);
+    pthread_cond_init(&q->not_full, NULL);
+    pthread_t t;
+    if (pthread_create(&t, NULL, pdcp_data_ind_thread, q) != 0) {
+      LOG_E(PDCP, "%s:%d:%s: fatal\n", __FILE__, __LINE__, __FUNCTION__);
+      exit(1);
     }
-    if (pthread_cond_wait(&pq.c, &pq.m) != 0) abort();
+    char name[16];
+    snprintf(name, sizeof(name), "PDCP rx %d", w);
+    pthread_setname_np(t, name);
   }
-
-  i = (pq.start + pq.length) % PDCP_DATA_IND_QUEUE_SIZE;
-  pq.length++;
-
-  pq.q[i].ctxt_pP         = *ctxt_pP;
-  pq.q[i].srb_flagP       = srb_flagP;
-  pq.q[i].rb_id           = rb_id;
-  pq.q[i].sdu_buffer_size = sdu_buffer_size;
-  pq.q[i].sdu_buffer      = sdu_buffer;
-
-  if (pthread_cond_signal(&pq.c) != 0) abort();
-  if (pthread_mutex_unlock(&pq.m) != 0) abort();
 }
 
-bool nr_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
-                      const srb_flag_t srb_flagP,
-                      const rb_id_t rb_id,
-                      const sdu_size_t sdu_buffer_size,
-                      uint8_t *const sdu_buffer)
+static void enqueue_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_flagP, const rb_id_t rb_id, pkt_t *pdu)
 {
-  enqueue_pdcp_data_ind(ctxt_pP, srb_flagP, rb_id, sdu_buffer_size, sdu_buffer);
+  pdcp_data_ind_queue *q = &pq[ctxt_pP->rntiMaybeUEid % PDCP_RX_WORKERS];
+  bool logged = false;
+
+  if (pthread_mutex_lock(&q->m) != 0) abort();
+  while (q->length == PDCP_DATA_IND_QUEUE_SIZE) {
+    if (!logged) {
+      logged = true;
+      uint64_t now = nr_pdcp_current_time();
+      /* 1280 ms = 128 frames @ 10 ms, to match MAC cadence */
+      if (q->full_count != 0 && now > q->t_log_full + 1280) {
+        LOG_W(PDCP, "%s: pdcp_data_ind queue is full (%u times)\n", __FUNCTION__, q->full_count);
+        q->full_count = 0;
+        q->t_log_full = now;
+      }
+      q->full_count++;
+    }
+    if (pthread_cond_wait(&q->not_full, &q->m) != 0) abort();
+  }
+
+  int i = (q->start + q->length) % PDCP_DATA_IND_QUEUE_SIZE;
+  q->length++;
+  q->q[i] = (pdcp_data_ind_queue_item){.ctxt_pP = *ctxt_pP, .srb_flagP = srb_flagP, .rb_id = rb_id, .pdu = pdu};
+
+  if (pthread_cond_signal(&q->not_empty) != 0) abort();
+  if (pthread_mutex_unlock(&q->m) != 0) abort();
+}
+
+bool nr_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_flagP, const rb_id_t rb_id, pkt_t *pdu)
+{
+  DevAssert(!pkt_is_borrowed(pdu));
+  enqueue_pdcp_data_ind(ctxt_pP, srb_flagP, rb_id, pdu);
   return true;
 }
 
@@ -299,11 +281,10 @@ void nr_pdcp_layer_init(void)
 #include "common/utils/tuntap_if.h"
 #include "openair2/SDAP/nr_sdap/nr_sdap.h"
 
-static void deliver_sdu_drb(void *_ue, nr_pdcp_entity_t *entity,
-                            char *buf, int size,
-                            const nr_pdcp_integrity_data_t *msg_integrity)
+static void deliver_sdu_drb(void *_ue, nr_pdcp_entity_t *entity, pkt_t *sdu, const nr_pdcp_integrity_data_t *msg_integrity)
 {
   nr_pdcp_ue_t *ue = _ue;
+  int size = pkt_len(sdu);
   int rb_id;
   int i;
 
@@ -311,7 +292,7 @@ static void deliver_sdu_drb(void *_ue, nr_pdcp_entity_t *entity,
     LOG_D(PDCP, "IP packet received with size %d, to be sent to SDAP interface, UE ID/RNTI: %ld\n", size, ue->ue_id);
     // in NoS1 mode: the SDAP should write() packets to an FD (TUN interface),
     // so below, set is_gnb == 0 to do that
-    sdap_data_ind(entity->rb_id, 0, entity->pdusession_id, ue->ue_id, buf, size);
+    sdap_data_ind(entity->rb_id, 0, entity->pdusession_id, ue->ue_id, sdu);
   }
   else{
     for (i = 0; i < MAX_DRBS_PER_UE; i++) {
@@ -327,16 +308,16 @@ static void deliver_sdu_drb(void *_ue, nr_pdcp_entity_t *entity,
     rb_found:
     {
       LOG_D(PDCP, "%s() (drb %d) sending message to SDAP size %d\n", __func__, rb_id, size);
-      sdap_data_ind(rb_id, ue->drb[rb_id - 1]->is_gnb, ue->drb[rb_id - 1]->pdusession_id, ue->ue_id, buf, size);
+      sdap_data_ind(rb_id, ue->drb[rb_id - 1]->is_gnb, ue->drb[rb_id - 1]->pdusession_id, ue->ue_id, sdu);
     }
   }
 }
 
-static void deliver_sdu_srb(void *_ue, nr_pdcp_entity_t *entity,
-                            char *buf, int size,
-                            const nr_pdcp_integrity_data_t *msg_integrity)
+static void deliver_sdu_srb(void *_ue, nr_pdcp_entity_t *entity, pkt_t *sdu, const nr_pdcp_integrity_data_t *msg_integrity)
 {
   nr_pdcp_ue_t *ue = _ue;
+  char *buf = (char *)pkt_data(sdu);
+  int size = pkt_len(sdu);
   int srb_id;
   int i;
 
@@ -380,6 +361,7 @@ srb_found:
     ue_id_t ue_id = ue->ue_id;
     itti_send_msg_to_task(TASK_RRC_NRUE, ue_id, message_p);
   }
+  pkt_free(sdu);
 }
 
 /** @brief Hands a PDCP SRB PDU to RLC asynchronously */
@@ -389,14 +371,13 @@ void deliver_pdu_srb_rlc(void *data, ue_id_t ue_id, int srb_id, char *buf, int s
   DevAssert(buf != NULL && size > 0);
 
   protocol_ctxt_t ctxt = {.enb_flag = 0, .rntiMaybeUEid = ue_id};
-  uint8_t *memblock = malloc16(size);
-  if (memblock == NULL) {
-    LOG_E(PDCP, "%s(): malloc16 failed size %d\n", __func__, size);
+  pkt_t *sdu = pkt_copy_in(nr_l2_pool(true), 0, buf, size);
+  if (sdu == NULL) {
+    LOG_E(PDCP, "%s(): no packet buffer for %d B, drop\n", __func__, size);
     return;
   }
-  memcpy(memblock, buf, size);
   LOG_D(PDCP, "%s(): (srb %d) enqueue rlc_data_req size %d\n", __func__, srb_id, size);
-  nr_rlc_enqueue_data_req(&ctxt, SRB_FLAG_YES, srb_id, sdu_id, size, memblock, ue_id, false);
+  nr_rlc_enqueue_data_req(&ctxt, SRB_FLAG_YES, srb_id, sdu_id, sdu, ue_id, false);
 }
 
 /* truly defined for gNB in max_count_reached.c, but needed here to compile nr-uesoftmodem */
@@ -420,8 +401,7 @@ void add_srb(int is_gnb,
   if (s->pdcp_Config != NULL && s->pdcp_Config->t_Reordering != NULL)
     t_Reordering = decode_t_reordering(*s->pdcp_Config->t_Reordering);
 
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, UEid);
+  ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, UEid);
   if (nr_pdcp_get_rb(ue, srb_id, true) != NULL) {
     LOG_E(PDCP, "warning SRB %d already exist for UE ID %ld, do nothing\n", srb_id, UEid);
   } else {
@@ -454,7 +434,7 @@ void add_srb(int is_gnb,
 
     LOG_D(PDCP, "added srb %d to UE ID %ld\n", srb_id, UEid);
   }
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
 }
 
 /* truly defined for gNB in max_count_reached.c, but needed here to compile nr-uesoftmodem */
@@ -497,8 +477,7 @@ void nr_pdcp_add_drb(int is_gnb,
   actual_security_parameters.ciphering_algorithm = has_ciphering ? security_parameters->ciphering_algorithm : 0;
   actual_security_parameters.integrity_algorithm = has_integrity ? security_parameters->integrity_algorithm : 0;
 
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, UEid);
+  ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, UEid);
   if (nr_pdcp_get_rb(ue, sdap->drb_id, false) != NULL) {
     LOG_W(PDCP, "warning DRB %d already exist for UE ID %ld, do nothing\n", sdap->drb_id, UEid);
   } else {
@@ -538,7 +517,7 @@ void nr_pdcp_add_drb(int is_gnb,
 
     LOG_I(PDCP, "Added DRB %d to UE ID %ld\n", sdap->drb_id, UEid);
   }
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
   nr_up_add_ue(UEid);
 }
 
@@ -584,8 +563,7 @@ void add_drb_sl(ue_id_t srcid, NR_SL_RadioBearerConfig_r16_t *s, const nr_pdcp_e
   // add SDAP entity
   nr_sdap_addmod_entity(GNB_FLAG_NO, srcid, &sdap);
 
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, srcid);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, srcid);
   if (ue->drb[slrb_id-1] != NULL) {
     LOG_W(PDCP, "%s:%d:%s: warning DRB %d already exist for UE ID/RNTI %ld, do nothing\n", __FILE__, __LINE__, __FUNCTION__, slrb_id, srcid);
   } else {
@@ -602,7 +580,7 @@ void add_drb_sl(ue_id_t srcid, NR_SL_RadioBearerConfig_r16_t *s, const nr_pdcp_e
 
     //new_nr_sdap_entity(0, has_sdap, has_sdap, srcid, 0, is_sdap_DefaultRB, slrb_id, mappedQFIs2Add, mappedQFIs2AddCount);
   }
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
   nr_up_add_ue(srcid);
 }
 
@@ -623,8 +601,7 @@ void nr_pdcp_add_srbs(eNB_flag_t enb_flag,
 int nr_pdcp_get_drb_ids_for_pdusession(ue_id_t ue_id, long pdusession_id, int *drb_ids)
 {
   int num_found = 0;
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
   if (ue) {
     for (int i = 0; i < MAX_DRBS_PER_UE; i++) {
       nr_pdcp_entity_t *drb = ue->drb[i];
@@ -639,7 +616,7 @@ int nr_pdcp_get_drb_ids_for_pdusession(ue_id_t ue_id, long pdusession_id, int *d
       }
     }
   }
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
   return num_found;
 }
 
@@ -664,21 +641,19 @@ void nr_pdcp_config_set_security(ue_id_t ue_id,
   nr_pdcp_ue_t *ue;
   nr_pdcp_entity_t *rb;
 
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
 
   rb = nr_pdcp_get_rb(ue, rb_id, is_srb);
 
   if (rb == NULL) {
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
     LOG_E(PDCP, "no %s found (ue_id %ld, rb_id %ld)\n", is_srb ? "SRB" : "DRB", ue_id, rb_id);
     return;
   }
 
   rb->set_security(rb, parameters);
 
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
 }
 
 bool nr_pdcp_check_integrity_srb(ue_id_t ue_id,
@@ -690,21 +665,19 @@ bool nr_pdcp_check_integrity_srb(ue_id_t ue_id,
   nr_pdcp_ue_t *ue;
   nr_pdcp_entity_t *rb;
 
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
 
   rb = nr_pdcp_get_rb(ue, srb_id, true);
 
   if (rb == NULL) {
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
     LOG_E(PDCP, "no SRB found (ue_id %ld, rb_id %d)\n", ue_id, srb_id);
     return false;
   }
 
   bool ret = rb->check_integrity(rb, msg, msg_size, msg_integrity);
 
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
 
   return ret;
 }
@@ -721,74 +694,67 @@ bool nr_pdcp_data_req_srb(ue_id_t ue_id,
   nr_pdcp_ue_t *ue;
   nr_pdcp_entity_t *rb;
 
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
   rb = nr_pdcp_get_rb(ue, rb_id, true);
 
   if (rb == NULL) {
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
     LOG_E(PDCP, "no SRB found (ue_id %ld, rb_id %ld)\n", ue_id, rb_id);
     return 0;
   }
 
-  int max_size = nr_max_pdcp_pdu_size(sdu_buffer_size);
-  char pdu_buf[max_size];
-  int pdu_size = rb->process_sdu(rb, (char *)sdu_buffer, sdu_buffer_size, muiP, pdu_buf, max_size);
-  if (pdu_size == -1) {
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  pkt_t *sdu = pkt_copy_in(nr_l2_pool(true), PKTBUF_HEADROOM, sdu_buffer, sdu_buffer_size);
+  pkt_t *pdu = sdu ? rb->process_sdu(rb, sdu, muiP) : NULL;
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
+  if (pdu == NULL)
     return 0;
-  }
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
 
-  deliver_pdu_cb(data, ue_id, rb_id, pdu_buf, pdu_size, muiP);
+  deliver_pdu_cb(data, ue_id, rb_id, (char *)pkt_data(pdu), pkt_len(pdu), muiP);
+  pkt_free(pdu);
 
   return 1;
 }
 
 void nr_pdcp_suspend_srb(ue_id_t ue_id, int srb_id)
 {
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
   nr_pdcp_entity_t *srb = nr_pdcp_get_rb(ue, srb_id, true);
   if (srb == NULL) {
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
     LOG_E(PDCP, "Trying to suspend SRB with ID %d but it is not established\n", srb_id);
     return;
   }
   srb->suspend_entity(srb);
   LOG_D(PDCP, "SRB %d suspended\n", srb_id);
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
 }
 
 void nr_pdcp_suspend_drb(ue_id_t ue_id, int drb_id)
 {
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
   nr_pdcp_entity_t *drb = nr_pdcp_get_rb(ue, drb_id, false);
   if (drb == NULL) {
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
     LOG_E(PDCP, "Trying to suspend DRB with ID %d but it is not established\n", drb_id);
     return;
   }
   drb->suspend_entity(drb);
   LOG_D(PDCP, "DRB %d suspended\n", drb_id);
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
 }
 
 void nr_pdcp_reconfigure_srb(ue_id_t ue_id, int srb_id, long t_Reordering)
 {
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
   nr_pdcp_entity_t *srb = nr_pdcp_get_rb(ue, srb_id, true);
   if (srb == NULL) {
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
     LOG_E(PDCP, "Trying to reconfigure SRB with ID %d but it is not established\n", srb_id);
     return;
   }
   int decoded_t_reordering = decode_t_reordering(t_Reordering);
   srb->t_reordering = decoded_t_reordering;
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
 }
 
 void nr_pdcp_reconfigure_drb(ue_id_t ue_id, int drb_id, NR_PDCP_Config_t *pdcp_config)
@@ -796,11 +762,10 @@ void nr_pdcp_reconfigure_drb(ue_id_t ue_id, int drb_id, NR_PDCP_Config_t *pdcp_c
   // The enabling/disabling of ciphering or integrity protection
   // can be changed only by releasing and adding the DRB
   // (so not by reconfiguring).
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
   nr_pdcp_entity_t *drb = nr_pdcp_get_rb(ue, drb_id, false);
   if (drb == NULL) {
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
     LOG_E(PDCP, "Trying to reconfigure DRB with ID %d but it is not established\n", drb_id);
     return;
   }
@@ -827,26 +792,24 @@ void nr_pdcp_reconfigure_drb(ue_id_t ue_id, int drb_id, NR_PDCP_Config_t *pdcp_c
       }
     }
   }
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
 }
 
 void nr_pdcp_release_srb(ue_id_t ue_id, int srb_id)
 {
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
   if (ue->srb[srb_id - 1] != NULL) {
     ue->srb[srb_id - 1]->delete_entity(ue->srb[srb_id - 1]);
     ue->srb[srb_id - 1] = NULL;
   }
   else
     LOG_E(PDCP, "Attempting to release SRB%d but it is not configured\n", srb_id);
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
 }
 
 void nr_pdcp_release_drb(ue_id_t ue_id, int drb_id)
 {
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
   nr_pdcp_entity_t *drb = ue->drb[drb_id - 1];
   if (drb) {
     nr_sdap_release_drb(ue_id, drb_id, drb->pdusession_id);
@@ -857,7 +820,7 @@ void nr_pdcp_release_drb(ue_id_t ue_id, int drb_id)
   }
   else
     LOG_E(PDCP, "Attempting to release DRB%d but it is not configured\n", drb_id);
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
   nr_up_release_drb(ue_id, drb_id);
 }
 
@@ -869,8 +832,7 @@ void nr_pdcp_reestablishment(ue_id_t ue_id,
   nr_pdcp_ue_t     *ue;
   nr_pdcp_entity_t *rb;
 
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
   rb = nr_pdcp_get_rb(ue, rb_id, srb_flag);
 
   if (rb != NULL) {
@@ -881,7 +843,7 @@ void nr_pdcp_reestablishment(ue_id_t ue_id,
     LOG_W(PDCP, "UE %4.4lx cannot re-establish %sRB %d, RB not found\n", ue_id, srb_flag ? "S" : "D", rb_id);
   }
 
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
 }
 
 bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
@@ -896,7 +858,13 @@ bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
                           const uint32_t *const destinationL2Id)
 {
   DevAssert(srb_flagP == SRB_FLAG_NO);
+  pkt_t sdu = pkt_borrow(sdu_buffer, sdu_buffer_size);
+  return nr_pdcp_data_req_drb_pkt(ctxt_pP, rb_id, muiP, &sdu);
+}
 
+bool nr_pdcp_data_req_drb_pkt(protocol_ctxt_t *ctxt_pP, const rb_id_t rb_id, const mui_t muiP, pkt_t *sdu)
+{
+  int sdu_buffer_size = pkt_len(sdu);
   LOG_D(PDCP, "%s() called, size %d\n", __func__, sdu_buffer_size);
   nr_pdcp_ue_t *ue;
   nr_pdcp_entity_t *rb;
@@ -912,14 +880,13 @@ bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
     exit(1);
   }
 
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
   rb = nr_pdcp_get_rb(ue, rb_id, false);
 
   if (rb == NULL) {
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
     LOG_E(PDCP, "[UE %lx] DRB %ld not found\n", ue_id, rb_id);
+    pkt_free(sdu);
     return 0;
   }
 
@@ -927,27 +894,26 @@ bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
 
   /* Flow control precheck before PDCP SN. On DROP, precheck may send a poll-only DBS refresh. */
   if (nr_up_transfer_user_data_precheck(ue_id, rb_id, max_size) == NR_UP_TRANSFER_DROP) {
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
+    pkt_free(sdu);
     return 0;
   }
 
-  char pdu_buf[max_size];
-  int pdu_size = rb->process_sdu(rb, (char *)sdu_buffer, sdu_buffer_size, muiP, pdu_buf, max_size);
-  if (pdu_size == -1) {
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  pkt_t *pdu = rb->process_sdu(rb, sdu, muiP);
+  if (pdu == NULL) {
+    nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
     return 0;
   }
 
   const uint32_t pdcp_sn = rb->stats.txpdu_sn;
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
 
   nr_up_transfer_user_data_req_t req = {
       .ue_id = ue_id,
       .drb_id = rb_id,
       .sdu_id = muiP,
       .pdcp_sn = pdcp_sn,
-      .pdu.buf = (uint8_t *)pdu_buf,
-      .pdu.len = pdu_size,
+      .pdu = pdu,
   };
   nr_up_transfer_user_data(&req);
   return 1;
@@ -967,8 +933,7 @@ bool nr_pdcp_get_statistics(ue_id_t ue_id, int srb_flag, int rb_id, nr_pdcp_stat
   nr_pdcp_entity_t *rb;
   bool             ret;
 
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
   rb = nr_pdcp_get_rb(ue, rb_id, srb_flag);
 
   if (rb != NULL) {
@@ -978,7 +943,7 @@ bool nr_pdcp_get_statistics(ue_id_t ue_id, int srb_flag, int rb_id, nr_pdcp_stat
     ret = false;
   }
 
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
 
   return ret;
 }
@@ -1001,26 +966,24 @@ void nr_pdcp_count_update(ue_id_t ue_id,
                           nr_pdcp_count_t ul_count,
                           int sn_size)
 {
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
   if (ue == NULL) {
     LOG_E(PDCP, "UE %ld not found in PDCP manager\n", ue_id);
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
     return;
   }
 
   nr_pdcp_entity_t *entity = nr_pdcp_get_rb(ue, drb_id, false);
   if (entity == NULL) {
     LOG_E(PDCP, "No PDCP entity found for UE %ld DRB %ld\n", ue_id, drb_id);
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
     return;
   }
 
   entity->set_pdcp_count_dl(entity, dl_count, sn_size);
   entity->set_pdcp_count_ul(entity, ul_count, sn_size);
 
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
 }
 
 /** * @brief Get PDCP COUNT values (PDCP-SN and HFN) for UL and DL from the PDCP entity
@@ -1031,35 +994,31 @@ void nr_pdcp_count_update(ue_id_t ue_id,
  */
 void nr_pdcp_get_drb_count_values(ue_id_t ue_id, rb_id_t rb_id, nr_pdcp_count_t *ul_count, nr_pdcp_count_t *dl_count)
 {
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
 
   nr_pdcp_entity_t *entity = nr_pdcp_get_rb(ue, rb_id, false);
 
   if (!entity) {
     LOG_E(PDCP, "No entity found (DRB %ld)\n", rb_id);
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
     return;
   }
 
   *dl_count = entity->get_pdcp_count_dl(entity);
   *ul_count = entity->get_pdcp_count_ul(entity);
 
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
 }
 
 void nr_pdcp_count_reset(ue_id_t ue_id, rb_id_t rb_id)
 {
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager, ue_id);
 
   nr_pdcp_entity_t *entity = nr_pdcp_get_rb(ue, rb_id, false);
 
   if (!entity) {
     LOG_E(PDCP, "No entity found (DRB %ld)\n", rb_id);
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
     return;
   }
 
@@ -1073,5 +1032,5 @@ void nr_pdcp_count_reset(ue_id_t ue_id, rb_id_t rb_id)
   entity->entity_suspended = false;
   entity->max_count_reached_signaled = false;
 
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
 }

@@ -181,11 +181,11 @@ void nr_up_data_delivery_status(ue_id_t ue_id, rb_id_t drb_id, uint32_t space, b
 }
 
 /** @brief RLC to PDCP DRB delivery through the active nr-up backend (F1-U or mono/UE). */
-void nr_up_dds_user_data(protocol_ctxt_t *ctxt, ue_id_t rlc_ue_id, rb_id_t drb_id, uint8_t *buf, size_t len, int tx_space)
+void nr_up_dds_user_data(protocol_ctxt_t *ctxt, ue_id_t rlc_ue_id, rb_id_t drb_id, pkt_t *sdu, int tx_space)
 {
   nr_up_if_t *iface = get_nr_up_if();
   DevAssert(iface != NULL && iface->dds_user_data != NULL);
-  iface->dds_user_data(ctxt, rlc_ue_id, drb_id, buf, len, tx_space);
+  iface->dds_user_data(ctxt, rlc_ue_id, drb_id, sdu, tx_space);
 }
 
 /** @brief Set the cached per-DRB TX desired buffer size.
@@ -213,7 +213,7 @@ void nr_up_sync_dbs(ue_id_t ue_id, rb_id_t drb_id, uint32_t dbs)
 bool nr_up_report_polling(nr_up_transfer_user_data_req_t *req)
 {
   DevAssert(req != NULL);
-  const size_t consume_bytes = (req->pdu.buf != NULL) ? req->pdu.len : 0;
+  const size_t consume_bytes = (req->pdu != NULL) ? pkt_len(req->pdu) : 0;
   const uint64_t now = nr_up_current_time_ms();
   nr_up_manager_lock();
   nr_up_desired_buffer_t *drb_budget = nr_up_manager_lookup_drb(req->ue_id, req->drb_id);

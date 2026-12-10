@@ -1109,7 +1109,7 @@ add_library(nr_pdcp_core OBJECT
   ${OPENAIR2_DIR}/LAYER2/nr_pdcp/nr_pdcp_integrity_nia1.c
   ${OPENAIR2_DIR}/LAYER2/nr_pdcp/asn1_utils.c
   )
-target_link_libraries(nr_pdcp_core PUBLIC asn1_nr_rrc_hdrs asn1_lte_rrc_hdrs log_headers SECURITY)
+target_link_libraries(nr_pdcp_core PUBLIC asn1_nr_rrc_hdrs asn1_lte_rrc_hdrs log_headers SECURITY nr_l2_pool)
 
 # gNB PDCP (nr-softmodem and nr-cuup)
 add_library(nr_pdcp_gnb STATIC

@@ -22,6 +22,7 @@
 
 #include "common/utils/assertions.h"
 #include "common/utils/nr/nr_common.h"
+#include "openair2/LAYER2/nr_l2_pool/nr_l2_pool.h"
 #include "executables/nr-uesoftmodem.h"
 #include "executables/softmodem-common.h"
 #include "LAYER2/NR_MAC_gNB/gNB_scheduler_dlsch_default_policies.h"
@@ -139,12 +140,16 @@ static void bench_ul_preprocessor_noop(gNB_MAC_INST *mac, nr_cell_sched_t *cell,
 static void refill_rlc_buffers(gNB_MAC_INST *mac, int bytes_per_ue)
 {
   FOR_EACH_CONNECTED_UE(&mac->UE_info, UE) {
-    uint8_t *sdu = malloc(bytes_per_ue);
-    AssertFatal(sdu, "malloc failed\n");
-    memset(sdu, 0xAB, bytes_per_ue);
     protocol_ctxt_t ctxt = {.rntiMaybeUEid = UE->rnti, .enb_flag = 1, .module_id = 0};
-    nr_rlc_data_req(&ctxt, 0 /* srb_flag: 0 = DRB */, bench_drb_id, 0, bytes_per_ue, sdu);
-    /* nr_rlc_data_req frees sdu */
+    /* IP packets of at most 1500 B */
+    for (int left = bytes_per_ue; left > 0; left -= 1500) {
+      int len = left < 1500 ? left : 1500;
+      pkt_t *sdu = pkt_alloc(nr_l2_pool(false), 0, len);
+      AssertFatal(sdu, "no packet buffer\n");
+      memset(pkt_data(sdu), 0xAB, len);
+      /* nr_rlc_data_req frees sdu */
+      nr_rlc_data_req(&ctxt, 0 /* srb_flag: 0 = DRB */, bench_drb_id, 0, sdu);
+    }
   }
 }
 

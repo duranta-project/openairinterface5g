@@ -24,19 +24,21 @@ softmodem_params_t *get_softmodem_params(void)
   return NULL;
 }
 
-void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
-                      const srb_flag_t srb_flagP,
-                      const rb_id_t rb_id,
-                      const sdu_size_t sdu_buffer_size,
-                      uint8_t *const sdu_buffer)
+void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_flagP, const rb_id_t rb_id, pkt_t *pdu)
 {
   UNUSED(ctxt_pP);
   UNUSED(srb_flagP);
   UNUSED(rb_id);
-  UNUSED(sdu_buffer_size);
-  UNUSED(sdu_buffer);
+  UNUSED(pdu);
   abort();
 }
+}
+
+static pktbuf_pool_t *test_pool(void)
+{
+  static const pktbuf_class_cfg_t cls[] = {{256, 16}};
+  static pktbuf_pool_t *pool = pktbuf_pool_create("nrup_test", cls, 1);
+  return pool;
 }
 
 static instance_t init_gtp(const char *ip, uint16_t port)
@@ -283,7 +285,7 @@ TEST(nrup, f1_dl_deliver)
       .ue_id = ue_id,
       .drb_id = drb_id,
       .pdcp_sn = 7,
-      .pdu = {.len = sizeof(pdu), .buf = pdu},
+      .pdu = pkt_copy_in(test_pool(), 0, pdu, sizeof(pdu)),
   };
   nr_up_transfer_user_data(&req);
 
@@ -311,7 +313,7 @@ TEST(nrup, f1_ddds_on_report_polling)
   nr_up_transfer_user_data_req_t req = {
       .ue_id = ue_id,
       .drb_id = drb_id,
-      .pdu = {.len = sizeof(pdu), .buf = pdu},
+      .pdu = pkt_copy_in(test_pool(), 0, pdu, sizeof(pdu)),
   };
   nr_up_transfer_user_data(&req);
 

@@ -14,6 +14,7 @@
 #include "common/5g_packet_filter.h"
 #include "common/platform_constants.h"
 #include "common/utils/ds/seq_arr.h"
+#include "common/utils/pktbuf/pktbuf.h"
 #include "nr_sdap_qos_rule.h"
 
 #define SDAP_BITMASK_DC             (0x80)
@@ -92,6 +93,8 @@ typedef struct sdap_tun_endpoint_s {
 typedef struct nr_sdap_entity_s {
   sdap_tun_endpoint_t tun;
   pthread_t pdusession_thread;
+  /* DL TUN writer thread; NULL: DL packets are written on the caller's thread */
+  struct nr_sdap_tun_writer_s *writer;
   int qfi;
 
   qfi2drb_t default_drb;
@@ -118,15 +121,15 @@ typedef struct nr_sdap_entity_s {
                     const srb_flag_t srb_flag,
                     const mui_t mui,
                     const confirm_t confirm,
-                    const sdu_size_t sdu_buffer_size,
-                    unsigned char *const sdu_buffer,
+                    pkt_t *sdu, /* ownership passed; may be borrowed */
                     const pdcp_transmission_mode_t pt_mode,
                     const uint32_t *sourceL2Id,
                     const uint32_t *destinationL2Id,
                     const uint8_t qfi,
                     const bool rqi);
 
-  void (*rx_entity)(struct nr_sdap_entity_s *entity, int drb_id, int is_gnb, int pdusession_id, ue_id_t ue_id, char *buf, int size);
+  /* takes ownership of pdu */
+  void (*rx_entity)(struct nr_sdap_entity_s *entity, int drb_id, int is_gnb, int pdusession_id, ue_id_t ue_id, pkt_t *pdu);
 
   /* List of entities */
   struct nr_sdap_entity_s *next_entity;

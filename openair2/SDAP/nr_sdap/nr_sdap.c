@@ -12,6 +12,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/uio.h>
+#include "openair2/LAYER2/nr_l2_pool/nr_l2_pool.h"
 #include "nr_sdap_entity.h"
 #include "common/utils/LOG/log.h"
 #include "intertask_interface.h"
@@ -52,13 +54,13 @@ bool sdap_data_req(protocol_ctxt_t *ctxt_p,
     return 0;
   }
 
+  pkt_t sdu = pkt_borrow(sdu_buffer, sdu_buffer_size);
   return sdap_entity->tx_entity(sdap_entity,
                                 ctxt_p,
                                 srb_flag,
                                 mui,
                                 confirm,
-                                sdu_buffer_size,
-                                sdu_buffer,
+                                &sdu,
                                 pt_mode,
                                 sourceL2Id,
                                 destinationL2Id,
@@ -66,17 +68,18 @@ bool sdap_data_req(protocol_ctxt_t *ctxt_p,
                                 rqi);
 }
 
-void sdap_data_ind(int drb_id, int is_gnb, int pdusession_id, ue_id_t ue_id, char *buf, int size)
+void sdap_data_ind(int drb_id, int is_gnb, int pdusession_id, ue_id_t ue_id, pkt_t *pdu)
 {
   nr_sdap_entity_t *sdap_entity;
   sdap_entity = nr_sdap_get_entity(ue_id, pdusession_id);
 
   if (sdap_entity == NULL) {
     LOG_E(SDAP, "Entity not found for ue rnti/ue_id: %lx and pdusession id: %d\n", ue_id, pdusession_id);
+    pkt_free(pdu);
     return;
   }
 
-  sdap_entity->rx_entity(sdap_entity, drb_id, is_gnb, pdusession_id, ue_id, buf, size);
+  sdap_entity->rx_entity(sdap_entity, drb_id, is_gnb, pdusession_id, ue_id, pdu);
 }
 
 static void sdap_tun_idle_listener_arg_free(void *arg)
@@ -90,6 +93,89 @@ typedef struct sdap_tun_idle_listener_arg_s {
   int pdu_session_id;
 } sdap_tun_idle_listener_arg_t;
 
+/** @brief Read one SDU from the TUN fd of a SDAP entity and submit it
+ * @param[in] entity SDAP entity whose tun.sock is read
+ * @param[out] rx_buf receive buffer
+ * @param[in] buf_size size of rx_buf
+ * @return false when the reader must stop (fd closed, EOF or read error) */
+bool nr_sdap_tun_read_ul(nr_sdap_entity_t *entity, char *rx_buf, int buf_size)
+{
+  /* read into a pool packet with headroom for the SDAP and PDCP headers; a
+   * packet longer than its window continues in rx_buf and is copied */
+  pkt_t *p = pkt_alloc(nr_l2_pool(false), PKTBUF_HEADROOM, NR_L2_MTU_PAYLOAD);
+  struct iovec iov[2] = {{.iov_base = p ? pkt_data(p) : NULL, .iov_len = p ? pkt_len(p) : 0}, {.iov_base = rx_buf, .iov_len = buf_size}};
+  int len = readv(entity->tun.sock, iov, 2);
+  if (len <= 0)
+    pkt_free(p);
+  if (len == -1) {
+    if (errno == EINTR)
+      return true; // interrupted system call
+
+    if (errno == EBADF || errno == EINVAL) {
+      LOG_I(SDAP,
+            "Socket closed, exiting TUN read thread for UE %ld, PDU session %d\n",
+            entity->tun.ue_id,
+            entity->tun.pdusession_id);
+      return false;
+    }
+
+    LOG_E(SDAP, "read() failed: errno %d (%s)\n", errno, strerror(errno));
+    return false;
+  }
+
+  if (len == 0) {
+    LOG_W(SDAP, "TUN socket returned EOF - exiting thread\n");
+    return false;
+  }
+
+  LOG_D(SDAP, "read data of size %d\n", len);
+
+  if (p != NULL && len <= (int)pkt_len(p)) {
+    pkt_trim_tail(p, pkt_len(p) - len);
+  } else {
+    pkt_t *big = pkt_alloc(nr_l2_pool(false), PKTBUF_HEADROOM, len);
+    if (big != NULL) {
+      int head = p ? pkt_len(p) : 0;
+      if (head)
+        memcpy(pkt_data(big), pkt_data(p), head);
+      memcpy(pkt_data(big) + head, rx_buf, len - head);
+    }
+    pkt_free(p);
+    p = big;
+    if (p == NULL) {
+      LOG_E(SDAP, "no packet buffer for an UL packet of %d B, drop\n", len);
+      return true;
+    }
+  }
+  uint8_t *data = pkt_data(p);
+
+  protocol_ctxt_t ctxt = {.enb_flag = entity->tun.is_gnb, .rntiMaybeUEid = entity->tun.ue_id};
+
+  bool dc = entity->tun.is_gnb ? false : SDAP_HDR_UL_DATA_PDU;
+
+  uint8_t qfi;
+  if (!entity->tun.is_gnb && entity->use_packet_filters) {
+    // UE uplink packet matching based on packet filters
+    qfi = nr_sdap_match_ul_packet(entity, data, len);
+  } else {
+    // gNB or packet filters disabled: use fixed QFI
+    qfi = entity->qfi;
+  }
+
+  entity->tx_entity(entity,
+                    &ctxt,
+                    SRB_FLAG_NO,
+                    RLC_MUI_UNDEFINED,
+                    RLC_SDU_CONFIRM_NO,
+                    p,
+                    PDCP_TRANSMISSION_MODE_DATA,
+                    NULL,
+                    NULL,
+                    qfi,
+                    dc);
+  return true;
+}
+
 static void *sdap_tun_read_thread(void *arg)
 {
   nr_sdap_entity_t *entity = arg;
@@ -99,57 +185,8 @@ static void *sdap_tun_read_thread(void *arg)
   char rx_buf[NL_MAX_PAYLOAD];
   tuntap_reblock(entity->tun.sock);
 
-  while (1) {
-    int len = read(entity->tun.sock, rx_buf, NL_MAX_PAYLOAD);
-    if (len == -1) {
-      if (errno == EINTR)
-        continue; // interrupted system call
-
-      if (errno == EBADF || errno == EINVAL) {
-        LOG_I(SDAP,
-              "Socket closed, exiting TUN read thread for UE %ld, PDU session %d\n",
-              entity->tun.ue_id,
-              entity->tun.pdusession_id);
-        break;
-      }
-
-      LOG_E(SDAP, "read() failed: errno %d (%s)\n", errno, strerror(errno));
-      break;
-    }
-
-    if (len == 0) {
-      LOG_W(SDAP, "TUN socket returned EOF - exiting thread\n");
-      break;
-    }
-
-    LOG_D(SDAP, "read data of size %d\n", len);
-
-    protocol_ctxt_t ctxt = {.enb_flag = entity->tun.is_gnb, .rntiMaybeUEid = entity->tun.ue_id};
-
-    bool dc = entity->tun.is_gnb ? false : SDAP_HDR_UL_DATA_PDU;
-
-    uint8_t qfi;
-    if (!entity->tun.is_gnb && entity->use_packet_filters) {
-      // UE uplink packet matching based on packet filters
-      qfi = nr_sdap_match_ul_packet(entity, (uint8_t *)rx_buf, len);
-    } else {
-      // gNB or packet filters disabled: use fixed QFI
-      qfi = entity->qfi;
-    }
-
-    entity->tx_entity(entity,
-                      &ctxt,
-                      SRB_FLAG_NO,
-                      RLC_MUI_UNDEFINED,
-                      RLC_SDU_CONFIRM_NO,
-                      len,
-                      (unsigned char *)rx_buf,
-                      PDCP_TRANSMISSION_MODE_DATA,
-                      NULL,
-                      NULL,
-                      qfi,
-                      dc);
-  }
+  while (nr_sdap_tun_read_ul(entity, rx_buf, NL_MAX_PAYLOAD))
+    ;
 
   return NULL;
 }
@@ -182,7 +219,111 @@ void nr_sdap_tun_start_reader(nr_sdap_entity_t *entity, pthread_t *thread, char 
   DevAssert(name);
 
   threadCreate(thread, sdap_tun_read_thread, entity, name, -1, OAI_PRIORITY_RT_LOW);
+  nr_sdap_tun_start_writer(entity);
   LOG_I(SDAP, "UE %ld PDU session %d: started TUN reader '%s'\n", entity->tun.ue_id, entity->tun.pdusession_id, name);
+}
+
+#define WRITER_RING 4096 /* DL packets queued to a writer thread */
+#define WRITER_BATCH 64 /* packets the writer takes per wake-up */
+
+typedef struct nr_sdap_tun_writer_s {
+  nr_sdap_entity_t *entity;
+  pthread_t thread;
+  pthread_mutex_t m;
+  pthread_cond_t c;
+  pkt_t *ring[WRITER_RING];
+  uint32_t head; /* next pop */
+  uint32_t tail; /* next push */
+  bool stop;
+  uint64_t dropped;
+} nr_sdap_tun_writer_t;
+
+static void write_tun(nr_sdap_entity_t *entity, pkt_t *sdu)
+{
+  int sock = entity->tun.sock;
+  if (sock >= 0) {
+    int len = write(sock, pkt_data(sdu), pkt_len(sdu));
+    if (len != (int)pkt_len(sdu))
+      LOG_E(SDAP, "write failed to fd %d! errno = %s\n", sock, strerror(errno));
+  }
+  pkt_free(sdu);
+}
+
+static void *sdap_tun_write_thread(void *arg)
+{
+  nr_sdap_tun_writer_t *w = arg;
+  pkt_t *batch[WRITER_BATCH];
+  for (;;) {
+    pthread_mutex_lock(&w->m);
+    while (w->head == w->tail && !w->stop)
+      pthread_cond_wait(&w->c, &w->m);
+    if (w->head == w->tail) {
+      pthread_mutex_unlock(&w->m);
+      return NULL;
+    }
+    int n = 0;
+    while (w->head != w->tail && n < WRITER_BATCH)
+      batch[n++] = w->ring[w->head++ % WRITER_RING];
+    pthread_mutex_unlock(&w->m);
+    for (int i = 0; i < n; i++)
+      write_tun(w->entity, batch[i]);
+  }
+}
+
+void nr_sdap_tun_start_writer(nr_sdap_entity_t *entity)
+{
+  DevAssert(entity);
+  if (entity->writer != NULL)
+    return;
+  nr_sdap_tun_writer_t *w = calloc_or_fail(1, sizeof(*w));
+  w->entity = entity;
+  pthread_mutex_init(&w->m, NULL);
+  pthread_cond_init(&w->c, NULL);
+  char name[16];
+  snprintf(name, sizeof(name), "sdap_tun_wr%d", entity->tun.pdusession_id);
+  threadCreate(&w->thread, sdap_tun_write_thread, w, name, -1, OAI_PRIORITY_RT_LOW);
+  entity->writer = w;
+}
+
+void nr_sdap_tun_stop_writer(nr_sdap_entity_t *entity)
+{
+  nr_sdap_tun_writer_t *w = entity->writer;
+  if (w == NULL)
+    return;
+  pthread_mutex_lock(&w->m);
+  w->stop = true;
+  pthread_cond_signal(&w->c);
+  pthread_mutex_unlock(&w->m);
+  pthread_join(w->thread, NULL);
+  entity->writer = NULL;
+  pthread_mutex_destroy(&w->m);
+  pthread_cond_destroy(&w->c);
+  free(w);
+}
+
+void nr_sdap_tun_write_dl(nr_sdap_entity_t *entity, pkt_t *sdu)
+{
+  nr_sdap_tun_writer_t *w = entity->writer;
+  if (w == NULL) {
+    write_tun(entity, sdu);
+    return;
+  }
+  pthread_mutex_lock(&w->m);
+  bool full = w->tail - w->head == WRITER_RING;
+  if (!full) {
+    w->ring[w->tail++ % WRITER_RING] = sdu;
+    if (w->tail - w->head == 1)
+      pthread_cond_signal(&w->c);
+  } else {
+    w->dropped++;
+  }
+  uint64_t dropped = w->dropped;
+  pthread_mutex_unlock(&w->m);
+  if (full) {
+    pkt_free(sdu);
+    if ((dropped & (dropped - 1)) == 0)
+      LOG_W(SDAP, "UE %ld PDU session %d: TUN writer queue full, %lu DL packets dropped\n", entity->tun.ue_id, entity->tun.pdusession_id, dropped);
+  }
 }
 
 /** @brief Stop a TUN reader thread and clear the handle
