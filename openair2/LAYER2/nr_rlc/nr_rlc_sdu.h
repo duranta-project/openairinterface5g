@@ -6,10 +6,12 @@
 #define _NR_RLC_SDU_H_
 
 #include <stdint.h>
+#include "common/utils/pktbuf/pktbuf.h"
 
 typedef struct nr_rlc_sdu_t {
   int sn;
   int upper_layer_id;
+  pkt_t *pkt;         /* holds 'data' */
   char *data;
   int size;
   int retx_count;
@@ -36,9 +38,8 @@ typedef struct nr_rlc_sdu_segment_t {
   struct nr_rlc_sdu_segment_t *next;
 } nr_rlc_sdu_segment_t;
 
-nr_rlc_sdu_segment_t *nr_rlc_new_sdu(
-    char *buffer, int size,
-    int upper_layer_id);
+/* takes ownership of pkt, which must not be borrowed */
+nr_rlc_sdu_segment_t *nr_rlc_new_sdu(pkt_t *pkt, int upper_layer_id);
 /* return 1 if the SDU has been freed too, 0 if not (more segments to free) */
 int nr_rlc_free_sdu_segment(nr_rlc_sdu_segment_t *sdu);
 void nr_rlc_sdu_segment_list_append(nr_rlc_sdu_segment_t **list,

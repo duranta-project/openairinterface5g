@@ -88,7 +88,8 @@ typedef struct nr_rlc_entity_s {
   nr_rlc_entity_buffer_status_t (*buffer_status)(struct nr_rlc_entity_s *entity, int maxsize);
   int (*generate_pdu)(struct nr_rlc_entity_s *entity, char *buffer, int size);
 
-  void (*recv_sdu)(struct nr_rlc_entity_s *entity, char *buffer, int size, int sdu_id);
+  /* takes ownership of sdu, which may be borrowed */
+  void (*recv_sdu)(struct nr_rlc_entity_s *entity, pkt_t *sdu, int sdu_id);
 
   void (*set_time)(struct nr_rlc_entity_s *entity, uint64_t now);
 

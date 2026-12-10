@@ -72,7 +72,7 @@ static void BM_nr_rlc_am_entity(benchmark::State &state)
   for (auto _ : state) {
     char pdu_buf[40];
     for (int i = 0; i < state.range(0); i++) {
-      tx_entity->recv_sdu(tx_entity, message, sizeof(message), i);
+      { pkt_t tx_ = pkt_borrow(message, sizeof(message)); tx_entity->recv_sdu(tx_entity, &tx_, i); }
       int size = tx_entity->generate_pdu(tx_entity, pdu_buf, sizeof(pdu_buf));
       if (size != 0) {
         // 10% packet loss

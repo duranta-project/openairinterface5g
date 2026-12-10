@@ -13,6 +13,7 @@
 #include "common/utils/time_stat.h"
 #include "common/utils/assertions.h"
 #include "common/utils/utils.h"
+#include "openair2/LAYER2/nr_l2_pool/nr_l2_pool.h"
 
 /* for a given SDU/SDU segment, computes the corresponding PDU header size */
 static int compute_pdu_header_size(nr_rlc_entity_am_t *entity,
@@ -1851,10 +1852,9 @@ int nr_rlc_entity_am_generate_pdu(nr_rlc_entity_t *_entity,
 /* SDU RX functions                                                      */
 /*************************************************************************/
 
-void nr_rlc_entity_am_recv_sdu(nr_rlc_entity_t *_entity,
-                               char *buffer, int size,
-                               int sdu_id)
+void nr_rlc_entity_am_recv_sdu(nr_rlc_entity_t *_entity, pkt_t *in, int sdu_id)
 {
+  int size = pkt_len(in);
   nr_rlc_entity_am_t *entity = (nr_rlc_entity_am_t *)_entity;
   nr_rlc_sdu_segment_t *sdu;
 
@@ -1874,6 +1874,7 @@ void nr_rlc_entity_am_recv_sdu(nr_rlc_entity_t *_entity,
     entity->sdu_rejected++;
     entity->common.stats.txpdu_dd_pkts++;
     entity->common.stats.txpdu_dd_bytes += size;
+    pkt_free(in);
     return;
   }
 
@@ -1881,7 +1882,13 @@ void nr_rlc_entity_am_recv_sdu(nr_rlc_entity_t *_entity,
   // SDU received: Count as arrival bytes
   entity->common.stats.rxsdu_bytes += size;
 
-  sdu = nr_rlc_new_sdu(buffer, size, sdu_id);
+  in = pkt_keep(entity->common.pool, in);
+  if (in == NULL) {
+    LOG_W(RLC, "no packet buffer for a %d B SDU, SDU dropped\n", size);
+    entity->tx_size -= size;
+    return;
+  }
+  sdu = nr_rlc_new_sdu(in, sdu_id);
 
   LOG_D(RLC, "Created new RLC SDU and append it to the RLC list \n");
 
@@ -2144,6 +2151,9 @@ void nr_rlc_entity_am_delete(nr_rlc_entity_t *_entity)
 int nr_rlc_entity_am_available_tx_space(nr_rlc_entity_t *_entity)
 {
   nr_rlc_entity_am_t *entity = (nr_rlc_entity_am_t *)_entity;
+  /* the pool holds the SDUs of every entity: no room while it runs low */
+  if (pktbuf_pool_low(entity->common.pool, NR_L2_POOL_TX_RESERVE_SHIFT))
+    return 0;
   return max(0, entity->tx_maxsize - entity->tx_size);
 }
 

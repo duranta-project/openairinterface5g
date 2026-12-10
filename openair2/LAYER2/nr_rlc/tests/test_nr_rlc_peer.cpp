@@ -70,7 +70,7 @@ void max_retx_shim(void *data, nr_rlc_entity_t *)
 void tx_sdu(Entity &e, const Bytes &sdu, int id)
 {
   Bytes copy = sdu;
-  e.e->recv_sdu(e.e, reinterpret_cast<char *>(copy.data()), copy.size(), id);
+  { pkt_t tx_ = pkt_borrow(reinterpret_cast<char *>(copy.data()), copy.size()); e.e->recv_sdu(e.e, &tx_, id); }
 }
 
 void rx_pdu(Entity &e, const Bytes &pdu)

@@ -8,6 +8,7 @@ extern "C" {
 #include "openair2/LAYER2/nr_rlc/nr_rlc_entity_am.h"
 #include "openair2/LAYER2/nr_rlc/nr_rlc_entity.h"
 #include "common/utils/LOG/log.h"
+#include "openair2/LAYER2/nr_l2_pool/nr_l2_pool.h"
 #include "common/config/config_load_configmodule.h"
 extern configmodule_interface_t *uniqCfg;
 }
@@ -105,7 +106,7 @@ TEST(nr_rlc_am_entity, test_segmentation_reassembly)
   EXPECT_EQ(tx_entity->generate_pdu(tx_entity, buf, sizeof(buf)), 0) << "No PDCP SDU provided to RLC, expected no RLC PDUS";
 
   // Higher layer IF -> deliver PDCP SDU
-  tx_entity->recv_sdu(tx_entity, buf, sizeof(buf), 0);
+  { pkt_t tx_ = pkt_borrow(buf, sizeof(buf)); tx_entity->recv_sdu(tx_entity, &tx_, 0); }
   sdu_delivered_count = 0;
   for (auto i = 0; i < 10; i++) {
     if (sdu_delivered_count == 1) {
@@ -164,11 +165,11 @@ TEST(nr_rlc_am_entity, test_ack_out_of_order)
   // Higher layer IF -> deliver PDCP SDU
   // Generate 4 PDCP SDUS
   snprintf(buf, sizeof(buf), "%s", "Message 1");
-  tx_entity->recv_sdu(tx_entity, buf, sizeof(buf), 0);
+  { pkt_t tx_ = pkt_borrow(buf, sizeof(buf)); tx_entity->recv_sdu(tx_entity, &tx_, 0); }
   snprintf(buf, sizeof(buf), "%s", "Message 2");
-  tx_entity->recv_sdu(tx_entity, buf, sizeof(buf), 1);
+  { pkt_t tx_ = pkt_borrow(buf, sizeof(buf)); tx_entity->recv_sdu(tx_entity, &tx_, 1); }
   snprintf(buf, sizeof(buf), "%s", "Message 3");
-  tx_entity->recv_sdu(tx_entity, buf, sizeof(buf), 2);
+  { pkt_t tx_ = pkt_borrow(buf, sizeof(buf)); tx_entity->recv_sdu(tx_entity, &tx_, 2); }
 
   sdu_delivered_count = 0;
   sdu_acked_count = 0;
@@ -243,7 +244,7 @@ TEST(nr_rlc_am_entity, test_receiver_reassembly_timer)
 
   char message[] = "Message";
   for (int i = 0; i < 4; i++)
-    tx_entity->recv_sdu(tx_entity, message, sizeof(message), i);
+    { pkt_t tx_ = pkt_borrow(message, sizeof(message)); tx_entity->recv_sdu(tx_entity, &tx_, i); }
 
   char pdu_buf[40];
   for (int i = 0; i < 3; i++) {
@@ -349,6 +350,39 @@ TEST(nr_rlc_am_entity, whole_sdu_not_copied)
   EXPECT_EQ(sink.sdus, std::vector<std::vector<char>>({a, b}));
   EXPECT_EQ(sink.borrowed, std::vector<bool>({true, false}));
   rx->delete_entity(rx);
+}
+
+static uint64_t pool_counter(bool alloc)
+{
+  pktbuf_pool_t *pool = nr_l2_pool(false);
+  uint64_t n = 0;
+  for (int c = 0; c < pktbuf_pool_classes(pool); c++) {
+    pktbuf_stats_t st;
+    pktbuf_pool_stats(pool, c, &st);
+    n += alloc ? st.alloc : st.free;
+  }
+  return n;
+}
+
+/* an owned SDU is queued as is and freed once acknowledged */
+TEST(nr_rlc_am_entity, owned_sdu_not_copied)
+{
+  rx_sink sink;
+  nr_rlc_entity_t *tx = new_rx_entity(&sink);
+  std::vector<char> data = sdu_of(3, 200);
+  pkt_t *sdu = pkt_copy_in(nr_l2_pool(false), 0, data.data(), data.size());
+  ASSERT_NE(sdu, nullptr);
+  uint64_t allocs = pool_counter(true);
+  uint64_t frees = pool_counter(false);
+  tx->recv_sdu(tx, sdu, 0);
+  EXPECT_EQ(pool_counter(true), allocs);
+  char pdu[300];
+  int size = tx->generate_pdu(tx, pdu, sizeof(pdu));
+  ASSERT_EQ(size, 2 + 200);
+  EXPECT_EQ(std::vector<char>(pdu + 2, pdu + size), data);
+  EXPECT_EQ(pool_counter(false), frees) << "kept until acknowledged";
+  tx->delete_entity(tx);
+  EXPECT_EQ(pool_counter(false), frees + 1);
 }
 
 TEST(nr_rlc_am_entity, whole_sdus)

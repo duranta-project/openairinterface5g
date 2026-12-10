@@ -328,8 +328,10 @@ int nr_rlc_data_req(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_f
   if (rb != NULL) {
     rb->set_time(rb, get_nr_rlc_current_time());
     /* SDU present: normal PDU. NULL/0: DBS refresh only. */
-    if (sdu_sizeP > 0)
-      rb->recv_sdu(rb, (char *)pkt_data(sdu), sdu_sizeP, muiP);
+    if (sdu_sizeP > 0) {
+      rb->recv_sdu(rb, sdu, muiP);
+      sdu = NULL;
+    }
     tx_space = rb->available_tx_space(rb);
   } else {
     LOG_E(RLC, "%s:%d:%s: fatal: SDU sent to unknown RB\n", __FILE__, __LINE__, __FUNCTION__);
@@ -1236,7 +1238,8 @@ void nr_rlc_srb_recv_sdu(const int ue_id, const logical_chan_id_t channel_id, un
   AssertFatal(rb != NULL, "SDU sent to unknown RB UE-ID %d SRB %d\n", ue_id, channel_id);
 
   rb->set_time(rb, get_nr_rlc_current_time());
-  rb->recv_sdu(rb, (char *)buf, size, -1);
+  pkt_t sdu = pkt_borrow(buf, size);
+  rb->recv_sdu(rb, &sdu, -1);
 
   nr_rlc_manager_unlock(nr_rlc_ue_manager);
 }

@@ -10,25 +10,23 @@
 #include "LOG/log.h"
 #include "common/utils/assertions.h"
 
-nr_rlc_sdu_segment_t *nr_rlc_new_sdu(
-    char *buffer, int size,
-    int upper_layer_id)
+nr_rlc_sdu_segment_t *nr_rlc_new_sdu(pkt_t *pkt, int upper_layer_id)
 {
-  /* allocate sdu header and data together */
-  nr_rlc_sdu_t *sdu = malloc(sizeof(nr_rlc_sdu_t) + size);
+  DevAssert(!pkt_is_borrowed(pkt));
+  int size = pkt_len(pkt);
+  nr_rlc_sdu_t *sdu = malloc(sizeof(nr_rlc_sdu_t));
   nr_rlc_sdu_segment_t *ret = calloc(1, sizeof(nr_rlc_sdu_segment_t));
 
   DevAssert(sdu != NULL);
   DevAssert(ret != NULL);
 
-  /* only memset the header */
-  memset(sdu, 0 , sizeof(*sdu));
+  memset(sdu, 0, sizeof(*sdu));
 
   sdu->ref_count      = 1;
   sdu->sn             = -1;                 /* set later */
   sdu->upper_layer_id = upper_layer_id;
-  sdu->data           = (char*)(sdu + 1);
-  memcpy(sdu->data, buffer, size);
+  sdu->pkt            = pkt;
+  sdu->data           = (char *)pkt_data(pkt);
   sdu->size           = size;
   sdu->retx_count     = -1;
 
@@ -47,6 +45,7 @@ int nr_rlc_free_sdu_segment(nr_rlc_sdu_segment_t *sdu)
 
   sdu->sdu->free_count++;
   if (sdu->sdu->free_count == sdu->sdu->ref_count) {
+    pkt_free(sdu->sdu->pkt);
     free(sdu->sdu);
     ret = 1;
   }

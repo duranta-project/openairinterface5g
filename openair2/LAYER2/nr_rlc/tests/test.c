@@ -324,7 +324,7 @@ int test_main(void)
           for (k = 0; k < test[pos+2]; k++)
             printf(" %2.2x", (unsigned char)sdu[k]);
           printf("]\n");
-          gnb->recv_sdu(gnb, sdu, test[pos+2], test[pos+1]);
+          { pkt_t tx_ = pkt_borrow(sdu, test[pos+2]); gnb->recv_sdu(gnb, &tx_, test[pos+1]); }
           pos += 3;
           break;
         case UE_SDU:
@@ -335,7 +335,7 @@ int test_main(void)
           for (k = 0; k < test[pos+2]; k++)
             printf(" %2.2x", (unsigned char)sdu[k]);
           printf("]\n");
-          ue->recv_sdu(ue, sdu, test[pos+2], test[pos+1]);
+          { pkt_t tx_ = pkt_borrow(sdu, test[pos+2]); ue->recv_sdu(ue, &tx_, test[pos+1]); }
           pos += 3;
           break;
         case GNB_PDU:
