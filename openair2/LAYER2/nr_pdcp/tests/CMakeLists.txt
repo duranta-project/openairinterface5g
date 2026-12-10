@@ -26,3 +26,12 @@ add_test(NAME test_nr_pdcp_security
          COMMAND test_nr_pdcp_security)
 set_tests_properties(snow3g_tests test_nr_pdcp_rx test_nr_pdcp_security PROPERTIES LABELS l2)
 add_dependencies(tests test_nr_pdcp_security)
+
+add_executable(test_nr_pdcp_peer
+               test_nr_pdcp_peer.cpp
+               ../nr_pdcp_entity.c
+               ../nr_pdcp_sdu.c
+               ../nr_pdcp_security_nea2.c
+               ../nr_pdcp_integrity_nia2.c)
+target_link_libraries(test_nr_pdcp_peer PRIVATE l2_harness nr_pdcp_snow3g GTest::gtest minimal_lib SECURITY)
+l2_add_test(test_nr_pdcp_peer test_nr_pdcp_peer)
