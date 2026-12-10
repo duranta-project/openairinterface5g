@@ -28,6 +28,7 @@
 #include "RRC/NR/MESSAGES/asn1_msg.h"
 #include "RRC/NR/mac_rrc_dl.h"
 #include "RRC/NR/nr_rrc_common.h"
+#include "NR_asn_constant.h"
 #include "SIMULATION/TOOLS/sim.h"
 #include "T.h"
 #include "asn_codecs.h"
@@ -961,8 +962,9 @@ nr_rrc_reconfig_param_t get_RRCReconfiguration_params(gNB_RRC_INST *rrc, gNB_RRC
 
   FOR_EACH_SEQ_ARR(rrc_pdu_session_param_t *, item, &UE->pduSessions) {
     pdusession_t *session = &item->param;
-    // Collect NAS PDUs
-    if (session->nas_pdu.len > 0) {
+    // Collect NAS PDUs: the list holds at most maxDRB of them (TS 38.331 RRCReconfiguration-v1530-IEs), the others are
+    // sent with the next RRCReconfiguration
+    if (session->nas_pdu.len > 0 && params.num_nas_msg < NR_maxDRB) {
       params.dedicated_NAS_msg_list[params.num_nas_msg++] = session->nas_pdu;
       session->nas_pdu.buf = NULL;
       session->nas_pdu.len = 0;
@@ -989,7 +991,7 @@ nr_rrc_reconfig_param_t get_RRCReconfiguration_params(gNB_RRC_INST *rrc, gNB_RRC
     }
   }
 
-  if (UE->nas_pdu.len > 0) {
+  if (UE->nas_pdu.len > 0 && params.num_nas_msg < NR_maxDRB) {
     params.dedicated_NAS_msg_list[params.num_nas_msg++] = UE->nas_pdu;
     UE->nas_pdu.buf = NULL;
     UE->nas_pdu.len = 0;
