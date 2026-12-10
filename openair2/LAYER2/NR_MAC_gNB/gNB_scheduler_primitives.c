@@ -3631,8 +3631,11 @@ void nr_mac_update_timers(gNB_MAC_INST *mac, nr_cell_sched_t *cell)
     if (nr_timer_tick(&sched_ctrl->rrcsetup_applied)) {
       nr_timer_stop(&sched_ctrl->rrcsetup_applied);
       const NR_SearchSpace_t *ss = sched_ctrl->search_space;
+      /* not with more than 16 HARQ processes (NTN): the next reconfiguration goes back to the common search space,
+         limited to 16, and the HARQ lists cannot shrink */
       if (!UE->reconfigCellGroup && ss && ss->searchSpaceType
-          && ss->searchSpaceType->present == NR_SearchSpace__searchSpaceType_PR_common) {
+          && ss->searchSpaceType->present == NR_SearchSpace__searchSpaceType_PR_common
+          && get_nrofHARQ_ProcessesForPDSCH(&UE->sc_info) <= 16 && get_nrofHARQ_ProcessesForPUSCH(&UE->sc_info) <= 16) {
         LOG_I(NR_MAC, "UE %04x: RRCSetup applied, using the UE specific search space\n", UE->rnti);
         configure_UE_BWP(cell,
                          cell->common_channels.ServingCellConfigCommon,
