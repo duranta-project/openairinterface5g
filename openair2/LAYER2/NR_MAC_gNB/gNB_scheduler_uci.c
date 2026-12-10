@@ -723,7 +723,11 @@ void nr_csi_meas_reporting(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, const nr_
 
         // going through the list of PUCCH resources to find the one indexed by resource_id
         NR_beam_alloc_t beam = beam_allocation_procedure(&cell->beam_info, sched.f, sched.s, UE->UE_beam_index, n_slots_frame);
-        AssertFatal(beam.idx >= 0, "Cannot allocate CSI measurements on PUCCH in any available beam\n");
+        // more beams than the period can serve in this slot: the occasion is skipped
+        if (beam.idx < 0) {
+          LOG_E(NR_MAC, "UE %04x: cannot allocate CSI measurements on PUCCH in any available beam\n", UE->rnti);
+          continue;
+        }
         curr_pucch->beam_idx = beam.idx;
         const int index = ul_buffer_index(sched.f, sched.s, n_slots_frame, cell->vrb_map_UL_size);
         NR_PUCCH_Resource_t *csires = get_pucch_resource(pucch_Config, &pucchcsires->pucch_Resource);
@@ -2015,7 +2019,10 @@ void nr_sr_reporting(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, const nr_sched_
           continue;
         } else {
           NR_beam_alloc_t beam = beam_allocation_procedure(&cell->beam_info, sched.f, sched.s, UE->UE_beam_index, n_slots_frame);
-          AssertFatal(beam.idx >= 0, "Cannot allocate SR in any available beam\n");
+          if (beam.idx < 0) {
+            LOG_E(NR_MAC, "UE %04x: cannot allocate SR in any available beam\n", UE->rnti);
+            continue;
+          }
           const int index = ul_buffer_index(sched.f, sched.s, n_slots_frame, cell->vrb_map_UL_size);
           uint16_t *vrb_map_UL = &cell->common_channels.vrb_map_UL[beam.idx][index * MAX_BWP_SIZE];
           const int bwp_start = ul_bwp->BWPStart;
