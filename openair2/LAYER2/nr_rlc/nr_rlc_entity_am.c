@@ -760,6 +760,11 @@ lists_over:
   if (entity->retransmit_list != NULL
       && sn_compare_tx(entity, entity->retransmit_list->sdu->sn, tx_next_ack) < 0)
     tx_next_ack = entity->retransmit_list->sdu->sn;
+  /* the SDU being segmented has its SN and is not acknowledged while a part
+   * of it is still to be sent */
+  if (entity->tx_list != NULL && entity->tx_list->sdu->sn != -1
+      && sn_compare_tx(entity, entity->tx_list->sdu->sn, tx_next_ack) < 0)
+    tx_next_ack = entity->tx_list->sdu->sn;
   if (sn_compare_tx(entity, ack_sn, tx_next_ack) < 0)
     tx_next_ack = ack_sn;
   entity->tx_next_ack = tx_next_ack;

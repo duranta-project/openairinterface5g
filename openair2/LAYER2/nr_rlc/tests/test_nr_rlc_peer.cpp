@@ -629,15 +629,10 @@ TEST(nr_rlc_peer, am_status_nack_range_sn18)
 }
 
 /* A STATUS PDU NACKs the part of an SDU not sent yet (its first transmission
- * is still going on) and acks all its sent segments.
- * today: TX_Next_Ack is computed from the wait and retransmit lists only and
- * moves past this SN; its remaining segments then fall outside the TX window:
- * they are never acked, the SDU is never reported delivered and its bytes stay
- * counted in the TX buffer; a later NACK of the SN is "bigger than ACK" and
- * the whole STATUS PDU is dropped (a stall if such a segment is lost).
- * 38.322 5.2.3.1.1: TX_Next_Ack is the SN of the next SDU for which a positive
- * acknowledgment is to be received in sequence, that is 0 here. */
-TEST(nr_rlc_peer, am_nack_of_unsent_tail_moves_tx_next_ack)
+ * is still going on) and acks all its sent segments: TX_Next_Ack stays at the
+ * SN of the SDU (38.322 5.2.3.1.1), whose remaining segments are then acked
+ * and the SDU reported delivered. */
+TEST(nr_rlc_peer, am_nack_of_unsent_tail_keeps_tx_next_ack)
 {
   AmConfig cfg;
   cfg.t_reassembly = 5;
@@ -678,11 +673,10 @@ TEST(nr_rlc_peer, am_nack_of_unsent_tail_moves_tx_next_ack)
   EXPECT_EQ(m.rx->delivered, std::vector<Bytes>{sdu});
   m.time(13);
   EXPECT_EQ(status_to_tx(), "000100");
-  /* today: SDU 0 is never reported delivered, its 1000 bytes stay in the TX buffer */
-  EXPECT_TRUE(m.tx->acked.empty());
+  EXPECT_EQ(m.tx->acked, std::vector<int>{0});
   nr_rlc_entity_buffer_status_t bs = buffer_status(*m.tx, 1000);
   EXPECT_EQ(bs.tx_size + bs.retx_size, 0);
-  EXPECT_EQ(available_tx_space(*m.tx), cfg.maxsize * 5 - 1000);
+  EXPECT_EQ(available_tx_space(*m.tx), cfg.maxsize * 5);
 }
 
 /* pollPDU and pollByte (38.322 5.3.3.2) */
