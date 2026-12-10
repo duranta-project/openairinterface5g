@@ -1199,8 +1199,11 @@ static void nr_rrc_update_pdusession(gNB_RRC_INST *rrc,
   bool drb_needs_e1_refresh[MAX_DRBS_PER_UE + 1] = {false};
   pdusession_t *dst = &session->param;
   dst->pdusession_id = sessMod->pdusession_id;
-  dst->nas_pdu = sessMod->nas_pdu;
-  dst->nssai = sessMod->nssai;
+  // the NAS PDU is optional; the S-NSSAI of a session is not modifiable (not in the Modify Request item)
+  if (sessMod->nas_pdu.len > 0) {
+    free_byte_array(dst->nas_pdu);
+    dst->nas_pdu = sessMod->nas_pdu;
+  }
   // a session added as failed (unknown ID in an earlier item of the same request) has no QoS list
   if (!dst->qos.data) {
     LOG_E(NR_RRC, "UE %d: PDU session %d cannot be modified\n", UE->rrc_ue_id, dst->pdusession_id);
