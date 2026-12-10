@@ -91,6 +91,72 @@ static const f1ap_message_processing_t f1ap_messages_processing[][3] = {
     {0, 0, 0}, /* ReferenceTimeInformationReportingControl */
 };
 
+/* Node that each handler above is for: 'D' DU, 'C' CU. The same table serves both, and a peer can send any
+   message: a handler is only called on the node it is written for. */
+static const char f1ap_messages_receiver[][3] = {
+    {'D', 'C', 0}, /* Reset */
+    {'C', 'D', 'D'}, /* F1Setup */
+    {0, 0, 0}, /* ErrorIndication */
+    {'C', 'D', 0}, /* gNBDUConfigurationUpdate */
+    {'D', 'C', 0}, /* gNBCUConfigurationUpdate */
+    {'D', 'C', 'C'}, /* UEContextSetup */
+    {'D', 'C', 0}, /* UEContextRelease */
+    {'D', 'C', 0}, /* UEContextModification */
+    {'C', 'D', 'D'}, /* UEContextModificationRequired */
+    {0, 0, 0}, /* UEMobilityCommand */
+    {'C', 0, 0}, /* UEContextReleaseRequest */
+    {'C', 0, 0}, /* InitialULRRCMessageTransfer */
+    {'D', 0, 0}, /* DLRRCMessageTransfer */
+    {'C', 0, 0}, /* ULRRCMessageTransfer */
+    {0, 0, 0}, /* privateMessage */
+    {0, 0, 0}, /* UEInactivityNotification */
+    {0, 0, 0}, /* GNBDUResourceCoordination */
+    {0, 0, 0}, /* SystemInformationDeliveryCommand */
+    {'D', 0, 0}, /* Paging */
+    {0, 0, 0}, /* Notify */
+    {0, 0, 0}, /* WriteReplaceWarning */
+    {0, 0, 0}, /* PWSCancel */
+    {0, 0, 0}, /* PWSRestartIndication */
+    {0, 0, 0}, /* PWSFailureIndication */
+    {0, 0, 0}, /* GNBDUStatusIndication */
+    {0, 0, 0}, /* RRCDeliveryReport */
+    {0, 0, 0}, /* F1Removal */
+    {0, 0, 0}, /* NetworkAccessRateReduction */
+    {0, 0, 0}, /* TraceStart */
+    {0, 0, 0}, /* DeactivateTrace */
+    {0, 0, 0}, /* DUCURadioInformationTransfer */
+    {0, 0, 0}, /* CUDURadioInformationTransfer */
+    {0, 0, 0}, /* BAPMappingConfiguration */
+    {0, 0, 0}, /* GNBDUResourceConfiguration */
+    {0, 0, 0}, /* IABTNLAddressAllocation */
+    {0, 0, 0}, /* IABUPConfigurationUpdate */
+    {0, 0, 0}, /* resourceStatusReportingInitiation */
+    {0, 0, 0}, /* resourceStatusReporting */
+    {0, 0, 0}, /* accessAndMobilityIndication */
+    {0, 0, 0}, /* accessSuccess */
+    {0, 0, 0}, /* cellTrafficTrace */
+    {'D', 'C', 0}, /* PositioningMeasurementExchange */
+    {0, 0, 0}, /* PositioningAssistanceInformationControl */
+    {0, 0, 0}, /* PositioningAssistanceInformationFeedback */
+    {0, 0, 0}, /* PositioningMeasurementReport */
+    {0, 0, 0}, /* PositioningMeasurementAbort */
+    {0, 0, 0}, /* PositioningMeasurementFailureIndication */
+    {0, 0, 0}, /* PositioningMeasurementUpdate */
+    {'D', 'C', 0}, /* TRPInformationExchange */
+    {'D', 'C', 0}, /* PositioningInformationExchange */
+    {'D', 'C', 0}, /* PositioningActivation */
+    {0, 0, 0}, /* PositioningDeactivation */
+    {0, 0, 0}, /* E_CIDMeasurementInitiation */
+    {0, 0, 0}, /* E_CIDMeasurementFailureIndication */
+    {0, 0, 0}, /* E_CIDMeasurementReport */
+    {0, 0, 0}, /* E_CIDMeasurementTermination */
+    {0, 0, 0}, /* PositioningInformationUpdate */
+    {0, 0, 0}, /* ReferenceTimeInformationReport */
+    {0, 0, 0}, /* ReferenceTimeInformationReportingControl */
+};
+_Static_assert(sizeof(f1ap_messages_receiver) / 3 == sizeof(f1ap_messages_processing) / (3 * sizeof(f1ap_message_processing_t)),
+               "f1ap_messages_receiver must follow f1ap_messages_processing");
+
 const char *f1ap_direction2String(int f1ap_dir) {
   static const char *const f1ap_direction_String[] = {
       "", /* Nothing */
@@ -118,6 +184,7 @@ static F1AP_F1AP_PDU_t *f1ap_decode_pdu(const uint8_t *const buffer, uint32_t le
 }
 
 int f1ap_handle_message(instance_t instance,
+                        bool is_du,
                         sctp_assoc_t assoc_id,
                         int32_t stream,
                         const uint8_t *const data,
@@ -155,7 +222,9 @@ int f1ap_handle_message(instance_t instance,
   }
 
   int ret;
-  if (f1ap_messages_processing[pdu->choice.initiatingMessage->procedureCode][pdu->present - 1] == NULL) {
+  const char receiver = f1ap_messages_receiver[pdu->choice.initiatingMessage->procedureCode][pdu->present - 1];
+  const bool for_this_node = is_du ? receiver == 'D' : receiver == 'C';
+  if (f1ap_messages_processing[pdu->choice.initiatingMessage->procedureCode][pdu->present - 1] == NULL || !for_this_node) {
     // No handler present. This can mean not implemented or no procedure for eNB (wrong direction).
     LOG_E(F1AP,
           "[SCTP %d] No handler for procedureCode %ld in %s\n",
