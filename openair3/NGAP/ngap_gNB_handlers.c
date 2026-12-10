@@ -919,10 +919,19 @@ static int ngap_gNB_handle_ue_context_release_command(sctp_assoc_t assoc_id, uin
 
       //#warning "TODO mapping amf_ue_ngap_id  gnb_ue_ngap_id?"
 
-    case NGAP_UE_NGAP_IDs_PR_aMF_UE_NGAP_ID:
+    case NGAP_UE_NGAP_IDs_PR_aMF_UE_NGAP_ID: {
+      // TS 38.413 9.3.3.18: the AMF may identify the UE by its AMF UE NGAP ID only
       asn_INTEGER2ulong(&(ie->value.choice.UE_NGAP_IDs.choice.aMF_UE_NGAP_ID), &amf_ue_ngap_id);
-      NGAP_ERROR("TO DO mapping amf_ue_ngap_id  gnb_ue_ngap_id");
-      (void)amf_ue_ngap_id; /* TODO: remove - it's to remove gcc warning about unused var */
+      ngap_gNB_ue_context_t *ue_desc_p = ngap_get_ue_context_from_amf_ue_ngap_id(amf_ue_ngap_id);
+      if (!ue_desc_p || ue_desc_p->amf_ref != amf_desc_p) {
+        NGAP_ERROR("[SCTP %u] UE context release command for unknown AMF UE NGAP ID %lu\n", assoc_id, amf_ue_ngap_id);
+        return -1;
+      }
+      message_p = itti_alloc_new_message(TASK_NGAP, 0, NGAP_UE_CONTEXT_RELEASE_COMMAND);
+      NGAP_UE_CONTEXT_RELEASE_COMMAND(message_p).gNB_ue_ngap_id = ue_desc_p->gNB_ue_ngap_id;
+      itti_send_msg_to_task(TASK_RRC_GNB, ue_desc_p->gNB_instance->instance, message_p);
+      return 0;
+    }
 
     case NGAP_UE_NGAP_IDs_PR_NOTHING:
     default:
