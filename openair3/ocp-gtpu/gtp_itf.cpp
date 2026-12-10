@@ -744,9 +744,14 @@ teid_t newGtpuCreateTunnel(instance_t instance,
   getInstRetInt(compatInst(instance));
   auto it = inst->ue2te_mapping.find(ue_id);
 
-  if (it != inst->ue2te_mapping.end() && it->second.bearers.find(outgoing_bearer_id) != it->second.bearers.end()) {
-    LOG_W(GTPU, "[%ld] Create a config for a already existing GTP tunnel (ue id %lu)\n", instance, ue_id);
-    inst->ue2te_mapping.erase(it);
+  if (it != inst->ue2te_mapping.end()) {
+    auto old = it->second.bearers.find(outgoing_bearer_id);
+    if (old != it->second.bearers.end()) {
+      // replace this bearer only: the other bearers of the UE keep their tunnels
+      LOG_W(GTPU, "[%ld] Create a config for a already existing GTP tunnel (ue id %lu)\n", instance, ue_id);
+      globGtp.te2ue_mapping.erase(old->second.teid_incoming);
+      it->second.bearers.erase(old);
+    }
   }
 
   teid_t incoming_teid = gtpv1uNewTeid();
@@ -946,11 +951,11 @@ int gtpv1u_update_ue_id(const instance_t instanceP, ue_id_t old_ue_id, ue_id_t n
     return GTPNOK;
   }
 
-  for (unsigned i = 0; i < it->second.bearers.size(); ++i) {
-    teid_t incoming_teid = inst->ue2te_mapping[old_ue_id].bearers[i].teid_incoming;
-    if (globGtp.te2ue_mapping[incoming_teid].ue_id == old_ue_id) {
-      globGtp.te2ue_mapping[incoming_teid].ue_id = new_ue_id;
-    }
+  // the bearers are keyed by bearer ID, not by position
+  for (const auto &b : it->second.bearers) {
+    auto te = globGtp.te2ue_mapping.find(b.second.teid_incoming);
+    if (te != globGtp.te2ue_mapping.end() && te->second.ue_id == old_ue_id)
+      te->second.ue_id = new_ue_id;
   }
 
   inst->ue2te_mapping[new_ue_id] = it->second;
@@ -991,10 +996,11 @@ int newGtpuDeleteOneTunnel(instance_t instance, ue_id_t ue_id, int rb_id)
   teid_t teid = rb_it->second.teid_incoming;
   globGtp.te2ue_mapping.erase(teid);
   ue_it->second.bearers.erase(rb_id);
+  const int remaining = ue_it->second.bearers.size();
+  if (remaining == 0)
+    inst->ue2te_mapping.erase(ue_it);
   pthread_mutex_unlock(&globGtp.gtp_lock);
-  LOG_I(GTPU, "Deleted tunnel TEID 0x%x for bearer %d of UE %ld, remaining tunnels:\n", teid, rb_id, ue_id);
-  for (auto b : ue_it->second.bearers)
-    LOG_I(GTPU, "Bearer %ld\n", b.first);
+  LOG_I(GTPU, "Deleted tunnel TEID 0x%x for bearer %d of UE %ld, %d tunnels remaining\n", teid, rb_id, ue_id, remaining);
   return !GTPNOK;
 }
 
