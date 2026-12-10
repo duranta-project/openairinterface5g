@@ -1090,6 +1090,10 @@ static void nr_rrc_apply_qos_add_modify(gNB_RRC_INST *rrc,
             q_in->qfi,
             seq_arr_size(&dst->qos));
       bool is_new_drb = nr_rrc_assign_drb_to_qos_flow(rrc, UE, dst, qos);
+      if (qos->drb_id == 0) { // no DRB available: the flow is not added
+        rm_qos(&dst->qos, q_in->qfi);
+        continue;
+      }
       if (is_new_drb) {
         // New DRB: add to setup list (DRBnGRanList) and populates QoS flows internally
         drb_t *rrc_drb = get_drb(&UE->drbs, qos->drb_id);
