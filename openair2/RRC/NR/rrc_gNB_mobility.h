@@ -68,6 +68,8 @@ typedef struct nr_ho_target_cu {
   uint32_t du_ue_id;
   /// new (target) RNTI (as for du_ue_id)
   rnti_t new_rnti;
+  /// du_ue_id and new_rnti applied to the UE (nr_rrc_apply_target_context()): done once per handover
+  bool applied;
   /// Handover Preparation Buffer
   byte_array_t ue_ho_prep_info;
   /// function pointer to trigger handover on target gNB
