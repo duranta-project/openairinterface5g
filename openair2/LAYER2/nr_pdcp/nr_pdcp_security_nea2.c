@@ -28,7 +28,7 @@ void nr_pdcp_security_nea2_cipher(stream_security_context_t *security_context, u
   DevAssert(security_context != NULL);
   DevAssert(buffer != NULL);
   DevAssert(length > 0);
-  DevAssert(bearer > -1 && bearer < 32);
+  DevAssert(bearer > 0 && bearer < 33);
   DevAssert(direction > -1 && direction < 2);
 
   nea2_ctx_t *ctx = (nea2_ctx_t *)security_context;

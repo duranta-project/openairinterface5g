@@ -26,6 +26,7 @@ extern "C" {
 #include "common/utils/LOG/log.h"
 }
 #include <cstdint>
+#include <openssl/evp.h>
 #include <string>
 #include <vector>
 
@@ -429,6 +430,32 @@ TEST_P(CipherVector, CipherAndDecipher)
 
   EXPECT_EQ(run_cipher(a, ctx, v, true), truncate_bits(from_hex(v.plain), v.bits));
   a->free_ctx(ctx);
+}
+
+/* NEA2 is AES-128-CTR with the IV COUNT | BEARER | DIRECTION | 0 (TS 33.501
+ * D.4.3); bearer is the RB ID, 1 to 32, and the IV holds RB ID - 1 */
+TEST(nea2, every_bearer)
+{
+  uint8_t key[16];
+  for (int i = 0; i < 16; i++)
+    key[i] = i * 17;
+  stream_security_context_t *ctx = nr_pdcp_security_nea2_init(key);
+  for (int bearer = 1; bearer <= 32; bearer++) {
+    uint8_t iv[16] = {0x12, 0x34, 0x56, 0x78, (uint8_t)((bearer - 1) << 3 | 1 << 2)};
+    uint8_t plain[40];
+    for (int i = 0; i < 40; i++)
+      plain[i] = i;
+    uint8_t expected[40];
+    int len;
+    EVP_CIPHER_CTX *aes = EVP_CIPHER_CTX_new();
+    EVP_EncryptInit_ex(aes, EVP_aes_128_ctr(), NULL, key, iv);
+    EVP_EncryptUpdate(aes, expected, &len, plain, sizeof(plain));
+    EVP_CIPHER_CTX_free(aes);
+
+    nr_pdcp_security_nea2_cipher(ctx, plain, sizeof(plain), bearer, 0x12345678, 1);
+    EXPECT_EQ(bytes_t(plain, plain + 40), bytes_t(expected, expected + 40)) << "bearer " << bearer;
+  }
+  nr_pdcp_security_nea2_free_security(ctx);
 }
 
 TEST_P(MacVector, Mac)
