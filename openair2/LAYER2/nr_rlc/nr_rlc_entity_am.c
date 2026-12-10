@@ -1949,9 +1949,10 @@ static void check_t_poll_retransmit(nr_rlc_entity_am_t *entity)
    */
   cur = entity->wait_list;
 
-  /* todo: do we need to for check cur == NULL?
-   * It seems that no, the wait list should not be empty here, but not sure.
-   */
+  /* a STATUS may have acknowledged every SDU sent, leaving none to
+   * retransmit: the next PDU still carries the poll */
+  if (cur == NULL)
+    return;
 
   /* increase retx count. Don't care about segmentation, so maybe we
    * increase too much.
