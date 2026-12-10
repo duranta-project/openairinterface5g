@@ -76,7 +76,8 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
     return;
   }
 
-  if (size < 1) {
+  // the SN is read below, before the complete size check
+  if (size < (entity->sn_size == SHORT_SN_SIZE ? SHORT_PDCP_HEADER_SIZE : LONG_PDCP_HEADER_SIZE)) {
     LOG_E(PDCP, "bad PDU received (size = %d)\n", size);
     return;
   }
@@ -129,6 +130,13 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
   if (rcvd_sn < rx_deliv_sn - entity->window_size) {
     rcvd_hfn = rx_deliv_hfn + 1;
   } else if (rcvd_sn >= rx_deliv_sn + entity->window_size) {
+    if (rx_deliv_hfn == 0) {
+      // there is no previous HFN: HFN - 1 would wrap to a COUNT near 2^32, taken as far ahead of the window
+      LOG_W(PDCP, "PDU with SN %d before the first HFN, discarding it\n", rcvd_sn);
+      entity->stats.rxpdu_dd_pkts++;
+      entity->stats.rxpdu_dd_bytes += size;
+      return;
+    }
     rcvd_hfn = rx_deliv_hfn - 1;
   } else {
     rcvd_hfn = rx_deliv_hfn;
