@@ -375,12 +375,15 @@ static int read_slice_info(const F1AP_ServedPLMNs_Item_t *plmn, nssai_t *nssai, 
         || splmn->extensionValue.present != F1AP_ServedPLMNs_ItemExtIEs__extensionValue_PR_SliceSupportList)
       continue;
     const F1AP_SliceSupportList_t *ssl = &splmn->extensionValue.choice.SliceSupportList;
-    AssertFatal(ssl->list.count <= max_nssai, "cannot handle more than 16 slices\n");
-    for (int s = 0; s < ssl->list.count; ++s) {
+    // up to 1024 slices in the message: the ones beyond what we store are ignored
+    const int n = min(ssl->list.count, max_nssai);
+    if (n < ssl->list.count)
+      PRINT_ERROR("%d slices, only the first %d are kept\n", ssl->list.count, max_nssai);
+    for (int s = 0; s < n; ++s) {
       const F1AP_SliceSupportItem_t *sl = ssl->list.array[s];
       nssai[s] = decode_nssai(&sl->sNSSAI);
     }
-    return ssl->list.count;
+    return n;
   }
 
   return 0;
