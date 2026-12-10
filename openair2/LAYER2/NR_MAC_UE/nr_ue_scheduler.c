@@ -888,25 +888,28 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
   return 0;
 }
 
-nfapi_nr_ue_csi_payload_t nr_ue_aperiodic_csi_reporting(NR_UE_MAC_INST_t *mac, dci_field_t csi_request, int tda, long *k2)
+bool nr_ue_aperiodic_csi_reporting(NR_UE_MAC_INST_t *mac,
+                                   dci_field_t csi_request,
+                                   int tda,
+                                   long *k2,
+                                   nfapi_nr_ue_csi_payload_t *csi)
 {
   NR_CSI_AperiodicTriggerStateList_t *aperiodicTriggerStateList = mac->sc_info.aperiodicTriggerStateList;
   AssertFatal(aperiodicTriggerStateList, "Received CSI request via DCI but aperiodicTriggerStateList is not present\n");
   int n_states = aperiodicTriggerStateList->list.count;
   int n_ts = csi_request.nbits;
-  nfapi_nr_ue_csi_payload_t csi = {0};
   AssertFatal(n_states <= ((1 << n_ts) - 1), "Case of subselection indication of trigger states not supported yet\n");
   // A non-zero codepoint of the CSI request field in the DCI is mapped to a CSI triggering state
   // according to the order of the associated positions of the up to (2^n_ts -1) trigger states
   // in CSI-AperiodicTriggerStateList with codepoint 1 mapped to the triggering state in the first position
   // (TS 38.214 5.2.1.5.1): the field is a codepoint, not a bitmap of states
   if (csi_request.val == 0)
-    return csi;
+    return true;
   const int state = csi_request.val - 1;
   if (state >= n_states) {
     // a false DCI: the gNB never sends a codepoint beyond the configured trigger states
-    LOG_W(NR_MAC, "Ignoring CSI request codepoint %d with %d trigger states (false DCI?)\n", csi_request.val, n_states);
-    return csi;
+    LOG_W(NR_MAC, "CSI request codepoint %d with %d trigger states. Possibly due to false DCI.\n", csi_request.val, n_states);
+    return false;
   }
   NR_CSI_AperiodicTriggerState_t *trigger_state = aperiodicTriggerStateList->list.array[state];
   AssertFatal(trigger_state->associatedReportConfigInfoList.list.count == 1,
@@ -924,10 +927,10 @@ nfapi_nr_ue_csi_payload_t nr_ue_aperiodic_csi_reporting(NR_UE_MAC_INST_t *mac, d
           &report_config->reportConfigType.choice.aperiodic->reportSlotOffsetList;
       if (tda >= offset_list->list.count) {
         LOG_W(NR_MAC,
-              "Ignoring CSI request: TDA index %d beyond the %d report slot offsets (false DCI?)\n",
+              "CSI request: TDA index %d beyond the %d report slot offsets. Possibly due to false DCI.\n",
               tda,
               offset_list->list.count);
-        return csi;
+        return false;
       }
       if (*k2 < *offset_list->list.array[tda])
         *k2 = *offset_list->list.array[tda];
@@ -936,8 +939,8 @@ nfapi_nr_ue_csi_payload_t nr_ue_aperiodic_csi_reporting(NR_UE_MAC_INST_t *mac, d
     }
   }
   AssertFatal(found >= 0, "Couldn't find csi-ReportConfig with ID %ld\n", id);
-  csi = nr_get_csi_payload(mac, found, ON_PUSCH, csi_measconfig);
-  return csi;
+  *csi = nr_get_csi_payload(mac, found, ON_PUSCH, csi_measconfig);
+  return true;
 }
 
 int configure_srs_pdu(NR_UE_MAC_INST_t *mac,
