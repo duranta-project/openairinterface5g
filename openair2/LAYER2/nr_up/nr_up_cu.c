@@ -19,13 +19,16 @@ static void nr_up_f1u_dl_user_data(const nr_up_transfer_user_data_req_t *req)
   DevAssert(req);
   DevAssert(inst);
   LOG_D(NR_UP,
-        "%s(): (drb %u) sending message to gtp size %zu, report_polling %d, pdcp_sn %u\n",
+        "%s(): (drb %u) sending message to gtp size %u, report_polling %d, pdcp_sn %u\n",
         __func__,
         req->drb_id,
-        req->pdu.len,
+        req->pdu ? pkt_len(req->pdu) : 0u,
         req->report_polling,
         req->pdcp_sn);
-  gtpv1uSendDirectWithNRUSeqNum(inst->gtpInst, req->ue_id, req->drb_id, req->pdu.buf, req->pdu.len, req->report_polling, req->pdcp_sn);
+  uint8_t *buf = req->pdu ? pkt_data(req->pdu) : NULL;
+  size_t len = req->pdu ? pkt_len(req->pdu) : 0;
+  gtpv1uSendDirectWithNRUSeqNum(inst->gtpInst, req->ue_id, req->drb_id, buf, len, req->report_polling, req->pdcp_sn);
+  pkt_free(req->pdu);
 }
 
 /** @brief GTP DDDS RX adapter: apply Desired Buffer Size into the CU budget */

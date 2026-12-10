@@ -13,6 +13,7 @@
 #include "common/utils/utils.h"
 #include "openair2/F1AP/f1ap_common.h"
 #include "openair2/LAYER2/nr_rlc/nr_rlc_oai_api.h"
+#include "openair2/LAYER2/nr_l2_pool/nr_l2_pool.h"
 
 /** @brief F1-U UL: send G-PDU, piggyback DDDS when policy requires (TS 38.425 clause 5.4.2.1) */
 static void nr_up_f1u_ddds_user_data(protocol_ctxt_t *ctxt, ue_id_t rlc_ue_id, rb_id_t drb_id, pkt_t *sdu, int tx_space)
@@ -85,18 +86,21 @@ bool nr_up_f1u_dl_user_data_recv(protocol_ctxt_t *ctxt_pP,
   UNUSED(destinationL2Id);
 
   const ue_id_t ue_id = ctxt_pP->rntiMaybeUEid;
-  uint8_t *sdu = NULL;
+  pkt_t *sdu = NULL;
 
   if (sdu_buffer_sizeP > 0) {
     /* Buffer comes from GTP-U thread: copy before RLC enqueue */
-    sdu = malloc16(sdu_buffer_sizeP);
-    memcpy(sdu, sdu_buffer_pP, sdu_buffer_sizeP);
+    sdu = pkt_copy_in(nr_l2_pool(srb_flagP), 0, sdu_buffer_pP, sdu_buffer_sizeP);
+    if (sdu == NULL) {
+      LOG_E(NR_UP, "UE %lx DRB %ld: no packet buffer for %d B, drop\n", ue_id, rb_idP, sdu_buffer_sizeP);
+      return true;
+    }
   } else if (!is_poll) {
     return true; // bogus packet without data nor poll
   }
 
   /* PDU: enqueue. NULL/0: DBS refresh only (same as mono RLC queue). */
-  const int dbs = nr_rlc_data_req(ctxt_pP, srb_flagP, rb_idP, muiP, sdu_buffer_sizeP, sdu);
+  const int dbs = nr_rlc_data_req(ctxt_pP, srb_flagP, rb_idP, muiP, sdu);
   const uint32_t space = dbs >= 0 ? (uint32_t)dbs : 0;
 
   nr_up_data_delivery_status(ue_id, rb_idP, space, is_poll, NULL, 0);

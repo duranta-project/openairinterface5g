@@ -264,33 +264,27 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity, pkt_t *pdu)
   }
 }
 
-static int nr_pdcp_entity_process_sdu(nr_pdcp_entity_t *entity,
-                                      char *buffer,
-                                      int size,
-                                      int sdu_id,
-                                      char *pdu_buffer,
-                                      int pdu_max_size)
+static pkt_t *nr_pdcp_entity_process_sdu(nr_pdcp_entity_t *entity, pkt_t *sdu, int sdu_id)
 {
   uint32_t count;
   int      sn;
   int      header_size;
   int      integrity_size;
   int      sdap_header_size = 0;
-  char    *buf = pdu_buffer;
-  DevAssert(nr_max_pdcp_pdu_size(size) <= pdu_max_size);
   int      dc_bit;
+  int      size = pkt_len(sdu);
 
   if (entity->entity_suspended) {
     LOG_W(PDCP,
           "PDCP entity (%s) %d is suspended. Quit SDU processing.\n",
           entity->type > NR_PDCP_DRB_UM ? "SRB" : "DRB",
           entity->rb_id);
-    return -1;
+    pkt_free(sdu);
+    return NULL;
   }
 
   entity->stats.rxsdu_pkts++;
   entity->stats.rxsdu_bytes += size;
-
 
   count = entity->tx_next;
   sn = entity->tx_next & entity->sn_max;
@@ -304,16 +298,7 @@ static int nr_pdcp_entity_process_sdu(nr_pdcp_entity_t *entity,
     dc_bit = 0;
   }
 
-  if (entity->sn_size == SHORT_SN_SIZE) {
-    buf[0] = dc_bit | ((sn >> 8) & 0xf);
-    buf[1] = sn & 0xff;
-    header_size = SHORT_PDCP_HEADER_SIZE;
-  } else {
-    buf[0] = dc_bit | ((sn >> 16) & 0x3);
-    buf[1] = (sn >> 8) & 0xff;
-    buf[2] = sn & 0xff;
-    header_size = LONG_PDCP_HEADER_SIZE;
-  }
+  header_size = entity->sn_size == SHORT_SN_SIZE ? SHORT_PDCP_HEADER_SIZE : LONG_PDCP_HEADER_SIZE;
 
   /* SRBs always have MAC-I, even if integrity is not active */
   if (entity->has_integrity || entity->type == NR_PDCP_SRB) {
@@ -322,24 +307,39 @@ static int nr_pdcp_entity_process_sdu(nr_pdcp_entity_t *entity,
     integrity_size = 0;
   }
 
-  memcpy(buf + header_size, buffer, size);
+  if (pkt_is_borrowed(sdu) || pkt_headroom(sdu) < header_size || pkt_tailroom(sdu) < integrity_size) {
+    pkt_t *copy = pkt_copy_in(nr_l2_pool(entity->type == NR_PDCP_SRB), PKTBUF_HEADROOM, pkt_data(sdu), size);
+    pkt_free(sdu);
+    if (copy == NULL) {
+      LOG_E(PDCP, "no packet buffer for an SDU of %d B, drop\n", size);
+      return NULL;
+    }
+    sdu = copy;
+  }
+
+  unsigned char *buf = pkt_push_head(sdu, header_size);
+  if (entity->sn_size == SHORT_SN_SIZE) {
+    buf[0] = dc_bit | ((sn >> 8) & 0xf);
+    buf[1] = sn & 0xff;
+  } else {
+    buf[0] = dc_bit | ((sn >> 16) & 0x3);
+    buf[1] = (sn >> 8) & 0xff;
+    buf[2] = sn & 0xff;
+  }
 
   if (entity->has_integrity) {
-    uint8_t integrity[PDCP_INTEGRITY_SIZE] = {0};
     entity->integrity(entity->integrity_context,
-                      integrity,
-                      (unsigned char *)buf, header_size + size,
+                      pkt_push_tail(sdu, PDCP_INTEGRITY_SIZE),
+                      buf, header_size + size,
                       entity->rb_id, count, entity->is_gnb ? 1 : 0);
-
-    memcpy((unsigned char *)buf + header_size + size, integrity, PDCP_INTEGRITY_SIZE);
   } else if (integrity_size == PDCP_INTEGRITY_SIZE) {
     // set MAC-I to 0 for SRBs with integrity not active
-    memset(buf + header_size + size, 0, PDCP_INTEGRITY_SIZE);
+    memset(pkt_push_tail(sdu, PDCP_INTEGRITY_SIZE), 0, PDCP_INTEGRITY_SIZE);
   }
 
   if (entity->has_ciphering) {
     entity->cipher(entity->security_context,
-                   (unsigned char *)buf + header_size + sdap_header_size,
+                   buf + header_size + sdap_header_size,
                    size + integrity_size - sdap_header_size,
                    entity->rb_id, count, entity->is_gnb ? 1 : 0);
   }
@@ -358,7 +358,7 @@ static int nr_pdcp_entity_process_sdu(nr_pdcp_entity_t *entity,
     entity->max_count_reached_signaled = true;
   }
 
-  return header_size + size + integrity_size;
+  return sdu;
 }
 
 static bool nr_pdcp_entity_check_integrity(nr_pdcp_entity_t *entity,

@@ -27,20 +27,9 @@ static void nr_up_direct_user_data(const nr_up_transfer_user_data_req_t *req)
   protocol_ctxt_t ctxt = {.enb_flag = 0, .rntiMaybeUEid = req->ue_id};
 #endif
 
-  uint8_t *memblock = NULL;
-  sdu_size_t len = req->pdu.len;
-
-  if (req->pdu.buf != NULL && len > 0) {
-    memblock = malloc16(len);
-    AssertFatal(memblock != NULL, "malloc16 failed size %zu", req->pdu.len);
-    memcpy(memblock, req->pdu.buf, len);
-  } else {
-    DevAssert(req->report_polling);
-    len = 0;
-  }
-
-  LOG_D(NR_UP, "%s(): (drb %u) calling rlc_data_req size %d\n", __func__, req->drb_id, len);
-  nr_rlc_enqueue_data_req(&ctxt, SRB_FLAG_NO, req->drb_id, req->sdu_id, len, memblock, req->ue_id, req->report_polling);
+  DevAssert(req->pdu != NULL || req->report_polling);
+  LOG_D(NR_UP, "%s(): (drb %u) calling rlc_data_req size %d\n", __func__, req->drb_id, req->pdu ? pkt_len(req->pdu) : 0);
+  nr_rlc_enqueue_data_req(&ctxt, SRB_FLAG_NO, req->drb_id, req->sdu_id, req->pdu, req->ue_id, req->report_polling);
 }
 
 /** @brief Local DDS analogue: apply Desired Buffer Size into the CU budget.

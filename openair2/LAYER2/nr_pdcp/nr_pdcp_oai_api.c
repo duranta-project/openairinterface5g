@@ -374,14 +374,13 @@ void deliver_pdu_srb_rlc(void *data, ue_id_t ue_id, int srb_id, char *buf, int s
   DevAssert(buf != NULL && size > 0);
 
   protocol_ctxt_t ctxt = {.enb_flag = 0, .rntiMaybeUEid = ue_id};
-  uint8_t *memblock = malloc16(size);
-  if (memblock == NULL) {
-    LOG_E(PDCP, "%s(): malloc16 failed size %d\n", __func__, size);
+  pkt_t *sdu = pkt_copy_in(nr_l2_pool(true), 0, buf, size);
+  if (sdu == NULL) {
+    LOG_E(PDCP, "%s(): no packet buffer for %d B, drop\n", __func__, size);
     return;
   }
-  memcpy(memblock, buf, size);
   LOG_D(PDCP, "%s(): (srb %d) enqueue rlc_data_req size %d\n", __func__, srb_id, size);
-  nr_rlc_enqueue_data_req(&ctxt, SRB_FLAG_YES, srb_id, sdu_id, size, memblock, ue_id, false);
+  nr_rlc_enqueue_data_req(&ctxt, SRB_FLAG_YES, srb_id, sdu_id, sdu, ue_id, false);
 }
 
 /* truly defined for gNB in max_count_reached.c, but needed here to compile nr-uesoftmodem */
@@ -717,16 +716,14 @@ bool nr_pdcp_data_req_srb(ue_id_t ue_id,
     return 0;
   }
 
-  int max_size = nr_max_pdcp_pdu_size(sdu_buffer_size);
-  char pdu_buf[max_size];
-  int pdu_size = rb->process_sdu(rb, (char *)sdu_buffer, sdu_buffer_size, muiP, pdu_buf, max_size);
-  if (pdu_size == -1) {
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
-    return 0;
-  }
+  pkt_t *sdu = pkt_copy_in(nr_l2_pool(true), PKTBUF_HEADROOM, sdu_buffer, sdu_buffer_size);
+  pkt_t *pdu = sdu ? rb->process_sdu(rb, sdu, muiP) : NULL;
   nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+  if (pdu == NULL)
+    return 0;
 
-  deliver_pdu_cb(data, ue_id, rb_id, pdu_buf, pdu_size, muiP);
+  deliver_pdu_cb(data, ue_id, rb_id, (char *)pkt_data(pdu), pkt_len(pdu), muiP);
+  pkt_free(pdu);
 
   return 1;
 }
@@ -916,9 +913,9 @@ bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
     return 0;
   }
 
-  char pdu_buf[max_size];
-  int pdu_size = rb->process_sdu(rb, (char *)sdu_buffer, sdu_buffer_size, muiP, pdu_buf, max_size);
-  if (pdu_size == -1) {
+  pkt_t *sdu = pkt_copy_in(nr_l2_pool(false), PKTBUF_HEADROOM, sdu_buffer, sdu_buffer_size);
+  pkt_t *pdu = sdu ? rb->process_sdu(rb, sdu, muiP) : NULL;
+  if (pdu == NULL) {
     nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
     return 0;
   }
@@ -931,8 +928,7 @@ bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
       .drb_id = rb_id,
       .sdu_id = muiP,
       .pdcp_sn = pdcp_sn,
-      .pdu.buf = (uint8_t *)pdu_buf,
-      .pdu.len = pdu_size,
+      .pdu = pdu,
   };
   nr_up_transfer_user_data(&req);
   return 1;

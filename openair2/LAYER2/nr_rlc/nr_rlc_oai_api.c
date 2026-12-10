@@ -298,13 +298,9 @@ void nr_mac_rlc_status_ind(uint16_t ue_id, frame_t frame, int n_ch, const logica
   nr_rlc_manager_unlock(nr_rlc_ue_manager);
 }
 
-int nr_rlc_data_req(const protocol_ctxt_t *const ctxt_pP,
-                    const srb_flag_t srb_flagP,
-                    const rb_id_t rb_idP,
-                    const mui_t muiP,
-                    sdu_size_t sdu_sizeP,
-                    uint8_t *sdu_pP)
+int nr_rlc_data_req(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_flagP, const rb_id_t rb_idP, const mui_t muiP, pkt_t *sdu)
 {
+  sdu_size_t sdu_sizeP = sdu ? pkt_len(sdu) : 0;
   int ue_id = ctxt_pP->rntiMaybeUEid;
   nr_rlc_ue_t *ue;
   nr_rlc_entity_t *rb;
@@ -331,8 +327,8 @@ int nr_rlc_data_req(const protocol_ctxt_t *const ctxt_pP,
   if (rb != NULL) {
     rb->set_time(rb, get_nr_rlc_current_time());
     /* SDU present: normal PDU. NULL/0: DBS refresh only. */
-    if (sdu_pP != NULL && sdu_sizeP > 0)
-      rb->recv_sdu(rb, (char *)sdu_pP, sdu_sizeP, muiP);
+    if (sdu_sizeP > 0)
+      rb->recv_sdu(rb, (char *)pkt_data(sdu), sdu_sizeP, muiP);
     tx_space = rb->available_tx_space(rb);
   } else {
     LOG_E(RLC, "%s:%d:%s: fatal: SDU sent to unknown RB\n", __FILE__, __LINE__, __FUNCTION__);
@@ -341,7 +337,7 @@ int nr_rlc_data_req(const protocol_ctxt_t *const ctxt_pP,
 
   nr_rlc_manager_unlock(nr_rlc_ue_manager);
 
-  free(sdu_pP);
+  pkt_free(sdu);
 
   return tx_space;
 }

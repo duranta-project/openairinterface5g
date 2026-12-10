@@ -213,7 +213,7 @@ void nr_up_sync_dbs(ue_id_t ue_id, rb_id_t drb_id, uint32_t dbs)
 bool nr_up_report_polling(nr_up_transfer_user_data_req_t *req)
 {
   DevAssert(req != NULL);
-  const size_t consume_bytes = (req->pdu.buf != NULL) ? req->pdu.len : 0;
+  const size_t consume_bytes = (req->pdu != NULL) ? pkt_len(req->pdu) : 0;
   const uint64_t now = nr_up_current_time_ms();
   nr_up_manager_lock();
   nr_up_desired_buffer_t *drb_budget = nr_up_manager_lookup_drb(req->ue_id, req->drb_id);

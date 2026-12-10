@@ -76,12 +76,7 @@ ngran_node_t get_node_type()
   return ngran_gNB_CUUP;
 }
 
-int nr_rlc_data_req(const protocol_ctxt_t *const ctxt_pP,
-                    const srb_flag_t srb_flagP,
-                    const rb_id_t rb_idP,
-                    const mui_t muiP,
-                    sdu_size_t sdu_sizeP,
-                    uint8_t *sdu_pP)
+int nr_rlc_data_req(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_flagP, const rb_id_t rb_idP, const mui_t muiP, pkt_t *sdu)
 {
   abort();
   return -1;
@@ -91,8 +86,7 @@ void nr_rlc_enqueue_data_req(const protocol_ctxt_t *ctxt_pP,
                              srb_flag_t srb_flagP,
                              rb_id_t rb_idP,
                              int sdu_id,
-                             sdu_size_t sdu_sizeP,
-                             uint8_t *sdu_pP,
+                             pkt_t *sdu,
                              ue_id_t pdcp_ue_id,
                              bool report_polling)
 {

@@ -87,7 +87,11 @@ typedef struct nr_pdcp_entity_s {
   /* functions provided by the PDCP module */
   /* takes ownership of pdu; deciphers it in place */
   void (*recv_pdu)(struct nr_pdcp_entity_s *entity, pkt_t *pdu);
-  int (*process_sdu)(struct nr_pdcp_entity_s *entity, char *buffer, int size, int sdu_id, char *pdu_buffer, int pdu_max_size);
+  /* takes ownership of sdu and returns it as the PDU: header pushed into the
+   * headroom, MAC-I into the tailroom, ciphered in place. A packet without
+   * room for them, or borrowed, is copied first. NULL if the entity refuses
+   * the SDU or no packet is left. */
+  pkt_t *(*process_sdu)(struct nr_pdcp_entity_s *entity, pkt_t *sdu, int sdu_id);
   void (*delete_entity)(struct nr_pdcp_entity_s *entity);
   void (*release_entity)(struct nr_pdcp_entity_s *entity);
   void (*suspend_entity)(struct nr_pdcp_entity_s *entity);

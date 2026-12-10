@@ -19,7 +19,7 @@ typedef struct nr_up_transfer_user_data_req_s {
   uint8_t drb_id;
   int sdu_id;
   uint32_t pdcp_sn; /** PDCP SN for F1-U Report Delivered */
-  byte_array_t pdu;
+  pkt_t *pdu; /** owned by the request; NULL for Report Polling only */
   bool report_polling;
 } nr_up_transfer_user_data_req_t;
 

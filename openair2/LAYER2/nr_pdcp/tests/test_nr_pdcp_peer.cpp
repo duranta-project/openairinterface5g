@@ -39,11 +39,12 @@ static void rx_pdu(nr_pdcp_entity_t *e, const l2::Bytes &pdu)
 /* empty when the entity refuses the SDU */
 static l2::Bytes tx_sdu(nr_pdcp_entity_t *e, const l2::Bytes &sdu)
 {
-  l2::Bytes pdu(nr_max_pdcp_pdu_size(sdu.size()));
-  int size = e->process_sdu(e, (char *)sdu.data(), sdu.size(), 0, (char *)pdu.data(), pdu.size());
-  if (size < 0)
+  pkt_t *p = pkt_copy_in(nr_l2_pool(e->type == NR_PDCP_SRB), PKTBUF_HEADROOM, sdu.data(), sdu.size());
+  p = e->process_sdu(e, p, 0);
+  if (p == nullptr)
     return {};
-  pdu.resize(size);
+  l2::Bytes pdu(pkt_data(p), pkt_data(p) + pkt_len(p));
+  pkt_free(p);
   return pdu;
 }
 

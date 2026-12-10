@@ -82,10 +82,13 @@ class pdcp_link {
   bytes_t make_pdu(int count)
   {
     bytes_t sdu = sdu_of(count);
-    bytes_t pdu(sdu.size() + 16);
-    int size = tx->process_sdu(tx, (char *)sdu.data(), sdu.size(), count, (char *)pdu.data(), pdu.size());
-    EXPECT_GT(size, (int)sdu.size());
-    pdu.resize(size);
+    pkt_t *p = tx->process_sdu(tx, pkt_copy_in(nr_l2_pool(false), PKTBUF_HEADROOM, sdu.data(), sdu.size()), count);
+    EXPECT_NE(p, nullptr);
+    if (p == nullptr)
+      return {};
+    EXPECT_GT(pkt_len(p), sdu.size());
+    bytes_t pdu(pkt_data(p), pkt_data(p) + pkt_len(p));
+    pkt_free(p);
     return pdu;
   }
 
