@@ -193,6 +193,7 @@ struct NR_UE_NR_Capability *get_ue_nr_capability(int rnti, uint8_t *buf, uint32_
 
   if (rval.code != RC_OK) {
     LOG_W(NR_MAC, "UE RNTI %04x: Failed to decode container list\n", rnti);
+    ASN_STRUCT_FREE(asn_DEF_NR_UE_CapabilityRAT_ContainerList, clist);
     return NULL;
   }
 
