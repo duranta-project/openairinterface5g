@@ -989,7 +989,10 @@ static void nr_rrc_send_e1_after_qos_update(gNB_RRC_UE_t *UE,
   // Find or create PDU session entry in e1_req
   pdu_session_to_mod_t *pdu_mod = find_or_add_pdu_session_mod(e1_req, dst->pdusession_id);
 
-  // Check if any remaining QoS for this PDU session still references the same DRB
+  // Check if any remaining QoS for this PDU session still references the same DRB. The DRBs no longer used are removed
+  // after the loop: erasing from UE->drbs shifts the elements under the iterator
+  int unused_drb[MAX_DRBS_PER_UE];
+  int n_unused = 0;
   FOR_EACH_SEQ_ARR (drb_t *, drb, &UE->drbs) {
     if (drb->pdusession_id != dst->pdusession_id)
       continue;
@@ -1001,13 +1004,8 @@ static void nr_rrc_send_e1_after_qos_update(gNB_RRC_UE_t *UE,
       }
     }
     if (!drb_still_used) {
-      if (nr_rrc_remove_drb_by_id(&UE->drbs, drb->drb_id)) {
-        LOG_I(NR_RRC,
-              "UE %d: removed DRB ID %d for PDU session %d (no remaining QoS flows mapped)\n",
-              UE->rrc_ue_id,
-              drb->drb_id,
-              dst->pdusession_id);
-      }
+      DevAssert(n_unused < MAX_DRBS_PER_UE);
+      unused_drb[n_unused++] = drb->drb_id;
       // Add DRB to remove directly to e1_req
       DevAssert(pdu_mod->n_drb_to_remove < E1AP_MAX_NUM_DRBS);
       drb_to_remove_t *rem = &pdu_mod->drbs_to_remove[pdu_mod->n_drb_to_remove++];
@@ -1030,6 +1028,13 @@ static void nr_rrc_send_e1_after_qos_update(gNB_RRC_UE_t *UE,
         find_or_add_e1_drb_mod(pdu_mod, drb->drb_id, dst);
     }
   }
+  for (int i = 0; i < n_unused; i++)
+    if (nr_rrc_remove_drb_by_id(&UE->drbs, unused_drb[i]))
+      LOG_I(NR_RRC,
+            "UE %d: removed DRB ID %d for PDU session %d (no remaining QoS flows mapped)\n",
+            UE->rrc_ue_id,
+            unused_drb[i],
+            dst->pdusession_id);
 }
 
 static void nr_rrc_apply_qos_add_modify(gNB_RRC_INST *rrc,
@@ -1229,9 +1234,10 @@ static int rrc_gNB_ngap_pdusession_mod_failure(int module_id, const ngap_pdusess
   resp->amf_ue_ngap_id = req->amf_ue_ngap_id;
   resp->gNB_ue_ngap_id = req->gNB_ue_ngap_id;
   resp->nb_of_pdusessions_failed = req->nb_pdusessions_tomodify;
-  resp->pdusessions_failed->cause = cause;
-  for (int i = 0; i < req->nb_pdusessions_tomodify; i++)
+  for (int i = 0; i < req->nb_pdusessions_tomodify; i++) {
     resp->pdusessions_failed[i].pdusession_id = req->pdusession[i].pdusession_id;
+    resp->pdusessions_failed[i].cause = cause;
+  }
   itti_send_msg_to_task(TASK_NGAP, module_id, msg_p);
   return 0;
 }
@@ -1292,6 +1298,9 @@ int rrc_gNB_process_NGAP_PDUSESSION_MODIFY_REQ(const ngap_pdusession_modify_req_
         continue;
       added->status = PDU_SESSION_STATUS_FAILED;
       added->cause = cause;
+      added->xid = xid; // reported as failed in the response of this transaction, then removed
+    } else if (session->status == PDU_SESSION_STATUS_FAILED && session->xid == xid) {
+      continue; // unknown PDU session ID cited twice in this request: already reported as failed
     } else {
       all_failed = false;
       session->status = PDU_SESSION_STATUS_TOMODIFY;
@@ -1312,11 +1321,6 @@ int rrc_gNB_process_NGAP_PDUSESSION_MODIFY_REQ(const ngap_pdusession_modify_req_
     // Init delayed PDU Session Modify transaction
     init_delayed_action(&UE->delayed_action);
   } else {
-    MessageDef *msg_fail_p = itti_alloc_new_message(TASK_RRC_GNB, 0, NGAP_PDUSESSION_MODIFY_RESP);
-    if (msg_fail_p == NULL) {
-      LOG_E(NR_RRC, "itti_alloc_new_message failed, msg_fail_p is NULL \n");
-      return -1;
-    }
     rrc_gNB_send_NGAP_PDUSESSION_MODIFY_RESP(rrc, UE, xid);
   }
   free_e1ap_context_mod_request(&e1_req);
@@ -1381,10 +1385,13 @@ int rrc_gNB_send_NGAP_PDUSESSION_MODIFY_RESP(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE
       pdusession_failed_t *failed = &resp->pdusessions_failed[resp->nb_of_pdusessions_failed++];
       failed->pdusession_id = session->param.pdusession_id;
       failed->cause = session->cause;
-      rm_pduSession(&UE->pduSessions, &UE->drbs, session->param.pdusession_id);
     } else
       LOG_W(NR_RRC, "PDU Session Modify: unexpected PDU Session status %d for PDU Session %d \n ", session->status, session->param.pdusession_id);
   }
+
+  // the failed sessions are removed after the loop: erasing from UE->pduSessions shifts the elements under the iterator
+  for (int i = 0; i < resp->nb_of_pdusessions_failed; i++)
+    rm_pduSession(&UE->pduSessions, &UE->drbs, resp->pdusessions_failed[i].pdusession_id);
 
   // Send message to NGAP (always send: if no PDU sessions, only mandatory IEs)
   LOG_D(NR_RRC, "Send NG PDU Session Modify Response (nb_of_pdusessions %d, xid %d)\n", resp->nb_of_pdusessions, xid);
