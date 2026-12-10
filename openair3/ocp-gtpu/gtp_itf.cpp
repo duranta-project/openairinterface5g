@@ -1468,9 +1468,23 @@ static int Gtpv1uHandleGpdu(int h, uint8_t *msgBuf, uint32_t msgBufLen, const st
      * (see also TS 23.527 §5.2.1). */
     const teid_t bad_teid = ntohl(msgHdr->teid);
     pthread_mutex_unlock(&globGtp.gtp_lock);
-    if (bad_teid != 0 && gtpv1uSendErrorIndication(h, addr, bad_teid) != 0)
+    // any UDP sender can trigger this path: at most a few Error Indications and one log line per second
+    const int max_per_second = 20;
+    static thread_local uint64_t window_start_ms = 0; // one GTP RX thread per instance
+    static thread_local int n_in_window = 0;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const uint64_t now_ms = ts.tv_sec * 1000ULL + ts.tv_nsec / 1000000ULL;
+    if (now_ms >= window_start_ms + 1000) {
+      if (n_in_window > 1)
+        LOG_E(GTPU, "[%d] %d incoming packets on unknown TEIDs dropped in the last second\n", h, n_in_window);
+      window_start_ms = now_ms;
+      n_in_window = 0;
+    }
+    if (n_in_window++ < max_per_second && bad_teid != 0 && gtpv1uSendErrorIndication(h, addr, bad_teid) != 0)
       LOG_E(GTPU, "[%d] Error Indication TX failed for unknown TEID (0x%x)\n", h, bad_teid);
-    LOG_E(GTPU, "[%d] Received a incoming packet on unknown TEID (0x%x) Dropping!\n", h, bad_teid);
+    if (n_in_window == 1)
+      LOG_E(GTPU, "[%d] Received a incoming packet on unknown TEID (0x%x) Dropping!\n", h, bad_teid);
     return GTPNOK;
   }
   ueidData_t uedata = tunnel->second;
