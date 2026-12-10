@@ -2171,6 +2171,7 @@ static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, 
 
         const NR_RedCapParameters_r17_t *redcap_p = get_redcapparam_r17(UE->UE_Capability_nr);
         if (redcap_p) {
+          free(UE->redcap_cap); // capabilities can be received again, or twice in one message
           UE->redcap_cap = calloc_or_fail(1, sizeof(*UE->redcap_cap));
           UE->redcap_cap->support_of_redcap_r17 = redcap_p->supportOfRedCap_r17 != NULL;
           UE->redcap_cap->support_of_16drb_redcap_r17 = redcap_p->supportOf16DRB_RedCap_r17 != NULL;
