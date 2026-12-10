@@ -215,8 +215,11 @@ static int estimate_ul_buffer_short_bsr(const NR_BSR_SHORT *bsr)
   return estim_size;
 }
 
-static int estimate_ul_buffer_long_bsr(const NR_BSR_LONG *bsr)
+/* len: length of the MAC CE as announced by the UE, which may be shorter than its LCG bitmap asks for */
+static int estimate_ul_buffer_long_bsr(const NR_BSR_LONG *bsr, int len)
 {
+  if (len < 1)
+    return 0;
   LOG_D(NR_MAC,
         "LONG BSR, LCG ID(7-0) %d/%d/%d/%d/%d/%d/%d/%d\n",
         bsr->LcgID7,
@@ -237,6 +240,8 @@ static int estimate_ul_buffer_long_bsr(const NR_BSR_LONG *bsr)
   for (int n = 0; n < total_lcgids; n++) {
     if (!bsr_active[n])
       continue;
+    if (m >= len - 1)
+      break;
     int rep_idx = payload[m];
     int estim_idx = overestim_bsr_index(rep_idx);
     int idx = min(estim_idx, max);
@@ -313,7 +318,8 @@ static void handle_single_entry_phr(const NR_UE_UL_BWP_t *ul_bwp,
 
 // return: length of subPdu header
 // 3GPP TS 38.321 Section 6
-static uint8_t decode_ul_mac_sub_pdu_header(uint8_t *pduP, uint8_t *lcid, uint16_t *length)
+// pdu_len: bytes left in the PDU. A subheader that does not fit returns a length above pdu_len and reads nothing beyond.
+static uint8_t decode_ul_mac_sub_pdu_header(uint8_t *pduP, uint32_t pdu_len, uint8_t *lcid, uint16_t *length)
 {
   uint16_t mac_subheader_len = 1;
   *lcid = pduP[0] & 0x3F;
@@ -329,10 +335,12 @@ static uint8_t decode_ul_mac_sub_pdu_header(uint8_t *pduP, uint8_t *lcid, uint16
     case UL_SCH_LCID_L_BSR:
       if (pduP[0] & 0x40) { // F = 1
         mac_subheader_len = 3;
-        *length = (pduP[1] << 8) + pduP[2];
+        if (pdu_len >= 3)
+          *length = (pduP[1] << 8) + pduP[2];
       } else { // F = 0
         mac_subheader_len = 2;
-        *length = pduP[1];
+        if (pdu_len >= 2)
+          *length = pduP[1];
       }
       break;
     case UL_SCH_LCID_CCCH_48_BITS_REDCAP:
@@ -365,7 +373,7 @@ static rnti_t lcid_crnti_lookahead(uint8_t *pdu, uint32_t pdu_len)
   while (pdu_len > 0) {
     uint16_t mac_len = 0;
     uint8_t lcid = 0;
-    uint16_t mac_subheader_len = decode_ul_mac_sub_pdu_header(pdu, &lcid, &mac_len);
+    uint16_t mac_subheader_len = decode_ul_mac_sub_pdu_header(pdu, pdu_len, &lcid, &mac_len);
     // Check for valid PDU
     if (mac_subheader_len + mac_len > pdu_len) {
       LOG_E(NR_MAC,
@@ -451,7 +459,7 @@ static int nr_process_mac_pdu(gNB_MAC_INST *nrmac,
     uint16_t mac_len = 0;
     uint8_t lcid = 0;
 
-    uint16_t mac_subheader_len = decode_ul_mac_sub_pdu_header(pduP, &lcid, &mac_len);
+    uint16_t mac_subheader_len = decode_ul_mac_sub_pdu_header(pduP, pdu_len, &lcid, &mac_len);
     // Check for valid PDU
     if (mac_subheader_len + mac_len > pdu_len) {
       LOG_E(NR_MAC,
@@ -598,14 +606,9 @@ static int nr_process_mac_pdu(gNB_MAC_INST *nrmac,
         break;
 
       case UL_SCH_LCID_C_RNTI:
-        if (UE->ra && UE->ra->ra_state == nrRA_gNB_IDLE) {
-          // Extract C-RNTI value
-          rnti_t crnti = ((pduP[1] & 0xFF) << 8) | (pduP[2] & 0xFF);
-          AssertFatal(false,
-                      "Received MAC CE for C-RNTI %04x without RA running, procedure exists? Or is it a bug while decoding the "
-                      "MAC PDU?\n",
-                      crnti);
-        }
+        // only meaningful in Msg3, where lcid_crnti_lookahead() reads it: the UE decides what it sends, ignore it here
+        if (UE->ra && UE->ra->ra_state == nrRA_gNB_IDLE)
+          LOG_W(NR_MAC, "UE %04x: MAC CE for C-RNTI %04x without RA running, ignoring\n", UE->rnti, (pduP[1] << 8) | pduP[2]);
         break;
 
       case UL_SCH_LCID_S_TRUNCATED_BSR:
@@ -621,7 +624,7 @@ static int nr_process_mac_pdu(gNB_MAC_INST *nrmac,
       case UL_SCH_LCID_L_BSR:
         /* Extract long BSR value */
         ce_ptr = &pduP[mac_subheader_len];
-        sched_ctrl->estimated_ul_buffer = estimate_ul_buffer_long_bsr((NR_BSR_LONG *)ce_ptr);
+        sched_ctrl->estimated_ul_buffer = estimate_ul_buffer_long_bsr((NR_BSR_LONG *)ce_ptr, mac_len);
         sched_ctrl->sched_ul_bytes = 0;
         LOG_D(NR_MAC, "LONG BSR at %4d.%2d, estim buf %d\n", frameP, slot, sched_ctrl->estimated_ul_buffer);
         break;
