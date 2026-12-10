@@ -345,9 +345,9 @@ void nr_decode_pucch0(PHY_VARS_gNB *gNB,
   uci_pdu->rnti = pucch_pdu->rnti;
   uci_pdu->ul_cqi = cqi;
   uci_pdu->timing_advance = 0xffff; // currently not valid
-  // dB_fixed_times10() gives -900 for zero energy and saturates at 900. rssi value is never > 1280
-  int16_t rssi_raw = 1280 - (10 * dB_fixed(INT16_MAX * INT16_MAX) - dB_fixed_times10(signal_energy));
-  uci_pdu->rssi = (uint16_t)max(0, rssi_raw);
+  // dB_fixed_x10() gives -900 for zero energy; FAPI rssi is 0..1280
+  int16_t rssi_raw = 1280 - (10 * dB_fixed(INT16_MAX * INT16_MAX) - dB_fixed_x10(signal_energy));
+  uci_pdu->rssi = (uint16_t)max(0, min(1280, rssi_raw));
 
   if (pucch_pdu->bit_len_harq == 0) {
     uci_pdu->sr.sr_confidence_level = SNRtimes10 < gNB->pucch0_thres;
@@ -907,9 +907,9 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
   uci_pdu->rnti = pucch_pdu->rnti;
   uci_pdu->ul_cqi = cqi;
   uci_pdu->timing_advance = 0xffff; // currently not valid
-  // dB_fixed_times10() gives -900 for zero energy and saturates at 900. rssi value is never > 1280
-  int16_t rssi_raw = 1280 - (10 * dB_fixed(INT16_MAX * INT16_MAX) - dB_fixed_times10(signal_energy_ant0));
-  uci_pdu->rssi = (uint16_t)max(0, rssi_raw);
+  // dB_fixed_x10() gives -900 for zero energy; FAPI rssi is 0..1280
+  int16_t rssi_raw = 1280 - (10 * dB_fixed(INT16_MAX * INT16_MAX) - dB_fixed_x10(signal_energy_ant0));
+  uci_pdu->rssi = (uint16_t)max(0, min(1280, rssi_raw));
 
   if (pucch_pdu->bit_len_harq == 0) {
     uci_pdu->sr.sr_confidence_level = SNRtimes10 < gNB->pucch0_thres;
@@ -1478,7 +1478,7 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
 
   LOG_D(PHY, "UCI decoderState %d, payload[0] %llu\n", decoderState, (unsigned long long)decodedPayload[0]);
 
-  int SNRtimes10 = dB_fixed_times10(pucch2_lev) - (10 * max_n0);
+  int SNRtimes10 = dB_fixed_x10(pucch2_lev) - (10 * max_n0);
   int cqi;
   if (SNRtimes10 < -640)
     cqi = 0;
@@ -1495,9 +1495,9 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
   uci_pdu->ul_cqi = cqi;
   uci_pdu->timing_advance = 0xffff; // currently not valid
   uint e = signal_energy_nodc(rp[0][0], nb_re_pucch);
-  // dB_fixed_times10() gives -900 for zero energy and saturates at 900. rssi value is never > 1280
-  int16_t rssi_raw = 1280 - (10 * dB_fixed(INT16_MAX * INT16_MAX) - dB_fixed_times10(e));
-  uci_pdu->rssi = (uint16_t)max(0, rssi_raw);
+  // dB_fixed_x10() gives -900 for zero energy; FAPI rssi is 0..1280
+  int16_t rssi_raw = 1280 - (10 * dB_fixed(INT16_MAX * INT16_MAX) - dB_fixed_x10(e));
+  uci_pdu->rssi = (uint16_t)max(0, min(1280, rssi_raw));
   if (pucch_pdu->bit_len_harq > 0) {
     uci_pdu->pduBitmap |= 2;
     uci_pdu->harq.harq_crc = decoderState;

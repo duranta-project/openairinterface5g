@@ -985,7 +985,7 @@ int main(int argc, char **argv) {
             }
           }  // input_fd == NULL
 
-          tx_lev_dB = (unsigned int) dB_fixed_times10(tx_lev);
+          tx_lev_dB = (unsigned int) dB_fixed_x10(tx_lev);
 
           if (n_frames==1) {
             LOG_M("txsig0UL.m","txs0", &txdata[0][eNB->frame_parms.samples_per_tti*subframe],2*frame_parms->samples_per_tti,1,1);
