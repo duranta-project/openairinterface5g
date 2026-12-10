@@ -1313,8 +1313,13 @@ unsigned char factor2(unsigned int x);
 int8_t dB_fixed(uint32_t x);
 int dB_fixed64(uint64_t x);
 int8_t dB_fixed2(uint32_t x,uint32_t y);
-int16_t dB_fixed_times10(uint32_t x);
 int16_t dB_fixed_x10(uint32_t x);
+int dB_fixed64_x10(uint64_t x);
+/// Round a value in tenths of a dB to whole dB, halves away from zero
+static inline int dB_x10_to_dB(int dB_x10)
+{
+  return (dB_x10 + (dB_x10 >= 0 ? 5 : -5)) / 10;
+}
 
 c32_t dot_product(const c16_t *x,
                   const c16_t *y,

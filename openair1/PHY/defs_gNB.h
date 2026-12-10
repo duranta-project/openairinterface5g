@@ -355,12 +355,12 @@ typedef struct PHY_MEASUREMENTS_gNB_s {
   int n0_power_tot_dB;
   //! estimated avg noise power per RB per RX ant (lin)
   fourDimArray_t *n0_subband_power;
-  //! estimated avg subband noise power (dB)
-  int n0_subband_power_avg_dB;
-  //! estimated avg subband noise power per antenna (dB)
-  int n0_subband_power_avg_perANT_dB[MAX_ANT];
-  //! estimated avg noise power per RB (dB)
-  int n0_subband_power_tot_dB[275];
+  //! estimated avg subband noise power (tenths of a dB)
+  int n0_subband_power_avg_dB_x10;
+  //! estimated avg subband noise power per antenna (tenths of a dB)
+  int n0_subband_power_avg_perANT_dB_x10[MAX_ANT];
+  //! estimated avg noise power per RB (tenths of a dB)
+  int n0_subband_power_tot_dB_x10[275];
   /// PRACH background noise level
   int prach_I0;
 } PHY_MEASUREMENTS_gNB;

@@ -606,7 +606,7 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
               "preamble_index %d, delay %d en %d dB/10\n",
               preamble_index,
               i,
-              dB_fixed_times10(max.energy / (dft_sz * nb_rx)));
+              dB_fixed_x10(max.energy / (dft_sz * nb_rx)));
       }
     }
   } // preamble_index
@@ -628,7 +628,7 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
   // max_preamble_delay * ( (2048/2^mu*(fs/30.72M)) / 256 ) / fs = TA * 16 * 64 / 2^mu * Tc
 
   // Energy normalized over the IFFT size and the receive antennas (-900, i.e. 0 in dB x10, for an empty occasion)
-  rx_prach_out_t out = {.max_preamble_energy = dB_fixed_times10(max.energy / (dft_sz * nb_rx))};
+  rx_prach_out_t out = {.max_preamble_energy = dB_fixed_x10(max.energy / (dft_sz * nb_rx))};
   if (max.energy > 0) {
     out.max_preamble = max.preamble;
     out.max_preamble_delay_raw = max.distance;
