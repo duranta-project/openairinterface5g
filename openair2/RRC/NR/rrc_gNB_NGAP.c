@@ -1042,8 +1042,12 @@ static void nr_rrc_apply_qos_add_modify(gNB_RRC_INST *rrc,
       const int drb_id = qos->drb_id;
       pdusession_level_qos_parameter_t *dst_qos = &qos->qos;
       AssertFatal(qos->qos.qfi == q_in->qfi, "QoS Flow to modify must match existing one");
+      // dynamic to non-dynamic 5QI (or back) on an existing flow is not handled: it is what the AMF asks for
+      if (dst_qos->fiveQI_type != q_in->fiveQI_type) {
+        LOG_E(NR_RRC, "QoS flow QFI=%d: change of the 5QI type is not handled. Skipping QoS flow.\n", q_in->qfi);
+        continue;
+      }
       LOG_I(NR_RRC, "Updating QoS for QFI=%d\n", q_in->qfi);
-      DevAssert(dst_qos->fiveQI_type == q_in->fiveQI_type);
 
       dst_qos->qfi = q_in->qfi;
       dst_qos->arp = q_in->arp;
@@ -1147,7 +1151,11 @@ static void nr_rrc_update_pdusession(gNB_RRC_INST *rrc,
   dst->pdusession_id = sessMod->pdusession_id;
   dst->nas_pdu = sessMod->nas_pdu;
   dst->nssai = sessMod->nssai;
-  DevAssert(dst->qos.data);
+  // a session added as failed (unknown ID in an earlier item of the same request) has no QoS list
+  if (!dst->qos.data) {
+    LOG_E(NR_RRC, "UE %d: PDU session %d cannot be modified\n", UE->rrc_ue_id, dst->pdusession_id);
+    return;
+  }
 
   nr_rrc_apply_qos_add_modify(rrc, UE, dst, transfer, e1_req, drb_needs_e1_refresh);
   nr_rrc_apply_qos_release(UE, dst, transfer, drb_needs_e1_refresh);
@@ -1619,6 +1627,11 @@ void rrc_gNB_process_HandoverCommand(gNB_RRC_INST *rrc, const ngap_handover_comm
     return;
   }
   gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
+  // only for a UE we prepared a handover for
+  if (!UE->ho_context || !UE->ho_context->source || !UE->ho_context->source->ho_cancel) {
+    LOG_W(NR_RRC, "UE %d: Handover Command without handover preparation, ignoring\n", UE->rrc_ue_id);
+    return;
+  }
 
   byte_array_t buffer = doRRCReconfiguration_from_HandoverCommand(msg->handoverCommand);
   if (!buffer.buf || buffer.len == 0) {
