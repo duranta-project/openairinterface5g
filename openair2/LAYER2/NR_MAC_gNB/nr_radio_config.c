@@ -2325,11 +2325,9 @@ static NR_PUCCH_Config_t *config_pucch(const nr_mac_config_t *configuration,
                                        int scs,
                                        int uid)
 {
-  if(uecap) {
-    long *pucch_F0_2WithoutFH = uecap->phy_Parameters.phy_ParametersFRX_Diff->pucch_F0_2WithoutFH;
-    AssertFatal(pucch_F0_2WithoutFH == NULL,
-                "UE does not support PUCCH F0 without frequency hopping. Current configuration is without FH\n");
-  }
+  // capabilities are what the UE declares: phy-ParametersFRX-Diff is optional, and notSupported is a legal value
+  if (uecap && uecap->phy_Parameters.phy_ParametersFRX_Diff && uecap->phy_Parameters.phy_ParametersFRX_Diff->pucch_F0_2WithoutFH)
+    LOG_W(NR_MAC, "UE does not support PUCCH F0 without frequency hopping, but the configuration is without FH\n");
   NR_PUCCH_Config_t *pucch_Config = calloc(1, sizeof(*pucch_Config));
   pucch_Config->resourceSetToAddModList = calloc(1, sizeof(*pucch_Config->resourceSetToAddModList));
   pucch_Config->resourceSetToReleaseList = NULL;
