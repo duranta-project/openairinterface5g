@@ -16,6 +16,7 @@
 #include "sdap_test_shim.h"
 extern "C" {
 #include "common/utils/LOG/log.h"
+#include "common/utils/pktbuf/pktbuf.h"
 }
 
 using l2::Bytes;
@@ -216,6 +217,18 @@ TEST_F(sdap_ue, ul_default_qfi_gets_ul_header)
   EXPECT_EQ(to_pdcp[0].ue_id, ue);
   EXPECT_EQ(to_pdcp[0].drb_id, 1);
   EXPECT_EQ(to_pdcp[0].data, prepend(0x81, pkt));
+}
+
+/* the TUN read lands in a pool packet and the header is pushed into its
+ * headroom: no copy before PDCP */
+TEST_F(sdap_ue, ul_header_pushed_in_place)
+{
+  shim_tun_bind(ue, psi, tun, 1);
+  test_pdcp_headroom = -1;
+  EXPECT_TRUE(send_ul(ipv4_packet(remote)));
+  ASSERT_EQ(to_pdcp.size(), 1u);
+  EXPECT_FALSE(test_pdcp_borrowed);
+  EXPECT_EQ(test_pdcp_headroom, PKTBUF_HEADROOM - 1);
 }
 
 TEST_F(sdap_ue, ul_mapped_qfi_selects_drb)

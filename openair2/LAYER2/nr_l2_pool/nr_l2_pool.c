@@ -8,17 +8,16 @@
 
 #define JUMBO_SIZE (PKTBUF_HEADROOM + NR_L2_MAX_PDU_SIZE + PKTBUF_TAILROOM)
 
-/* the MTU class holds a 1500 B IP packet with every L2 header */
 static const pktbuf_class_cfg_t drb_classes[] = {
     {0, 32768}, /* piece headers */
     {320, 8192},
-    {1664, 16384},
+    {NR_L2_MTU_CLASS_SIZE, 16384},
     {JUMBO_SIZE, 512},
 };
 
 static const pktbuf_class_cfg_t srb_classes[] = {
     {320, 256},
-    {1664, 256},
+    {NR_L2_MTU_CLASS_SIZE, 256},
     {JUMBO_SIZE, 64},
 };
 

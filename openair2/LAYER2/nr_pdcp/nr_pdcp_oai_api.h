@@ -89,6 +89,9 @@ bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
                           const pdcp_transmission_mode_t mode,
                           const uint32_t *const sourceL2Id,
                           const uint32_t *const destinationL2Id);
+/* as nr_pdcp_data_req_drb(), taking ownership of sdu; an SDU with
+ * PKTBUF_HEADROOM headroom and PKTBUF_TAILROOM tailroom is not copied */
+bool nr_pdcp_data_req_drb_pkt(protocol_ctxt_t *ctxt_pP, const rb_id_t rb_id, const mui_t muiP, pkt_t *sdu);
 
 nr_pdcp_ue_manager_t *nr_pdcp_sdap_get_ue_manager();
 

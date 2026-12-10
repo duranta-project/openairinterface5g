@@ -33,6 +33,19 @@ bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
   return test_pdcp_accept;
 }
 
+int test_pdcp_headroom;
+bool test_pdcp_borrowed;
+
+bool nr_pdcp_data_req_drb_pkt(protocol_ctxt_t *ctxt_pP, const rb_id_t rb_id, const mui_t muiP, pkt_t *sdu)
+{
+  (void)muiP;
+  test_pdcp_headroom = pkt_headroom(sdu);
+  test_pdcp_borrowed = pkt_is_borrowed(sdu);
+  test_on_pdcp(ctxt_pP->rntiMaybeUEid, rb_id, pkt_data(sdu), pkt_len(sdu));
+  pkt_free(sdu);
+  return test_pdcp_accept;
+}
+
 void gtpv1uSendDirect(instance_t instance,
                       ue_id_t ue_id,
                       int bearer_id,

@@ -878,7 +878,13 @@ bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
                           const uint32_t *const destinationL2Id)
 {
   DevAssert(srb_flagP == SRB_FLAG_NO);
+  pkt_t sdu = pkt_borrow(sdu_buffer, sdu_buffer_size);
+  return nr_pdcp_data_req_drb_pkt(ctxt_pP, rb_id, muiP, &sdu);
+}
 
+bool nr_pdcp_data_req_drb_pkt(protocol_ctxt_t *ctxt_pP, const rb_id_t rb_id, const mui_t muiP, pkt_t *sdu)
+{
+  int sdu_buffer_size = pkt_len(sdu);
   LOG_D(PDCP, "%s() called, size %d\n", __func__, sdu_buffer_size);
   nr_pdcp_ue_t *ue;
   nr_pdcp_entity_t *rb;
@@ -902,6 +908,7 @@ bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
   if (rb == NULL) {
     nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
     LOG_E(PDCP, "[UE %lx] DRB %ld not found\n", ue_id, rb_id);
+    pkt_free(sdu);
     return 0;
   }
 
@@ -910,11 +917,11 @@ bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
   /* Flow control precheck before PDCP SN. On DROP, precheck may send a poll-only DBS refresh. */
   if (nr_up_transfer_user_data_precheck(ue_id, rb_id, max_size) == NR_UP_TRANSFER_DROP) {
     nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
+    pkt_free(sdu);
     return 0;
   }
 
-  pkt_t *sdu = pkt_copy_in(nr_l2_pool(false), PKTBUF_HEADROOM, sdu_buffer, sdu_buffer_size);
-  pkt_t *pdu = sdu ? rb->process_sdu(rb, sdu, muiP) : NULL;
+  pkt_t *pdu = rb->process_sdu(rb, sdu, muiP);
   if (pdu == NULL) {
     nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
     return 0;

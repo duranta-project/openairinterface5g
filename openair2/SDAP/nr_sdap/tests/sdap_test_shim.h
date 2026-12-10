@@ -55,6 +55,9 @@ void shim_parse_ul_hdr(uint8_t byte, uint8_t *qfi, bool *r, bool *dc);
 void test_on_pdcp(uint64_t ue_id, int drb_id, const uint8_t *buf, int size);
 void test_on_gtp(uint64_t ue_id, int pdusession_id, int qfi, const uint8_t *buf, int size);
 extern bool test_pdcp_accept;
+/* headroom left and whether it was borrowed, of the last packet given to nr_pdcp_data_req_drb_pkt() */
+extern int test_pdcp_headroom;
+extern bool test_pdcp_borrowed;
 
 #ifdef __cplusplus
 }

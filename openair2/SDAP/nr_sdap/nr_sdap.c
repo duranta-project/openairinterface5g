@@ -12,6 +12,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/uio.h>
+#include "openair2/LAYER2/nr_l2_pool/nr_l2_pool.h"
 #include "nr_sdap_entity.h"
 #include "common/utils/LOG/log.h"
 #include "intertask_interface.h"
@@ -52,13 +54,13 @@ bool sdap_data_req(protocol_ctxt_t *ctxt_p,
     return 0;
   }
 
+  pkt_t sdu = pkt_borrow(sdu_buffer, sdu_buffer_size);
   return sdap_entity->tx_entity(sdap_entity,
                                 ctxt_p,
                                 srb_flag,
                                 mui,
                                 confirm,
-                                sdu_buffer_size,
-                                sdu_buffer,
+                                &sdu,
                                 pt_mode,
                                 sourceL2Id,
                                 destinationL2Id,
@@ -97,7 +99,13 @@ typedef struct sdap_tun_idle_listener_arg_s {
  * @return false when the reader must stop (fd closed, EOF or read error) */
 bool nr_sdap_tun_read_ul(nr_sdap_entity_t *entity, char *rx_buf, int buf_size)
 {
-  int len = read(entity->tun.sock, rx_buf, buf_size);
+  /* read into a pool packet with headroom for the SDAP and PDCP headers; a
+   * packet longer than its window continues in rx_buf and is copied */
+  pkt_t *p = pkt_alloc(nr_l2_pool(false), PKTBUF_HEADROOM, NR_L2_MTU_PAYLOAD);
+  struct iovec iov[2] = {{.iov_base = p ? pkt_data(p) : NULL, .iov_len = p ? pkt_len(p) : 0}, {.iov_base = rx_buf, .iov_len = buf_size}};
+  int len = readv(entity->tun.sock, iov, 2);
+  if (len <= 0)
+    pkt_free(p);
   if (len == -1) {
     if (errno == EINTR)
       return true; // interrupted system call
@@ -121,6 +129,25 @@ bool nr_sdap_tun_read_ul(nr_sdap_entity_t *entity, char *rx_buf, int buf_size)
 
   LOG_D(SDAP, "read data of size %d\n", len);
 
+  if (p != NULL && len <= (int)pkt_len(p)) {
+    pkt_trim_tail(p, pkt_len(p) - len);
+  } else {
+    pkt_t *big = pkt_alloc(nr_l2_pool(false), PKTBUF_HEADROOM, len);
+    if (big != NULL) {
+      int head = p ? pkt_len(p) : 0;
+      if (head)
+        memcpy(pkt_data(big), pkt_data(p), head);
+      memcpy(pkt_data(big) + head, rx_buf, len - head);
+    }
+    pkt_free(p);
+    p = big;
+    if (p == NULL) {
+      LOG_E(SDAP, "no packet buffer for an UL packet of %d B, drop\n", len);
+      return true;
+    }
+  }
+  uint8_t *data = pkt_data(p);
+
   protocol_ctxt_t ctxt = {.enb_flag = entity->tun.is_gnb, .rntiMaybeUEid = entity->tun.ue_id};
 
   bool dc = entity->tun.is_gnb ? false : SDAP_HDR_UL_DATA_PDU;
@@ -128,7 +155,7 @@ bool nr_sdap_tun_read_ul(nr_sdap_entity_t *entity, char *rx_buf, int buf_size)
   uint8_t qfi;
   if (!entity->tun.is_gnb && entity->use_packet_filters) {
     // UE uplink packet matching based on packet filters
-    qfi = nr_sdap_match_ul_packet(entity, (uint8_t *)rx_buf, len);
+    qfi = nr_sdap_match_ul_packet(entity, data, len);
   } else {
     // gNB or packet filters disabled: use fixed QFI
     qfi = entity->qfi;
@@ -139,8 +166,7 @@ bool nr_sdap_tun_read_ul(nr_sdap_entity_t *entity, char *rx_buf, int buf_size)
                     SRB_FLAG_NO,
                     RLC_MUI_UNDEFINED,
                     RLC_SDU_CONFIRM_NO,
-                    len,
-                    (unsigned char *)rx_buf,
+                    p,
                     PDCP_TRANSMISSION_MODE_DATA,
                     NULL,
                     NULL,
