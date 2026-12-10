@@ -583,23 +583,6 @@ static Bytes amd_pdu(int sn_len, int si, int sn, int so, const Bytes &data)
   return pdu;
 }
 
-static int ack_sn(int sn_len, const Bytes &status)
-{
-  /* D/C, CPT, then ACK_SN */
-  const uint32_t head = (status[0] << 16) | (status[1] << 8) | status[2];
-  return (head >> (20 - sn_len)) & ((1 << sn_len) - 1);
-}
-
-static void set_ack_sn(int sn_len, Bytes &status, int ack)
-{
-  uint32_t head = (status[0] << 16) | (status[1] << 8) | status[2];
-  const uint32_t mask = ((1u << sn_len) - 1) << (20 - sn_len);
-  head = (head & ~mask) | ((uint32_t)ack << (20 - sn_len));
-  status[0] = head >> 16;
-  status[1] = head >> 8;
-  status[2] = head;
-}
-
 /* the receiving entity gets every byte the STATUS PDU does not NACK, then
  * t-Reassembly expires: it must generate this STATUS PDU */
 TEST(rlc_status, transmit)
@@ -635,20 +618,6 @@ TEST(rlc_status, transmit)
     int size = e->generate_pdu(e.get(), (char *)status.data(), status.size());
     status.resize(std::max(size, 0));
     ASSERT_EQ(status.size(), g.pdu.size());
-    /* OAI sets ACK_SN to the SN after the last NACK_SN (generate_status()),
-     * not to RX_Highest_Status (TS 38.322 5.3.4): the SDUs received after the
-     * last missing one are acknowledged by a later STATUS PDU */
-    const int sn_len = g.fields.num("sn_len");
-    const int ack = ack_sn(sn_len, status);
-    int last_nack = -1;
-    if (!g.parts.empty()) {
-      const Fields &n = g.parts.back();
-      last_nack = (n.num("nack_sn") + (n.num("e3") ? n.num("range") - 1 : 0)) % (1 << sn_len);
-    }
-    if (ack != g.fields.num("ack_sn")) {
-      EXPECT_EQ(ack, (last_nack + 1) % (1 << sn_len)) << "ACK_SN neither the golden one nor last NACK_SN + 1";
-    }
-    set_ack_sn(sn_len, status, g.fields.num("ack_sn"));
     EXPECT_EQ(status, g.pdu);
   }
 }

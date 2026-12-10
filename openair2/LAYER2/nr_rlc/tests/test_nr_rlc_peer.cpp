@@ -559,12 +559,12 @@ TEST(nr_rlc_peer, am_status_nack_and_so_ranges)
   m.time(35);
   EXPECT_TRUE(make_pdu(*m.rx, 1000).empty());
   m.time(36);
-  /* today: ACK_SN = last NACK_SN + 1 = 3; 38.322 5.3.4 says ACK_SN = SN of the
-   * next not received SDU not indicated as missing, that is 4 (SN 3 was received) */
+  /* ACK_SN is the SN of the next not received SDU not indicated as missing,
+   * that is 4 (SN 3 was received) */
   Bytes status = make_pdu(*m.rx, 1000);
-  EXPECT_EQ(l2::to_hex(status), l2::to_hex(l2::from_hex("00 03 80  00 18  00 24 0064 00c7")));
+  EXPECT_EQ(l2::to_hex(status), l2::to_hex(l2::from_hex("00 04 80  00 18  00 24 0064 00c7")));
   rx_pdu(*m.tx, status);
-  EXPECT_EQ(m.tx->acked, std::vector<int>{0});
+  EXPECT_EQ(m.tx->acked, (std::vector<int>{0, 3}));
   nr_rlc_entity_buffer_status_t bs = buffer_status(*m.tx, 1000);
   EXPECT_EQ(bs.tx_size, 0);
   EXPECT_EQ(bs.retx_size, 102 + 104);
@@ -573,11 +573,11 @@ TEST(nr_rlc_peer, am_status_nack_and_so_ranges)
   m.time(70);
   EXPECT_TRUE(make_pdu(*m.rx, 1000).empty());
   m.time(71);
-  /* today: ACK_SN 5; 38.322 5.3.4: 6 */
+  /* ACK_SN 6 */
   status = make_pdu(*m.rx, 1000);
-  EXPECT_EQ(l2::to_hex(status), l2::to_hex(l2::from_hex("00 05 80  00 18  00 2c 0064 00c7  00 40")));
+  EXPECT_EQ(l2::to_hex(status), l2::to_hex(l2::from_hex("00 06 80  00 18  00 2c 0064 00c7  00 40")));
   rx_pdu(*m.tx, status);
-  EXPECT_EQ(m.tx->acked, (std::vector<int>{0, 3}));
+  EXPECT_EQ(m.tx->acked, (std::vector<int>{0, 3, 5}));
   bs = buffer_status(*m.tx, 1000);
   EXPECT_EQ(bs.retx_size, 102 + 104 + 102);
 
@@ -624,9 +624,8 @@ TEST(nr_rlc_peer, am_status_nack_range_sn18)
   }
   EXPECT_EQ(l2::to_hex(make_pdu(*m.rx, 1000)), "000004") << "ACK_SN 1 in an 18-bit STATUS PDU";
   m.time(12);
-  /* ACK_SN 4 (today: last NACK + 1; 38.322 5.3.4 says 6), E1;
-   * NACK_SN 1, E3, NACK range 3 */
-  EXPECT_EQ(l2::to_hex(make_pdu(*m.rx, 1000)), l2::to_hex(l2::from_hex("00 00 12  00 00 48 03")));
+  /* ACK_SN 6, E1; NACK_SN 1, E3, NACK range 3 */
+  EXPECT_EQ(l2::to_hex(make_pdu(*m.rx, 1000)), l2::to_hex(l2::from_hex("00 00 1a  00 00 48 03")));
 }
 
 /* A STATUS PDU NACKs the part of an SDU not sent yet (its first transmission
@@ -943,8 +942,8 @@ TEST(nr_rlc_peer, am_t_reassembly)
     if (status.empty())
       continue;
     status_at.push_back(t);
-    /* ACK_SN 1 (today; 38.322 5.3.4: 3), NACK_SN 0 */
-    EXPECT_EQ(l2::to_hex(status), l2::to_hex(l2::from_hex("00 01 80 00 00")));
+    /* ACK_SN 3, NACK_SN 0 */
+    EXPECT_EQ(l2::to_hex(status), l2::to_hex(l2::from_hex("00 03 80 00 00")));
   }
   /* expiry at 5 + 15; the timer is not restarted since nothing is beyond
    * RX_Highest_Status + 1 */
@@ -1053,7 +1052,7 @@ TEST(nr_rlc_peer, am_buffer_status)
     bs = buffer_status(*m.rx, 1000);
     Bytes status = make_pdu(*m.rx, 1000);
     EXPECT_EQ(bs.status_size, (int)status.size());
-    /* NACK_SN 0 with SO 40..end; ACK_SN 1 (today; 38.322 5.3.4: 2) */
+    /* NACK_SN 0 with SO 40..end; ACK_SN 2 */
     EXPECT_EQ(bs.status_size, 3 + h + 4) << "ACK + NACK_SN with SO";
     rx_pdu(*m.tx, status);
     bs = buffer_status(*m.tx, 1000);

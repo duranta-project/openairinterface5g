@@ -1427,6 +1427,7 @@ static int generate_status(nr_rlc_entity_am_t *entity, char *buffer, int size)
   int                  e1_bit;
   int                  generation_truncated;
   int                  ln;
+  int                  truncated = 0;
   unsigned char        *so_end_address = NULL;
 
   /* if not enough room, do nothing */
@@ -1471,12 +1472,18 @@ static int generate_status(nr_rlc_entity_am_t *entity, char *buffer, int size)
       so_end_address[0] = 0xff;
       so_end_address[1] = 0xff;
     }
+    truncated |= generation_truncated;
 
     cur = m.next;
   }
 
-  /* put ack_sn, which is last_nack + 1 */
-  ack_sn = (last_nack + 1) % entity->sn_modulus;
+  /* 38.322 5.3.4: ACK_SN is the SN of the next not received SDU not
+   * indicated as missing: RX_Highest_Status when all the NACKs fit, else the
+   * SN after the last NACK put */
+  if (truncated)
+    ack_sn = (last_nack + 1) % entity->sn_modulus;
+  else
+    ack_sn = entity->rx_highest_status;
   if (entity->sn_field_length == 12) {
     buffer[0] = ack_sn >> 8;
     buffer[1] = ack_sn & 255;
