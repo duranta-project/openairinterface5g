@@ -16,4 +16,5 @@ if(ENABLE_TESTS)
   # helpers and tests that link the L2 libraries
   add_subdirectory(tests/ue_mac_dl)
   add_subdirectory(tests/golden)
+  add_subdirectory(tests/fuzz)
 endif()
