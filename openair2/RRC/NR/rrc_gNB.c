@@ -2210,6 +2210,10 @@ static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, 
 
     if (eutra_index == -1)
       return;
+  } else {
+    // criticalExtensionsFuture: there is no capability list to read
+    LOG_E(NR_RRC, "UE %d: UE Capability Information without capabilities, ignoring\n", UE->rrc_ue_id);
+    return;
   }
 
   rrc_gNB_send_NGAP_UE_CAPABILITIES_IND(rrc, UE, ue_cap_info);
@@ -2371,9 +2375,9 @@ static void handle_rrcReconfigurationComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *U
     }
   }
 
-  if (UE->ho_context != NULL) {
+  // target is NULL on the source side of an N2/Xn handover: this complete then answers another reconfiguration
+  if (UE->ho_context != NULL && UE->ho_context->target != NULL) {
     LOG_A(NR_RRC, "handover for UE %d/RNTI %04x complete!\n", UE->rrc_ue_id, UE->rnti);
-    DevAssert(UE->ho_context->target != NULL);
 
     UE->ho_context->target->ho_success(rrc, UE);
     nr_rrc_finalize_ho(UE);
