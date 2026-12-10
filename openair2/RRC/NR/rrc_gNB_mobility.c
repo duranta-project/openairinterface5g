@@ -136,6 +136,7 @@ void nr_rrc_apply_target_context(gNB_RRC_UE_t *UE)
 
   /* update UE RNTI */
   UE->rnti = target_ctx->new_rnti;
+  target_ctx->applied = true;
 }
 
 /* \brief Initiate a handover of UE to a specific target cell handled by this
