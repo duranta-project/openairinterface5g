@@ -363,11 +363,11 @@ static DRB_nGRAN_to_setup_t fill_e1_drb_to_setup(const drb_t *rrc_drb,
  * Initiates the setup of bearer contexts for a given UE by preparing and
  * sending an E1AP Bearer Context Setup Request message to the CU-UP.
  * Precondition: CU-UP association is checked by callers before invocation. */
-void trigger_bearer_setup(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, uint64_t ueAggMaxBitRateDownlink)
+bool trigger_bearer_setup(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, uint64_t ueAggMaxBitRateDownlink)
 {
   if (ueAggMaxBitRateDownlink == UINT64_MAX) {
     LOG_E(NR_RRC, "UE %d: UE aggregate maximum bitrate must be known by the NG-RAN node\n", UE->rrc_ue_id);
-    return;
+    return false;
   }
   AssertFatal(UE->as_security_active, "logic bug: security should be active when activating DRBs\n");
 
@@ -447,7 +447,7 @@ void trigger_bearer_setup(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, uint64_t ueAggMax
   if (bearer_req.numPDUSessions == 0) {
     LOG_W(NR_RRC, "UE %d: No PDU sessions to setup, skipping bearer context setup\n", UE->rrc_ue_id);
     free_e1ap_context_setup_request(&bearer_req);
-    return;
+    return false;
   }
   /* Limitation: we assume one fixed CU-UP per UE. We base the selection on
    * NSSAI, but the UE might have multiple PDU sessions with differing slices,
@@ -457,6 +457,7 @@ void trigger_bearer_setup(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, uint64_t ueAggMax
   sctp_assoc_t assoc_id = get_new_cuup_for_ue(rrc, UE, cuup_nssai.sst, cuup_nssai.sd);
   rrc->cucp_cuup.bearer_context_setup(assoc_id, &bearer_req);
   free_e1ap_context_setup_request(&bearer_req);
+  return true;
 }
 
 /**
@@ -1622,8 +1623,17 @@ int rrc_gNB_process_Handover_Request(gNB_RRC_INST *rrc, ngap_handover_request_t 
   }
   // Add to UE context lists
   nr_rrc_add_bearers(rrc, UE, msg->nb_of_pdusessions, to_setup);
-  // Trigger bearer setup
-  trigger_bearer_setup(rrc, UE, UE->ambr.dl_br);
+  // Trigger bearer setup: the handover continues on the E1 response, none comes without a PDU session to set up
+  if (!trigger_bearer_setup(rrc, UE, UE->ambr.dl_br)) {
+    ngap_handover_failure_t fail = {
+        .amf_ue_ngap_id = msg->amf_ue_ngap_id,
+        .cause.type = NGAP_CAUSE_RADIO_NETWORK,
+        .cause.value = NGAP_CAUSE_RADIO_NETWORK_HO_FAILURE_IN_TARGET_5GC_NGRAN_NODE_OR_TARGET_SYSTEM,
+    };
+    rrc_gNB_send_NGAP_HANDOVER_FAILURE(rrc, &fail);
+    rrc_remove_ue(rrc, ue_context_p);
+    return -1;
+  }
   return 0;
 }
 
