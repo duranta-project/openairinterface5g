@@ -300,7 +300,14 @@ int decode_ng_handover_request(ngap_handover_request_t *out, const NGAP_NGAP_PDU
   if (LOG_DEBUGFLAG(DEBUG_ASN1))
     xer_fprint(stdout, &asn_DEF_NGAP_SourceNGRANNode_ToTargetNGRANNode_TransparentContainer, source2target);
 
-  // Extract Cell Identity
+  // Extract Cell Identity: the container comes from the source node, the target cell may be an E-UTRA one
+  if (source2target->targetCell_ID.present != NGAP_NGRAN_CGI_PR_nR_CGI
+      || source2target->targetCell_ID.choice.nR_CGI->nRCellIdentity.size != 5) {
+    NGAP_ERROR("Handover Request: target cell is not an NR cell, abort Handover Request decoding\n");
+    free_ng_handover_request(out);
+    ASN_STRUCT_FREE(asn_DEF_NGAP_SourceNGRANNode_ToTargetNGRANNode_TransparentContainer, source2target);
+    return -1;
+  }
   BIT_STRING_TO_NR_CELL_IDENTITY(&source2target->targetCell_ID.choice.nR_CGI->nRCellIdentity, out->nr_cell_id);
 
   // Handover Preparation Information: store and decode
@@ -311,9 +318,12 @@ int decode_ng_handover_request(ngap_handover_request_t *out, const NGAP_NGAP_PDU
                                                         (void **)&hoPrepInformation,
                                                         source2target->rRCContainer.buf,
                                                         source2target->rRCContainer.size);
-  AssertFatal(hoPrep_dec_rval.code == RC_OK && hoPrep_dec_rval.consumed > 0, "Handover Prep Info decode error\n");
-  if (hoPrep_dec_rval.code != RC_OK && !hoPrep_dec_rval.consumed) {
+  if (hoPrep_dec_rval.code != RC_OK || hoPrep_dec_rval.consumed == 0
+      || hoPrepInformation->criticalExtensions.present != NR_HandoverPreparationInformation__criticalExtensions_PR_c1
+      || hoPrepInformation->criticalExtensions.choice.c1->present
+             != NR_HandoverPreparationInformation__criticalExtensions__c1_PR_handoverPreparationInformation) {
     NGAP_ERROR("Failed to decode HandoverPreparationInformation, abort Handover Request decoding\n");
+    ASN_STRUCT_FREE(asn_DEF_NR_HandoverPreparationInformation, hoPrepInformation);
     free_ng_handover_request(out);
     ASN_STRUCT_FREE(asn_DEF_NGAP_SourceNGRANNode_ToTargetNGRANNode_TransparentContainer, source2target);
     return -1;
@@ -332,7 +342,12 @@ int decode_ng_handover_request(ngap_handover_request_t *out, const NGAP_NGAP_PDU
                                               NULL,
                                               ue_CapabilityRAT_ContainerList,
                                               (void **)&out->ue_cap.buf);
-  DevAssert(encoded > 0);
+  if (encoded <= 0) {
+    NGAP_ERROR("Failed to encode the UE capabilities of the Handover Request, abort its decoding\n");
+    ASN_STRUCT_FREE(asn_DEF_NR_HandoverPreparationInformation, hoPrepInformation);
+    free_ng_handover_request(out);
+    return -1;
+  }
   out->ue_cap.len = encoded;
 
   ASN_STRUCT_FREE(asn_DEF_NR_HandoverPreparationInformation, hoPrepInformation);

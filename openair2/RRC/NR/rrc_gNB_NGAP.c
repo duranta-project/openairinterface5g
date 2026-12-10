@@ -1244,6 +1244,8 @@ int rrc_gNB_process_NGAP_PDUSESSION_MODIFY_REQ(const ngap_pdusession_modify_req_
       ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_UNKNOWN_PDU_SESSION_ID};
       pdusession_t session = {.pdusession_id = sessMod->pdusession_id};
       rrc_pdu_session_param_t *added = add_pduSession(&UE->pduSessions, &session);
+      if (!added) // list full: nothing to report this session with
+        continue;
       added->status = PDU_SESSION_STATUS_FAILED;
       added->cause = cause;
     } else {
