@@ -690,7 +690,16 @@ void rrc_gNB_process_f1_setup_req(f1ap_setup_req_t *req, sctp_assoc_t assoc_id)
   // Initialize cell array for this DU
   seq_arr_init(&du->cells, sizeof(nr_rrc_cell_container_t *));
   nr_rrc_du_container_t *du_collision = rrc_add_du(rrc, du);
-  AssertFatal(du_collision == NULL, "rrc_add_du should succeed for new DU (assoc_id %d)", assoc_id);
+  if (du_collision != NULL) {
+    // a second F1 Setup Request on an association that already has a DU (with another gNB-DU ID)
+    LOG_E(NR_RRC, "assoc_id %d already has DU %ld, rejecting requesting gNB-DU\n", assoc_id, du_collision->gNB_DU_id);
+    seq_arr_free(&du->cells, NULL);
+    rrc_free_du_container(du);
+    fail.cause = F1AP_CAUSE_MISC;
+    fail.cause_value = F1AP_CauseMisc_unspecified;
+    rrc->mac_rrc.f1_setup_failure(assoc_id, &fail);
+    return;
+  }
 
   // Build F1 Setup Response
   f1ap_setup_resp_t resp = {.transaction_id = req->transaction_id,
@@ -715,6 +724,7 @@ void rrc_gNB_process_f1_setup_req(f1ap_setup_req_t *req, sctp_assoc_t assoc_id)
       fail.cause = F1AP_CAUSE_RADIO_NETWORK;
       fail.cause_value = F1AP_CauseRadioNetwork_plmn_not_served_by_the_gNB_CU;
       rrc->mac_rrc.f1_setup_failure(assoc_id, &fail);
+      rrc_cleanup_du(rrc, du); // the DU and the cells added so far do not stay behind a rejected setup
       free_f1ap_setup_response(&resp);
       return;
     }
@@ -724,6 +734,7 @@ void rrc_gNB_process_f1_setup_req(f1ap_setup_req_t *req, sctp_assoc_t assoc_id)
       fail.cause = F1AP_CAUSE_MISC;
       fail.cause_value = F1AP_CauseMisc_unspecified;
       rrc->mac_rrc.f1_setup_failure(assoc_id, &fail);
+      rrc_cleanup_du(rrc, du); // the DU and the cells added so far do not stay behind a rejected setup
       free_f1ap_setup_response(&resp);
       return;
     }
@@ -737,6 +748,7 @@ void rrc_gNB_process_f1_setup_req(f1ap_setup_req_t *req, sctp_assoc_t assoc_id)
         fail.cause = F1AP_CAUSE_PROTOCOL;
         fail.cause_value = F1AP_CauseProtocol_semantic_error;
         rrc->mac_rrc.f1_setup_failure(assoc_id, &fail);
+        rrc_cleanup_du(rrc, du); // the DU and the cells added so far do not stay behind a rejected setup
         free_f1ap_setup_response(&resp);
         return;
       }
@@ -762,12 +774,23 @@ void rrc_gNB_process_f1_setup_req(f1ap_setup_req_t *req, sctp_assoc_t assoc_id)
       fail.cause = F1AP_CAUSE_RADIO_NETWORK;
       fail.cause_value = F1AP_CauseRadioNetwork_cell_not_available;
       rrc->mac_rrc.f1_setup_failure(assoc_id, &fail);
+      rrc_cleanup_du(rrc, du); // the DU and the cells added so far do not stay behind a rejected setup
       free_f1ap_setup_response(&resp);
       return;
     }
 
     nr_rrc_cell_container_t *added = rrc_add_cell_to_du(&du->cells, new);
-    AssertFatal(added != NULL, "Failed to add cell %ld to DU %ld\n", new->info.cell_id, du->gNB_DU_id);
+    if (added == NULL) {
+      // e.g. two cells with the same PCI in the request
+      LOG_E(NR_RRC, "Failed to add cell %ld to DU %ld, rejecting requesting gNB-DU\n", new->info.cell_id, du->gNB_DU_id);
+      rrc_rm_cell(rrc, new);
+      rrc_cleanup_du(rrc, du);
+      fail.cause = F1AP_CAUSE_RADIO_NETWORK;
+      fail.cause_value = F1AP_CauseRadioNetwork_cell_not_available;
+      rrc->mac_rrc.f1_setup_failure(assoc_id, &fail);
+      free_f1ap_setup_response(&resp);
+      return;
+    }
     LOG_I(NR_RRC, "DU %ld: Added cell %ld\n", du->gNB_DU_id, new->info.cell_id);
 
     served_cells_to_activate_t cell = {
