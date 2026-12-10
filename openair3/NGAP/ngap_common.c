@@ -27,7 +27,8 @@ void tnl_to_bitstring(BIT_STRING_t *out, const transport_layer_addr_t in)
 
 void bitstring_to_tnl(transport_layer_addr_t *out, const BIT_STRING_t in)
 {
-  if (in.size) {
+  // TransportLayerAddress is extensible: its size is what the peer sends
+  if (in.size > 0 && in.size <= sizeof(out->buffer)) {
     memcpy(out->buffer, in.buf, in.size);
     out->length = in.size;
   }
@@ -262,9 +263,11 @@ pdusession_level_qos_parameter_t fill_qos(uint8_t qfi, const NGAP_QosFlowLevelQo
 static gtpu_tunnel_t decode_TNLInformation(const NGAP_GTPTunnel_t *gTPTunnel_p)
 {
   gtpu_tunnel_t out = {0};
-  // Transport layer address
-  memcpy(out.addr.buffer, gTPTunnel_p->transportLayerAddress.buf, gTPTunnel_p->transportLayerAddress.size);
-  out.addr.length = gTPTunnel_p->transportLayerAddress.size - gTPTunnel_p->transportLayerAddress.bits_unused;
+  // Transport layer address: extensible, its size is what the peer sends (the address stays empty if it does not fit)
+  if (gTPTunnel_p->transportLayerAddress.size <= sizeof(out.addr.buffer)) {
+    memcpy(out.addr.buffer, gTPTunnel_p->transportLayerAddress.buf, gTPTunnel_p->transportLayerAddress.size);
+    out.addr.length = gTPTunnel_p->transportLayerAddress.size - gTPTunnel_p->transportLayerAddress.bits_unused;
+  }
   // GTP tunnel endpoint ID
   OCTET_STRING_TO_INT32(&gTPTunnel_p->gTP_TEID, out.teid);
   return out;

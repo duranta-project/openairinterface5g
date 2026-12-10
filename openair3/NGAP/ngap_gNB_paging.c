@@ -158,7 +158,12 @@ bool decode_ng_paging(ngap_paging_ind_t *out, const NGAP_NGAP_PDU_t *pdu)
   }
 
   // TAI List for Paging (M)
-  NGAP_FIND_PROTOCOLIE_BY_ID(NGAP_PagingIEs_t, ie, container, NGAP_ProtocolIE_ID_id_TAIListForPaging, true);
+  // looked up as optional: a missing mandatory IE makes the macro return -1, which is true for this function
+  NGAP_FIND_PROTOCOLIE_BY_ID(NGAP_PagingIEs_t, ie, container, NGAP_ProtocolIE_ID_id_TAIListForPaging, false);
+  if (ie == NULL) {
+    NGAP_ERROR("Paging without TAI List for Paging\n");
+    return false;
+  }
 
   // Validate TAI list count (1..maxnoofTAIforPaging)
   int tai_count = ie->value.choice.TAIListForPaging.list.count;
