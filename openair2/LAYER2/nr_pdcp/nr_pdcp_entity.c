@@ -188,12 +188,20 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
     return;
   }
 
+  if (entity->rx_size + size - header_size - integrity_size > entity->rx_maxsize) {
+    LOG_W(PDCP, "reordering list full (%d bytes), PDU with COUNT %u discarded\n", entity->rx_size, rcvd_count);
+    entity->stats.rxpdu_dd_pkts++;
+    entity->stats.rxpdu_dd_bytes += size;
+    return;
+  }
+
   sdu = nr_pdcp_new_sdu(rcvd_count,
                         (char *)buffer + header_size,
                         size - header_size - integrity_size,
                         &msg_integrity);
   rx_list_add(entity, sdu);
-  entity->rx_size += size-header_size;
+  // the SDU size, as subtracted when it leaves the list (the MAC-I was counted and never given back)
+  entity->rx_size += sdu->size;
 
   if (rcvd_count >= entity->rx_next) {
     entity->rx_next = rcvd_count + 1;
@@ -822,6 +830,9 @@ nr_pdcp_entity_t *new_nr_pdcp_entity(
   }
 
   ret->type = type;
+  /* bound of the reordering list: the PDUs a UE sends ahead of a gap wait there, for ever on an SRB (t-Reordering
+     infinite). Large enough for a DRB at a few hundred Mbit/s during t-Reordering. */
+  ret->rx_maxsize = type == NR_PDCP_SRB ? 1024 * 1024 : 32 * 1024 * 1024;
 
   ret->recv_pdu        = nr_pdcp_entity_recv_pdu;
   ret->process_sdu     = nr_pdcp_entity_process_sdu;
