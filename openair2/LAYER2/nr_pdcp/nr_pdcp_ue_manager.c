@@ -10,6 +10,7 @@
 #include <inttypes.h>
 
 #include "LOG/log.h"
+#include "common/utils/utils.h"
 
 typedef struct {
   pthread_mutex_t lock;
@@ -123,11 +124,11 @@ void nr_pdcp_manager_remove_ue(nr_pdcp_ue_manager_t *_m, ue_id_t UEid)
 
   ue = m->ue_list[i];
 
-  for (j = 0; j < 2; j++)
+  for (j = 0; j < sizeofArray(ue->srb); j++)
     if (ue->srb[j] != NULL)
       ue->srb[j]->delete_entity(ue->srb[j]);
 
-  for (j = 0; j < 5; j++)
+  for (j = 0; j < sizeofArray(ue->drb); j++)
     if (ue->drb[j] != NULL)
       ue->drb[j]->delete_entity(ue->drb[j]);
 
