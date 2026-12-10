@@ -134,6 +134,24 @@ uint32_t polar_decoder_int16(const int16_t *input,
                              uint16_t messageLength,
                              int aggregation_level);
 
+/// Agreement between a decoded polar codeword and the input LLRs, see polar_decoder_int16_rel()
+typedef struct {
+  uint32_t crc_ref; ///< input: computed only if the decoder returns this value (e.g. the expected RNTI)
+  bool valid; ///< output: true if computed
+  int32_t num; ///< output: sum(LLR_i * (1 - 2 x_i)) over the mother code positions (after rate recovery)
+  int32_t den; ///< output: sum(|LLR_i|) over the same positions, so that num / den is in [-1, 1]
+  int n; ///< output: number of mother code positions carrying received LLRs, min(E, N)
+} polar_decoder_rel_t;
+
+/// polar_decoder_int16() that also computes the agreement of the decoded codeword with the LLRs if rel != NULL
+uint32_t polar_decoder_int16_rel(const int16_t *input,
+                                 uint64_t *out,
+                                 uint8_t ones_flag,
+                                 int8_t messageType,
+                                 uint16_t messageLength,
+                                 int aggregation_level,
+                                 polar_decoder_rel_t *rel);
+
 int8_t polar_decoder_dci(double *input,
                          uint32_t *out,
                          uint8_t listSize,

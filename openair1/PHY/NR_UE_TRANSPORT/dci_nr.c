@@ -526,6 +526,7 @@ void nr_pdcch_unscrambling(c16_t *e_rx,
 /** @brief Unscramble and polar-decode one PDCCH/PSCCH candidate
  * @param e_size rate matching output length E: L*108 for PDCCH, L*18 for PSCCH
  * @param polar_msg_type NR_POLAR_DCI_MESSAGE_TYPE or NR_POLAR_SCI_MESSAGE_TYPE
+ * @param rel if not NULL, agreement of the decoded codeword with the LLRs on CRC match (see polar_decoder_int16_rel())
  * @return the decoded CRC, to be compared against the expected RNTI */
 static uint32_t nr_pdcch_decode_candidate(c16_t *e_rx,
                                           fapi_nr_dl_config_dci_dl_pdu_rel15_t *rel15,
@@ -533,11 +534,12 @@ static uint32_t nr_pdcch_decode_candidate(c16_t *e_rx,
                                           int payload_size,
                                           int e_size,
                                           int8_t polar_msg_type,
-                                          uint64_t payload[2])
+                                          uint64_t payload[2],
+                                          polar_decoder_rel_t *rel)
 {
   int16_t tmp_e[16 * 108];
   nr_pdcch_unscrambling(e_rx, rel15->coreset.scrambling_rnti, e_size, rel15->coreset.pdcch_dmrs_scrambling_id, tmp_e);
-  return polar_decoder_int16(tmp_e, payload, 1, polar_msg_type, payload_size, L);
+  return polar_decoder_int16_rel(tmp_e, payload, 1, polar_msg_type, payload_size, L, rel);
 }
 
 /* Candidates with mostly zero LLRs are not decoded
@@ -717,19 +719,21 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
             dci_length,
             rel15->dci_format_options[k]);
 
+      rnti_t n_rnti = rel15->rnti;
+      polar_decoder_rel_t rel = {.crc_ref = n_rnti};
       const uint32_t crc = nr_pdcch_decode_candidate(&pdcch_e_rx[e_rx_cand_idx],
                                                      rel15,
                                                      L,
                                                      dci_length,
                                                      L * 108,
                                                      NR_POLAR_DCI_MESSAGE_TYPE,
-                                                     dci_estimation);
+                                                     dci_estimation,
+                                                     &rel);
 
-      rnti_t n_rnti = rel15->rnti;
       if (crc == n_rnti) {
         LOG_D(NR_PHY_DCI,
               "(%i.%i) Received DCI indication (rnti %x,dci format %d,n_CCE %d,L %d,payloadSize %d,payload %llx), DMRS coh %.3f "
-              "z %.2f, zero LLRs %d/%d\n",
+              "z %.2f, zero LLRs %d/%d, decoder rho %.3f (K/n %.2f)\n",
               proc->frame_rx,
               proc->nr_slot_rx,
               n_rnti,
@@ -741,7 +745,9 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
               cand_dmrs.coh,
               cand_dmrs.z,
               zero_llrs,
-              n_llr);
+              n_llr,
+              rel.den ? (float)rel.num / rel.den : 0.f,
+              (float)(dci_length + 24) / rel.n);
         AssertFatal(dci_ind->number_of_dcis < sizeofArray(dci_ind->dci_list), "Fix allocation\n");
         fapi_nr_dci_indication_pdu_t *dci = dci_ind->dci_list + dci_ind->number_of_dcis;
         int n_rb, cset_start;
@@ -827,7 +833,8 @@ static void nr_sci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
                                                      dci_length,
                                                      L * 18,
                                                      NR_POLAR_SCI_MESSAGE_TYPE,
-                                                     dci_estimation);
+                                                     dci_estimation,
+                                                     NULL);
 
       rnti_t n_rnti = rel15->rnti;
       if (crc == n_rnti) {
