@@ -433,7 +433,9 @@ static void _nr_rrc_trigger_f1_ho(gNB_RRC_INST *rrc,
   ho_req_ack_t ack = nr_rrc_f1_ho_acknowledge;
   ho_success_t success = nr_rrc_f1_ho_complete;
   ho_cancel_t cancel = nr_rrc_cancel_f1_ho;
-  nr_initiate_handover(rrc, ue, source_cell, &hpi, ack, success, cancel, NULL);
+  // refused (transaction ongoing): no handover context left behind without its callbacks and source cell
+  if (!nr_initiate_handover(rrc, ue, source_cell, &hpi, ack, success, cancel, NULL))
+    nr_rrc_finalize_ho(ue);
   free_byte_array(hpi);
 }
 
