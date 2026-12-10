@@ -254,6 +254,11 @@ bool decode_ul_rrc_message_transfer(const F1AP_F1AP_PDU_t *pdu, f1ap_ul_rrc_mess
   // SRB ID (M)
   F1AP_LIB_FIND_IE(F1AP_ULRRCMessageTransferIEs_t, ie, &pIEs->list, F1AP_ProtocolIE_ID_id_SRBID, true);
   out->srb_id = ie->value.choice.SRBID;
+  // SRBID is extensible (0..3, ...): the receiver indexes its SRBs with it
+  if (ie->value.choice.SRBID < 0 || ie->value.choice.SRBID > 3) {
+    PRINT_ERROR("invalid SRB ID %ld\n", ie->value.choice.SRBID);
+    return false;
+  }
   // RRC-Container (M)
   F1AP_LIB_FIND_IE(F1AP_ULRRCMessageTransferIEs_t, ie, &pIEs->list, F1AP_ProtocolIE_ID_id_RRCContainer, true);
   out->rrc_container = cp_octet_string(&ie->value.choice.RRCContainer, &out->rrc_container_length);
@@ -395,6 +400,11 @@ bool decode_dl_rrc_message_transfer(const F1AP_F1AP_PDU_t *pdu, f1ap_dl_rrc_mess
   // SRB ID (M)
   F1AP_LIB_FIND_IE(F1AP_DLRRCMessageTransferIEs_t, ie, &pIEs->list, F1AP_ProtocolIE_ID_id_SRBID, true);
   out->srb_id = ie->value.choice.SRBID;
+  // SRBID is extensible (0..3, ...): the receiver indexes its SRBs with it
+  if (ie->value.choice.SRBID < 0 || ie->value.choice.SRBID > 3) {
+    PRINT_ERROR("invalid SRB ID %ld\n", ie->value.choice.SRBID);
+    return false;
+  }
   // Execute Duplication (O)
   F1AP_LIB_FIND_IE(F1AP_DLRRCMessageTransferIEs_t, ie, &pIEs->list, F1AP_ProtocolIE_ID_id_ExecuteDuplication, false);
   if (ie) {

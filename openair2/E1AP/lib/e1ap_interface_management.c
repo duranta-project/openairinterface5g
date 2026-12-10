@@ -185,6 +185,13 @@ bool decode_e1ap_cuup_setup_request(const E1AP_E1AP_PDU_t *pdu, e1ap_setup_req_t
         break;
       case E1AP_ProtocolIE_ID_id_SupportedPLMNs:
         _EQ_CHECK_INT(ie->value.present, E1AP_GNB_CU_UP_E1SetupRequestIEs__value_PR_SupportedPLMNs_List);
+        // up to 12 PLMNs in the message, E1AP_MAX_NUM_PLMNS here
+        if (ie->value.choice.SupportedPLMNs_List.list.count > E1AP_MAX_NUM_PLMNS) {
+          PRINT_ERROR("%d supported PLMNs, at most %d handled\n",
+                      ie->value.choice.SupportedPLMNs_List.list.count,
+                      E1AP_MAX_NUM_PLMNS);
+          return false;
+        }
         out->supported_plmns = ie->value.choice.SupportedPLMNs_List.list.count;
 
         for (int i = 0; i < out->supported_plmns; i++) {
