@@ -90,6 +90,65 @@ typedef struct sdap_tun_idle_listener_arg_s {
   int pdu_session_id;
 } sdap_tun_idle_listener_arg_t;
 
+/** @brief Read one SDU from the TUN fd of a SDAP entity and submit it
+ * @param[in] entity SDAP entity whose tun.sock is read
+ * @param[out] rx_buf receive buffer
+ * @param[in] buf_size size of rx_buf
+ * @return false when the reader must stop (fd closed, EOF or read error) */
+bool nr_sdap_tun_read_ul(nr_sdap_entity_t *entity, char *rx_buf, int buf_size)
+{
+  int len = read(entity->tun.sock, rx_buf, buf_size);
+  if (len == -1) {
+    if (errno == EINTR)
+      return true; // interrupted system call
+
+    if (errno == EBADF || errno == EINVAL) {
+      LOG_I(SDAP,
+            "Socket closed, exiting TUN read thread for UE %ld, PDU session %d\n",
+            entity->tun.ue_id,
+            entity->tun.pdusession_id);
+      return false;
+    }
+
+    LOG_E(SDAP, "read() failed: errno %d (%s)\n", errno, strerror(errno));
+    return false;
+  }
+
+  if (len == 0) {
+    LOG_W(SDAP, "TUN socket returned EOF - exiting thread\n");
+    return false;
+  }
+
+  LOG_D(SDAP, "read data of size %d\n", len);
+
+  protocol_ctxt_t ctxt = {.enb_flag = entity->tun.is_gnb, .rntiMaybeUEid = entity->tun.ue_id};
+
+  bool dc = entity->tun.is_gnb ? false : SDAP_HDR_UL_DATA_PDU;
+
+  uint8_t qfi;
+  if (!entity->tun.is_gnb && entity->use_packet_filters) {
+    // UE uplink packet matching based on packet filters
+    qfi = nr_sdap_match_ul_packet(entity, (uint8_t *)rx_buf, len);
+  } else {
+    // gNB or packet filters disabled: use fixed QFI
+    qfi = entity->qfi;
+  }
+
+  entity->tx_entity(entity,
+                    &ctxt,
+                    SRB_FLAG_NO,
+                    RLC_MUI_UNDEFINED,
+                    RLC_SDU_CONFIRM_NO,
+                    len,
+                    (unsigned char *)rx_buf,
+                    PDCP_TRANSMISSION_MODE_DATA,
+                    NULL,
+                    NULL,
+                    qfi,
+                    dc);
+  return true;
+}
+
 static void *sdap_tun_read_thread(void *arg)
 {
   nr_sdap_entity_t *entity = arg;
@@ -99,57 +158,8 @@ static void *sdap_tun_read_thread(void *arg)
   char rx_buf[NL_MAX_PAYLOAD];
   tuntap_reblock(entity->tun.sock);
 
-  while (1) {
-    int len = read(entity->tun.sock, rx_buf, NL_MAX_PAYLOAD);
-    if (len == -1) {
-      if (errno == EINTR)
-        continue; // interrupted system call
-
-      if (errno == EBADF || errno == EINVAL) {
-        LOG_I(SDAP,
-              "Socket closed, exiting TUN read thread for UE %ld, PDU session %d\n",
-              entity->tun.ue_id,
-              entity->tun.pdusession_id);
-        break;
-      }
-
-      LOG_E(SDAP, "read() failed: errno %d (%s)\n", errno, strerror(errno));
-      break;
-    }
-
-    if (len == 0) {
-      LOG_W(SDAP, "TUN socket returned EOF - exiting thread\n");
-      break;
-    }
-
-    LOG_D(SDAP, "read data of size %d\n", len);
-
-    protocol_ctxt_t ctxt = {.enb_flag = entity->tun.is_gnb, .rntiMaybeUEid = entity->tun.ue_id};
-
-    bool dc = entity->tun.is_gnb ? false : SDAP_HDR_UL_DATA_PDU;
-
-    uint8_t qfi;
-    if (!entity->tun.is_gnb && entity->use_packet_filters) {
-      // UE uplink packet matching based on packet filters
-      qfi = nr_sdap_match_ul_packet(entity, (uint8_t *)rx_buf, len);
-    } else {
-      // gNB or packet filters disabled: use fixed QFI
-      qfi = entity->qfi;
-    }
-
-    entity->tx_entity(entity,
-                      &ctxt,
-                      SRB_FLAG_NO,
-                      RLC_MUI_UNDEFINED,
-                      RLC_SDU_CONFIRM_NO,
-                      len,
-                      (unsigned char *)rx_buf,
-                      PDCP_TRANSMISSION_MODE_DATA,
-                      NULL,
-                      NULL,
-                      qfi,
-                      dc);
-  }
+  while (nr_sdap_tun_read_ul(entity, rx_buf, NL_MAX_PAYLOAD))
+    ;
 
   return NULL;
 }
