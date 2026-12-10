@@ -145,6 +145,10 @@ static bool e1_decode_pdcp_config(bearer_context_pdcp_config_t *out, const E1AP_
 {
   out->pDCP_SN_Size_UL = in->pDCP_SN_Size_UL;
   out->pDCP_SN_Size_DL = in->pDCP_SN_Size_DL;
+  // the DRB PDCP entity supports 12 and 18 bit SN (TS 38.323 6.3.2), the same in both directions; the extended sizes are
+  // sidelink/IAB values
+  CHECK_E1AP_DEC(out->pDCP_SN_Size_UL == E1AP_PDCP_SN_Size_s_12 || out->pDCP_SN_Size_UL == E1AP_PDCP_SN_Size_s_18);
+  CHECK_E1AP_DEC(out->pDCP_SN_Size_DL == out->pDCP_SN_Size_UL);
   if (in->discardTimer) {
     out->discardTimer = *in->discardTimer;
   }

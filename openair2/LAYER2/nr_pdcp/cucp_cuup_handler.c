@@ -539,9 +539,13 @@ void e1_bearer_context_modif(const e1ap_bearer_mod_req_t *req)
       }
 
       // PDCP Status received (from source CU-UP)
-      if (to_modif->pdcp_status) {
-        DevAssert(to_modif->pdcp_config);
-        DevAssert(to_modif->pdcp_config->pDCP_SN_Size_DL == to_modif->pdcp_config->pDCP_SN_Size_UL);
+      if (to_modif->pdcp_status && !to_modif->pdcp_config) {
+        // the SN size is needed to split the counts: the decoder ensures DL and UL sizes are equal when present
+        LOG_E(E1AP,
+              "UE %d DRB %ld: PDCP SN Status Information without PDCP Configuration, ignored\n",
+              req->gNB_cu_up_ue_id,
+              to_modif->id);
+      } else if (to_modif->pdcp_status) {
         bool is_sn_len_18 = to_modif->pdcp_config->pDCP_SN_Size_DL == NR_PDCP_Config__drb__pdcp_SN_SizeDL_len18bits;
         nr_pdcp_count_t dl_count = { .hfn = to_modif->pdcp_status->dl_count.hfn, .sn = to_modif->pdcp_status->dl_count.sn};
         nr_pdcp_count_t ul_count = { .hfn = to_modif->pdcp_status->ul_count.hfn, .sn = to_modif->pdcp_status->ul_count.sn};
