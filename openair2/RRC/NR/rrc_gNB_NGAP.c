@@ -177,6 +177,7 @@ static void cp_pdusession_transfer_to_pdusession(pdusession_t *dst, const pduses
   for (uint8_t i = 0; i < src->nb_qos; ++i) {
     if (!add_qos(&dst->qos, &src->qos[i])) {
       LOG_E(NR_RRC, "Failed to add QoS flow %d for PDU session %d\n", src->qos[i].qfi, dst->pdusession_id);
+      dst->qos_refused_qfi[dst->nb_qos_refused++] = src->qos[i].qfi; // reported in the setup response
       continue;
     }
     LOG_I(NR_RRC,
@@ -425,10 +426,17 @@ void trigger_bearer_setup(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, uint64_t ueAggMax
       }
       pdu->DRBnGRanList[pdu->numDRB2Setup++] = fill_e1_drb_to_setup(drb, session, rrc->configuration.um_on_default_drb, UE->redcap_cap);
     }
-    // no DRB when every QoS flow of the session was refused: the session is left out of the bearer context setup
+    // no DRB when every QoS flow of the session was refused: the session is left out of the bearer context setup,
+    // and reported as failed to set up
     if (pdu->numDRB2Setup == 0) {
       LOG_E(NR_RRC, "UE %d: PDU session %d has no DRB to set up, skipping it\n", UE->rrc_ue_id, session->pdusession_id);
       bearer_req.numPDUSessions--;
+      rrc_pdu_session_param_t *s = find_pduSession(&UE->pduSessions, session->pdusession_id);
+      if (s) {
+        s->status = PDU_SESSION_STATUS_FAILED;
+        s->cause =
+            (ngap_cause_t){.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_RADIO_RESOURCES_NOT_AVAILABLE};
+      }
     }
   }
   // Check if we have any PDU sessions to setup
@@ -620,7 +628,18 @@ static pdusession_setup_t fill_ngap_pdusession_setup(pdusession_t *session)
   out.pdusession_id = session->pdusession_id;
   out.pdu_session_type = session->pdu_session_type;
   out.n3_outgoing = cp_gtp_tunnel(session->n3_outgoing);
+  // flows refused when the request was read (5QI, QFI), then flows that got no DRB
+  for (int i = 0; i < session->nb_qos_refused; i++)
+    out.qos_failed[out.nb_qos_failed++] = (typeof(out.qos_failed[0])){
+        .qfi = session->qos_refused_qfi[i],
+        .cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_NOT_SUPPORTED_5QI_VALUE}};
   FOR_EACH_SEQ_ARR(nr_rrc_qos_t *, qos_session, &session->qos) {
+    if (qos_session->drb_id == 0) {
+      out.qos_failed[out.nb_qos_failed++] = (typeof(out.qos_failed[0])){
+          .qfi = qos_session->qos.qfi,
+          .cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_RADIO_RESOURCES_NOT_AVAILABLE}};
+      continue;
+    }
     DevAssert(out.nb_of_qos_flow < MAX_QOS_FLOWS);
     pdusession_associate_qosflow_t *q = &out.associated_qos_flows[out.nb_of_qos_flow++];
     q->qfi = qos_session->qos.qfi;
@@ -648,8 +667,12 @@ void rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(gNB_RRC_INST *rrc, gNB_RRC_UE_
       resp->pdusessions[pdu_sessions_done++] = fill_ngap_pdusession_setup(&session->param);
       session->status = PDU_SESSION_STATUS_ESTABLISHED;
     } else if (session->status != PDU_SESSION_STATUS_ESTABLISHED) {
+      // a session marked failed carries its cause
+      ngap_cause_t cause =
+          session->status == PDU_SESSION_STATUS_FAILED
+              ? session->cause
+              : (ngap_cause_t){.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_UNKNOWN_PDU_SESSION_ID};
       session->status = PDU_SESSION_STATUS_FAILED;
-      ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_UNKNOWN_PDU_SESSION_ID};
       fill_pdu_session_resource_failed_to_setup_item(&resp->pdusessions_failed[pdu_sessions_failed],
                                                      session->param.pdusession_id,
                                                      cause);
@@ -773,11 +796,14 @@ void rrc_gNB_send_NGAP_PDUSESSION_SETUP_RESP(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE
       resp->pdusessions[pdu_sessions_done++] = fill_ngap_pdusession_setup(&session->param);
       session->status = PDU_SESSION_STATUS_ESTABLISHED;
     } else if (session->status != PDU_SESSION_STATUS_ESTABLISHED) {
-      session->status = PDU_SESSION_STATUS_FAILED;
       pdusession_failed_t *fail = &resp->pdusessions_failed[pdu_sessions_failed];
       fail->pdusession_id = session->param.pdusession_id;
-      fail->cause.type = NGAP_CAUSE_RADIO_NETWORK;
-      fail->cause.value = NGAP_CAUSE_RADIO_NETWORK_UNKNOWN_PDU_SESSION_ID;
+      // a session marked failed carries its cause
+      fail->cause =
+          session->status == PDU_SESSION_STATUS_FAILED
+              ? session->cause
+              : (ngap_cause_t){.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_UNKNOWN_PDU_SESSION_ID};
+      session->status = PDU_SESSION_STATUS_FAILED;
       pdu_sessions_failed++;
     }
     resp->nb_of_pdusessions = pdu_sessions_done;
