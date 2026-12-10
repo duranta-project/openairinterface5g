@@ -23,7 +23,7 @@ void nr_rlc_clear_rx_manager(nr_rlc_rx_manager_t *m)
     while (cur) {
       nr_rlc_pdu_t *f = cur;
       cur = cur->next;
-      nr_rlc_free_pdu(f);
+      nr_rlc_free_pdu(NULL, f);
     }
     m->rx_list[i] = 0;
   }

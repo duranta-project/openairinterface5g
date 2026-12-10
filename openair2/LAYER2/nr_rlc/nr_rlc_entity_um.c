@@ -232,7 +232,7 @@ static void reception_actions(nr_rlc_entity_um_t *entity, nr_rlc_pdu_t *pdu)
         /* we don't count PDU header bytes here, so be it */
         entity->common.stats.rxpdu_ow_bytes += p->size;
 
-        nr_rlc_free_pdu(p);
+        nr_rlc_free_pdu(&entity->common.cache, p);
       }
 
       /* if rx_next_reassembly not in reassembly window */
@@ -373,7 +373,7 @@ void nr_rlc_entity_um_recv_pdu(nr_rlc_entity_t *_entity, pkt_t *rx)
     goto discard;
   }
   entity->rx_size += data_size;
-  pdu = nr_rlc_new_pdu(sn, so, is_first, is_last, rx);
+  pdu = nr_rlc_new_pdu(&entity->common.cache, sn, so, is_first, is_last, rx);
   entity->rx_list = nr_rlc_pdu_list_add(sn_compare_rx, entity,
                                         entity->rx_list, pdu);
 
@@ -457,12 +457,7 @@ static nr_rlc_sdu_segment_t *resegment(nr_rlc_sdu_segment_t *sdu,
   if (pdu_header_size + 1 > pdu_size)
     return NULL;
 
-  next = calloc(1, sizeof(nr_rlc_sdu_segment_t));
-  if (next == NULL) {
-    LOG_E(RLC, "%s:%d:%s: out of memory\n", __FILE__, __LINE__,  __FUNCTION__);
-    exit(1);
-  }
-  *next = *sdu;
+  next = nr_rlc_copy_sdu_segment(&entity->common.cache, sdu);
 
   over_size = pdu_header_size + sdu->size - pdu_size;
 
@@ -556,7 +551,7 @@ static int generate_tx_pdu(nr_rlc_entity_um_t *entity, char *buffer, int size)
     time_average_add(entity->common.txsdu_avg_time_to_tx, time_now, waited_time);
   }
 
-  nr_rlc_free_sdu_segment(sdu);
+  nr_rlc_free_sdu_segment(&entity->common.cache, sdu);
 
   return ret;
 }
@@ -627,7 +622,7 @@ void nr_rlc_entity_um_recv_sdu(nr_rlc_entity_t *_entity, pkt_t *in, int sdu_id)
     entity->tx_size -= size;
     return;
   }
-  sdu = nr_rlc_new_sdu(in, sdu_id);
+  sdu = nr_rlc_new_sdu(&entity->common.cache, in, sdu_id);
 
   nr_rlc_sdu_segment_list_append(&entity->tx_list, &entity->tx_end, sdu);
 
@@ -678,7 +673,7 @@ static void check_t_reassembly(nr_rlc_entity_um_t *entity)
     /* we don't count PDU header bytes here, so be it */
     entity->common.stats.rxpdu_dd_bytes += p->size;
 
-    nr_rlc_free_pdu(p);
+    nr_rlc_free_pdu(&entity->common.cache, p);
   }
 
   if (sn_compare_rx(entity, entity->rx_next_highest,
@@ -741,7 +736,7 @@ void nr_rlc_entity_um_discard_sdu(nr_rlc_entity_t *_entity, int sdu_id)
   entity->common.bstatus.tx_size -= compute_pdu_header_size(entity, cur)
                                     + cur->size;
 
-  nr_rlc_free_sdu_segment(cur);
+  nr_rlc_free_sdu_segment(&entity->common.cache, cur);
 }
 
 static void clear_entity(nr_rlc_entity_um_t *entity)
@@ -765,12 +760,12 @@ static void clear_entity(nr_rlc_entity_um_t *entity)
   while (cur_rx != NULL) {
     nr_rlc_pdu_t *p = cur_rx;
     cur_rx = cur_rx->next;
-    nr_rlc_free_pdu(p);
+    nr_rlc_free_pdu(&entity->common.cache, p);
   }
   entity->rx_list = NULL;
   entity->rx_size = 0;
 
-  nr_rlc_free_sdu_segment_list(entity->tx_list);
+  nr_rlc_free_sdu_segment_list(&entity->common.cache, entity->tx_list);
 
   entity->tx_list         = NULL;
   entity->tx_end          = NULL;
@@ -789,6 +784,7 @@ void nr_rlc_entity_um_delete(nr_rlc_entity_t *_entity)
 {
   nr_rlc_entity_um_t *entity = (nr_rlc_entity_um_t *)_entity;
   clear_entity(entity);
+  nr_rlc_header_cache_free(&entity->common.cache);
   time_average_free(entity->common.txsdu_avg_time_to_tx);
   free(entity);
 }

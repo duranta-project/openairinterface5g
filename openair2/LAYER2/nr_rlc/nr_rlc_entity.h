@@ -9,6 +9,7 @@
 
 #include "common/utils/time_stat.h"
 #include "common/utils/pktbuf/pktbuf.h"
+#include "nr_rlc_sdu.h"
 
 #define NR_SDU_MAX 16000   /* max NR PDCP SDU size is 9000, let's take more */
 
@@ -111,6 +112,7 @@ typedef struct nr_rlc_entity_s {
 
   /* pool of the received SDUs and of the segments kept for reassembly */
   pktbuf_pool_t *pool;
+  nr_rlc_header_cache_t cache;
 
   void (*sdu_successful_delivery)(void *sdu_successful_delivery_data, struct nr_rlc_entity_s *entity, int sdu_id);
   void *sdu_successful_delivery_data;

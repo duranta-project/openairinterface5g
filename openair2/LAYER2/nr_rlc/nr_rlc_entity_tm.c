@@ -73,7 +73,7 @@ static int generate_tx_pdu(nr_rlc_entity_tm_t *entity, char *buffer, int size)
   /* update buffer status */
   entity->common.bstatus.tx_size -= sdu->size;
 
-  nr_rlc_free_sdu_segment(sdu);
+  nr_rlc_free_sdu_segment(&entity->common.cache, sdu);
 
   return ret;
 }
@@ -144,7 +144,7 @@ void nr_rlc_entity_tm_recv_sdu(nr_rlc_entity_t *_entity, pkt_t *in, int sdu_id)
     entity->tx_size -= size;
     return;
   }
-  sdu = nr_rlc_new_sdu(in, sdu_id);
+  sdu = nr_rlc_new_sdu(&entity->common.cache, in, sdu_id);
 
   nr_rlc_sdu_segment_list_append(&entity->tx_list, &entity->tx_end, sdu);
 
@@ -183,7 +183,7 @@ static void clear_entity(nr_rlc_entity_tm_t *entity)
   entity->t_log_buffer_full = 0;
   entity->sdu_rejected      = 0;
 
-  nr_rlc_free_sdu_segment_list(entity->tx_list);
+  nr_rlc_free_sdu_segment_list(&entity->common.cache, entity->tx_list);
 
   entity->tx_list         = NULL;
   entity->tx_end          = NULL;
@@ -202,6 +202,7 @@ void nr_rlc_entity_tm_delete(nr_rlc_entity_t *_entity)
 {
   nr_rlc_entity_tm_t *entity = (nr_rlc_entity_tm_t *)_entity;
   clear_entity(entity);
+  nr_rlc_header_cache_free(&entity->common.cache);
   time_average_free(entity->common.txsdu_avg_time_to_tx);
   free(entity);
 }

@@ -167,8 +167,8 @@ TEST_F(l2_budget, ue_user_plane)
   const double sdus = ticks * 4;
   printf("per SDU: DL rx mallocs %.2f copies %.2f, UL tx mallocs %.2f copies %.2f\n",
          ue_rx.mallocs / sdus, ue_rx.copies / sdus, ue_tx.mallocs / sdus, ue_tx.copies / sdus);
-  EXPECT_EQ(ue_rx.mallocs, (uint64_t)sdus) << "DL: the RLC reception entry of each PDU";
-  EXPECT_EQ(ue_tx.mallocs, 2 * (uint64_t)sdus) << "UL: the RLC SDU and its segment";
+  EXPECT_EQ(ue_rx.mallocs, 0u) << "DL: RLC reuses the reception entries it freed";
+  EXPECT_EQ(ue_tx.mallocs, 0u) << "UL: RLC reuses the SDU and segment headers it freed";
   EXPECT_EQ(ue_rx.copies, 0u) << "DL: a whole SDU goes from the MAC PDU to PDCP and is deciphered in place";
   EXPECT_EQ(ue_tx.copies, 0u) << "UL: the SDAP packet becomes the PDCP PDU and is queued by RLC";
 }

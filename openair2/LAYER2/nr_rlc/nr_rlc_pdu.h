@@ -22,10 +22,14 @@ typedef struct nr_rlc_pdu_t {
   struct nr_rlc_pdu_t *next;
 } nr_rlc_pdu_t;
 
-/* takes ownership of pkt, whose window holds the SDU bytes only */
-nr_rlc_pdu_t *nr_rlc_new_pdu(int sn, int so, int is_first, int is_last, pkt_t *pkt);
+struct nr_rlc_header_cache_s;
 
-void nr_rlc_free_pdu(nr_rlc_pdu_t *pdu);
+/* takes ownership of pkt, whose window holds the SDU bytes only; the header
+ * comes from cache if it has one (cache may be NULL) */
+nr_rlc_pdu_t *nr_rlc_new_pdu(struct nr_rlc_header_cache_s *cache, int sn, int so, int is_first, int is_last, pkt_t *pkt);
+
+/* frees pdu's packet and gives its header to cache, or frees it if NULL */
+void nr_rlc_free_pdu(struct nr_rlc_header_cache_s *cache, nr_rlc_pdu_t *pdu);
 
 nr_rlc_pdu_t *nr_rlc_pdu_list_add(
     int (*sn_compare)(void *, int, int), void *sn_compare_data,
