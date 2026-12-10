@@ -2478,6 +2478,28 @@ static void set_sched_pucch_list(NR_UE_sched_ctrl_t *sched_ctrl,
   }
 }
 
+/* Shrink the available, feedback and retransmission lists of HARQ processes of one direction to n processes: the
+   processes n and above are given up, idle or not (their data is recovered by RLC). Needed when a UE with more than
+   16 processes (NTN) goes back to the common search space, where DCI 1_0/0_0 address 16. */
+static void shrink_harq_lists(id_list_t *avail, id_list_t *feedback, id_list_t *retrans, int n)
+{
+  id_list_t *lists[] = {avail, feedback, retrans};
+  for (int k = 0; k < 3; k++) {
+    id_list_t *l = lists[k];
+    int ids[l->len];
+    int m = 0;
+    for (int id = l->head; id >= 0; id = l->next[id])
+      if (id < n)
+        ids[m++] = id;
+    for (int i = 0; i < l->len; i++)
+      l->next[i] = -1;
+    l->head = l->tail = -1;
+    for (int i = 0; i < m; i++)
+      id_list_push_back(l, ids[i]);
+    id_list_resize(l, n);
+  }
+}
+
 static void create_dl_harq_list(NR_UE_sched_ctrl_t *sched_ctrl, const NR_UE_ServingCell_Info_t *sc_info, bool dci_00_10)
 {
   int nrofHARQ = get_nrofHARQ_ProcessesForPDSCH(sc_info);
@@ -2501,9 +2523,15 @@ static void create_dl_harq_list(NR_UE_sched_ctrl_t *sched_ctrl, const NR_UE_Serv
     LOG_D(NR_MAC, "nrofHARQ %d already configured\n", nrofHARQ);
   } else {
     const int old_nrofHARQ = sched_ctrl->available_dl_harq.len;
-    AssertFatal(nrofHARQ > old_nrofHARQ,
-                "cannot resize HARQ list to be smaller (nrofHARQ %d, old_nrofHARQ %d)\n",
-                nrofHARQ, old_nrofHARQ);
+    if (nrofHARQ < old_nrofHARQ) {
+      LOG_W(NR_MAC, "DL HARQ processes %d -> %d: processes %d and above given up\n", old_nrofHARQ, nrofHARQ, nrofHARQ);
+      shrink_harq_lists(&sched_ctrl->available_dl_harq, &sched_ctrl->feedback_dl_harq, &sched_ctrl->retrans_dl_harq, nrofHARQ);
+      for (int pid = nrofHARQ; pid < old_nrofHARQ; pid++) {
+        sched_ctrl->harq_processes[pid].is_waiting = false;
+        sched_ctrl->harq_processes[pid].round = 0;
+      }
+      return;
+    }
     id_list_resize(&sched_ctrl->available_dl_harq, nrofHARQ);
     for (int harq = old_nrofHARQ; harq < nrofHARQ; harq++)
       id_list_push_back(&sched_ctrl->available_dl_harq, harq);
@@ -2528,9 +2556,16 @@ static void create_ul_harq_list(NR_UE_sched_ctrl_t *sched_ctrl, const NR_UE_Serv
     LOG_D(NR_MAC, "nrofHARQ %d already configured\n", nrofHARQ);
   } else {
     const int old_nrofHARQ = sched_ctrl->available_ul_harq.len;
-    AssertFatal(nrofHARQ > old_nrofHARQ,
-                "cannot resize HARQ list to be smaller (nrofHARQ %d, old_nrofHARQ %d)\n",
-                nrofHARQ, old_nrofHARQ);
+    if (nrofHARQ < old_nrofHARQ) {
+      LOG_W(NR_MAC, "UL HARQ processes %d -> %d: processes %d and above given up\n", old_nrofHARQ, nrofHARQ, nrofHARQ);
+      shrink_harq_lists(&sched_ctrl->available_ul_harq, &sched_ctrl->feedback_ul_harq, &sched_ctrl->retrans_ul_harq, nrofHARQ);
+      for (int pid = nrofHARQ; pid < old_nrofHARQ; pid++) {
+        sched_ctrl->ul_harq_processes[pid].is_waiting = false;
+        sched_ctrl->ul_harq_processes[pid].round = 0;
+        sched_ctrl->ul_harq_processes[pid].feedback_slot = -1;
+      }
+      return;
+    }
     id_list_resize(&sched_ctrl->available_ul_harq, nrofHARQ);
     for (int harq = old_nrofHARQ; harq < nrofHARQ; harq++)
       id_list_push_back(&sched_ctrl->available_ul_harq, harq);
