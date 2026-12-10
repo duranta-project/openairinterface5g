@@ -1224,8 +1224,14 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
     if (delay.est_delay != 0) {
       int delay_idx = get_delay_idx(delay.est_delay, MAX_DELAY_COMP);
       c16_t *delay_table = frame_parms->delay_table128[delay_idx];
-      for (int aa = 0; aa < Prx; aa++)
-        mult_complex_vectors(rp[aa][symb], delay_table, rp[aa][symb], nb_re_pucch, 8);
+      /* the row has 128 entries and PUCCH format 2 up to 16 PRBs (192 REs): the integer delay makes the row periodic
+         in k with period 128, so the REs beyond 128 use it again from its start (they read the next row before) */
+      for (int aa = 0; aa < Prx; aa++) {
+        for (int k0 = 0; k0 < nb_re_pucch; k0 += 128) {
+          const int n = min(nb_re_pucch - k0, 128);
+          mult_complex_vectors(rp[aa][symb] + k0, delay_table, rp[aa][symb] + k0, n, 8);
+        }
+      }
     }
     
     // extract again DMRS, and signal, after delay compensation
