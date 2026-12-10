@@ -55,8 +55,12 @@ static void cu_task_handle_sctp_association_resp(instance_t instance, sctp_new_a
 static void cu_task_handle_sctp_data_ind(instance_t instance, sctp_data_ind_t *sctp_data_ind) {
   int result;
   DevAssert(sctp_data_ind != NULL);
-  f1ap_handle_message(instance, sctp_data_ind->assoc_id, sctp_data_ind->stream,
-                      sctp_data_ind->buffer, sctp_data_ind->buffer_length);
+  f1ap_handle_message(instance,
+                      false,
+                      sctp_data_ind->assoc_id,
+                      sctp_data_ind->stream,
+                      sctp_data_ind->buffer,
+                      sctp_data_ind->buffer_length);
   result = itti_free(TASK_UNKNOWN, sctp_data_ind->buffer);
   AssertFatal (result == EXIT_SUCCESS, "Failed to free memory (%d)!\n", result);
 }
