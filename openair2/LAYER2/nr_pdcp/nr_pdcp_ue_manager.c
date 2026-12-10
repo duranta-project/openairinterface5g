@@ -10,6 +10,8 @@
 #include <inttypes.h>
 
 #include "LOG/log.h"
+#include "common/utils/utils.h"
+#include "common/utils/assertions.h"
 
 typedef struct {
   pthread_mutex_t lock;
@@ -65,6 +67,20 @@ void nr_pdcp_manager_unlock(nr_pdcp_ue_manager_t *_m)
 }
 
 /* must be called with lock acquired */
+static void free_ue(nr_pdcp_ue_t *ue)
+{
+  for (int j = 0; j < sizeofArray(ue->srb); j++)
+    if (ue->srb[j] != NULL)
+      ue->srb[j]->delete_entity(ue->srb[j]);
+
+  for (int j = 0; j < sizeofArray(ue->drb); j++)
+    if (ue->drb[j] != NULL)
+      ue->drb[j]->delete_entity(ue->drb[j]);
+
+  pthread_mutex_destroy(&ue->lock);
+  free(ue);
+}
+
 nr_pdcp_ue_t *nr_pdcp_manager_get_ue(nr_pdcp_ue_manager_t *_m, ue_id_t UEid)
 {
   /* TODO: optimze */
@@ -90,6 +106,11 @@ nr_pdcp_ue_t *nr_pdcp_manager_get_ue(nr_pdcp_ue_manager_t *_m, ue_id_t UEid)
   }
 
   m->ue_list[m->ue_count - 1]->ue_id = UEid;
+  pthread_mutexattr_t attr;
+  pthread_mutexattr_init(&attr);
+  pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+  pthread_mutex_init(&m->ue_list[m->ue_count - 1]->lock, &attr);
+  pthread_mutexattr_destroy(&attr);
 
   return m->ue_list[m->ue_count-1];
 }
@@ -100,7 +121,6 @@ void nr_pdcp_manager_remove_ue(nr_pdcp_ue_manager_t *_m, ue_id_t UEid)
   nr_pdcp_ue_manager_internal_t *m = _m;
   nr_pdcp_ue_t *ue;
   int i;
-  int j;
 
   for (i = 0; i < m->ue_count; i++)
     if (m->ue_list[i]->ue_id == UEid)
@@ -112,16 +132,9 @@ void nr_pdcp_manager_remove_ue(nr_pdcp_ue_manager_t *_m, ue_id_t UEid)
   }
 
   ue = m->ue_list[i];
-
-  for (j = 0; j < 2; j++)
-    if (ue->srb[j] != NULL)
-      ue->srb[j]->delete_entity(ue->srb[j]);
-
-  for (j = 0; j < 5; j++)
-    if (ue->drb[j] != NULL)
-      ue->drb[j]->delete_entity(ue->drb[j]);
-
-  free(ue);
+  ue->removed = true;
+  if (ue->refs == 0)
+    free_ue(ue);
 
   m->ue_count--;
   if (m->ue_count == 0) {
@@ -198,4 +211,49 @@ bool nr_pdcp_get_first_ue_id(nr_pdcp_ue_manager_t *_m, ue_id_t *ret)
     return false;
   *ret = m->ue_list[0]->ue_id;
   return true;
+}
+
+nr_pdcp_ue_t *nr_pdcp_manager_get_ue_locked(nr_pdcp_ue_manager_t *m, ue_id_t UEid)
+{
+  nr_pdcp_manager_lock(m);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(m, UEid);
+  ue->refs++;
+  nr_pdcp_manager_unlock(m);
+  if (pthread_mutex_lock(&ue->lock))
+    abort();
+  return ue;
+}
+
+void nr_pdcp_manager_release_ue(nr_pdcp_ue_manager_t *m, nr_pdcp_ue_t *ue)
+{
+  nr_pdcp_manager_lock(m);
+  ue->refs--;
+  if (ue->refs == 0 && ue->removed)
+    free_ue(ue);
+  nr_pdcp_manager_unlock(m);
+}
+
+void nr_pdcp_manager_put_ue(nr_pdcp_ue_manager_t *m, nr_pdcp_ue_t *ue)
+{
+  if (pthread_mutex_unlock(&ue->lock))
+    abort();
+  nr_pdcp_manager_release_ue(m, ue);
+}
+
+int nr_pdcp_manager_hold_ues(nr_pdcp_ue_manager_t *_m, nr_pdcp_ue_t ***ues, int *cap)
+{
+  nr_pdcp_ue_manager_internal_t *m = _m;
+  nr_pdcp_manager_lock(m);
+  int n = m->ue_count;
+  if (n > *cap) {
+    *ues = realloc(*ues, n * sizeof(**ues));
+    AssertFatal(*ues != NULL, "out of memory\n");
+    *cap = n;
+  }
+  for (int i = 0; i < n; i++) {
+    (*ues)[i] = m->ue_list[i];
+    (*ues)[i]->refs++;
+  }
+  nr_pdcp_manager_unlock(m);
+  return n;
 }

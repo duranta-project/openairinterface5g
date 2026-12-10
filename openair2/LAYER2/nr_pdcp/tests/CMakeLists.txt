@@ -35,3 +35,7 @@ add_executable(test_nr_pdcp_peer
                ../nr_pdcp_integrity_nia2.c)
 target_link_libraries(test_nr_pdcp_peer PRIVATE l2_harness nr_pdcp_snow3g GTest::gtest minimal_lib SECURITY nr_l2_pool)
 l2_add_test(test_nr_pdcp_peer test_nr_pdcp_peer)
+
+add_executable(test_nr_pdcp_ue_manager test_nr_pdcp_ue_manager.cpp ../nr_pdcp_ue_manager.c)
+target_link_libraries(test_nr_pdcp_ue_manager PRIVATE GTest::gtest minimal_lib pthread)
+l2_add_test(test_nr_pdcp_ue_manager test_nr_pdcp_ue_manager)

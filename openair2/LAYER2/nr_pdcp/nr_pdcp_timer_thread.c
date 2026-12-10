@@ -10,6 +10,8 @@
 #include <stdint.h>
 
 #include "LOG/log.h"
+#include "common/utils/utils.h"
+#include "common/utils/assertions.h"
 
 static pthread_mutex_t   timer_thread_mutex   = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t    timer_thread_cond    = PTHREAD_COND_INITIALIZER;
@@ -19,7 +21,8 @@ static void *nr_pdcp_timer_thread(void *_nr_pdcp_ue_manager)
 {
   pthread_setname_np(pthread_self(),"pdcp_timer");
   nr_pdcp_ue_manager_t *nr_pdcp_ue_manager = (nr_pdcp_ue_manager_t *)_nr_pdcp_ue_manager;
-  nr_pdcp_ue_t         **ue_list;
+  nr_pdcp_ue_t         **ues = NULL;
+  int                  cap = 0;
   int                  ue_count;
   int                  i;
   int                  j;
@@ -32,22 +35,19 @@ static void *nr_pdcp_timer_thread(void *_nr_pdcp_ue_manager)
     curtime = timer_thread_curtime;
     if (pthread_mutex_unlock(&timer_thread_mutex) != 0) abort();
 
-    nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-
-    ue_list  = nr_pdcp_manager_get_ue_list(nr_pdcp_ue_manager);
-    ue_count = nr_pdcp_manager_get_ue_count(nr_pdcp_ue_manager);
+    ue_count = nr_pdcp_manager_hold_ues(nr_pdcp_ue_manager, &ues, &cap);
     for (i = 0; i < ue_count; i++) {
-      for (j = 0; j < 2; j++) {
-        if (ue_list[i]->srb[j] != NULL)
-          ue_list[i]->srb[j]->set_time(ue_list[i]->srb[j], curtime);
-      }
-      for (j = 0; j < 5; j++) {
-        if (ue_list[i]->drb[j] != NULL)
-          ue_list[i]->drb[j]->set_time(ue_list[i]->drb[j], curtime);
-      }
+      nr_pdcp_ue_t *ue = ues[i];
+      if (pthread_mutex_lock(&ue->lock))
+        abort();
+      for (j = 0; j < sizeofArray(ue->srb); j++)
+        if (ue->srb[j] != NULL)
+          ue->srb[j]->set_time(ue->srb[j], curtime);
+      for (j = 0; j < sizeofArray(ue->drb); j++)
+        if (ue->drb[j] != NULL)
+          ue->drb[j]->set_time(ue->drb[j], curtime);
+      nr_pdcp_manager_put_ue(nr_pdcp_ue_manager, ue);
     }
-
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
   }
 
   return NULL;
