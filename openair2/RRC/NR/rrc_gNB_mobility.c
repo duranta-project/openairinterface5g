@@ -783,6 +783,18 @@ void nr_rrc_trigger_n2_ho(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, const nr_neighbou
     return;
   }
 
+  /* checked first: the measurement reports of the UE keep coming during a handover, and building the
+     HandoverPreparationInformation takes the NAS PDUs waiting for the next reconfiguration */
+  if (ue->ho_context != NULL) {
+    LOG_E(NR_RRC, "Ongoing handover for UE %d, cannot trigger new\n", ue->rrc_ue_id);
+    return;
+  }
+  nr_rrc_cell_container_t *source_cell = rrc_get_pcell_for_ue(rrc, ue);
+  if (source_cell == NULL) {
+    LOG_E(NR_RRC, "No source cell found for UE %d\n", ue->rrc_ue_id);
+    return;
+  }
+
   byte_array_t hoPrepInfo = rrc_gNB_generate_HandoverPreparationInformation(rrc, ue);
   if (hoPrepInfo.len < 0) {
     free_byte_array(hoPrepInfo);
@@ -791,18 +803,7 @@ void nr_rrc_trigger_n2_ho(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, const nr_neighbou
   }
 
   // allocate context for source
-  if (ue->ho_context != NULL) {
-    LOG_E(NR_RRC, "Ongoing handover for UE %d, cannot trigger new\n", ue->rrc_ue_id);
-    return;
-  }
-
   ue->ho_context = alloc_ho_ctx(HO_CTX_SOURCE);
-  nr_rrc_cell_container_t *source_cell = rrc_get_pcell_for_ue(rrc, ue);
-  if (source_cell == NULL) {
-    LOG_E(NR_RRC, "No source cell found for UE %d\n", ue->rrc_ue_id);
-    free_byte_array(hoPrepInfo);
-    return;
-  }
   ue->ho_context->source->cell = source_cell;
   ue->ho_context->source->target_nci = neighbour_config->nrcell_id;
   ue->ho_context->source->ho_status_transfer = rrc_gNB_send_NGAP_ul_ran_status_transfer;
