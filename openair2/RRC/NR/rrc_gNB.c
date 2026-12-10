@@ -2504,6 +2504,26 @@ static void rrc_gNB_generate_UECapabilityEnquiry(gNB_RRC_INST *rrc, gNB_RRC_UE_t
   nr_rrc_transfer_protected_rrc_message(rrc, ue, DL_SCH_LCID_DCCH, msg_id, buffer, size);
 }
 
+/** @brief The UE rejected the SecurityModeCommand: the Initial Context Setup fails (TS 38.413 §8.3.1.3) */
+static void handle_securityModeFailure(gNB_RRC_UE_t *UE, const NR_SecurityModeFailure_t *failure)
+{
+  const long xid = failure->rrc_TransactionIdentifier;
+  if (UE->xids[xid] != RRC_SECURITY_MODE_COMMAND) {
+    LOG_E(NR_RRC, "UE %d: SecurityModeFailure with xid %ld without SecurityModeCommand, ignoring\n", UE->rrc_ue_id, xid);
+    return;
+  }
+  UE->xids[xid] = RRC_ACTION_NONE;
+  LOG_E(NR_RRC, "UE %d: received SecurityModeFailure, send Initial Context Setup Failure\n", UE->rrc_ue_id);
+
+  /* The AMF may consider the NAS PDUs of the request as not delivered: do not send them later */
+  free_initial_pdus(UE);
+  while (!STAILQ_EMPTY(&UE->nas_queue))
+    free_byte_array(rrc_gNB_dequeue_nas(UE));
+
+  ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_FAILURE_IN_RADIO_INTERFACE_PROCEDURE};
+  rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_FAIL(UE->rrc_ue_id, cause);
+}
+
 static int rrc_gNB_decode_dcch(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *msg)
 {
   /* we look up by CU UE ID! Do NOT change back to RNTI! */
@@ -2617,8 +2637,7 @@ static int rrc_gNB_decode_dcch(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *m
       }
 
       case NR_UL_DCCH_MessageType__c1_PR_securityModeFailure:
-        LOG_E(NR_RRC, "UE %d: received securityModeFailure\n", ue_context_p->ue_context.rrc_ue_id);
-        LOG_W(NR_RRC, "Cannot continue as no AS security is activated (implementation missing)\n");
+        handle_securityModeFailure(UE, ul_dcch_msg->message.choice.c1->choice.securityModeFailure);
         break;
 
       case NR_UL_DCCH_MessageType__c1_PR_ueCapabilityInformation:
