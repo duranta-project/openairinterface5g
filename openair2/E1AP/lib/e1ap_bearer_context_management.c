@@ -110,9 +110,13 @@ static bool e1_decode_up_tnl_info(UP_TL_information_t *out, const E1AP_UP_TNL_In
 {
   /* NG UL UP Transport Layer Information (M) (9.3.2.1 of 3GPP TS 38.463) */
   // GTP Tunnel
-  struct E1AP_GTPTunnel *gTPTunnel = in->choice.gTPTunnel;
-  AssertFatal(gTPTunnel != NULL, "item->nG_UL_UP_TNL_Information.choice.gTPTunnel is a mandatory IE");
   _EQ_CHECK_INT(in->present, E1AP_UP_TNL_Information_PR_gTPTunnel);
+  struct E1AP_GTPTunnel *gTPTunnel = in->choice.gTPTunnel;
+  // the address comes from the peer (in the end from the AMF for N3): only IPv4 is handled
+  if (gTPTunnel == NULL || gTPTunnel->transportLayerAddress.size != 4 || gTPTunnel->transportLayerAddress.bits_unused != 0) {
+    PRINT_ERROR("UP transport layer information without an IPv4 GTP tunnel address\n");
+    return false;
+  }
   BIT_STRING_TO_TRANSPORT_LAYER_ADDRESS_IPv4(&gTPTunnel->transportLayerAddress, out->tlAddress);
   // GTP-TEID
   OCTET_STRING_TO_UINT32(&gTPTunnel->gTP_TEID, out->teId);
