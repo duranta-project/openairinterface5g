@@ -216,6 +216,9 @@ uint16_t get_pm_index(const nr_cell_sched_t *cell,
     get_K1_K2(N1, N2, &K1, &K2, layers);
     // computing precoding matrix index according to rule set in allocation function init_codebook_gNB
     lay_index = i2 + (i11 * max_i2) + (i12 * max_i2 * N1 * O1) + (k1 * max_i2 * N1 * O1 * N2 * O2) + (k2 * max_i2 * N1 * O1 * N2 * O2 * K1);
+    // i11, i12, i13 and i2 are what the UE reports: outside the matrices of this number of layers, use the identity
+    if (lay_index < 0 || lay_index >= cell->precoding_matrix_size[layers - 1])
+      return 0;
     return 1 + prev_layers_size + lay_index;
   }
 }

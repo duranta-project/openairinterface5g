@@ -156,7 +156,7 @@ int nr_ulsch_decoding(PHY_VARS_gNB *phy_vars_gNB,
     NR_gNB_PHY_STATS_t *stats = get_phy_stats(phy_vars_gNB, ulsch->rnti);
     if (stats) {
       stats->frame = frame;
-      stats->ulsch_stats.round_trials[harq_process->round]++;
+      stats->ulsch_stats.round_trials[min(harq_process->round, (int)sizeofArray(stats->ulsch_stats.round_trials) - 1)]++;
       const uint8_t num_streams = pusch_pdu->param_v4.numSpatialStreamIndices;
       for (int aarx = 0; aarx < num_streams; aarx++) {
         stats->ulsch_stats.power[aarx] = dB_fixed_x10(pusch->ulsch_power[aarx]);
