@@ -632,6 +632,7 @@ typedef enum {
 #define GNB_CONFIG_STRING_TIMERS_T311                    "t311"
 #define GNB_CONFIG_STRING_TIMERS_N311                    "n311"
 #define GNB_CONFIG_STRING_TIMERS_T319                    "t319"
+#define GNB_CONFIG_STRING_TIMERS_T304                    "t304"
 
 /*-------------------------------------------------------------------------------------------------------------------------------------*/
 /*                                            TIMERS configuration parameters                                                          */
@@ -648,6 +649,8 @@ typedef enum {
 {GNB_CONFIG_STRING_TIMERS_T311,                       NULL,     0,            .iptr=NULL,  .defintval=3000,  TYPE_INT,      0},       \
 {GNB_CONFIG_STRING_TIMERS_N311,                       NULL,     0,            .iptr=NULL,  .defintval=1,     TYPE_INT,      0},       \
 {GNB_CONFIG_STRING_TIMERS_T319,                       NULL,     0,            .iptr=NULL,  .defintval=400,   TYPE_INT,      0},       \
+{GNB_CONFIG_STRING_TIMERS_T304,                       NULL,     0,            .iptr=NULL,  .defintval=2000,  TYPE_INT,      0,        \
+ .chkPptr = &(checkedparam_t){.s1 = {config_check_intval, {50, 100, 150, 200, 500, 1000, 2000, 10000}, 8}}},                          \
 }
 
 #define GNB_TIMERS_SR_PROHIBIT_TIMER_IDX       0
@@ -660,6 +663,7 @@ typedef enum {
 #define GNB_TIMERS_T311_IDX                    7
 #define GNB_TIMERS_N311_IDX                    8
 #define GNB_TIMERS_T319_IDX                    9
+#define GNB_TIMERS_T304_IDX                    10
 
 /*-------------------------------------------------------------------------------------------------------------------------------------*/
 /*                                            RedCap configuration parameters                                                          */
