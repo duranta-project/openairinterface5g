@@ -17,10 +17,12 @@ add_test(NAME test_nr_pdcp_rx
          COMMAND test_nr_pdcp_rx)
 add_dependencies(tests test_nr_pdcp_rx)
 
-add_executable(nea2_tests nea2_tests.c ../nr_pdcp_security_nea2.c)
-target_link_libraries(nea2_tests PRIVATE minimal_lib SECURITY)
-add_test(NAME nea2_tests
-         COMMAND nea2_tests)
-add_dependencies(tests nea2_tests)
-
-set_tests_properties(snow3g_tests test_nr_pdcp_rx nea2_tests PROPERTIES LABELS l2)
+add_executable(test_nr_pdcp_security
+               test_nr_pdcp_security.cpp
+               ../nr_pdcp_security_nea2.c
+               ../nr_pdcp_integrity_nia2.c)
+target_link_libraries(test_nr_pdcp_security PRIVATE nr_pdcp_snow3g GTest::gtest minimal_lib SECURITY)
+add_test(NAME test_nr_pdcp_security
+         COMMAND test_nr_pdcp_security)
+set_tests_properties(snow3g_tests test_nr_pdcp_rx test_nr_pdcp_security PROPERTIES LABELS l2)
+add_dependencies(tests test_nr_pdcp_security)
