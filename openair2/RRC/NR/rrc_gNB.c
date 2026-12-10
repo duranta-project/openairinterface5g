@@ -2162,6 +2162,8 @@ static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, 
         UE->UE_Capability_nr = decode_nr_ue_capability(UE->rnti, ue_CapabilityRAT_ContainerList);
         if (!UE->UE_Capability_nr) {
           LOG_E(NR_RRC, "UE %d: NR capability decoding failed\n", UE->rrc_ue_id);
+          // not kept either for the DU or the AMF: they would decode what we just refused
+          FREE_AND_ZERO_BYTE_ARRAY(UE->ue_cap_buffer);
           return;
         }
 

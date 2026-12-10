@@ -257,9 +257,17 @@ static int handle_ue_context_srbs_setup(NR_UE_info_t *UE,
     if (rlc_BearerConfig->logicalChannelIdentity == 1) {
       // CU asks to add SRB1: when creating a cellGroupConfig, we always add it
       // (see get_initial_cellGroupConfig())
+      // but it is removed from the CellGroup of a re-established UE: add it when it is not there
       const struct NR_CellGroupConfig__rlc_BearerToAddModList *addmod = cellGroupConfig->rlc_BearerToAddModList;
-      DevAssert(addmod->list.count >= 1 && addmod->list.array[0]->logicalChannelIdentity == 1);
-      ASN_STRUCT_FREE(asn_DEF_NR_RLC_BearerConfig, rlc_BearerConfig);
+      bool has_srb1 = false;
+      for (int b = 0; b < addmod->list.count; b++)
+        has_srb1 |= addmod->list.array[b]->logicalChannelIdentity == 1;
+      if (has_srb1) {
+        ASN_STRUCT_FREE(asn_DEF_NR_RLC_BearerConfig, rlc_BearerConfig);
+      } else {
+        int ret = ASN_SEQUENCE_ADD(&cellGroupConfig->rlc_BearerToAddModList->list, rlc_BearerConfig);
+        DevAssert(ret == 0);
+      }
     } else {
       int ret = ASN_SEQUENCE_ADD(&cellGroupConfig->rlc_BearerToAddModList->list, rlc_BearerConfig);
       DevAssert(ret == 0);
@@ -421,7 +429,10 @@ static NR_UE_NR_Capability_t *get_nr_cap(const NR_UE_CapabilityRAT_ContainerList
                                           c->ue_CapabilityRAT_Container.size,
                                           0,
                                           0);
-    if (dec_rval.code != RC_OK) {
+    // what the UE declared, forwarded by the CU: complete decoding and ASN.1 constraints, as in the CU
+    char err[128] = {0};
+    size_t errlen = sizeof(err);
+    if (dec_rval.code != RC_OK || asn_check_constraints(&asn_DEF_NR_UE_NR_Capability, cap, err, &errlen) != 0) {
       LOG_W(NR_MAC, "cannot decode NR UE capability, ignoring\n");
       ASN_STRUCT_FREE(asn_DEF_NR_UE_NR_Capability, cap);
       continue;
