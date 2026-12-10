@@ -185,6 +185,8 @@ void gNB_dlsch_ulsch_scheduler(gNB_MAC_INST *gNB, nr_cell_sched_t *cell, frame_t
 
   if (wait_prach_completed || get_softmodem_params()->phy_test) {
     // This schedules MIB
+    cell->common_channels.mib->message.choice.mib->cellBarred =
+        gNB->cells_barred ? NR_MIB__cellBarred_barred : NR_MIB__cellBarred_notBarred;
     schedule_nr_mib(cell, frame, slot, &sched_info->DL_req);
 
     // This schedules SIB1

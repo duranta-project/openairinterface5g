@@ -1502,6 +1502,8 @@ typedef struct gNB_MAC_INST_s {
 
   nr_mac_rrc_ul_if_t mac_rrc;
   f1_config_t f1_config;
+  /// cells barred in the MIB while no AMF is associated (monolithic SA gNB: the DU of a split has no NGAP)
+  bool cells_barred;
   int16_t frame;
 
   /// number of UEs to exceed to disable stats

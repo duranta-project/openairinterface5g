@@ -336,6 +336,9 @@ gNB_MAC_INST *mac_top_init_gNB(ngran_node_t node_type, const nr_rlc_configuratio
                  -1,
                  sched_get_priority_min(SCHED_OAI) + 1);
   mac_rrc_init(nrmac, node_type);
+  /* a monolithic SA gNB bars its cells until an AMF is associated: UEs do not camp on a cell that cannot serve them */
+  const softmodem_params_t *sp = get_softmodem_params();
+  nrmac->cells_barred = NODE_IS_MONOLITHIC(node_type) && IS_SA_MODE(sp) && !sp->phy_test && !sp->do_ra;
 
   nr_rlc_op_mode_t mode = NODE_IS_MONOLITHIC(node_type) ? NR_RLC_OP_MODE_MONO_GNB : NR_RLC_OP_MODE_SPLIT_GNB;
   int success = nr_rlc_module_init(mode);

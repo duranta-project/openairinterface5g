@@ -95,6 +95,22 @@ void gNB_app_register_xn(instance_t instance, ngap_register_gnb_cnf_t *cnf)
 
 /*------------------------------------------------------------------------------*/
 
+/* Bar or unbar the cells of the MAC of this process, if it has one and bars without AMF (monolithic SA gNB) */
+static void nr_mac_set_cells_barred(bool barred)
+{
+  if (RC.nrmac == NULL || RC.nrmac[0] == NULL)
+    return;
+  gNB_MAC_INST *mac = RC.nrmac[0];
+  const softmodem_params_t *sp = get_softmodem_params();
+  if (!NODE_IS_MONOLITHIC(get_node_type()) || !IS_SA_MODE(sp) || sp->phy_test || sp->do_ra)
+    return;
+  NR_SCHED_LOCK(&mac->sched_lock);
+  if (mac->cells_barred != barred)
+    LOG_A(GNB_APP, "cells %s\n", barred ? "barred: no AMF associated" : "not barred: AMF associated");
+  mac->cells_barred = barred;
+  NR_SCHED_UNLOCK(&mac->sched_lock);
+}
+
 void *gNB_app_task(void *args_p)
 {
   UNUSED(args_p);
@@ -169,6 +185,8 @@ void *gNB_app_task(void *args_p)
       if (xn_enabled && NGAP_REGISTER_GNB_CNF(msg_p).nb_amf > 0) {
         gNB_app_register_xn(instance, &NGAP_REGISTER_GNB_CNF(msg_p));
       }
+      if (NGAP_REGISTER_GNB_CNF(msg_p).nb_amf > 0)
+        nr_mac_set_cells_barred(false);
       break;
 
     case F1AP_SETUP_RESP:
@@ -184,16 +202,17 @@ void *gNB_app_task(void *args_p)
       cell_to_activate += F1AP_GNB_CU_CONFIGURATION_UPDATE(msg_p).num_cells_to_activate;
       gNB_app_handle_f1ap_gnb_cu_configuration_update(&F1AP_GNB_CU_CONFIGURATION_UPDATE(msg_p));
 
-      /* Check if at least gNB is registered with one AMF */
-      AssertFatal(cell_to_activate == 1,"No cells to activate or cells > 1 %d\n",cell_to_activate);
+      if (cell_to_activate != 1)
+        LOG_E(GNB_APP, "gNB-CU configuration update: %d cells activated\n", cell_to_activate);
 
       break;
 
     case NGAP_DEREGISTERED_GNB_IND:
       LOG_W(GNB_APP, "[gNB %ld] Received %s: associated AMF %d\n", instance, msg_name,
             NGAP_DEREGISTERED_GNB_IND(msg_p).nb_amf);
-
-      /* TODO handle recovering of registration */
+      /* no AMF left: the cells are barred until NGAP associates again (it dials the lost AMF again) */
+      if (NGAP_DEREGISTERED_GNB_IND(msg_p).nb_amf == 0)
+        nr_mac_set_cells_barred(true);
       break;
 
     case TIMER_HAS_EXPIRED:
