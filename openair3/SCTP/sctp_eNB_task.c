@@ -517,12 +517,14 @@ static void sctp_send_data(sctp_data_req_t *sctp_data_req_p)
         SCTP_ERROR("Failed to find SCTP description for assoc_id %d\n",
                    sctp_data_req_p->assoc_id);
         /* TODO: notify upper layer */
+        free(sctp_data_req_p->buffer);
         return;
     }
 
     if (sctp_data_req_p->stream >= sctp_cnx->out_streams) {
         SCTP_ERROR("Requested stream (%"PRIu16") >= nb out streams (%"PRIu16")\n",
                    sctp_data_req_p->stream, sctp_cnx->out_streams);
+        free(sctp_data_req_p->buffer);
         return;
     }
 
@@ -534,6 +536,7 @@ static void sctp_send_data(sctp_data_req_t *sctp_data_req_p)
                      htonl(sctp_cnx->ppid), 0, sctp_data_req_p->stream, 0, 0) < 0) {
         SCTP_ERROR("Sctp_sendmsg failed: %s\n", strerror(errno));
         /* TODO: notify upper layer */
+        free(sctp_data_req_p->buffer);
         return;
     }
     free(sctp_data_req_p->buffer); // assuming it has been malloced
@@ -557,10 +560,25 @@ static int sctp_close_association(sctp_close_association_t *close_association_p)
         /* TODO: notify upper layer */
         return -1;
     } else {
+      STAILQ_REMOVE(&sctp_cnx_list, sctp_cnx, sctp_cnx_list_elm_s, entries);
+      sctp_nb_cnx--;
+      // the associations of a one-to-many (listener) socket share its descriptor: keep it for the others
+      bool sd_shared = false;
+      struct sctp_cnx_list_elm_s *other;
+      STAILQ_FOREACH(other, &sctp_cnx_list, entries) {
+        sd_shared |= other->sd == sctp_cnx->sd;
+      }
+      if (!sd_shared) {
+        itti_unsubscribe_event_fd(TASK_SCTP, sctp_cnx->sd);
         close(sctp_cnx->sd);
-        STAILQ_REMOVE(&sctp_cnx_list, sctp_cnx, sctp_cnx_list_elm_s, entries);
-        SCTP_DEBUG("Removed assoc_id %d (closed socket %u)\n",
-                   sctp_cnx->assoc_id, (unsigned int)sctp_cnx->sd);
+      } else {
+        // graceful shutdown of this association only (RFC 6458 5.3.4, SCTP_EOF)
+        struct sctp_sndrcvinfo sinfo = {.sinfo_flags = SCTP_EOF, .sinfo_assoc_id = sctp_cnx->assoc_id};
+        if (sctp_send(sctp_cnx->sd, NULL, 0, &sinfo, 0) < 0)
+          SCTP_ERROR("shutdown of assoc_id %d failed: %s\n", sctp_cnx->assoc_id, strerror(errno));
+      }
+      SCTP_DEBUG("Removed assoc_id %d (closed socket %u)\n", sctp_cnx->assoc_id, (unsigned int)sctp_cnx->sd);
+      free(sctp_cnx);
     }
 
     return 0;
