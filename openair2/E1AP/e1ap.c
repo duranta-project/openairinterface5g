@@ -51,6 +51,25 @@ const e1ap_message_processing_t e1ap_message_processing[E1AP_NUM_MSG_HANDLERS][3
     {0, 0, 0} /* bearerContextInactivityNotification */
 };
 
+/* Node that each handler above is for: 'P' CU-CP, 'U' CU-UP. A peer can send any message: a handler is only
+   called on the node it is written for (an E1 Setup Failure sent to a CU-CP called exit(1) in the CU-UP handler). */
+static const char e1ap_message_receiver[E1AP_NUM_MSG_HANDLERS][3] = {
+    {0, 0, 0}, /* Reset */
+    {0, 0, 0}, /* ErrorIndication */
+    {0, 0, 0}, /* privateMessage */
+    {'P', 'U', 'U'}, /* gNBCUUPE1Setup */
+    {0, 0, 0}, /* gNBCUCPE1Setup */
+    {0, 0, 0}, /* gNBCUUPConfigurationUpdate */
+    {0, 0, 0}, /* gNBCUCPConfigurationUpdate */
+    {0, 0, 0}, /* E1Release */
+    {'U', 'P', 'P'}, /* bearerContextSetup */
+    {'U', 'P', 'P'}, /* bearerContextModification */
+    {'P', 'U', 0}, /* bearerContextModificationRequired */
+    {'U', 'P', 0}, /* bearerContextRelease */
+    {0, 0, 0}, /* bearerContextReleaseRequired */
+    {0, 0, 0}, /* bearerContextInactivityNotification */
+};
+
 const char *const e1ap_direction2String(int e1ap_dir)
 {
   static const char *e1ap_direction_String[] = {
@@ -92,7 +111,10 @@ static int e1ap_handle_message(instance_t instance, sctp_assoc_t assoc_id, const
   }
 #endif
 
-  if (e1ap_message_processing[procedureCode][pdu.present - 1] == NULL) {
+  const e1ap_upcp_inst_t *inst = getCxtE1(instance);
+  const char receiver = e1ap_message_receiver[procedureCode][pdu.present - 1];
+  const bool for_this_node = inst != NULL && (inst->type == CPtype ? receiver == 'P' : receiver == 'U');
+  if (e1ap_message_processing[procedureCode][pdu.present - 1] == NULL || !for_this_node) {
     // No handler present. This can mean not implemented or no procedure for eNB
     // (wrong direction).
     LOG_E(E1AP,
@@ -195,16 +217,20 @@ int e1apCUUP_handle_SETUP_FAILURE(sctp_assoc_t assoc_id, e1ap_upcp_inst_t *inst,
   DevAssert(pdu != NULL);
   E1AP_GNB_CU_UP_E1SetupFailure_t *in = &pdu->choice.unsuccessfulOutcome->value.choice.GNB_CU_UP_E1SetupFailure;
   /* Transaction ID */
-  F1AP_FIND_PROTOCOLIE_BY_ID(E1AP_GNB_CU_UP_E1SetupFailureIEs_t, ie, in, E1AP_ProtocolIE_ID_id_TransactionID, true);
+  F1AP_FIND_PROTOCOLIE_BY_ID(E1AP_GNB_CU_UP_E1SetupFailureIEs_t, ie, in, E1AP_ProtocolIE_ID_id_TransactionID, false);
+  if (ie == NULL) {
+    LOG_E(E1AP, "E1 Setup Failure without Transaction ID, ignoring it\n");
+    return -1;
+  }
   long transaction_id;
   long old_transaction_id = inst->cuup.setupReq.transac_id;
   transaction_id = ie->value.choice.TransactionID;
-  if (old_transaction_id != transaction_id)
-    LOG_E(E1AP, "Transaction IDs do not match %ld != %ld\n", old_transaction_id, transaction_id);
+  if (old_transaction_id != transaction_id) {
+    // not the answer to our request: the CU-UP does not stop for it
+    LOG_E(E1AP, "E1 Setup Failure with transaction ID %ld, ours is %ld: ignoring it\n", transaction_id, old_transaction_id);
+    return -1;
+  }
   E1AP_free_transaction_identifier(transaction_id);
-
-  /* Cause */
-  F1AP_FIND_PROTOCOLIE_BY_ID(E1AP_GNB_CU_UP_E1SetupFailureIEs_t, ie, in, E1AP_ProtocolIE_ID_id_Cause, true);
 
   LOG_E(E1AP, "received E1 Setup Failure, please check the CU-CP output and the CU-UP parameters\n");
   exit(1);

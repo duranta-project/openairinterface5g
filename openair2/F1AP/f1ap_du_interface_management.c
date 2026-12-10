@@ -42,12 +42,16 @@ int DU_handle_RESET(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream,
   f1ap_reset_t *f1ap_reset = &F1AP_RESET(msg_p);
 
   /* Transaction ID */
-  F1AP_FIND_PROTOCOLIE_BY_ID(F1AP_ResetIEs_t, ie, container, F1AP_ProtocolIE_ID_id_TransactionID, true);
+  F1AP_FIND_PROTOCOLIE_BY_ID(F1AP_ResetIEs_t, ie, container, F1AP_ProtocolIE_ID_id_TransactionID, false);
+  if (!ie)
+    goto reject;
   f1ap_reset->transaction_id = ie->value.choice.TransactionID;
   LOG_D(F1AP, "req->transaction_id %lu \n", f1ap_reset->transaction_id);
   
   /* Cause */
-  F1AP_FIND_PROTOCOLIE_BY_ID(F1AP_ResetIEs_t, ie, container, F1AP_ProtocolIE_ID_id_Cause, true);
+  F1AP_FIND_PROTOCOLIE_BY_ID(F1AP_ResetIEs_t, ie, container, F1AP_ProtocolIE_ID_id_Cause, false);
+  if (!ie)
+    goto reject;
   switch(ie->value.choice.Cause.present) 
   {
     case F1AP_Cause_PR_radioNetwork:
@@ -70,12 +74,16 @@ int DU_handle_RESET(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream,
       f1ap_reset->cause = F1AP_CAUSE_MISC;
       f1ap_reset->cause_value = ie->value.choice.Cause.choice.misc;
       break;
-    default:
-      AssertFatal(1==0,"Unknown cause\n");
+    default: // choice-extension: kept, the cause only informs
+      f1ap_reset->cause = F1AP_CAUSE_MISC;
+      f1ap_reset->cause_value = 0;
+      break;
   }
 
   /* ResetType */
-  F1AP_FIND_PROTOCOLIE_BY_ID(F1AP_ResetIEs_t, ie, container, F1AP_ProtocolIE_ID_id_ResetType, true);
+  F1AP_FIND_PROTOCOLIE_BY_ID(F1AP_ResetIEs_t, ie, container, F1AP_ProtocolIE_ID_id_ResetType, false);
+  if (!ie)
+    goto reject;
   switch(ie->value.choice.ResetType.present) {
     case F1AP_ResetType_PR_f1_Interface:
       LOG_D(F1AP, "ResetType: F1 Interface\n");
@@ -86,16 +94,24 @@ int DU_handle_RESET(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream,
       f1ap_reset->reset_type = F1AP_RESET_PART_OF_F1_INTERFACE;
       break;
     default:
-      AssertFatal(1==0,"Unknown reset type\n");
+      goto reject;
   }
 
-  /* Part of F1 Interface */
+  /* Part of F1 Interface: the reset of a list of UE associations is not implemented */
   if (f1ap_reset->reset_type == F1AP_RESET_PART_OF_F1_INTERFACE) {
-    AssertFatal(1==0, "Not implemented yet\n");
+    LOG_E(F1AP, "F1 Reset of part of the F1 interface is not implemented, ignoring it\n");
+    itti_free(ITTI_MSG_ORIGIN_ID(msg_p), msg_p);
+    return -1;
   }
-  
+
   f1_reset_cu_initiated(f1ap_reset);
+  itti_free(ITTI_MSG_ORIGIN_ID(msg_p), msg_p); // only used as storage here: it leaked at every reset
   return 0;
+
+reject: // a mandatory IE missing or of a type we do not know
+  LOG_E(F1AP, "malformed F1 Reset, ignoring it\n");
+  itti_free(ITTI_MSG_ORIGIN_ID(msg_p), msg_p);
+  return -1;
 }
 
 int DU_send_RESET_ACKNOWLEDGE(sctp_assoc_t assoc_id, const f1ap_reset_ack_t *ack)
