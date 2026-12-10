@@ -1353,6 +1353,26 @@ static int Gtpv1uHandleError(int h, uint8_t *msgBuf, uint32_t msgBufLen, const s
     LOG_W(GTPU, "[%d] GTP Error Indication TEID-I 0x%x: no tunnel mapping, drop\n", h, indication.teid_i);
     return 0;
   }
+  /* The indication releases the PDU session (TS 23.527 5.3.3.1): it is accepted only from the peer of the tunnel,
+     not from any sender that knows the TEID. */
+  bool from_peer = false;
+  const auto inst = globGtp.instances.find(h);
+  if (inst != globGtp.instances.end()) {
+    const auto ue = inst->second.ue2te_mapping.find(tunnel->second.ue_id);
+    if (ue != inst->second.ue2te_mapping.end()) {
+      for (const auto &b : ue->second.bearers) {
+        const gtpv1u_bearer_t *bearer = &b.second;
+        if (bearer->teid_outgoing == indication.teid_i && bearer->ip.ss_family == AF_INET
+            && ((const struct sockaddr_in *)&bearer->ip)->sin_addr.s_addr == addr->sin_addr.s_addr)
+          from_peer = true;
+      }
+    }
+  }
+  if (!from_peer) {
+    pthread_mutex_unlock(&globGtp.gtp_lock);
+    LOG_W(GTPU, "[%d] GTP Error Indication TEID-I 0x%x not from the peer of the tunnel, drop\n", h, indication.teid_i);
+    return 0;
+  }
 
   gtpv1u_error_indication_ind_t ind = {
       .gtp_instance = h,
