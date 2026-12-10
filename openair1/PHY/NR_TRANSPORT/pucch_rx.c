@@ -220,7 +220,7 @@ void nr_decode_pucch0(PHY_VARS_gNB *gNB,
   }
   signal_energy /= nb_symbols * num_sp_streams;
   signal_energy_ant0 /= nb_symbols;
-  int pucch_power_dBtimes10 = 10 * dB_fixed(signal_energy);
+  int pucch_power_dBtimes10 = dB_fixed64_x10(signal_energy);
 
   int seq_index = 0;
 
@@ -297,15 +297,15 @@ void nr_decode_pucch0(PHY_VARS_gNB *gNB,
       xrtmag_next = temp;
   }
 
-  int xrtmag_dBtimes10 = 10 * (int)dB_fixed64(xrtmag / (12 * nb_symbols));
-  int xrtmag_next_dBtimes10 = 10 * (int)dB_fixed64(xrtmag_next / (12 * nb_symbols));
+  int xrtmag_dBtimes10 = dB_fixed64_x10(xrtmag / (12 * nb_symbols));
+  int xrtmag_next_dBtimes10 = dB_fixed64_x10(xrtmag_next / (12 * nb_symbols));
 #ifdef DEBUG_NR_PUCCH_RX
   printf("PUCCH 0 : maxpos %d\n", maxpos);
 #endif
 
   index = maxpos;
-  int pucch0_n00 = gNB->measurements.n0_subband_power_tot_dB[prb_offset[0]];
-  int pucch0_n01 = gNB->measurements.n0_subband_power_tot_dB[prb_offset[1]];
+  int pucch0_n00 = gNB->measurements.n0_subband_power_tot_dB_x10[prb_offset[0]];
+  int pucch0_n01 = gNB->measurements.n0_subband_power_tot_dB_x10[prb_offset[1]];
   LOG_D(PHY, "n00[%d] = %d, n01[%d] = %d\n", prb_offset[0], pucch0_n00, prb_offset[1], pucch0_n01);
 
   uci_stats->pucch0_n00 = pucch0_n00;
@@ -313,9 +313,8 @@ void nr_decode_pucch0(PHY_VARS_gNB *gNB,
   uci_stats->pucch0_thres = gNB->pucch0_thres;
 
   // estimate CQI for MAC (from antenna port 0 only)
-  int max_n0 =
-      max(gNB->measurements.n0_subband_power_tot_dB[prb_offset[0]], gNB->measurements.n0_subband_power_tot_dB[prb_offset[1]]);
-  const int SNRtimes10 = pucch_power_dBtimes10 - (10 * max_n0);
+  const int max_n0_dBtimes10 = max(pucch0_n00, pucch0_n01);
+  const int SNRtimes10 = pucch_power_dBtimes10 - max_n0_dBtimes10;
   int cqi;
   if (SNRtimes10 < -640)
     cqi = 0;
@@ -346,13 +345,13 @@ void nr_decode_pucch0(PHY_VARS_gNB *gNB,
   uci_pdu->ul_cqi = cqi;
   uci_pdu->timing_advance = 0xffff; // currently not valid
   // dB_fixed_x10() gives -900 for zero energy; FAPI rssi is 0..1280
-  int16_t rssi_raw = 1280 - (10 * dB_fixed(INT16_MAX * INT16_MAX) - dB_fixed_x10(signal_energy));
+  int16_t rssi_raw = 1280 - (dB_fixed_x10(INT16_MAX * INT16_MAX) - dB_fixed64_x10(signal_energy));
   uci_pdu->rssi = (uint16_t)max(0, min(1280, rssi_raw));
 
   if (pucch_pdu->bit_len_harq == 0) {
     uci_pdu->sr.sr_confidence_level = SNRtimes10 < gNB->pucch0_thres;
     uci_stats->pucch0_sr_trials++;
-    if (xrtmag_dBtimes10 > (10 * max_n0 + 100)) {
+    if (xrtmag_dBtimes10 > max_n0_dBtimes10 + 100) {
       uci_pdu->sr.sr_indication = 1;
       uci_stats->pucch0_positive_SR++;
       LOG_D(PHY, "PUCCH0 got positive SR. Cumulative number of positive SR %d\n", uci_stats->pucch0_positive_SR);
@@ -365,7 +364,7 @@ void nr_decode_pucch0(PHY_VARS_gNB *gNB,
     uci_pdu->harq.harq_list[0].harq_value = !(index & 0x01);
     LOG_D(PHY,
           "[DLSCH/PDSCH/PUCCH] %d.%d HARQ %s with confidence level %s xrt_mag "
-          "%d xrt_mag_next %d pucch_power_dBtimes10 %d n0 %d "
+          "%d xrt_mag_next %d pucch_power_dBtimes10 %d n0_dBtimes10 %d "
           "(%d,%d) pucch0_thres %d, "
           "cqi %d, SNRtimes10 %d, energy %f\n",
           frame,
@@ -375,7 +374,7 @@ void nr_decode_pucch0(PHY_VARS_gNB *gNB,
           xrtmag_dBtimes10,
           xrtmag_next_dBtimes10,
           pucch_power_dBtimes10,
-          max_n0,
+          max_n0_dBtimes10,
           pucch0_n00,
           pucch0_n01,
           gNB->pucch0_thres,
@@ -400,7 +399,7 @@ void nr_decode_pucch0(PHY_VARS_gNB *gNB,
     uci_pdu->harq.harq_list[0].harq_value = !((index >> 1) & 0x01);
     LOG_D(PHY,
           "[DLSCH/PDSCH/PUCCH] %d.%d HARQ values (%s, %s) with confidence level %s, xrt_mag %d xrt_mag_next %d "
-          "pucch_power_dBtimes10 %d n0 %d (%d,%d) "
+          "pucch_power_dBtimes10 %d n0_dBtimes10 %d (%d,%d) "
           "pucch0_thres %d, cqi %d, SNRtimes10 %d\n",
           frame,
           slot,
@@ -410,7 +409,7 @@ void nr_decode_pucch0(PHY_VARS_gNB *gNB,
           xrtmag_dBtimes10,
           xrtmag_next_dBtimes10,
           pucch_power_dBtimes10,
-          max_n0,
+          max_n0_dBtimes10,
           pucch0_n00,
           pucch0_n01,
           gNB->pucch0_thres,
@@ -580,17 +579,17 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
 
   signal_energy /= (nb_symbols * n_rx);
   signal_energy_ant0 /= nb_symbols;
-  int pucch_power_dBtimes10 = 10 * dB_fixed(signal_energy);
-  int max_n0 = max(gNB->measurements.n0_subband_power_tot_dB[pucch_pdu->bwp_start + pucch_pdu->prb_start],
-                   gNB->measurements.n0_subband_power_tot_dB[pucch_pdu->bwp_start + pucch_pdu->second_hop_prb]);
-  const int SNRtimes10 = pucch_power_dBtimes10 - (10 * max_n0);
+  int pucch_power_dBtimes10 = dB_fixed64_x10(signal_energy);
+  const int max_n0_dBtimes10 = max(gNB->measurements.n0_subband_power_tot_dB_x10[pucch_pdu->bwp_start + pucch_pdu->prb_start],
+                                   gNB->measurements.n0_subband_power_tot_dB_x10[pucch_pdu->bwp_start + pucch_pdu->second_hop_prb]);
+  const int SNRtimes10 = pucch_power_dBtimes10 - max_n0_dBtimes10;
 
   LOG_D(PHY,
-        "signal_energy %lld signal_energy_ant0 %lld pucch_power_dBtimes10 %d max_n0 %d SNRtimes10 %d\n",
+        "signal_energy %lld signal_energy_ant0 %lld pucch_power_dBtimes10 %d max_n0_dBtimes10 %d SNRtimes10 %d\n",
         (long long)signal_energy,
         (long long)signal_energy_ant0,
         pucch_power_dBtimes10,
-        max_n0,
+        max_n0_dBtimes10,
         SNRtimes10);
   int cqi;
   if (SNRtimes10 < -640)
@@ -831,11 +830,11 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
     }
     if (dp1mag > dm1mag) {
       uci_pdu->harq.harq_list[0].harq_value = 1;
-      xrtmag_dBtimes10 = 10 * (int)dB_fixed64(dp1mag / (NR_NB_SC_PER_RB * nb_symbols));
+      xrtmag_dBtimes10 = dB_fixed64_x10(dp1mag / (NR_NB_SC_PER_RB * nb_symbols));
     } else {
       //*payload = 1;
       uci_pdu->harq.harq_list[0].harq_value = 0;
-      xrtmag_dBtimes10 = 10 * (int)dB_fixed64(dm1mag / (NR_NB_SC_PER_RB * nb_symbols));
+      xrtmag_dBtimes10 = dB_fixed64_x10(dm1mag / (NR_NB_SC_PER_RB * nb_symbols));
     }
   } else if (pucch_pdu->bit_len_harq == 2) { // QPSK
     double d0mag = {0}, d1mag = {0}, d2mag = {0}, d3mag = {0};
@@ -876,19 +875,19 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
       if (d0mag >= d1mag && d0mag >= d2mag && d0mag >= d3mag) {
         uci_pdu->harq.harq_list[0].harq_value = 1;
         uci_pdu->harq.harq_list[1].harq_value = 1;
-        xrtmag_dBtimes10 = 10 * (int)dB_fixed64(d0mag / (NR_NB_SC_PER_RB * nb_symbols));
+        xrtmag_dBtimes10 = dB_fixed64_x10(d0mag / (NR_NB_SC_PER_RB * nb_symbols));
       } else if (d1mag >= d0mag && d1mag >= d2mag && d1mag >= d3mag) {
         uci_pdu->harq.harq_list[0].harq_value = 1;
         uci_pdu->harq.harq_list[1].harq_value = 0;
-        xrtmag_dBtimes10 = 10 * (int)dB_fixed64(d1mag / (NR_NB_SC_PER_RB * nb_symbols));
+        xrtmag_dBtimes10 = dB_fixed64_x10(d1mag / (NR_NB_SC_PER_RB * nb_symbols));
       } else if (d2mag >= d0mag && d2mag >= d1mag && d2mag >= d3mag) {
         uci_pdu->harq.harq_list[0].harq_value = 0;
         uci_pdu->harq.harq_list[1].harq_value = 1;
-        xrtmag_dBtimes10 = 10 * (int)dB_fixed64(d2mag / (NR_NB_SC_PER_RB * nb_symbols));
+        xrtmag_dBtimes10 = dB_fixed64_x10(d2mag / (NR_NB_SC_PER_RB * nb_symbols));
       } else {
         uci_pdu->harq.harq_list[0].harq_value = 0;
         uci_pdu->harq.harq_list[1].harq_value = 0;
-        xrtmag_dBtimes10 = 10 * (int)dB_fixed64(d3mag / (NR_NB_SC_PER_RB * nb_symbols));
+        xrtmag_dBtimes10 = dB_fixed64_x10(d3mag / (NR_NB_SC_PER_RB * nb_symbols));
       }
     }
   }
@@ -908,13 +907,13 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
   uci_pdu->ul_cqi = cqi;
   uci_pdu->timing_advance = 0xffff; // currently not valid
   // dB_fixed_x10() gives -900 for zero energy; FAPI rssi is 0..1280
-  int16_t rssi_raw = 1280 - (10 * dB_fixed(INT16_MAX * INT16_MAX) - dB_fixed_x10(signal_energy_ant0));
+  int16_t rssi_raw = 1280 - (dB_fixed_x10(INT16_MAX * INT16_MAX) - dB_fixed64_x10(signal_energy_ant0));
   uci_pdu->rssi = (uint16_t)max(0, min(1280, rssi_raw));
 
   if (pucch_pdu->bit_len_harq == 0) {
     uci_pdu->sr.sr_confidence_level = SNRtimes10 < gNB->pucch0_thres;
     uci_stats->pucch1_sr_trials++;
-    if (xrtmag_dBtimes10 >= (10 * max_n0 /*+100*/)) {
+    if (xrtmag_dBtimes10 >= max_n0_dBtimes10 /*+100*/) {
       uci_pdu->sr.sr_indication = 1;
       uci_stats->pucch1_positive_SR++;
       LOG_D(PHY, "PUCCH1 got positive SR. Cumulative number of positive SR %d\n", uci_stats->pucch1_positive_SR);
@@ -926,7 +925,7 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
     uci_pdu->harq.harq_confidence_level = no_conf;
     LOG_D(PHY,
           "[PUCCH F1] %d.%d HARQ %s with confidence level %s"
-          " xrtmag_dBtimes10 %d pucch_power_dBtimes10 %d n0 %d "
+          " xrtmag_dBtimes10 %d pucch_power_dBtimes10 %d n0_dBtimes10 %d "
           "pucch0_thres %d, "
           "cqi %d, SNRtimes10 %d, energy %f\n",
           frame,
@@ -935,7 +934,7 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
           uci_pdu->harq.harq_confidence_level == 0 ? "good" : "bad",
           xrtmag_dBtimes10,
           pucch_power_dBtimes10,
-          max_n0,
+          max_n0_dBtimes10,
           gNB->pucch0_thres, // using same pucch threshold for both pucch 0 and pucch 1.
           cqi,
           SNRtimes10,
@@ -954,7 +953,8 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
     uci_pdu->harq.num_harq = 2;
     uci_pdu->harq.harq_confidence_level = no_conf;
     LOG_D(PHY,
-          "[PUCCH F1] %d.%d HARQ values (%s, %s) with confidence level %s, xrtmag_dBtimes10 %d pucch_power_dBtimes10 %d n0 %d "
+          "[PUCCH F1] %d.%d HARQ values (%s, %s) with confidence level %s, xrtmag_dBtimes10 %d pucch_power_dBtimes10 %d "
+          "n0_dBtimes10 %d "
           "pucch0_thres %d, cqi %d, SNRtimes10 %d\n",
           frame,
           slot,
@@ -963,7 +963,7 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
           uci_pdu->harq.harq_confidence_level == 0 ? "good" : "bad",
           xrtmag_dBtimes10,
           pucch_power_dBtimes10,
-          max_n0,
+          max_n0_dBtimes10,
           gNB->pucch0_thres, // using same pucch threshold for both pucch 0 and pucch 1.
           cqi,
           SNRtimes10);
@@ -1090,10 +1090,10 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
   }
 
   pucch2_lev /= Prx * nb_symbols;
-  int pucch2_levdB = dB_fixed(pucch2_lev);
+  const int pucch2_lev_dBtimes10 = dB_fixed64_x10(pucch2_lev);
   int scaling = max((log2_approx64(pucch2_lev) >> 1) - 8, 0);
   LOG_D(NR_PHY,
-        "%d.%d Decoding pucch2 for %d symbols, %d PRB, nb_harq %d, nb_sr %d, nb_csi %d/%d, pucch2_lev %d dB (scaling %d)\n",
+        "%d.%d Decoding pucch2 for %d symbols, %d PRB, nb_harq %d, nb_sr %d, nb_csi %d/%d, pucch2_lev %.1f dB (scaling %d)\n",
         frame,
         slot,
         nb_symbols,
@@ -1102,7 +1102,7 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
         pucch_pdu->sr_flag,
         pucch_pdu->bit_len_csi_part1,
         pucch_pdu->bit_len_csi_part2,
-        pucch2_levdB,
+        pucch2_lev_dBtimes10 / 10.0,
         scaling);
 
   int prb_size_ext = pucch_pdu->prb_size + (pucch_pdu->prb_size & 1);
@@ -1299,15 +1299,13 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
   memset(decodedPayload, 0, sizeof(decodedPayload));
   uint8_t corr_dB;
   int decoderState = 2;
-  int max_n0 = gNB->measurements.n0_subband_power_tot_dB[pucch_pdu->bwp_start + pucch_pdu->prb_start];
+  int max_n0_dBtimes10 = gNB->measurements.n0_subband_power_tot_dB_x10[pucch_pdu->bwp_start + pucch_pdu->prb_start];
   for (int p = 1; p < pucch_pdu->prb_size; p++)
-    max_n0 = max(max_n0, gNB->measurements.n0_subband_power_tot_dB[pucch_pdu->bwp_start + pucch_pdu->prb_start + p]);
-  if (pucch2_levdB < max_n0 + (gNB->pucch0_thres / 10))
+    max_n0_dBtimes10 =
+        max(max_n0_dBtimes10, gNB->measurements.n0_subband_power_tot_dB_x10[pucch_pdu->bwp_start + pucch_pdu->prb_start + p]);
+  if (pucch2_lev_dBtimes10 < max_n0_dBtimes10 + gNB->pucch0_thres)
     decoderState = 1; // assuming missed detection, only attempt to decode for polar case (with CRC)
-  LOG_D(NR_PHY,
-        "n0+thres %d decoderState %d\n",
-        gNB->measurements.n0_subband_power_avg_dB + (gNB->pucch0_thres / 10),
-        decoderState);
+  LOG_D(NR_PHY, "n0+thres %.1f dB decoderState %d\n", (max_n0_dBtimes10 + gNB->pucch0_thres) / 10.0, decoderState);
 
   if (nb_bit < 12 && decoderState == 2) { // short blocklength case
     uint64_t corr = 0;
@@ -1478,7 +1476,7 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
 
   LOG_D(PHY, "UCI decoderState %d, payload[0] %llu\n", decoderState, (unsigned long long)decodedPayload[0]);
 
-  int SNRtimes10 = dB_fixed_x10(pucch2_lev) - (10 * max_n0);
+  int SNRtimes10 = pucch2_lev_dBtimes10 - max_n0_dBtimes10;
   int cqi;
   if (SNRtimes10 < -640)
     cqi = 0;
@@ -1496,7 +1494,7 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
   uci_pdu->timing_advance = 0xffff; // currently not valid
   uint e = signal_energy_nodc(rp[0][0], nb_re_pucch);
   // dB_fixed_x10() gives -900 for zero energy; FAPI rssi is 0..1280
-  int16_t rssi_raw = 1280 - (10 * dB_fixed(INT16_MAX * INT16_MAX) - dB_fixed_x10(e));
+  int16_t rssi_raw = 1280 - (dB_fixed_x10(INT16_MAX * INT16_MAX) - dB_fixed_x10(e));
   uci_pdu->rssi = (uint16_t)max(0, min(1280, rssi_raw));
   if (pucch_pdu->bit_len_harq > 0) {
     uci_pdu->pduBitmap |= 2;

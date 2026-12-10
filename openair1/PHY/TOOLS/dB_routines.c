@@ -46,12 +46,19 @@ int8_t dB_fixed2(uint32_t x, uint32_t y)
     return 127;
   if (x == 0)
     return -128;
-  const int dB10_ratio = dB10(x) - dB10(y);
-  return (dB10_ratio + (dB10_ratio >= 0 ? 5 : -5)) / 10;
+  return dB_x10_to_dB(dB10(x) - dB10(y));
 }
 
 // 10*log10(x) in tenths of a dB; -900 for x = 0
 int16_t dB_fixed_x10(uint32_t x)
+{
+  if (x == 0)
+    return -900;
+  return dB10(x);
+}
+
+// 10*log10(x) in tenths of a dB; -900 for x = 0
+int dB_fixed64_x10(uint64_t x)
 {
   if (x == 0)
     return -900;

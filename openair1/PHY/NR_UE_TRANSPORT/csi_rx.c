@@ -236,9 +236,8 @@ static int nr_get_csi_rs_signal(const PHY_VARS_NR_UE *ue,
   }
 
   *rsrp = rsrp_sum / meas_count;
-  *rsrp_dBm = dB_fixed(*rsrp) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
-              - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
-              - dB_fixed(fp->ofdm_symbol_size);
+  *rsrp_dBm = dB_x10_to_dB(dB_fixed_x10(*rsrp) - dB_fixed_x10(fp->ofdm_symbol_size)) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
+              - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0]);
 
   *noise_power =
     sum_nr2 / n_count - (sum_nr / n_count) * (sum_nr / n_count) + sum_ni2 / n_count - (sum_ni / n_count) * (sum_ni / n_count);
@@ -459,7 +458,7 @@ static int nr_csi_rs_ri_estimation_2(int nb_antennas_rx,
   // A 12 dB threshold was chosen to allow rank-2 operation also in moderately correlated channels.
   // A fairly conservative value for many real-world scenarios would be 5. While 18 would almost always give RI = 2.
   // Add 3 dB since ||A||^2_F / det(A) has a theoretical 3 dB floor for an ideal 2x2 channel, i.e., 12 + 3 = 15.
-  const int cond_dB_threshold = 15;
+  const int cond_dB_x10_threshold = 150;
   int count = 0;
 
   // 2x2 correlation matrix A and per-subcarrier intermediates.
@@ -518,15 +517,15 @@ static int nr_csi_rs_ri_estimation_2(int nb_antennas_rx,
 
     // Evaluate the condition metric per RE and run a majority vote.
     for (int sc_idx = 0; sc_idx < NR_NB_SC_PER_RB; sc_idx++) {
-      int8_t denum_db = dB_fixed(det_A[k + sc_idx]);
-      int8_t numer_db = dB_fixed(A_frob_norm_sq[k + sc_idx]);
-      int cond_db = numer_db - denum_db;
+      const int denum_dB_x10 = dB_fixed_x10(det_A[k + sc_idx]);
+      const int numer_dB_x10 = dB_fixed_x10(A_frob_norm_sq[k + sc_idx]);
+      const int cond_dB_x10 = numer_dB_x10 - denum_dB_x10;
 
 #ifdef NR_CSIRS_DEBUG
-      LOG_I(NR_PHY, "denum_db = %i, numer_db = %i, cond_db = %i\n", denum_db, numer_db, cond_db);
+      LOG_I(NR_PHY, "denum_dB_x10 = %i, numer_dB_x10 = %i, cond_dB_x10 = %i\n", denum_dB_x10, numer_dB_x10, cond_dB_x10);
 #endif
 
-      if (cond_db < cond_dB_threshold)
+      if (cond_dB_x10 < cond_dB_x10_threshold)
         count++;
       else
         count--;
@@ -618,7 +617,7 @@ static void nr_csi_rs_pmi_1port(int nb_antennas_rx,
     return;
 
   signal_power /= num_h_vectors;
-  *precoded_sinr_dB = dB_fixed(signal_power) - dB_fixed(noise);
+  *precoded_sinr_dB = dB_x10_to_dB(dB_fixed64_x10(signal_power) - dB_fixed_x10(noise));
 
   LOG_D(NR_PHY,
         "[nr_csi_rs_pmi_1port] signal_power = %li (%i dB), noise = %u (%i dB)\n  --> precoded_sinr_dB = %i dB\n",
@@ -682,7 +681,7 @@ static void nr_csi_rs_pmi_2ports(int nb_antennas_rx,
     }
     // Average signal power per RE = best / (2 * num_REs)  (1/2 of W^H R W)
     signal_power = best_signal / (2LL * num_h_vectors);
-    *precoded_sinr_dB = dB_fixed(signal_power) - dB_fixed(noise);
+    *precoded_sinr_dB = dB_x10_to_dB(dB_fixed64_x10(signal_power) - dB_fixed_x10(noise));
   } else {
     // Rank 2 (Table 5.2.2.2.1-1): 2 hypotheses.
     // The two PMI hypotheses span the same 2D subspace, giving identical trace, determinant and eigenvalues of W^H R W.
@@ -693,7 +692,7 @@ static void nr_csi_rs_pmi_2ports(int nb_antennas_rx,
     // receivers).
     pmi->i_2 = (llabs(R[0][1].i) < llabs(R[0][1].r)) ? 0 : 1;
     signal_power = trace / (2LL * num_h_vectors);
-    *precoded_sinr_dB = dB_fixed(signal_power) - dB_fixed(noise);
+    *precoded_sinr_dB = dB_x10_to_dB(dB_fixed64_x10(signal_power) - dB_fixed_x10(noise));
   }
 
   LOG_D(NR_PHY,
@@ -796,7 +795,7 @@ static void nr_csi_rs_pmi_4ports(int nb_antennas_rx,
   // Average signal power per RE = best / (4 * Q^2 * num_REs)  [rank 1]
   // For rank 2 the (1/8) cancels in best, but we keep the (1/4) here for SINR consistency.
   int64_t signal_power = best_signal / (4LL * PMI_Q * PMI_Q * num_h_vectors);
-  *precoded_sinr_dB = dB_fixed(signal_power) - dB_fixed(noise);
+  *precoded_sinr_dB = dB_x10_to_dB(dB_fixed64_x10(signal_power) - dB_fixed_x10(noise));
 
   LOG_D(NR_PHY,
         "[nr_csi_rs_pmi_4ports] signal_power = %li (%i dB), noise = %u (%i dB)\n  --> precoded_sinr_dB = %i dB\n",
@@ -912,7 +911,7 @@ static void nr_csi_rs_pmi_8ports(int nb_antennas_rx,
     }
   // Average signal power per RE = best / (8 * Q^2 * N_RE_total)
   int64_t sp = best_signal / (8LL * PMI_Q * PMI_Q * (int64_t)num_h_vectors);
-  *precoded_sinr_dB = dB_fixed(sp) - dB_fixed(noise);
+  *precoded_sinr_dB = dB_x10_to_dB(dB_fixed64_x10(sp) - dB_fixed_x10(noise));
 }
 
 static void nr_csi_rs_pmi_estimation(const PHY_VARS_NR_UE *ue,

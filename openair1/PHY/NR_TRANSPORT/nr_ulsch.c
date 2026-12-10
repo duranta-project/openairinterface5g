@@ -190,7 +190,7 @@ int get_pusch_ta(const PHY_VARS_gNB *gNB, NR_gNB_PHY_STATS_t *stats, const NR_gN
 int get_pusch_rssi(const NR_gNB_PUSCH *pusch, int n_rx)
 {
   // dB_fixed_x10() gives -900 for zero energy; FAPI rssi is 0..1280
-  int16_t rssi_raw = 1280 - (10 * dB_fixed(INT16_MAX * INT16_MAX) - dB_fixed_x10(pusch->ulsch_power_tot / n_rx));
+  int16_t rssi_raw = 1280 - (dB_fixed_x10(INT16_MAX * INT16_MAX) - dB_fixed_x10(pusch->ulsch_power_tot / n_rx));
   return max(0, min(1280, rssi_raw));
 }
 

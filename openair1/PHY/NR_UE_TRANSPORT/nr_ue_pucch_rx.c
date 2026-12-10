@@ -319,13 +319,13 @@ int8_t nr_ue_decode_pucch0(PHY_VARS_NR_UE *ue,
 #endif
   index = maxpos;
   signal_energy /= pucch_pdu->nr_of_symbols * frame_parms->nb_antennas_rx;
-  int max_n0 = 0;
+  int max_n0_dBtimes10 = 0;
   for (int l = 0; l < pucch_pdu->nr_of_symbols; l++) {
-    const int n0 = dB_fixed(max(1, noise_energy[l] / frame_parms->nb_antennas_rx));
-    max_n0 = max(max_n0, n0);
+    const int n0_dBtimes10 = dB_fixed64_x10(max(1, noise_energy[l] / frame_parms->nb_antennas_rx));
+    max_n0_dBtimes10 = max(max_n0_dBtimes10, n0_dBtimes10);
   }
-  const int pucch_power_dBtimes10 = 10 * dB_fixed(signal_energy);
-  const int SNRtimes10 = pucch_power_dBtimes10 - 10 * max_n0;
+  const int pucch_power_dBtimes10 = dB_fixed64_x10(signal_energy);
+  const int SNRtimes10 = pucch_power_dBtimes10 - max_n0_dBtimes10;
   // Match nr_decode_pucch0() and its default pucch0_dtx_threshold (0.1 dB units).
   const int pucch0_thres = 100;
   if (signal_energy == 0 || (nr_sequences > 1 && SNRtimes10 < pucch0_thres))
