@@ -76,6 +76,8 @@ nr_pdcp_entity_t *nr_pdcp_get_rb(nr_pdcp_ue_t *ue, int rb_id, bool srb_flag)
 {
   nr_pdcp_entity_t *rb;
 
+  if (ue == NULL)
+    return NULL;
   if (srb_flag) {
     if (rb_id < 1 || rb_id > 2)
       rb = NULL;
@@ -637,7 +639,7 @@ int nr_pdcp_get_drb_ids_for_pdusession(ue_id_t ue_id, long pdusession_id, int *d
 {
   int num_found = 0;
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
   if (ue) {
     for (int i = 0; i < MAX_DRBS_PER_UE; i++) {
       nr_pdcp_entity_t *drb = ue->drb[i];
@@ -679,7 +681,7 @@ void nr_pdcp_config_set_security(ue_id_t ue_id,
 
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
 
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
 
   rb = nr_pdcp_get_rb(ue, rb_id, is_srb);
 
@@ -705,7 +707,7 @@ bool nr_pdcp_check_integrity_srb(ue_id_t ue_id,
 
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
 
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
 
   rb = nr_pdcp_get_rb(ue, srb_id, true);
 
@@ -736,7 +738,7 @@ bool nr_pdcp_data_req_srb(ue_id_t ue_id,
 
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
 
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
   rb = nr_pdcp_get_rb(ue, rb_id, true);
 
   if (rb == NULL) {
@@ -762,7 +764,7 @@ bool nr_pdcp_data_req_srb(ue_id_t ue_id,
 void nr_pdcp_suspend_srb(ue_id_t ue_id, int srb_id)
 {
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
   nr_pdcp_entity_t *srb = nr_pdcp_get_rb(ue, srb_id, true);
   if (srb == NULL) {
     nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
@@ -777,7 +779,7 @@ void nr_pdcp_suspend_srb(ue_id_t ue_id, int srb_id)
 void nr_pdcp_suspend_drb(ue_id_t ue_id, int drb_id)
 {
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
   nr_pdcp_entity_t *drb = nr_pdcp_get_rb(ue, drb_id, false);
   if (drb == NULL) {
     nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
@@ -792,7 +794,7 @@ void nr_pdcp_suspend_drb(ue_id_t ue_id, int drb_id)
 void nr_pdcp_reconfigure_srb(ue_id_t ue_id, int srb_id, long t_Reordering)
 {
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
   nr_pdcp_entity_t *srb = nr_pdcp_get_rb(ue, srb_id, true);
   if (srb == NULL) {
     nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
@@ -810,7 +812,7 @@ void nr_pdcp_reconfigure_drb(ue_id_t ue_id, int drb_id, NR_PDCP_Config_t *pdcp_c
   // can be changed only by releasing and adding the DRB
   // (so not by reconfiguring).
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
   nr_pdcp_entity_t *drb = nr_pdcp_get_rb(ue, drb_id, false);
   if (drb == NULL) {
     nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
@@ -846,9 +848,10 @@ void nr_pdcp_reconfigure_drb(ue_id_t ue_id, int drb_id, NR_PDCP_Config_t *pdcp_c
 void nr_pdcp_release_srb(ue_id_t ue_id, int srb_id)
 {
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
-  if (ue->srb[srb_id - 1] != NULL) {
-    ue->srb[srb_id - 1]->delete_entity(ue->srb[srb_id - 1]);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_entity_t *srb = nr_pdcp_get_rb(ue, srb_id, true);
+  if (srb != NULL) {
+    srb->delete_entity(srb);
     ue->srb[srb_id - 1] = NULL;
   }
   else
@@ -859,8 +862,8 @@ void nr_pdcp_release_srb(ue_id_t ue_id, int srb_id)
 void nr_pdcp_release_drb(ue_id_t ue_id, int drb_id)
 {
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
-  nr_pdcp_entity_t *drb = ue->drb[drb_id - 1];
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_entity_t *drb = nr_pdcp_get_rb(ue, drb_id, false);
   if (drb) {
     nr_sdap_release_drb(ue_id, drb_id, drb->pdusession_id);
     drb->release_entity(drb);
@@ -883,7 +886,7 @@ void nr_pdcp_reestablishment(ue_id_t ue_id,
   nr_pdcp_entity_t *rb;
 
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
   rb = nr_pdcp_get_rb(ue, rb_id, srb_flag);
 
   if (rb != NULL) {
@@ -1021,7 +1024,7 @@ void nr_pdcp_count_update(ue_id_t ue_id,
 {
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
 
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
   if (ue == NULL) {
     LOG_E(PDCP, "UE %ld not found in PDCP manager\n", ue_id);
     nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
@@ -1051,7 +1054,7 @@ void nr_pdcp_get_drb_count_values(ue_id_t ue_id, rb_id_t rb_id, nr_pdcp_count_t 
 {
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
 
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
 
   nr_pdcp_entity_t *entity = nr_pdcp_get_rb(ue, rb_id, false);
 
@@ -1071,7 +1074,7 @@ void nr_pdcp_count_reset(ue_id_t ue_id, rb_id_t rb_id)
 {
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
 
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
+  nr_pdcp_ue_t *ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
 
   nr_pdcp_entity_t *entity = nr_pdcp_get_rb(ue, rb_id, false);
 
