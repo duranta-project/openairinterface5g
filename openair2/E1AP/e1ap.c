@@ -329,12 +329,18 @@ static void e1apCUUP_send_BEARER_CONTEXT_SETUP_FAILURE(sctp_assoc_t assoc_id, co
 
 int e1apCUUP_handle_BEARER_CONTEXT_SETUP_REQUEST(sctp_assoc_t assoc_id, e1ap_upcp_inst_t *e1_inst, const E1AP_E1AP_PDU_t *pdu)
 {
-  UNUSED(assoc_id);
   UNUSED(e1_inst);
   // Decode E1AP message
   e1ap_bearer_setup_req_t bearerCxt = {0};
   if (!decode_E1_bearer_context_setup_request(pdu, &bearerCxt)) {
     LOG_E(E1AP, "Failed to decode E1 Bearer Context Setup Request\n");
+    // answer, so that the CU-CP does not wait for the bearer context (TS 38.463 8.3.1.3)
+    e1ap_bearer_context_setup_failure_t fail = {
+        .gNB_cu_cp_ue_id = bearerCxt.gNB_cu_cp_ue_id,
+        .cause = {.type = E1AP_CAUSE_PROTOCOL, .value = E1AP_PROTOCOL_CAUSE_SEMANTIC_ERROR},
+    };
+    e1apCUUP_send_BEARER_CONTEXT_SETUP_FAILURE(assoc_id, &fail);
+    free_e1ap_context_setup_request(&bearerCxt);
     return -1;
   }
   e1_bearer_context_setup(&bearerCxt);
@@ -406,11 +412,17 @@ int e1apCUUP_handle_BEARER_CONTEXT_MODIFICATION_REQUEST(sctp_assoc_t assoc_id,
                                                         e1ap_upcp_inst_t *e1_inst,
                                                         const E1AP_E1AP_PDU_t *pdu)
 {
-  UNUSED(assoc_id);
   UNUSED(e1_inst);
   e1ap_bearer_mod_req_t bearerCxt = {0};
   if (!decode_E1_bearer_context_mod_request(pdu, &bearerCxt)) {
     LOG_E(E1AP, "Failed to handle Bearer Context Modification Request\n");
+    // answer, so that the CU-CP does not wait for the modification (TS 38.463 8.3.2.3)
+    e1ap_bearer_context_mod_failure_t fail = {
+        .gNB_cu_cp_ue_id = bearerCxt.gNB_cu_cp_ue_id,
+        .gNB_cu_up_ue_id = bearerCxt.gNB_cu_up_ue_id,
+        .cause = {.type = E1AP_CAUSE_PROTOCOL, .value = E1AP_PROTOCOL_CAUSE_SEMANTIC_ERROR},
+    };
+    e1apCUUP_send_BEARER_CONTEXT_MODIFICATION_FAILURE(assoc_id, &fail);
     free_e1ap_context_mod_request(&bearerCxt);
     return -1;
   }
