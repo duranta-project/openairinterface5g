@@ -319,7 +319,7 @@ static inline int nr_pdsch_mimo_rx_from_str(const char *s)
   return -1;
 }
 
-/// State of the PDCCH DMRS presence check (first stage of the false DCI rejection)
+/// State of the PDCCH DMRS presence check (first stage of the false DCI rejection), and counters of the decoder check
 /// Only used by PDCCH processing, which runs in the main UE thread, one slot after the other
 typedef struct {
   float coh; ///< moving average of the DMRS coherence of candidates carrying accepted DCIs
@@ -328,6 +328,8 @@ typedef struct {
   uint64_t absent; ///< candidates classified as not carrying the expected DMRS (not decoded, except audits)
   uint64_t audited; ///< among them, candidates decoded anyway to monitor the classification
   uint64_t audited_with_dci; ///< among the audited, candidates where a DCI was decoded (wrongly classified)
+  uint64_t dci_checked; ///< DCIs (CRC match) checked against the decoder agreement threshold
+  uint64_t dci_rejected; ///< among them, DCIs rejected (agreement below the threshold)
 } nr_ue_pdcch_dmrs_check_t;
 
 typedef struct PHY_VARS_NR_UE_s {

@@ -561,6 +561,28 @@ static int nr_pdcch_zero_llrs(const c16_t *e_rx, int n_re)
   return zeros;
 }
 
+/* Decoder check: DCIs decoded from noise are rejected
+ *
+ * A candidate not carrying the expected codeword decodes to the codeword closest to noise, which passes the 24-bit
+ * CRC with probability ~2^-24 per decoding and RNTI. Its agreement with the LLRs, rho = num / den from
+ * polar_decoder_int16_rel(), is lower than for a genuine DCI, and depends on the code rate K / n (K = A + 24,
+ * n = min(E, N)). Threshold (1.55 - 0.55 K/n) sqrt(K/n), measured offline with OAI's polar decoder (A = 24, 40, 60 bits,
+ * AL2 to AL16, LLRs with up to 20% zeros):
+ * - words decoded from noise (Gaussian, or saturated with random signs as another UE's PDCCH) above it: 4e-4 overall,
+ *   3e-3 in the worst case (A = 24, AL2)
+ * - genuine DCIs below it, AWGN and Rayleigh fading per CCE, where the DCI BLER is 0.5% to 5%: <= 0.06%
+ * AL1 is not checked: with E = 108 < N = 128, words decoded from noise reach rho 0.89 to 0.99 for A = 12 to 30. */
+/// @return true if the DCI is rejected, thr: threshold used (0: not checked)
+static bool nr_pdcch_dci_from_noise(const polar_decoder_rel_t *rel, int L, int payload_size, float *thr)
+{
+  *thr = 0;
+  if (!rel->valid || L < 2 || rel->n == 0)
+    return false;
+  const float Rn = (float)(payload_size + 24) / rel->n;
+  *thr = (1.55f - 0.55f * Rn) * sqrtf(Rn);
+  return rel->num < *thr * rel->den;
+}
+
 /* DMRS presence check: candidates without the expected DMRS are not decoded
  *
  * A candidate is classified as without DMRS if its z (see nr_pdcch_candidate_dmrs()) is below a threshold t,
@@ -730,7 +752,32 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
                                                      dci_estimation,
                                                      &rel);
 
+      float rho_thr = 0;
+      bool from_noise = false;
       if (crc == n_rnti) {
+        from_noise = nr_pdcch_dci_from_noise(&rel, L, dci_length, &rho_thr);
+        if (rho_thr > 0)
+          chk->dci_checked++;
+      }
+      if (from_noise) {
+        chk->dci_rejected++;
+        LOG_D(NR_PHY_DCI,
+              "%4i.%2i Rejecting DCI (rnti %x format %d) decoded in candidate CCE %d L %d: decoder rho %.3f < %.3f (K/n %.2f), "
+              "DMRS coh %.3f z %.2f, zero LLRs %d/%d\n",
+              proc->frame_rx,
+              proc->nr_slot_rx,
+              n_rnti,
+              rel15->dci_format_options[k],
+              CCEind,
+              L,
+              rel.den ? (float)rel.num / rel.den : 0.f,
+              rho_thr,
+              (float)(dci_length + 24) / rel.n,
+              cand_dmrs.coh,
+              cand_dmrs.z,
+              zero_llrs,
+              n_llr);
+      } else if (crc == n_rnti) {
         LOG_D(NR_PHY_DCI,
               "(%i.%i) Received DCI indication (rnti %x,dci format %d,n_CCE %d,L %d,payloadSize %d,payload %llx), DMRS coh %.3f "
               "z %.2f, zero LLRs %d/%d, decoder rho %.3f (K/n %.2f)\n",
@@ -971,6 +1018,11 @@ void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
           (unsigned long)chk->audited,
           (unsigned long)chk->audited_with_dci,
           chk->coh);
+  if (!sci_indication && proc->frame_rx % 256 == 0 && proc->nr_slot_rx == 0)
+    LOG_D(NR_PHY_DCI,
+          "PDCCH decoder check: %lu DCIs checked, %lu rejected\n",
+          (unsigned long)chk->dci_checked,
+          (unsigned long)chk->dci_rejected);
 
   /* Send to MAC */
   if (sci_indication) {
