@@ -3607,10 +3607,13 @@ static void rrc_gNB_process_e1_bearer_context_setup_resp(e1ap_bearer_setup_resp_
 
   // currently: we don't have "infrastructure" to save the CU-UP UE ID, so we
   // assume (and below check) that CU-UP UE ID == CU-CP UE ID
-  AssertFatal(resp->gNB_cu_cp_ue_id == resp->gNB_cu_up_ue_id,
-              "cannot handle CU-UP UE ID different from CU-CP UE ID (%d vs %d)\n",
-              resp->gNB_cu_cp_ue_id,
-              resp->gNB_cu_up_ue_id);
+  if (resp->gNB_cu_cp_ue_id != resp->gNB_cu_up_ue_id) {
+    LOG_E(NR_RRC,
+          "cannot handle CU-UP UE ID different from CU-CP UE ID (%d vs %d), ignoring the bearer context setup response\n",
+          resp->gNB_cu_cp_ue_id,
+          resp->gNB_cu_up_ue_id);
+    return;
+  }
 
   // save the tunnel address for the PDU sessions
   for (int i = 0; i < resp->numPDUSessions; i++) {
@@ -3625,8 +3628,11 @@ static void rrc_gNB_process_e1_bearer_context_setup_resp(e1ap_bearer_setup_resp_
     // save the tunnel address for the DRBs
     for (int j = 0; j < e1_pdu->numDRBSetup; j++) {
       DRB_nGRAN_setup_t *drb_config = &e1_pdu->DRBnGRanList[j];
-      // numUpParam only relevant in F1, but not monolithic
-      AssertFatal(drb_config->numUpParam <= 1, "can only up to one UP param\n");
+      // numUpParam only relevant in F1, but not monolithic. It is what the CU-UP sends: the first one is used
+      if (drb_config->numUpParam < 1) {
+        LOG_E(RRC, "E1: DRB %ld without UP parameters\n", drb_config->id);
+        continue;
+      }
       drb_t *drb = get_drb(&UE->drbs, drb_config->id);
       if (!drb) {
         LOG_E(RRC, "E1: DRB %ld not found for PDU session %ld\n", drb_config->id, e1_pdu->id);
@@ -3728,7 +3734,10 @@ void rrc_gNB_process_e1_bearer_context_modif_resp(const e1ap_bearer_modif_resp_t
       // New DRBs for this PDU session: save CU-UP tunnels and fill F1 DRB list
       for (int j = 0; j < pdu->numDRBSetup; j++) {
         const DRB_nGRAN_setup_t *drb_config = &pdu->DRBnGRanSetupList[j];
-        AssertFatal(drb_config->numUpParam <= 1, "can only up to one UP param\n");
+        if (drb_config->numUpParam < 1) {
+          LOG_E(RRC, "E1: DRB %ld without UP parameters\n", drb_config->id);
+          continue;
+        }
         drb_t *drb = get_drb(&ue->drbs, drb_config->id);
         if (!drb) {
           LOG_E(RRC, "E1: DRB %ld not found for PDU session %ld\n", drb_config->id, pdu->id);
