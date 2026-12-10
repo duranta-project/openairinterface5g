@@ -614,10 +614,11 @@ static void ru_rx_slot(RU_t *ru, PHY_VARS_gNB *gNB, int frame_rx, int slot_rx)
       // need to extract RACH data for later processing by rx_nr_prach()
       rx_nr_prach_ru(&p, ru->common.rxdata, ru->nr_frame_parms, ru->N_TA_offset, gNB->enable_analog_das);
       bool success = spsc_q_put(&gNB->prach_l1rx_queue, &p, sizeof(p));
-      // assume prach_l1rx_queue never full: prach_ru_queue filled at
-      // constant pace, but prach_l1rx_queue emptied as fast as possible,
-      // see rx_func()
-      DevAssert(success);
+      // prach_l1rx_queue is emptied by rx_func() in the UL slots: it fills up if the L1 RX is late
+      if (!success) {
+        LOG_E(NR_PHY, "%4d.%2d PRACH L1 queue is full: dropping PRACH occasion\n", frame_rx, slot_rx);
+        free_nr_prach_entry(&p);
+      }
     }
   }
 }

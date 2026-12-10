@@ -236,8 +236,11 @@ static bool drop_old_prach(const void *data, void *user)
   // account for long PRACH over more than 1 slot
   const fsn_t t = {p->frame, p->slot + p->num_slots - 1, now->mu};
   bool drop = fsn_in_the_past(t, *now);
-  if (drop)
+  if (drop) {
     LOG_E(NR_PHY, "%4d.%2d PRACH job is in the past (%4d.%2d)\n", now->f, now->s, t.f, t.s);
+    // the item is removed from the queue without being handed out: its buffer goes with it
+    free(p->prach_buf);
+  }
   return drop;
 }
 
@@ -352,8 +355,10 @@ void nr_schedule_rx_prach(PHY_VARS_gNB *gNB, int SFN, int Slot, nfapi_nr_prach_p
     }
   }
   bool found = spsc_q_put(&gNB->prach_ru_queue, &prach, sizeof(prach));
-  if (!found)
+  if (!found) {
     LOG_W(NR_PHY, "%4d.%2d PRACH occ queue is full: dropping PRACH request\n", SFN, Slot);
+    free(prach.prach_buf);
+  }
 }
 
 static void rx_nr_prach_ru_internal_rep(prach_item_t *p,
