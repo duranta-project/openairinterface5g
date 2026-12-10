@@ -197,6 +197,23 @@ typedef struct pdusession_associate_qosflow_s{
   pdusession_qosflow_mapping_ind_t  qos_flow_mapping_ind;
 } pdusession_associate_qosflow_t;
 
+/* Cause Group (9.3.1.2 of 3GPP TS 38.413) */
+#define FOREACH_CAUSE_GROUP(CAUSE_DEF)   \
+  CAUSE_DEF(NGAP_CAUSE_NOTHING, 0)       \
+  CAUSE_DEF(NGAP_CAUSE_RADIO_NETWORK, 1) \
+  CAUSE_DEF(NGAP_CAUSE_TRANSPORT, 2)     \
+  CAUSE_DEF(NGAP_CAUSE_NAS, 3)           \
+  CAUSE_DEF(NGAP_CAUSE_PROTOCOL, 4)      \
+  CAUSE_DEF(NGAP_CAUSE_MISC, 5)
+
+typedef enum { FOREACH_CAUSE_GROUP(TO_ENUM) } ngap_cause_group_t;
+
+/* Cause (9.3.1.2 of 3GPP TS 38.413) */
+typedef struct ngap_cause_s {
+  ngap_cause_group_t type;
+  uint8_t value;
+} ngap_cause_t;
+
 typedef struct pdusession_setup_s {
   /* Unique pdusession_id for the UE. */
   uint8_t pdusession_id;
@@ -212,6 +229,13 @@ typedef struct pdusession_setup_s {
   
   /* qos flow list(1 ~ 64) */
   pdusession_associate_qosflow_t associated_qos_flows[MAX_QOS_FLOWS];
+
+  /* QoS flows that could not be set up, with their cause (QoS Flow Failed to Setup List, optional) */
+  int nb_qos_failed;
+  struct {
+    uint8_t qfi;
+    ngap_cause_t cause;
+  } qos_failed[MAX_QOS_FLOWS];
 } pdusession_setup_t;
 
 /* QoS Flow Add or Modify Response Item (3GPP TS 38.413 9.2.1.6) */
@@ -230,23 +254,6 @@ typedef struct pdusession_modify_s {
   // qos_flow_add_or_modify
   qos_flow_addmod_response_item_t qos[MAX_QOS_FLOWS];
 } pdusession_modify_t;
-
-/* Cause Group (9.3.1.2 of 3GPP TS 38.413) */
-#define FOREACH_CAUSE_GROUP(CAUSE_DEF)   \
-  CAUSE_DEF(NGAP_CAUSE_NOTHING, 0)       \
-  CAUSE_DEF(NGAP_CAUSE_RADIO_NETWORK, 1) \
-  CAUSE_DEF(NGAP_CAUSE_TRANSPORT, 2)     \
-  CAUSE_DEF(NGAP_CAUSE_NAS, 3)           \
-  CAUSE_DEF(NGAP_CAUSE_PROTOCOL, 4)      \
-  CAUSE_DEF(NGAP_CAUSE_MISC, 5)
-
-typedef enum { FOREACH_CAUSE_GROUP(TO_ENUM) } ngap_cause_group_t;
-
-/* Cause (9.3.1.2 of 3GPP TS 38.413) */
-typedef struct ngap_cause_s {
-  ngap_cause_group_t type;
-  uint8_t value;
-} ngap_cause_t;
 
 /* Radio Network Cause (9.3.1.2 of 3GPP TS 38.413) */
 #define FOREACH_CAUSE_RADIO_NETWORK(CAUSE_DEF)                                                            \
