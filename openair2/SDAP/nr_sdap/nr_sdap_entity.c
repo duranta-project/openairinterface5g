@@ -201,7 +201,11 @@ static bool nr_sdap_tx_entity(nr_sdap_entity_t *entity,
         break;
       }
     }
-    DevAssert (hdr_qfi < SDAP_MAX_QFI);
+    // a packet without QFI marking (what the UPF sends is its choice) on a DRB no QFI is mapped to
+    if (hdr_qfi >= SDAP_MAX_QFI) {
+      LOG_W(SDAP, "TX SDAP SDU with no QFI marking and no QFI mapped to DRB %d, dropping it\n", drb_id);
+      return false;
+    }
     LOG_W(SDAP, "TX SDAP SDU with no QFI marking: reusing QFI %u already mapped to DRB %d\n", hdr_qfi, drb_id);
   }
 
