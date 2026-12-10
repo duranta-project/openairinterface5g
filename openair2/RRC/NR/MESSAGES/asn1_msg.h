@@ -182,6 +182,9 @@ byte_array_t extract_ue_cap_from_HandoverPreparationInformation(byte_array_t pre
 byte_array_t doRRCReconfiguration_from_HandoverCommand(byte_array_t handoverCommand);
 
 struct NR_UE_NR_Capability *get_ue_nr_capability(int rnti, uint8_t *buf, uint32_t len);
+/* A message received over the air is used only if it was decoded completely and respects the ASN.1 constraints:
+   the handlers rely on both. Logs and returns false otherwise (the caller frees msg). */
+bool nr_rrc_ul_msg_ok(const asn_TYPE_descriptor_t *td, const void *msg, asn_dec_rval_t dec, int ue_id);
 NR_UE_NR_Capability_t *decode_nr_ue_capability(int rnti, const NR_UE_CapabilityRAT_ContainerList_t *clist);
 void dump_cgc(const uint8_t *buf, size_t len);
 

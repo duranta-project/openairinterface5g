@@ -2194,14 +2194,11 @@ static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, 
                                               0,
                                               0);
 
-        if (LOG_DEBUGFLAG(DEBUG_ASN1)) {
-          xer_fprint(stdout, &asn_DEF_NR_UE_MRDC_Capability, UE->UE_Capability_MRDC);
-        }
-
-        if ((dec_rval.code != RC_OK) && (dec_rval.consumed == 0)) {
-          LOG_E(NR_RRC, "UE %d: Failed to decode nr UE capabilities (%zu bytes)\n", UE->rrc_ue_id, dec_rval.consumed);
+        if (!nr_rrc_ul_msg_ok(&asn_DEF_NR_UE_MRDC_Capability, UE->UE_Capability_MRDC, dec_rval, UE->rrc_ue_id)) {
           ASN_STRUCT_FREE(asn_DEF_NR_UE_MRDC_Capability, UE->UE_Capability_MRDC);
           UE->UE_Capability_MRDC = 0;
+        } else if (LOG_DEBUGFLAG(DEBUG_ASN1)) {
+          xer_fprint(stdout, &asn_DEF_NR_UE_MRDC_Capability, UE->UE_Capability_MRDC);
         }
         UE->UE_MRDC_Capability_size = ue_cap_container->ue_CapabilityRAT_Container.size;
       }
@@ -2439,8 +2436,8 @@ static int rrc_gNB_decode_dcch(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *m
   asn_dec_rval_t dec_rval =
       uper_decode(NULL, &asn_DEF_NR_UL_DCCH_Message, (void **)&ul_dcch_msg, msg->rrc_container, msg->rrc_container_length, 0, 0);
 
-  if ((dec_rval.code != RC_OK) && (dec_rval.consumed == 0)) {
-    LOG_E(NR_RRC, "UE %d: Failed to decode UL-DCCH (%zu bytes)\n", UE->rrc_ue_id, dec_rval.consumed);
+  if (!nr_rrc_ul_msg_ok(&asn_DEF_NR_UL_DCCH_Message, ul_dcch_msg, dec_rval, UE->rrc_ue_id)) {
+    ASN_STRUCT_FREE(asn_DEF_NR_UL_DCCH_Message, ul_dcch_msg);
     return -1;
   }
 
@@ -2566,8 +2563,8 @@ void rrc_gNB_process_initial_ul_rrc_message(sctp_assoc_t assoc_id, const f1ap_in
                                         ul_rrc->rrc_container_length,
                                         0,
                                         0);
-  if (dec_rval.code != RC_OK || dec_rval.consumed == 0) {
-    LOG_E(NR_RRC, " FATAL Error in receiving CCCH\n");
+  if (!nr_rrc_ul_msg_ok(&asn_DEF_NR_UL_CCCH_Message, ul_ccch_msg, dec_rval, ul_rrc->crnti)) {
+    ASN_STRUCT_FREE(asn_DEF_NR_UL_CCCH_Message, ul_ccch_msg);
     return;
   }
 
