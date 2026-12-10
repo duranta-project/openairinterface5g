@@ -3166,9 +3166,18 @@ static void rrc_CU_process_ue_context_modification_response(MessageDef *msg_p, i
   // association, so we can receive the new UE from the target DU (in N2/Xn,
   // nothing is to be done, we wait for confirmation to release the UE in the
   // CU/DU)
-  if (UE->ho_context && UE->ho_context->target && UE->ho_context->source) {
+  /* Only once, and only once the target DU gave its UE ID: another UE context modification response may come
+     during the handover (e.g. after an RRCReestablishmentComplete of the UE in the target cell). */
+  if (UE->ho_context && UE->ho_context->target && UE->ho_context->source && !UE->ho_context->target->applied) {
     nr_ho_source_cu_t *source_ctx = UE->ho_context->source;
-    DevAssert(source_ctx->old_rnti == UE->rnti);
+    if (UE->ho_context->target->new_rnti == 0 || source_ctx->old_rnti != UE->rnti) {
+      LOG_E(NR_RRC,
+            "UE %d: handover target context not ready (RNTI %04x, source %04x)\n",
+            UE->rrc_ue_id,
+            UE->rnti,
+            source_ctx->old_rnti);
+      return;
+    }
     nr_rrc_apply_target_context(UE);
     /* Update cell association after handover */
     if (!nr_rrc_update_cell_assoc_after_ho(UE)) {
