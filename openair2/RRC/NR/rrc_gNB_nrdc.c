@@ -739,7 +739,10 @@ void rrc_gnb_nrdc_measurement_received(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, NR_M
 
   // Find the QoS flow associated with this DRB
   // Since we don't have QFI mapping in the new structure, we'll use the first QoS flow
-  AssertFatal(seq_arr_size(&pdu->param.qos) == 1, "only 1 Qos flow supported\n");
+  // only one QoS flow is handled: with more in the session (a legitimate one), the first one is used
+  AssertFatal(seq_arr_size(&pdu->param.qos) >= 1, "PDU session without QoS flow\n");
+  if (seq_arr_size(&pdu->param.qos) > 1)
+    LOG_W(NR_RRC, "NR-DC: PDU session with %zu QoS flows, only the first one is used\n", seq_arr_size(&pdu->param.qos));
   nr_rrc_qos_t *qos_param = (nr_rrc_qos_t *)seq_arr_at(&pdu->param.qos, 0);
   DevAssert(qos_param->qos.qfi > 0);
   drb->nr.flows[0].qfi = qos_param->qos.qfi;
@@ -1120,8 +1123,15 @@ void nrdc_release_bearer(const gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, int bearer_i
     return;
   nrdc_ue_state_t *nrdc = ue->nrdc;
 
-  /* we must be in state NRDC_ACTIVE to release the bearer */
-  DevAssert(nrdc->state == NRDC_ACTIVE);
+  /* we must be in state NRDC_ACTIVE to release the bearer: otherwise (activation never completed by the UE, SCG
+     failure in progress) the bearer is not on the SCG */
+  if (nrdc->state != NRDC_ACTIVE) {
+    LOG_E(NR_RRC,
+          "UE %d: NR-DC bearer %d released while NR-DC is not active, nothing to release on the SCG\n",
+          ue->rrc_ue_id,
+          bearer_id);
+    return;
+  }
 
   /* check that it's the right bearer, do nothing if not */
   if (nrdc->drb_id != bearer_id) {
@@ -1343,6 +1353,11 @@ void nrdc_handle_scg_failure_information(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, NR
   if (ue->nrdc == NULL)
     return;
   nrdc_ue_state_t *nrdc = ue->nrdc;
+  /* the UE sends this when it wants: there is a DRB on the SCG to bring back only once NR-DC is active */
+  if (nrdc->state != NRDC_ACTIVE) {
+    LOG_E(NR_RRC, "UE %d: SCGFailureInformation while NR-DC is not active, ignoring it\n", ue->rrc_ue_id);
+    return;
+  }
 
   /* SCG Failure: put back the NR-DC DRB from SCG to MCG */
 
@@ -1369,7 +1384,10 @@ void nrdc_handle_scg_failure_information(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, NR
 
   // Find the QoS flow associated with this DRB
   // Since we don't have QFI mapping in the new structure, we'll use the first QoS flow
-  AssertFatal(seq_arr_size(&pdu->param.qos) == 1, "only 1 Qos flow supported\n");
+  // only one QoS flow is handled: with more in the session (a legitimate one), the first one is used
+  AssertFatal(seq_arr_size(&pdu->param.qos) >= 1, "PDU session without QoS flow\n");
+  if (seq_arr_size(&pdu->param.qos) > 1)
+    LOG_W(NR_RRC, "NR-DC: PDU session with %zu QoS flows, only the first one is used\n", seq_arr_size(&pdu->param.qos));
   nr_rrc_qos_t *qos_param = (nr_rrc_qos_t *)seq_arr_at(&pdu->param.qos, 0);
   DevAssert(qos_param->qos.qfi > 0);
   drb->nr.flows[0].qfi = qos_param->qos.qfi;
