@@ -355,7 +355,13 @@ int rrc_gNB_process_XNAP_HANDOVER_REQUEST(gNB_RRC_INST *rrc, xnap_handover_req_t
 
   nr_rrc_add_bearers(rrc, UE, n_pdu, sessions);
   free(sessions);
-  trigger_bearer_setup(rrc, UE, UE->ambr.dl_br);
+  // the handover continues on the E1 response, none comes without a PDU session to set up
+  if (!trigger_bearer_setup(rrc, UE, UE->ambr.dl_br)) {
+    xnap_cause_t cause = {.type = XNAP_CAUSE_MISC, .value = XNAP_CAUSE_MISC_NOT_ENOUGH_USER_PLANE_PROCESSING_RESOURCES};
+    rrc_gNB_send_XNAP_HANDOVER_PREP_FAILURE(rrc, UE->rrc_ue_id, req->t_ng_node_ue_xnap_id, cause);
+    rrc_remove_ue(rrc, ue_ctx);
+    return -1;
+  }
   return 0;
 }
 
