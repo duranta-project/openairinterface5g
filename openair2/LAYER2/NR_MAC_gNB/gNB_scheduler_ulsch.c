@@ -769,7 +769,7 @@ static void handle_msg3_failed_rx(gNB_MAC_INST *mac, NR_RA_t *ra, rnti_t rnti, i
     LOG_W(NR_MAC, "UE %04x RA failed at state %s (MsgA-PUSCH reception failed)\n", rnti, nrra_text[ra->ra_state]);
     NR_UE_info_t *UE = remove_ra_ue(&mac->UE_info, rnti);
     DevAssert(UE); // must exist, otherwise would not be here.
-    release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
+    release_ra_ue_inst(&mac->UE_info.uid_allocator, UE);
     return;
   }
 
@@ -777,7 +777,7 @@ static void handle_msg3_failed_rx(gNB_MAC_INST *mac, NR_RA_t *ra, rnti_t rnti, i
     LOG_W(NR_MAC, "UE %04x RA failed at state %s (Reached msg3 max harq rounds)\n", rnti, nrra_text[ra->ra_state]);
     NR_UE_info_t *UE = remove_ra_ue(&mac->UE_info, rnti);
     DevAssert(UE); // must exist, otherwise would not be here.
-    release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
+    release_ra_ue_inst(&mac->UE_info.uid_allocator, UE);
     return;
   }
 
@@ -836,7 +836,7 @@ bool nr_mac_complete_cfra(gNB_MAC_INST *mac, nr_cell_sched_t *cell, NR_UE_info_t
   sched_ctrl->ta_frame = (frame + 100) % MAX_FRAME_NUMBER;
   if (!transition_ra_connected_nr_ue(mac, UE)) {
     LOG_E(NR_MAC, "cannot add UE %04x: list is full\n", UE->rnti);
-    release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
+    release_ra_ue_inst(&mac->UE_info.uid_allocator, UE);
     return false;
   }
   LOG_A(NR_MAC, "(rnti 0x%04x) CFRA procedure succeeded!\n", UE->rnti);
@@ -955,7 +955,7 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
       LOG_W(NR_MAC, "No UE found with C-RNTI %04x, ignoring Msg3 to have UE come back with new RA attempt\n", UE->rnti);
       NR_UE_info_t *raUE = remove_ra_ue(&mac->UE_info, UE->rnti);
       if (raUE)
-        release_nr_ue_inst(&mac->UE_info.uid_allocator, raUE);
+        release_ra_ue_inst(&mac->UE_info.uid_allocator, raUE);
       return;
     }
     // in case UE beam has changed
@@ -985,7 +985,7 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
     }
     NR_UE_info_t *raUE = remove_ra_ue(&mac->UE_info, UE->rnti);
     DevAssert(raUE); // must exist, otherwise would not be here.
-    release_nr_ue_inst(&mac->UE_info.uid_allocator, raUE);
+    release_ra_ue_inst(&mac->UE_info.uid_allocator, raUE);
     LOG_A(NR_MAC, "%4d.%2d RA with C-RNTI %04x complete\n", frame, slot, crnti);
 
     // Decode the entire MAC PDU
