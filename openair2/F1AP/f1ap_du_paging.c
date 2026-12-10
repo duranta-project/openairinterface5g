@@ -39,6 +39,7 @@ int DU_handle_Paging(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream
 
   if (!decode_f1ap_paging(&decoded, pdu)) {
     LOG_E(F1AP, "Failed to decode F1AP Paging\n");
+    free_f1ap_paging(&decoded); // IEs decoded before the failing one
     return -1;
   }
 
