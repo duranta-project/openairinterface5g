@@ -3764,7 +3764,7 @@ void ue_meas_filtering( const protocol_ctxt_t *const ctxt_pP, const uint8_t eNB_
         for (eNB_offset = 0; eNB_offset<1+get_n_adj_cells(ctxt_pP->module_id,0); eNB_offset++) {
           UE_rrc_inst[ctxt_pP->module_id].rsrp_db[eNB_offset] = get_RSRP(ctxt_pP->module_id,0,eNB_offset);
           /*
-          (dB_fixed_times10(get_RSRP(ctxt_pP->module_id,0,eNB_offset))/10.0) -
+          (dB_fixed_x10(get_RSRP(ctxt_pP->module_id,0,eNB_offset))/10.0) -
           get_rx_total_gain_dB(ctxt_pP->module_id,0) -
           get_bw_gain_dB(ctxt_pP->module_id);
           */
