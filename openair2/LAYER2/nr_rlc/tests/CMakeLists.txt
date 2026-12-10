@@ -30,3 +30,8 @@ set_tests_properties(benchmark_nr_rlc_am_entity PROPERTIES LABELS benchmark)
 add_executable(test_nr_rlc_peer test_nr_rlc_peer.cpp)
 target_link_libraries(test_nr_rlc_peer PRIVATE nr_rlc_core l2_harness GTest::gtest minimal_lib)
 l2_add_test(test_nr_rlc_peer test_nr_rlc_peer)
+
+add_executable(test_nr_rlc_ue_manager test_nr_rlc_ue_manager.cpp ../nr_rlc_ue_manager.c)
+target_include_directories(test_nr_rlc_ue_manager PRIVATE ../../../..)
+target_link_libraries(test_nr_rlc_ue_manager PRIVATE GTest::gtest minimal_lib pthread log_headers nr_l2_pool)
+l2_add_test(test_nr_rlc_ue_manager test_nr_rlc_ue_manager)

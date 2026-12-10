@@ -11,7 +11,7 @@ endif()
 # from here.
 set(L2_TSAN_BUILD_DIR "" CACHE PATH "build tree configured with SANITIZE_THREAD holding the L2 thread tests")
 if(ENABLE_TESTS AND L2_TSAN_BUILD_DIR)
-  foreach(t common/utils/pktbuf/tests/test_pktbuf openair2/LAYER2/nr_pdcp/tests/test_nr_pdcp_ue_manager)
+  foreach(t common/utils/pktbuf/tests/test_pktbuf openair2/LAYER2/nr_pdcp/tests/test_nr_pdcp_ue_manager openair2/LAYER2/nr_rlc/tests/test_nr_rlc_ue_manager)
     get_filename_component(name ${t} NAME)
     add_test(NAME ${name}_tsan COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_tsan.sh ${L2_TSAN_BUILD_DIR}/${t} --gtest_filter=-*overrun*)
     set_tests_properties(${name}_tsan PROPERTIES LABELS "l2;tsan" ENVIRONMENT TSAN_OPTIONS=halt_on_error=1 SKIP_RETURN_CODE 77)

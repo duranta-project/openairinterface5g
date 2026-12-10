@@ -4,6 +4,8 @@
 
 #ifndef _NR_RLC_UE_MANAGER_H_
 #define _NR_RLC_UE_MANAGER_H_
+#include <pthread.h>
+#include <stdbool.h>
 #include "common/platform_types.h"
 #include "nr_rlc_entity.h"
 #include "common/platform_constants.h"
@@ -26,6 +28,11 @@ typedef struct nr_rlc_ue_t {
   nr_rlc_entity_t *drb[MAX_DRBS_PER_UE];
   nr_lcid_rb_t lcid2rb[32];
   rlf_handler_t rlf_handler;
+  /* held while the UE's entities are used; recursive, as RLC calls back into
+   * itself through the layers it delivers to */
+  pthread_mutex_t lock;
+  int refs; /* holders of a pointer to the UE, under the manager lock */
+  bool removed; /* out of the manager's list, freed by the last holder */
 } nr_rlc_ue_t;
 
 /***********************************************************************/
@@ -42,6 +49,12 @@ void nr_rlc_manager_unlock(nr_rlc_ue_manager_t *m);
 
 nr_rlc_ue_t *nr_rlc_manager_get_ue(nr_rlc_ue_manager_t *m, int ue_id);
 void nr_rlc_manager_remove_ue(nr_rlc_ue_manager_t *m, int ue_id);
+
+/* the UE (created if absent) with its lock held, without the manager lock:
+ * UEs are used in parallel. Release with nr_rlc_manager_put_ue(). Never call
+ * with the manager lock held. */
+nr_rlc_ue_t *nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager_t *m, int ue_id);
+void nr_rlc_manager_put_ue(nr_rlc_ue_manager_t *m, nr_rlc_ue_t *ue);
 
 /***********************************************************************/
 /* ue functions                                                        */

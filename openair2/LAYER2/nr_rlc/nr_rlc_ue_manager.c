@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "LOG/log.h"
+#include "common/utils/utils.h"
 
 typedef struct {
   pthread_mutex_t lock;
@@ -63,6 +64,26 @@ void nr_rlc_manager_unlock(nr_rlc_ue_manager_t *_m)
   }
 }
 
+static void free_ue(nr_rlc_ue_t *ue)
+{
+  if (ue->srb0 != NULL) {
+    /* deliver_sdu_data for srb0 is allocated, needs a free() */
+    free(ue->srb0->deliver_sdu_data);
+    ue->srb0->delete_entity(ue->srb0);
+  }
+
+  for (int j = 0; j < sizeofArray(ue->srb); j++)
+    if (ue->srb[j] != NULL)
+      ue->srb[j]->delete_entity(ue->srb[j]);
+
+  for (int j = 0; j < sizeofArray(ue->drb); j++)
+    if (ue->drb[j] != NULL)
+      ue->drb[j]->delete_entity(ue->drb[j]);
+
+  pthread_mutex_destroy(&ue->lock);
+  free(ue);
+}
+
 /* must be called with lock acquired */
 nr_rlc_ue_t *nr_rlc_manager_get_ue(nr_rlc_ue_manager_t *_m, int ue_id)
 {
@@ -89,6 +110,11 @@ nr_rlc_ue_t *nr_rlc_manager_get_ue(nr_rlc_ue_manager_t *_m, int ue_id)
   }
 
   m->ue_list[m->ue_count-1]->ue_id = ue_id;
+  pthread_mutexattr_t attr;
+  pthread_mutexattr_init(&attr);
+  pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+  pthread_mutex_init(&m->ue_list[m->ue_count - 1]->lock, &attr);
+  pthread_mutexattr_destroy(&attr);
 
   return m->ue_list[m->ue_count-1];
 }
@@ -99,7 +125,6 @@ void nr_rlc_manager_remove_ue(nr_rlc_ue_manager_t *_m, int ue_id)
   nr_rlc_ue_manager_internal_t *m = _m;
   nr_rlc_ue_t *ue;
   int i;
-  int j;
 
   for (i = 0; i < m->ue_count; i++)
     if (m->ue_list[i]->ue_id == ue_id)
@@ -111,22 +136,9 @@ void nr_rlc_manager_remove_ue(nr_rlc_ue_manager_t *_m, int ue_id)
   }
 
   ue = m->ue_list[i];
-
-  if (ue->srb0 != NULL) {
-    /* deliver_sdu_data for srb0 is allocated, needs a free() */
-    free(ue->srb0->deliver_sdu_data);
-    ue->srb0->delete_entity(ue->srb0);
-  }
-
-  for (j = 0; j < 3; j++)
-    if (ue->srb[j] != NULL)
-      ue->srb[j]->delete_entity(ue->srb[j]);
-
-  for (j = 0; j < MAX_DRBS_PER_UE; j++)
-    if (ue->drb[j] != NULL)
-      ue->drb[j]->delete_entity(ue->drb[j]);
-
-  free(ue);
+  ue->removed = true;
+  if (ue->refs == 0)
+    free_ue(ue);
 
   m->ue_count--;
   if (m->ue_count == 0) {
@@ -192,4 +204,26 @@ void nr_rlc_ue_add_drb_rlc_entity(nr_rlc_ue_t *ue, int drb_id, nr_rlc_entity_t *
   }
 
   ue->drb[drb_id] = entity;
+}
+
+nr_rlc_ue_t *nr_rlc_manager_get_ue_locked(nr_rlc_ue_manager_t *m, int ue_id)
+{
+  nr_rlc_manager_lock(m);
+  nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(m, ue_id);
+  ue->refs++;
+  nr_rlc_manager_unlock(m);
+  if (pthread_mutex_lock(&ue->lock))
+    abort();
+  return ue;
+}
+
+void nr_rlc_manager_put_ue(nr_rlc_ue_manager_t *m, nr_rlc_ue_t *ue)
+{
+  if (pthread_mutex_unlock(&ue->lock))
+    abort();
+  nr_rlc_manager_lock(m);
+  ue->refs--;
+  if (ue->refs == 0 && ue->removed)
+    free_ue(ue);
+  nr_rlc_manager_unlock(m);
 }
