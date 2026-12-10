@@ -245,14 +245,14 @@ bool decode_ng_paging(ngap_paging_ind_t *out, const NGAP_NGAP_PDU_t *pdu)
       out->paging_attempt_info = calloc_or_fail(1, sizeof(ngap_paging_attempt_info_t));
 
       // Paging Attempt Count (mandatory)
-      uint8_t attempt_count = paging_attempt_info->pagingAttemptCount;
-      DevAssert(attempt_count >= NGAP_PAGING_ATTEMPT_MIN && attempt_count <= NGAP_PAGING_ATTEMPT_MAX);
+      // PagingAttemptCount is extensible (1..16, ...): what the AMF sends is brought back into the range
+      uint8_t attempt_count = min(max(paging_attempt_info->pagingAttemptCount, NGAP_PAGING_ATTEMPT_MIN), NGAP_PAGING_ATTEMPT_MAX);
       out->paging_attempt_info->paging_attempt_count = attempt_count;
       NGAP_DEBUG("Decoded Paging Attempt Count: %u\n", out->paging_attempt_info->paging_attempt_count);
 
       // Intended Number of Paging Attempts (mandatory)
-      uint8_t intended_attempts = paging_attempt_info->intendedNumberOfPagingAttempts;
-      DevAssert(intended_attempts >= NGAP_PAGING_ATTEMPT_MIN && intended_attempts <= NGAP_PAGING_ATTEMPT_MAX);
+      uint8_t intended_attempts =
+          min(max(paging_attempt_info->intendedNumberOfPagingAttempts, NGAP_PAGING_ATTEMPT_MIN), NGAP_PAGING_ATTEMPT_MAX);
       out->paging_attempt_info->intended_paging_attempts = intended_attempts;
       NGAP_DEBUG("Decoded Intended Number of Paging Attempts: %u\n", out->paging_attempt_info->intended_paging_attempts);
     }

@@ -144,13 +144,27 @@ void encode_ngap_security_capabilities(NGAP_UESecurityCapabilities_t *out, const
   INTPROTALG_TO_BIT_STRING(in->eUTRAintegrity_algorithms, &out->eUTRAintegrityProtectionAlgorithms);
 }
 
+/* The algorithm bit strings are extensible (SIZE(16, ...)): the bits after the first 16 are algorithms we do not
+   know, and BIT_STRING_to_uint16() stops the process on more than 2 bytes. */
+static uint16_t security_algorithms(const BIT_STRING_t *in)
+{
+  if (in->size == 0)
+    return 0;
+  BIT_STRING_t first16 = *in;
+  if (first16.size > 2) {
+    first16.size = 2;
+    first16.bits_unused = 0;
+  }
+  return BIT_STRING_to_uint16(&first16);
+}
+
 ngap_security_capabilities_t decode_ngap_security_capabilities(const NGAP_UESecurityCapabilities_t *in)
 {
   ngap_security_capabilities_t out = {0};
-  out.nRencryption_algorithms = BIT_STRING_to_uint16(&in->nRencryptionAlgorithms);
-  out.nRintegrity_algorithms = BIT_STRING_to_uint16(&in->nRintegrityProtectionAlgorithms);
-  out.eUTRAencryption_algorithms = BIT_STRING_to_uint16(&in->eUTRAencryptionAlgorithms);
-  out.eUTRAintegrity_algorithms = BIT_STRING_to_uint16(&in->eUTRAintegrityProtectionAlgorithms);
+  out.nRencryption_algorithms = security_algorithms(&in->nRencryptionAlgorithms);
+  out.nRintegrity_algorithms = security_algorithms(&in->nRintegrityProtectionAlgorithms);
+  out.eUTRAencryption_algorithms = security_algorithms(&in->eUTRAencryptionAlgorithms);
+  out.eUTRAintegrity_algorithms = security_algorithms(&in->eUTRAintegrityProtectionAlgorithms);
   return out;
 }
 
@@ -210,8 +224,8 @@ pdusession_level_qos_parameter_t fill_qos(uint8_t qfi, const NGAP_QosFlowLevelQo
     // Extract priorityLevelQos if present (optional for NonDynamic5QI)
     if (nonDyn->priorityLevelQos != NULL) {
       out_non_dyn->qos_priority = calloc_or_fail(1, sizeof(*out_non_dyn->qos_priority));
-      *out_non_dyn->qos_priority = *nonDyn->priorityLevelQos;
-      DevAssert(*out_non_dyn->qos_priority >= MIN_QOS_PRIORITY_LEVEL && *out_non_dyn->qos_priority <= MAX_QOS_PRIORITY_LEVEL);
+      // PriorityLevelQos is extensible (1..127, ...): what the AMF sends is brought back into the range
+      *out_non_dyn->qos_priority = min(max(*nonDyn->priorityLevelQos, MIN_QOS_PRIORITY_LEVEL), MAX_QOS_PRIORITY_LEVEL);
     }
   } else if (qosChar->present == NGAP_QosCharacteristics_PR_dynamic5QI) {
     AssertFatal(qosChar->choice.dynamic5QI != NULL, "dynamic5QI is NULL\n");
@@ -226,8 +240,7 @@ pdusession_level_qos_parameter_t fill_qos(uint8_t qfi, const NGAP_QosFlowLevelQo
       *out_dyn->fiveQI = *dyn->fiveQI;
     }
     // Extract priorityLevelQos (mandatory)
-    out_dyn->qos_priority = dyn->priorityLevelQos;
-    DevAssert(out_dyn->qos_priority >= MIN_QOS_PRIORITY_LEVEL && out_dyn->qos_priority <= MAX_QOS_PRIORITY_LEVEL);
+    out_dyn->qos_priority = min(max(dyn->priorityLevelQos, MIN_QOS_PRIORITY_LEVEL), MAX_QOS_PRIORITY_LEVEL);
     /** Extract packetDelayBudget (mandatory)
      * Note: Per 3GPP TS 38.413 §9.3.1.18, this IE is ignored if Extended Packet Delay Budget
      * is present in iE_Extensions. Extended Packet Delay Budget parsing is not yet implemented. */

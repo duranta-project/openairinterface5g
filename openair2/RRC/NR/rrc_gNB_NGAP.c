@@ -425,7 +425,11 @@ void trigger_bearer_setup(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, uint64_t ueAggMax
       }
       pdu->DRBnGRanList[pdu->numDRB2Setup++] = fill_e1_drb_to_setup(drb, session, rrc->configuration.um_on_default_drb, UE->redcap_cap);
     }
-    DevAssert(pdu->numDRB2Setup > 0);
+    // no DRB when every QoS flow of the session was refused: the session is left out of the bearer context setup
+    if (pdu->numDRB2Setup == 0) {
+      LOG_E(NR_RRC, "UE %d: PDU session %d has no DRB to set up, skipping it\n", UE->rrc_ue_id, session->pdusession_id);
+      bearer_req.numPDUSessions--;
+    }
   }
   // Check if we have any PDU sessions to setup
   if (bearer_req.numPDUSessions == 0) {
@@ -521,7 +525,9 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
   }
 
   if (req->nb_of_pdusessions > 0) {
-    AssertFatal(req->has_ue_ambr, "UE aggregate maximum bitrate is required when there are PDU sessions to setup");
+    // required by TS 38.413 when there are PDU sessions, but it is what the AMF sends; the AMBR is not enforced yet
+    if (!req->has_ue_ambr)
+      LOG_W(NR_RRC, "UE %d: Initial Context Setup Request with PDU sessions but without UE-AMBR\n", UE->rrc_ue_id);
 
     /* Build the list of PDU sessions to actually set up, filtering out those
      * whose PDU Session ID already identifies an active PDU session for this UE.
