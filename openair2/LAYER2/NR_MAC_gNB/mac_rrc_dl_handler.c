@@ -1288,6 +1288,14 @@ void dl_rrc_message_transfer(const f1ap_dl_rrc_message_t *dl_rrc)
 
   gNB_MAC_INST *mac = RC.nrmac[0];
   if (!du_exists_f1_ue_data(dl_rrc->gNB_DU_ue_id)) {
+    // only for a UE the MAC knows: an entry for a UE already removed would never be freed, and its RNTI reused later
+    NR_SCHED_LOCK(&mac->sched_lock);
+    const bool known = find_ra_ue(&mac->UE_info, dl_rrc->gNB_DU_ue_id) || find_connected_nr_ue(&mac->UE_info, dl_rrc->gNB_DU_ue_id);
+    NR_SCHED_UNLOCK(&mac->sched_lock);
+    if (!known) {
+      LOG_W(NR_MAC, "DL RRC Message Transfer for unknown UE RNTI %04x, dropped\n", dl_rrc->gNB_DU_ue_id);
+      return;
+    }
     LOG_D(NR_MAC, "No CU UE ID stored for UE RNTI %04x, adding CU UE ID %d\n", dl_rrc->gNB_DU_ue_id, dl_rrc->gNB_CU_ue_id);
     f1_ue_data_t new_ue_data = {.secondary_ue = dl_rrc->gNB_CU_ue_id};
     bool success = du_add_f1_ue_data(dl_rrc->gNB_DU_ue_id, &new_ue_data);
