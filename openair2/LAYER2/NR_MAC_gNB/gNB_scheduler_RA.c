@@ -141,8 +141,11 @@ static int16_t ssb_index_from_prach(nr_cell_sched_t *cell,
   else if (num_ssb_per_RO > 1) {
     index = (prach_occasion_id * (int)num_ssb_per_RO) % num_active_ssb;
     for(int j = 0; j < num_ssb_per_RO; j++) {
-      if(preamble_index <  ((j + 1) * cc->cb_preambles_per_ssb))
-        index = index + j;
+      // the SSB of the preamble: the first range it falls in
+      if (preamble_index < ((j + 1) * cc->cb_preambles_per_ssb)) {
+        index = (index + j) % num_active_ssb;
+        break;
+      }
     }
   }
 
@@ -805,7 +808,7 @@ void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
             symbol,
             freq_index,
             rapid_check.num_valid_rapids);
-      NR_SCHED_UNLOCK(&nr_mac->sched_lock);
+      // sched_lock is held, and released, by the caller
       return;
     } else {
       LOG_D(NR_MAC,

@@ -508,6 +508,13 @@ static int nr_process_mac_pdu(gNB_MAC_INST *nrmac,
           }
         }
 
+        /* CCCH only belongs to the Msg3 of a contention based RA. For a UE that has its configuration already,
+           prepare_initial_ul_rrc_message() would replace the CellGroup the scheduler is using. */
+        if (!UE->ra || UE->ra->cfra) {
+          LOG_W(NR_MAC, "UE %04x: CCCH SDU outside a contention based RA, ignoring\n", UE->rnti);
+          break;
+        }
+
         LOG_I(MAC, "[RAPROC] Received SDU for CCCH length %d for UE %04x\n", mac_len, UE->rnti);
 
         if (lcid == UL_SCH_LCID_CCCH_48_BITS_REDCAP) {
@@ -963,8 +970,9 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
       configure_UE_BWP(cell, scc, old_UE, false, NR_SearchSpace__searchSpaceType_PR_common, -1, -1);
     }
     NR_UE_info_t *raUE = remove_ra_ue(&mac->UE_info, UE->rnti);
-    DevAssert(raUE); // must exist, otherwise would not be here.
-    release_ra_ue_inst(&mac->UE_info.uid_allocator, raUE);
+    // NULL after CFRA: the UE is already in the connected list, and the C-RNTI MAC CE is what it chose to send
+    if (raUE)
+      release_ra_ue_inst(&mac->UE_info.uid_allocator, raUE);
     LOG_A(NR_MAC, "%4d.%2d RA with C-RNTI %04x complete\n", frame, slot, crnti);
 
     // Decode the entire MAC PDU
