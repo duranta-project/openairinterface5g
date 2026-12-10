@@ -1076,7 +1076,7 @@ static gtpv1u_bearer_t create_bearer(int socket, const struct sockaddr_in *addr,
   return bearer;
 }
 
-static int Gtpv1uHandleEchoReq(int h, uint8_t *msgBuf, const struct sockaddr_in *addr)
+static int Gtpv1uHandleEchoReq(int h, uint8_t *msgBuf, int msgBufLen, const struct sockaddr_in *addr)
 {
   Gtpv1uMsgHeaderT *msgHdr = (Gtpv1uMsgHeaderT *)msgBuf;
 
@@ -1087,6 +1087,11 @@ static int Gtpv1uHandleEchoReq(int h, uint8_t *msgBuf, const struct sockaddr_in 
 
   if (msgHdr->S != 1) {
     LOG_E(GTPU, "[%d] Received a echo request packet with no sequence number \n", h);
+    return GTPNOK;
+  }
+  // S = 1 announces a sequence number after the header: it must be in the datagram
+  if (msgBufLen < (int)(sizeof(*msgHdr) + sizeof(uint16_t))) {
+    LOG_E(GTPU, "[%d] Received a echo request packet too short for its sequence number\n", h);
     return GTPNOK;
   }
 
@@ -1655,7 +1660,7 @@ static bool gtpv1uReceiveHandleMessage(int h, uint8_t buf[VLEN][BUFSIZE])
         break;
 
       case GTP_ECHO_REQ:
-        Gtpv1uHandleEchoReq(h, udpData, &addr[i]);
+        Gtpv1uHandleEchoReq(h, udpData, udpDataLen, &addr[i]);
         break;
 
       case GTP_ERROR_INDICATION:
