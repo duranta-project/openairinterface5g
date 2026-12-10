@@ -50,6 +50,19 @@ int sctp_set_init_opt(int sd, uint16_t instreams, uint16_t outstreams,
     return -1;
   }
 
+  /* Detect the loss of the peer in a few seconds, whatever the host defaults (Linux: 30 s heartbeat, RTO up to 60 s,
+     5 path retransmissions: the loss of an AMF was not seen in 150 s). Heartbeat 1 s, RTO 0.2 to 1 s, association
+     lost after 4 retransmissions. Failures are not fatal: the host defaults are kept. */
+  struct sctp_paddrparams pp = {.spp_hbinterval = 1000, .spp_pathmaxrxt = 4, .spp_flags = SPP_HB_ENABLE};
+  if (setsockopt(sd, IPPROTO_SCTP, SCTP_PEER_ADDR_PARAMS, &pp, sizeof(pp)) < 0)
+    SCTP_WARN("setsockopt SCTP_PEER_ADDR_PARAMS failed: %d:%s\n", errno, strerror(errno));
+  struct sctp_rtoinfo rto = {.srto_initial = 1000, .srto_max = 1000, .srto_min = 200};
+  if (setsockopt(sd, IPPROTO_SCTP, SCTP_RTOINFO, &rto, sizeof(rto)) < 0)
+    SCTP_WARN("setsockopt SCTP_RTOINFO failed: %d:%s\n", errno, strerror(errno));
+  struct sctp_assocparams ap = {.sasoc_asocmaxrxt = 4};
+  if (setsockopt(sd, IPPROTO_SCTP, SCTP_ASSOCINFO, &ap, sizeof(ap)) < 0)
+    SCTP_WARN("setsockopt SCTP_ASSOCINFO failed: %d:%s\n", errno, strerror(errno));
+
   /* Allow socket reuse */
   if (setsockopt(sd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on)) < 0) {
     SCTP_ERROR("setsockopt SO_REUSEADDR failed (%d:%s)\n", errno, strerror(errno));
