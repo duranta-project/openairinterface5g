@@ -193,7 +193,7 @@ pktbuf_pool_t *pktbuf_pool_create(const char *name, const pktbuf_class_cfg_t *cl
   AssertFatal(pool != NULL, "out of memory\n");
   strncpy(pool->name, name, sizeof(pool->name) - 1);
 
-  uint32_t prev = 0;
+  int64_t prev = -1;
   for (int i = 0; i < n_classes; i++) {
     const pktbuf_class_cfg_t *cfg = &classes[i];
     AssertFatal(cfg->size > prev, "pktbuf pool %s: class sizes must ascend\n", name);
@@ -300,13 +300,12 @@ pkt_t *pkt_alloc(pktbuf_pool_t *pool, uint32_t headroom, uint32_t len)
   p->data = p->buf + headroom;
   p->len = len;
   p->next = NULL;
+  p->refs = 1;
   return p;
 }
 
-void pkt_free(pkt_t *p)
+static void put(pkt_t *p)
 {
-  if (!p)
-    return;
   pktbuf_pool_t *pool = p->pool;
   pool_class_t *c = &pool->cls[p->cls];
   tcache_t *tc = tcache(pool, thread_id(), p->cls);
@@ -322,6 +321,43 @@ void pkt_free(pkt_t *p)
   tc->slot[tc->n++] = p;
 }
 
+void pkt_free(pkt_t *p)
+{
+  if (!p || pkt_is_borrowed(p))
+    return;
+  pkt_t *owner = p->parent ? p->parent : p;
+  if (p != owner)
+    put(p);
+  /* refs == 1: nobody else holds the storage and nobody can take it any more */
+  if (__atomic_load_n(&owner->refs, __ATOMIC_ACQUIRE) != 1 && __atomic_sub_fetch(&owner->refs, 1, __ATOMIC_ACQ_REL) != 0)
+    return;
+  put(owner);
+}
+
+pkt_t *pkt_cut(pkt_t *p, uint32_t off, uint32_t len)
+{
+  DevAssert(!pkt_is_borrowed(p));
+  if ((uint64_t)off + len > p->len)
+    return NULL;
+  pktbuf_pool_t *pool = p->pool;
+  if (pool->n_classes == 0 || pool->cls[0].size != 0)
+    return NULL;
+  tcache_t *tc = tcache(pool, thread_id(), 0);
+  if (tc->n == 0 && !refill(&pool->cls[0], tc)) {
+    count(&tc->exhausted);
+    return NULL;
+  }
+  pkt_t *piece = tc->slot[--tc->n];
+  count(&tc->alloc);
+  pkt_t *owner = p->parent ? p->parent : p;
+  __atomic_add_fetch(&owner->refs, 1, __ATOMIC_RELAXED);
+  piece->buf = piece->data = p->data + off;
+  piece->size = piece->len = len;
+  piece->next = NULL;
+  piece->parent = owner;
+  return piece;
+}
+
 pkt_t *pkt_copy_in(pktbuf_pool_t *pool, uint32_t headroom, const void *src, uint32_t len)
 {
   pkt_t *p = pkt_alloc(pool, headroom, len);
@@ -335,6 +371,13 @@ pkt_t *pkt_copy_in(pktbuf_pool_t *pool, uint32_t headroom, const void *src, uint
   return p;
 }
 
+pkt_t *pkt_keep(pktbuf_pool_t *pool, pkt_t *p)
+{
+  if (!pkt_is_borrowed(p))
+    return p;
+  return pkt_copy_in(pool, PKTBUF_HEADROOM, pkt_data(p), pkt_len(p));
+}
+
 pktbuf_copies_t pktbuf_copies(void)
 {
   return t_copies;
@@ -343,6 +386,19 @@ pktbuf_copies_t pktbuf_copies(void)
 int pktbuf_pool_classes(const pktbuf_pool_t *pool)
 {
   return pool->n_classes;
+}
+
+bool pktbuf_pool_low(const pktbuf_pool_t *pool, int reserve_shift)
+{
+  for (int i = 0; i < pool->n_classes; i++) {
+    const pool_class_t *c = &pool->cls[i];
+    size_t head = atomic_load_explicit(&c->ring.head, memory_order_relaxed);
+    size_t tail = atomic_load_explicit(&c->ring.tail, memory_order_relaxed);
+    size_t free = head > tail ? head - tail : 0;
+    if (free < c->count >> reserve_shift)
+      return true;
+  }
+  return false;
 }
 
 void pktbuf_pool_stats(const pktbuf_pool_t *pool, int cls, pktbuf_stats_t *out)

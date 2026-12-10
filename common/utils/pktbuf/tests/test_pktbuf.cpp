@@ -104,6 +104,21 @@ TEST(pktbuf, exhaustion)
   pktbuf_pool_destroy(pool);
 }
 
+TEST(pktbuf, pool_low)
+{
+  pktbuf_pool_t *pool = pktbuf_pool_create("test", small_mtu, 3);
+  EXPECT_FALSE(pktbuf_pool_low(pool, 2));
+  pkt_t *p[4];
+  for (auto &x : p)
+    x = pkt_alloc(pool, 0, 10);
+  EXPECT_TRUE(pktbuf_pool_low(pool, 2)) << "the small class is empty";
+  pkt_free(p[0]);
+  EXPECT_FALSE(pktbuf_pool_low(pool, 2));
+  for (int i = 1; i < 4; i++)
+    pkt_free(p[i]);
+  pktbuf_pool_destroy(pool);
+}
+
 TEST(pktbuf, accounting)
 {
   pktbuf_pool_t *pool = pktbuf_pool_create("test", small_mtu, 3);
@@ -228,6 +243,166 @@ TEST(pktbuf, stress)
   EXPECT_EQ(all.size(), 1024u);
   for (auto p : all)
     pkt_free(p);
+  for (auto &x : q)
+    spsc_q_free(&x);
+  pktbuf_pool_destroy(pool);
+}
+
+TEST(pktbuf, borrow)
+{
+  pktbuf_pool_t *pool = pktbuf_pool_create("test", small_mtu, 3);
+  uint8_t bytes[100];
+  memset(bytes, 0x5a, sizeof(bytes));
+  pkt_t b = pkt_borrow(bytes, sizeof(bytes));
+  EXPECT_TRUE(pkt_is_borrowed(&b));
+  pkt_pull_head(&b, 10);
+  EXPECT_EQ(pkt_data(&b), bytes + 10);
+  pkt_free(&b); /* nothing to free */
+
+  pktbuf_copies_t before = pktbuf_copies();
+  pkt_t *kept = pkt_keep(pool, &b);
+  ASSERT_NE(kept, nullptr);
+  EXPECT_NE(kept, &b);
+  EXPECT_FALSE(pkt_is_borrowed(kept));
+  EXPECT_EQ(pkt_len(kept), 90u);
+  EXPECT_EQ(pkt_data(kept)[0], 0x5a);
+  EXPECT_EQ(pktbuf_copies().calls - before.calls, 1u);
+  /* an owned packet is kept as it is */
+  EXPECT_EQ(pkt_keep(pool, kept), kept);
+  EXPECT_EQ(pktbuf_copies().calls - before.calls, 1u);
+  pkt_free(kept);
+  pktbuf_pool_destroy(pool);
+}
+
+static const pktbuf_class_cfg_t pieces_tb[] = {{0, 8}, {256, 2}, {16384, 2}};
+
+TEST(pktbuf, cut)
+{
+  pktbuf_pool_t *pool = pktbuf_pool_create("test", pieces_tb, 3);
+  pkt_t *tb = pkt_alloc(pool, 0, 3000);
+  ASSERT_NE(tb, nullptr);
+  for (uint32_t i = 0; i < pkt_len(tb); i++)
+    pkt_data(tb)[i] = i;
+
+  pkt_t *a = pkt_cut(tb, 10, 1000);
+  pkt_t *b = pkt_cut(tb, 1010, 1990);
+  ASSERT_NE(a, nullptr);
+  ASSERT_NE(b, nullptr);
+  EXPECT_EQ(pkt_data(a), pkt_data(tb) + 10);
+  EXPECT_EQ(pkt_len(a), 1000u);
+  EXPECT_EQ(pkt_headroom(a), 0u);
+  EXPECT_EQ(pkt_tailroom(a), 0u);
+  EXPECT_EQ(pkt_data(b)[0], 1010 & 0xff);
+  /* out of the window */
+  EXPECT_EQ(pkt_cut(tb, 2999, 2), nullptr);
+  EXPECT_EQ(pkt_cut(tb, UINT32_MAX, 2), nullptr);
+
+  /* a piece of a piece holds the storage too */
+  pkt_t *c = pkt_cut(a, 100, 50);
+  ASSERT_NE(c, nullptr);
+  EXPECT_EQ(pkt_data(c), pkt_data(tb) + 110);
+
+  /* the window of a piece moves like any window */
+  pkt_pull_head(a, 2);
+  pkt_trim_tail(a, 4);
+  EXPECT_EQ(pkt_len(a), 994u);
+
+  /* the storage stays out until the last holder lets go, in any order */
+  pkt_free(tb);
+  EXPECT_EQ(stats(pool, 2).in_use, 1u);
+  pkt_free(a);
+  pkt_free(c);
+  EXPECT_EQ(stats(pool, 2).in_use, 1u);
+  EXPECT_EQ(pkt_data(b)[1], 1011 & 0xff);
+  pkt_free(b);
+  EXPECT_EQ(stats(pool, 2).in_use, 0u);
+  EXPECT_EQ(stats(pool, 0).in_use, 0u);
+
+  /* the storage is reusable as a whole packet */
+  tb = pkt_alloc(pool, 0, 3000);
+  ASSERT_NE(tb, nullptr);
+  pkt_free(tb);
+  pktbuf_pool_destroy(pool);
+}
+
+TEST(pktbuf, cut_exhausted)
+{
+  pktbuf_pool_t *pool = pktbuf_pool_create("test", pieces_tb, 3);
+  pkt_t *tb = pkt_alloc(pool, 0, 100);
+  std::vector<pkt_t *> pieces;
+  for (pkt_t *p; (p = pkt_cut(tb, pieces.size(), 1));)
+    pieces.push_back(p);
+  EXPECT_EQ(pieces.size(), 8u);
+  EXPECT_EQ(stats(pool, 0).exhausted, 1u);
+  for (auto p : pieces)
+    pkt_free(p);
+  pkt_free(tb);
+
+  /* a pool without piece headers cannot cut */
+  pktbuf_pool_t *plain = pktbuf_pool_create("plain", small_mtu, 3);
+  pkt_t *p = pkt_alloc(plain, 0, 100);
+  EXPECT_EQ(pkt_cut(p, 0, 10), nullptr);
+  pkt_free(p);
+  pktbuf_pool_destroy(plain);
+  pktbuf_pool_destroy(pool);
+}
+
+/* a TB is cut on one thread and its pieces freed on others, as MAC hands
+ * pieces to RLC and PDCP; the TB must come back exactly once */
+TEST(pktbuf, cut_stress)
+{
+  static const pktbuf_class_cfg_t cfg[] = {{0, 4096}, {16384, 64}};
+  pktbuf_pool_t *pool = pktbuf_pool_create("cut", cfg, 2);
+  const int consumers = 3;
+  const int tbs = 200000;
+  std::vector<spsc_q_t> q(consumers);
+  for (auto &x : q)
+    ASSERT_TRUE(spsc_q_alloc(&x, 1024, sizeof(pkt_t *)));
+  std::atomic<int> errors{0};
+
+  std::vector<std::thread> th;
+  th.emplace_back([&] {
+    for (int i = 0; i < tbs; i++) {
+      pkt_t *tb;
+      while (!(tb = pkt_alloc(pool, 0, 900)))
+        sched_yield();
+      memset(pkt_data(tb), i & 0xff, pkt_len(tb));
+      for (int k = 0; k < 9; k++) {
+        pkt_t *p;
+        while (!(p = pkt_cut(tb, k * 100, 100)))
+          sched_yield();
+        while (!spsc_q_put(&q[k % consumers], &p, sizeof(p)))
+          sched_yield();
+      }
+      pkt_free(tb);
+    }
+    pkt_t *stop = nullptr;
+    for (auto &x : q)
+      while (!spsc_q_put(&x, &stop, sizeof(stop)))
+        sched_yield();
+  });
+  for (int t = 0; t < consumers; t++) {
+    th.emplace_back([&, t] {
+      for (;;) {
+        pkt_t *p;
+        while (!spsc_q_get(&q[t], &p, sizeof(p)))
+          sched_yield();
+        if (!p)
+          break;
+        uint8_t v = pkt_data(p)[0];
+        for (uint32_t i = 0; i < pkt_len(p); i++)
+          if (pkt_data(p)[i] != v)
+            errors++;
+        pkt_free(p);
+      }
+    });
+  }
+  for (auto &x : th)
+    x.join();
+  EXPECT_EQ(errors, 0);
+  EXPECT_EQ(stats(pool, 1).alloc, (uint64_t)tbs);
+  EXPECT_EQ(stats(pool, 1).in_use, 0u);
+  EXPECT_EQ(stats(pool, 0).in_use, 0u);
   for (auto &x : q)
     spsc_q_free(&x);
   pktbuf_pool_destroy(pool);
