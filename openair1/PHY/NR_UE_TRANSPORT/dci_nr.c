@@ -540,6 +540,63 @@ static uint32_t nr_pdcch_decode_candidate(c16_t *e_rx,
   return polar_decoder_int16(tmp_e, payload, 1, polar_msg_type, payload_size, L);
 }
 
+/* DMRS presence check: candidates without the expected DMRS are not decoded
+ *
+ * A candidate is classified as without DMRS if its z (see nr_pdcch_candidate_dmrs()) is below a threshold t,
+ * the smaller of:
+ * - a fraction of the z expected for a genuine PDCCH, from a moving average of the coherence of the candidates
+ *   carrying accepted DCIs (scale free: no dependency on gain, received power or CORESET occupancy)
+ * - a fraction of the z of a genuine PDCCH at the lowest SNR where a DCI with this aggregation level can still be
+ *   decoded, so that a DCI received in a fade but still decodable is not skipped
+ * No decision is taken without history, or if t < PDCCH_DMRS_ABSENT_TMIN (too few empty candidates rejected:
+ * 1 - exp(-0.81) = 56% at t = 0.9). With 1 RX antenna this leaves out only AL16.
+ * The DMRS is 1/4 of the PDCCH REs and has no coding gain, so it cannot separate a genuine PDCCH near the
+ * decoding limit from noise: in practice decisions are taken for low aggregation levels at good SNR.
+ * Simulated (Rayleigh fading per slot and per RB, 1-2 RX antennas): ~75% of empty candidates rejected, decodable
+ * DCIs rejected <= 0.13% at 5 dB average SNR, <= 0.01% at 20 dB.
+ *
+ * One candidate in PDCCH_DMRS_AUDIT_PERIOD classified without DMRS is decoded anyway to monitor the
+ * classification: a DCI found there is counted (audited_with_dci) and logged. */
+#define PDCCH_DMRS_HIST_MIN 8 // accepted DCIs before using the history
+#define PDCCH_DMRS_HIST_ALPHA (1.0f / 16) // moving average weight
+#define PDCCH_DMRS_ABSENT_FRACTION 0.3f // threshold as a fraction of the z expected from the history
+#define PDCCH_DMRS_ABSENT_LIMIT_FRACTION 0.5f // threshold as a fraction of the z at the decoding limit
+#define PDCCH_DMRS_ABSENT_TMIN 0.9f // below, too few empty candidates rejected: no decision
+#define PDCCH_DMRS_AUDIT_PERIOD 64 // one candidate classified without DMRS out of this number is decoded anyway
+// SNR per RE (dB, 1 RX antenna, AWGN) at which the polar decoder reaches ~1% BLER, for AL 1, 2, 4, 8, 16
+static const float pdcch_snr_limit_db[5] = {3.0f, 0.0f, -3.0f, -6.0f, -9.0f};
+
+/// @return true if the candidate is classified as not carrying the expected DMRS, thr: threshold used (0: no decision)
+static bool nr_pdcch_dmrs_absent(const nr_ue_pdcch_dmrs_check_t *chk, const nr_pdcch_cand_dmrs_t *cd, int L, int nb_antennas_rx, float *thr)
+{
+  *thr = 0;
+  if (!cd->valid || chk->n_coh < PDCCH_DMRS_HIST_MIN)
+    return false;
+  const float sqrt_pairs = sqrtf(cd->n_pairs);
+  const float z_hist = chk->coh * sqrt_pairs;
+  // coherence at the decoding limit: SNR / (1 + SNR) per RX antenna (MRC gain lowers the SNR needed per antenna)
+  const int al_idx = L >= 16 ? 4 : L >= 8 ? 3 : L >= 4 ? 2 : L >= 2 ? 1 : 0;
+  const float snr_lim = powf(10.0f, pdcch_snr_limit_db[al_idx] / 10) / nb_antennas_rx;
+  const float z_lim = snr_lim / (1 + snr_lim) * sqrt_pairs;
+  const float t = min(PDCCH_DMRS_ABSENT_FRACTION * z_hist, PDCCH_DMRS_ABSENT_LIMIT_FRACTION * z_lim);
+  if (t < PDCCH_DMRS_ABSENT_TMIN)
+    return false;
+  *thr = t;
+  return cd->z < t;
+}
+
+/// Updates the moving average of the DMRS coherence with a candidate carrying an accepted DCI
+static void nr_pdcch_dmrs_hist_update(nr_ue_pdcch_dmrs_check_t *chk, const nr_pdcch_cand_dmrs_t *cd)
+{
+  if (!cd->valid)
+    return;
+  // plain average until the moving average window is filled
+  const float a = chk->n_coh < 1.0f / PDCCH_DMRS_HIST_ALPHA ? 1.0f / (chk->n_coh + 1) : PDCCH_DMRS_HIST_ALPHA;
+  chk->coh += a * (cd->coh - chk->coh);
+  if (chk->n_coh < UINT32_MAX)
+    chk->n_coh++;
+}
+
 static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
                                       c16_t *pdcch_e_rx,
                                       fapi_nr_dl_config_dci_dl_pdu_rel15_t *rel15,
@@ -548,6 +605,7 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
                                       const nr_pdcch_dmrs_rb_stats_t *dmrs_stats,
                                       int dmrs_stats_stride_per_symbol,
                                       int nb_antennas_rx,
+                                      nr_ue_pdcch_dmrs_check_t *chk,
                                       fapi_nr_dci_indication_t *dci_ind)
 {
   int e_rx_cand_idx = 0;
@@ -560,6 +618,8 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
     int L = rel15->L[j];
 
     nr_pdcch_cand_dmrs_t cand_dmrs = {.valid = false};
+    float dmrs_thr = 0;
+    bool dmrs_absent = false, audit = false;
     if (dmrs_stats) {
       cand_dmrs = nr_pdcch_candidate_dmrs(dmrs_stats,
                                           dmrs_stats_stride_per_symbol,
@@ -568,8 +628,16 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
                                           cand_bundles[j].idx,
                                           cand_bundles[j].nb,
                                           B_rb);
+      dmrs_absent = nr_pdcch_dmrs_absent(chk, &cand_dmrs, L, nb_antennas_rx, &dmrs_thr);
+      chk->scored++;
+      if (dmrs_absent) {
+        audit = chk->absent % PDCCH_DMRS_AUDIT_PERIOD == 0;
+        chk->absent++;
+        if (audit)
+          chk->audited++;
+      }
       LOG_D(NR_PHY_DCI,
-            "%4i.%2i PDCCH DMRS candidate %d CCE %d L %d: coh %.3f z %.2f (min bundle %.2f, pairs %d) E/RE %.0f\n",
+            "%4i.%2i PDCCH DMRS candidate %d CCE %d L %d: coh %.3f z %.2f (min bundle %.2f, pairs %d) E/RE %.0f, thr %.2f%s\n",
             proc->frame_rx,
             proc->nr_slot_rx,
             j,
@@ -579,7 +647,13 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
             cand_dmrs.z,
             cand_dmrs.min_bundle_z,
             cand_dmrs.n_pairs,
-            cand_dmrs.e_re);
+            cand_dmrs.e_re,
+            dmrs_thr,
+            dmrs_absent ? (audit ? " -> no DMRS, audit" : " -> no DMRS, skipped") : "");
+    }
+    if (dmrs_absent && !audit) {
+      e_rx_cand_idx += RE_PER_RB_OUT_DMRS * L * 6;
+      continue;
     }
 
     // Loop over possible DCI lengths
@@ -650,6 +724,23 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
         dci->payloadSize = dci_length;
         memcpy(dci->payloadBits, dci_estimation, (dci_length + 7) / 8);
         dci_ind->number_of_dcis++;
+        if (dmrs_absent) {
+          // audited candidate: this DCI would have been missed
+          chk->audited_with_dci++;
+          LOG_D(NR_PHY_DCI,
+                "%4i.%2i DCI (rnti %x format %d) decoded in candidate CCE %d L %d classified without DMRS: coh %.3f z %.2f thr %.2f\n",
+                proc->frame_rx,
+                proc->nr_slot_rx,
+                n_rnti,
+                rel15->dci_format_options[k],
+                CCEind,
+                L,
+                cand_dmrs.coh,
+                cand_dmrs.z,
+                dmrs_thr);
+        } else {
+          nr_pdcch_dmrs_hist_update(chk, &cand_dmrs);
+        }
         break;    // If DCI is found, no need to check for remaining DCI lengths
       } else {
         LOG_D(NR_PHY_DCI,
@@ -800,7 +891,16 @@ void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
         const nr_pdcch_dmrs_rb_stats_t *st = NULL;
         if (dmrs_stats && nr_pdcch_dmrs_stats_enabled(rel15, sci_indication))
           st = dmrs_stats + (ss_idx * max_monOcc + m) * max_symb * max_rb;
-        nr_dci_decoding_procedure(proc, pdcch_e_rx, rel15, cand_bundles, B_rb, st, max_rb, ue->frame_parms.nb_antennas_rx, &dci_ind);
+        nr_dci_decoding_procedure(proc,
+                                  pdcch_e_rx,
+                                  rel15,
+                                  cand_bundles,
+                                  B_rb,
+                                  st,
+                                  max_rb,
+                                  ue->frame_parms.nb_antennas_rx,
+                                  &ue->pdcch_dmrs_check,
+                                  &dci_ind);
       }
     }
   }
@@ -817,6 +917,16 @@ void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
           sci_indication ? sci_ind.sci_pdu[i].Nid : dci_ind.dci_list[i].rnti,
           sci_indication ? sci_ind.sci_pdu[i].sci_format_type : dci_ind.dci_list[i].dci_format);
   }
+
+  const nr_ue_pdcch_dmrs_check_t *chk = &ue->pdcch_dmrs_check;
+  if (!sci_indication && proc->frame_rx % 256 == 0 && proc->nr_slot_rx == 0)
+    LOG_D(NR_PHY_DCI,
+          "PDCCH DMRS check: %lu candidates scored, %lu without DMRS (not decoded), %lu audited, %lu audited with a DCI, genuine coh %.3f\n",
+          (unsigned long)chk->scored,
+          (unsigned long)chk->absent,
+          (unsigned long)chk->audited,
+          (unsigned long)chk->audited_with_dci,
+          chk->coh);
 
   /* Send to MAC */
   if (sci_indication) {

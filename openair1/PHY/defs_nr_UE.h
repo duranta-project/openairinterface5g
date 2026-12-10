@@ -319,6 +319,17 @@ static inline int nr_pdsch_mimo_rx_from_str(const char *s)
   return -1;
 }
 
+/// State of the PDCCH DMRS presence check (first stage of the false DCI rejection)
+/// Only used by PDCCH processing, which runs in the main UE thread, one slot after the other
+typedef struct {
+  float coh; ///< moving average of the DMRS coherence of candidates carrying accepted DCIs
+  uint32_t n_coh; ///< number of updates of coh (saturated)
+  uint64_t scored; ///< candidates with DMRS statistics
+  uint64_t absent; ///< candidates classified as not carrying the expected DMRS (not decoded, except audits)
+  uint64_t audited; ///< among them, candidates decoded anyway to monitor the classification
+  uint64_t audited_with_dci; ///< among the audited, candidates where a DCI was decoded (wrongly classified)
+} nr_ue_pdcch_dmrs_check_t;
+
 typedef struct PHY_VARS_NR_UE_s {
   /// \brief Module ID indicator for this instance
   uint8_t Mod_id;
@@ -458,6 +469,9 @@ typedef struct PHY_VARS_NR_UE_s {
   /// NR LDPC coding related
   nrLDPC_coding_interface_t nrLDPC_coding_interface;
   uint8_t max_ldpc_iterations;
+
+  /// PDCCH DMRS presence check
+  nr_ue_pdcch_dmrs_check_t pdcch_dmrs_check;
 
   /// CSI variables
   nr_csi_info_t *nr_csi_info;
