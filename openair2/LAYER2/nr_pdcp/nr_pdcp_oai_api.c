@@ -285,7 +285,6 @@ void nr_pdcp_layer_init(void)
 static void deliver_sdu_drb(void *_ue, nr_pdcp_entity_t *entity, pkt_t *sdu, const nr_pdcp_integrity_data_t *msg_integrity)
 {
   nr_pdcp_ue_t *ue = _ue;
-  char *buf = (char *)pkt_data(sdu);
   int size = pkt_len(sdu);
   int rb_id;
   int i;
@@ -294,7 +293,7 @@ static void deliver_sdu_drb(void *_ue, nr_pdcp_entity_t *entity, pkt_t *sdu, con
     LOG_D(PDCP, "IP packet received with size %d, to be sent to SDAP interface, UE ID/RNTI: %ld\n", size, ue->ue_id);
     // in NoS1 mode: the SDAP should write() packets to an FD (TUN interface),
     // so below, set is_gnb == 0 to do that
-    sdap_data_ind(entity->rb_id, 0, entity->pdusession_id, ue->ue_id, buf, size);
+    sdap_data_ind(entity->rb_id, 0, entity->pdusession_id, ue->ue_id, sdu);
   }
   else{
     for (i = 0; i < MAX_DRBS_PER_UE; i++) {
@@ -310,10 +309,9 @@ static void deliver_sdu_drb(void *_ue, nr_pdcp_entity_t *entity, pkt_t *sdu, con
     rb_found:
     {
       LOG_D(PDCP, "%s() (drb %d) sending message to SDAP size %d\n", __func__, rb_id, size);
-      sdap_data_ind(rb_id, ue->drb[rb_id - 1]->is_gnb, ue->drb[rb_id - 1]->pdusession_id, ue->ue_id, buf, size);
+      sdap_data_ind(rb_id, ue->drb[rb_id - 1]->is_gnb, ue->drb[rb_id - 1]->pdusession_id, ue->ue_id, sdu);
     }
   }
-  pkt_free(sdu);
 }
 
 static void deliver_sdu_srb(void *_ue, nr_pdcp_entity_t *entity, pkt_t *sdu, const nr_pdcp_integrity_data_t *msg_integrity)

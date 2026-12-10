@@ -93,6 +93,8 @@ typedef struct sdap_tun_endpoint_s {
 typedef struct nr_sdap_entity_s {
   sdap_tun_endpoint_t tun;
   pthread_t pdusession_thread;
+  /* DL TUN writer thread; NULL: DL packets are written on the caller's thread */
+  struct nr_sdap_tun_writer_s *writer;
   int qfi;
 
   qfi2drb_t default_drb;
@@ -126,7 +128,8 @@ typedef struct nr_sdap_entity_s {
                     const uint8_t qfi,
                     const bool rqi);
 
-  void (*rx_entity)(struct nr_sdap_entity_s *entity, int drb_id, int is_gnb, int pdusession_id, ue_id_t ue_id, char *buf, int size);
+  /* takes ownership of pdu */
+  void (*rx_entity)(struct nr_sdap_entity_s *entity, int drb_id, int is_gnb, int pdusession_id, ue_id_t ue_id, pkt_t *pdu);
 
   /* List of entities */
   struct nr_sdap_entity_s *next_entity;

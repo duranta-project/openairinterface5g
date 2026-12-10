@@ -340,6 +340,23 @@ TEST_F(sdap_ue, dl_with_header_delivers_sdu)
   EXPECT_TRUE(to_pdcp.empty());
 }
 
+/* with the writer thread the TUN gets the same bytes in the same order;
+ * stopping the writer writes what it holds first */
+TEST_F(sdap_ue, dl_writer_thread_keeps_order)
+{
+  shim_tun_bind(ue, psi, tun, 1);
+  shim_tun_writer(ue, psi, true);
+  std::vector<Bytes> sent;
+  for (int i = 0; i < 200; i++) {
+    Bytes pkt = ipv4_packet(remote, 20 + i);
+    sent.push_back(pkt);
+    Bytes pdu = prepend(shim_dl_hdr(1, false, false), pkt);
+    shim_data_ind(false, ue, psi, 1, pdu.data(), pdu.size());
+  }
+  shim_tun_writer(ue, psi, false);
+  EXPECT_EQ(received(), sent);
+}
+
 TEST_F(sdap_ue, dl_without_header_delivers_pdu_unchanged)
 {
   shim_tun_bind(ue, psi, tun, 1);

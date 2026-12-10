@@ -256,12 +256,15 @@ static bool nr_sdap_tx_entity(nr_sdap_entity_t *entity,
 }
 
 static void
-nr_sdap_rx_entity(nr_sdap_entity_t *entity, int drb_id, int is_gnb, int pdusession_id, ue_id_t ue_id, char *buf, int size)
+nr_sdap_rx_entity(nr_sdap_entity_t *entity, int drb_id, int is_gnb, int pdusession_id, ue_id_t ue_id, pkt_t *pdu)
 {
+  char *buf = (char *)pkt_data(pdu);
+  int size = pkt_len(pdu);
   int qfi = -1;
   const qfi2drb_t *map = nr_sdap_drb_lookup(entity, drb_id);
   if (!map) {
     LOG_W(SDAP, "Dropping RX payload: DRB %d has no qfi2drb_table entry (ue=%ld, pdu_session=%d)\n", drb_id, ue_id, pdusession_id);
+    pkt_free(pdu);
     return;
   }
   const int drb_role = map->entity_role;
@@ -277,6 +280,7 @@ nr_sdap_rx_entity(nr_sdap_entity_t *entity, int drb_id, int is_gnb, int pdusessi
       qfi = sdap_hdr->QFI;
       if (qfi >= SDAP_MAX_QFI) {
         LOG_E(SDAP, "Invalid QFI %d received in SDAP header\n", qfi);
+        pkt_free(pdu);
         return;
       }
       /* TS 37.324 §5.2.1: with no stored rule, map to the default DRB when configured
@@ -291,6 +295,7 @@ nr_sdap_rx_entity(nr_sdap_entity_t *entity, int drb_id, int is_gnb, int pdusessi
               ue_id,
               pdusession_id,
               drb_id);
+        pkt_free(pdu);
         return;
       }
 
@@ -321,11 +326,13 @@ nr_sdap_rx_entity(nr_sdap_entity_t *entity, int drb_id, int is_gnb, int pdusessi
        * Per TS 29.281 §5.2, QFI is carried in PDU Session Container extension header
        * For N3-U tunnels (qfi>=0), QFI is added to extension header for UL routing at UPF */
       gtpv1uSendDirectWithQFI(*N3GTPUInst, ue_id, pdusession_id, qfi, gtp_buf, gtp_len);
+      pkt_free(pdu);
     } else {
       /* N3-U tunnel with no SDAP header: no QFI marking */
       DevAssert(qfi == -1);
       LOG_D(SDAP, "UL SDAP->GTP: ue=%lu pdu_session=%d payload_len=%d\n", ue_id, pdusession_id, size);
       gtpv1uSendDirect(*N3GTPUInst, ue_id, pdusession_id, (uint8_t *)buf, size, false, false, false, 0);
+      pkt_free(pdu);
     }
   } else { //nrUE
     /*
@@ -336,8 +343,10 @@ nr_sdap_rx_entity(nr_sdap_entity_t *entity, int drb_id, int is_gnb, int pdusessi
     int offset = 0;
     if (drb_role & SDAP_SL_RX) {
       // TS 37.324 section 5.2.4: SL reception does not perform DL reflective mapping.
-      if (size <= SDAP_HDR_LENGTH || !((uint8_t)buf[0] & SDAP_BITMASK_DC))
+      if (size <= SDAP_HDR_LENGTH || !((uint8_t)buf[0] & SDAP_BITMASK_DC)) {
+        pkt_free(pdu);
         return;
+      }
       offset = SDAP_HDR_LENGTH;
     } else if (sdap_header_rx) { // DL Data/Control PDU with SDAP header
       offset = SDAP_HDR_LENGTH;
@@ -409,16 +418,11 @@ nr_sdap_rx_entity(nr_sdap_entity_t *entity, int drb_id, int is_gnb, int pdusessi
      * deliver the retrieved SDAP SDU to the upper layer.
      */
     if (entity->tun.sock < 0) {
-      LOG_D(SDAP, "[UE %ld] PDU session %d: TUN not attached, drop DL SDU (%d B)\n", ue_id, pdusession_id, size - offset);
+      pkt_free(pdu);
       return;
     }
-    int len = write(entity->tun.sock, &buf[offset], size - offset);
-    LOG_D(SDAP, "RX Entity len : %d\n", len);
-    LOG_D(SDAP, "RX Entity size : %d\n", size);
-    LOG_D(SDAP, "RX Entity offset : %d\n", offset);
-
-    if (len != size-offset)
-      LOG_E(SDAP, "write failed to fd %d! errno = %s\n", entity->tun.sock, strerror(errno));
+    pkt_pull_head(pdu, offset);
+    nr_sdap_tun_write_dl(entity, pdu);
   }
 }
 
@@ -773,6 +777,7 @@ bool nr_sdap_delete_entity(ue_id_t ue_id, int pdusession_id)
     if (entity->tun.ue_id != ue_id || entity->tun.pdusession_id != pdusession_id)
       continue;
     *pp = entity->next_entity;
+    nr_sdap_tun_stop_writer(entity);
     remove_ip_if(entity);
     free(entity);
     LOG_D(SDAP, "Successfully deleted SDAP entity for UE %lx and PDU Session id %d\n", ue_id, pdusession_id);
@@ -799,6 +804,7 @@ bool nr_sdap_delete_ue_entities(ue_id_t ue_id)
       continue;
     }
     *pp = entity->next_entity;
+    nr_sdap_tun_stop_writer(entity);
     remove_ip_if(entity);
     free(entity);
     LOG_I(SDAP, "Successfully deleted SDAP entity for UE %ld\n", ue_id);

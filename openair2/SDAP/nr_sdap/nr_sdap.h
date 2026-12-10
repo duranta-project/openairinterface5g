@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <pthread.h>
 #include "common/platform_types.h"
+#include "common/utils/pktbuf/pktbuf.h"
 
 struct nr_sdap_entity_s;
 
@@ -38,7 +39,16 @@ bool sdap_data_req(protocol_ctxt_t *ctxt_p,
  * Uplink   - gNB
  * Downlink - nrUE
  */
-void sdap_data_ind(int drb_id, int is_gnb, int pdusession_id, ue_id_t ue_id, char *buf, int size);
+/* takes ownership of pdu */
+void sdap_data_ind(int drb_id, int is_gnb, int pdusession_id, ue_id_t ue_id, pkt_t *pdu);
+
+/* starts the DL writer thread of entity if it has none: DL packets are then
+ * queued to it and written to the TUN off the caller's thread */
+void nr_sdap_tun_start_writer(struct nr_sdap_entity_s *entity);
+/* stops the writer thread and drops the packets it still holds */
+void nr_sdap_tun_stop_writer(struct nr_sdap_entity_s *entity);
+/* writes a DL SDU to the entity's TUN; takes ownership of sdu */
+void nr_sdap_tun_write_dl(struct nr_sdap_entity_s *entity, pkt_t *sdu);
 
 void start_sdap_tun_gnb_first_ue_default_pdu_session(ue_id_t ue_id, int pdu_session_id);
 void nr_sdap_generate_gnb_tun_ifname(char *ifname, ue_id_t ue_id);

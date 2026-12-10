@@ -42,6 +42,8 @@ bool shim_tun_read_ul(uint64_t ue_id, int pdusession_id);
 void shim_qos_rule_ipv4_remote(uint64_t ue_id, int pdusession_id, uint8_t rule_id, uint8_t qfi, uint32_t addr_be);
 
 bool shim_data_req(uint64_t ue_id, int pdusession_id, const uint8_t *buf, int size, uint8_t qfi, bool rqi);
+/* starts or stops the DL TUN writer thread of the entity */
+void shim_tun_writer(uint64_t ue_id, int pdusession_id, bool start);
 void shim_data_ind(bool is_gnb, uint64_t ue_id, int pdusession_id, int drb_id, const uint8_t *buf, int size);
 
 /* header layout as the SDAP code builds it (TS 37.324 6.2.2, 6.2.3) */

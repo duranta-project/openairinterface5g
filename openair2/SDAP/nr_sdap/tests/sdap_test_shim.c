@@ -6,6 +6,7 @@
 #include "openair2/SDAP/nr_sdap/nr_sdap.h"
 #include "openair2/SDAP/nr_sdap/nr_sdap_entity.h"
 #include "openair2/LAYER2/nr_pdcp/nr_pdcp_oai_api.h"
+#include "openair2/LAYER2/nr_l2_pool/nr_l2_pool.h"
 #include "openair3/ocp-gtpu/gtp_itf.h"
 #include "executables/softmodem-common.h"
 #include "openair2/LAYER2/RLC/rlc.h"
@@ -137,6 +138,15 @@ void shim_tun_bind(uint64_t ue_id, int pdusession_id, int fd, int qfi)
   nr_sdap_tun_bind(entity_of(ue_id, pdusession_id), fd, qfi);
 }
 
+void shim_tun_writer(uint64_t ue_id, int pdusession_id, bool start)
+{
+  nr_sdap_entity_t *e = entity_of(ue_id, pdusession_id);
+  if (start)
+    nr_sdap_tun_start_writer(e);
+  else
+    nr_sdap_tun_stop_writer(e);
+}
+
 bool shim_tun_read_ul(uint64_t ue_id, int pdusession_id)
 {
   static char rx_buf[NL_MAX_PAYLOAD];
@@ -172,7 +182,7 @@ bool shim_data_req(uint64_t ue_id, int pdusession_id, const uint8_t *buf, int si
 
 void shim_data_ind(bool is_gnb, uint64_t ue_id, int pdusession_id, int drb_id, const uint8_t *buf, int size)
 {
-  sdap_data_ind(drb_id, is_gnb, pdusession_id, ue_id, (char *)buf, size);
+  sdap_data_ind(drb_id, is_gnb, pdusession_id, ue_id, pkt_copy_in(nr_l2_pool(false), 0, buf, size));
 }
 
 uint8_t shim_dl_hdr(uint8_t qfi, bool rqi, bool rdi)

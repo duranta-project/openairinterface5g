@@ -68,17 +68,18 @@ bool sdap_data_req(protocol_ctxt_t *ctxt_p,
                                 rqi);
 }
 
-void sdap_data_ind(int drb_id, int is_gnb, int pdusession_id, ue_id_t ue_id, char *buf, int size)
+void sdap_data_ind(int drb_id, int is_gnb, int pdusession_id, ue_id_t ue_id, pkt_t *pdu)
 {
   nr_sdap_entity_t *sdap_entity;
   sdap_entity = nr_sdap_get_entity(ue_id, pdusession_id);
 
   if (sdap_entity == NULL) {
     LOG_E(SDAP, "Entity not found for ue rnti/ue_id: %lx and pdusession id: %d\n", ue_id, pdusession_id);
+    pkt_free(pdu);
     return;
   }
 
-  sdap_entity->rx_entity(sdap_entity, drb_id, is_gnb, pdusession_id, ue_id, buf, size);
+  sdap_entity->rx_entity(sdap_entity, drb_id, is_gnb, pdusession_id, ue_id, pdu);
 }
 
 static void sdap_tun_idle_listener_arg_free(void *arg)
@@ -218,7 +219,111 @@ void nr_sdap_tun_start_reader(nr_sdap_entity_t *entity, pthread_t *thread, char 
   DevAssert(name);
 
   threadCreate(thread, sdap_tun_read_thread, entity, name, -1, OAI_PRIORITY_RT_LOW);
+  nr_sdap_tun_start_writer(entity);
   LOG_I(SDAP, "UE %ld PDU session %d: started TUN reader '%s'\n", entity->tun.ue_id, entity->tun.pdusession_id, name);
+}
+
+#define WRITER_RING 4096 /* DL packets queued to a writer thread */
+#define WRITER_BATCH 64 /* packets the writer takes per wake-up */
+
+typedef struct nr_sdap_tun_writer_s {
+  nr_sdap_entity_t *entity;
+  pthread_t thread;
+  pthread_mutex_t m;
+  pthread_cond_t c;
+  pkt_t *ring[WRITER_RING];
+  uint32_t head; /* next pop */
+  uint32_t tail; /* next push */
+  bool stop;
+  uint64_t dropped;
+} nr_sdap_tun_writer_t;
+
+static void write_tun(nr_sdap_entity_t *entity, pkt_t *sdu)
+{
+  int sock = entity->tun.sock;
+  if (sock >= 0) {
+    int len = write(sock, pkt_data(sdu), pkt_len(sdu));
+    if (len != (int)pkt_len(sdu))
+      LOG_E(SDAP, "write failed to fd %d! errno = %s\n", sock, strerror(errno));
+  }
+  pkt_free(sdu);
+}
+
+static void *sdap_tun_write_thread(void *arg)
+{
+  nr_sdap_tun_writer_t *w = arg;
+  pkt_t *batch[WRITER_BATCH];
+  for (;;) {
+    pthread_mutex_lock(&w->m);
+    while (w->head == w->tail && !w->stop)
+      pthread_cond_wait(&w->c, &w->m);
+    if (w->head == w->tail) {
+      pthread_mutex_unlock(&w->m);
+      return NULL;
+    }
+    int n = 0;
+    while (w->head != w->tail && n < WRITER_BATCH)
+      batch[n++] = w->ring[w->head++ % WRITER_RING];
+    pthread_mutex_unlock(&w->m);
+    for (int i = 0; i < n; i++)
+      write_tun(w->entity, batch[i]);
+  }
+}
+
+void nr_sdap_tun_start_writer(nr_sdap_entity_t *entity)
+{
+  DevAssert(entity);
+  if (entity->writer != NULL)
+    return;
+  nr_sdap_tun_writer_t *w = calloc_or_fail(1, sizeof(*w));
+  w->entity = entity;
+  pthread_mutex_init(&w->m, NULL);
+  pthread_cond_init(&w->c, NULL);
+  char name[16];
+  snprintf(name, sizeof(name), "sdap_tun_wr%d", entity->tun.pdusession_id);
+  threadCreate(&w->thread, sdap_tun_write_thread, w, name, -1, OAI_PRIORITY_RT_LOW);
+  entity->writer = w;
+}
+
+void nr_sdap_tun_stop_writer(nr_sdap_entity_t *entity)
+{
+  nr_sdap_tun_writer_t *w = entity->writer;
+  if (w == NULL)
+    return;
+  pthread_mutex_lock(&w->m);
+  w->stop = true;
+  pthread_cond_signal(&w->c);
+  pthread_mutex_unlock(&w->m);
+  pthread_join(w->thread, NULL);
+  entity->writer = NULL;
+  pthread_mutex_destroy(&w->m);
+  pthread_cond_destroy(&w->c);
+  free(w);
+}
+
+void nr_sdap_tun_write_dl(nr_sdap_entity_t *entity, pkt_t *sdu)
+{
+  nr_sdap_tun_writer_t *w = entity->writer;
+  if (w == NULL) {
+    write_tun(entity, sdu);
+    return;
+  }
+  pthread_mutex_lock(&w->m);
+  bool full = w->tail - w->head == WRITER_RING;
+  if (!full) {
+    w->ring[w->tail++ % WRITER_RING] = sdu;
+    if (w->tail - w->head == 1)
+      pthread_cond_signal(&w->c);
+  } else {
+    w->dropped++;
+  }
+  uint64_t dropped = w->dropped;
+  pthread_mutex_unlock(&w->m);
+  if (full) {
+    pkt_free(sdu);
+    if ((dropped & (dropped - 1)) == 0)
+      LOG_W(SDAP, "UE %ld PDU session %d: TUN writer queue full, %lu DL packets dropped\n", entity->tun.ue_id, entity->tun.pdusession_id, dropped);
+  }
 }
 
 /** @brief Stop a TUN reader thread and clear the handle
