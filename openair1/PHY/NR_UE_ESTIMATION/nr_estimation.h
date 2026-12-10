@@ -84,9 +84,12 @@ void nr_ue_measurements(PHY_VARS_NR_UE *ue,
                         uint32_t pdsch_est_size,
                         int32_t dl_ch_estimates[][pdsch_est_size]);
 
+// length of the SSS blocks correlated coherently by nr_ue_calculate_ssb_rsrp() for one cell
+#define NR_SSB_RSRP_BLOCK 16
 uint32_t nr_ue_calculate_ssb_rsrp(const NR_DL_FRAME_PARMS *fp,
                                   const c16_t rxdataF[][fp->ofdm_symbol_size],
-                                  int ssb_start_subcarrier);
+                                  int ssb_start_subcarrier,
+                                  int Nid_cell);
 
 void nr_ue_ssb_rsrp_measurements(PHY_VARS_NR_UE *ue,
                                  int ssb_index,
