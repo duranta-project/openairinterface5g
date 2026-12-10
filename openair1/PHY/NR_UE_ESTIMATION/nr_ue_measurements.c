@@ -149,11 +149,11 @@ uint32_t nr_ue_calculate_ssb_rsrp(const NR_DL_FRAME_PARMS *fp,
         acc.r += d_sss[n] * rxF_sss[n].r;
         acc.i += d_sss[n] * rxF_sss[n].i;
       }
-      rsrp += squaredMod(acc) / (block * block);
+      rsrp += squaredMod(acc);
     }
   }
 
-  rsrp /= fp->nb_antennas_rx * nb_blocks;
+  rsrp /= fp->nb_antennas_rx * nb_blocks * block * block;
   LOG_D(PHY, "RSRP/nb_re: %ld\n", rsrp);
   return rsrp;
 }
@@ -598,6 +598,9 @@ static void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_N
     uint8_t sss_symbol = SSS_SYMBOL_NB - PSS_SYMBOL_NB;
     neighboring_cell_info->ssb_rsrp =
         nr_ue_calculate_ssb_rsrp(frame_parms, rxdataF[sss_symbol], frame_parms->ssb_start_subcarrier, neighbor_cell->Nid_cell);
+    // no energy correlated with the SSS of the cell: no measurement (log10(0) would reach the L3 filter as INT_MIN)
+    if (neighboring_cell_info->ssb_rsrp == 0)
+      continue;
 
     neighboring_cell_info->ssb_rsrp_dBm =
         10 * log10(neighboring_cell_info->ssb_rsrp) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
