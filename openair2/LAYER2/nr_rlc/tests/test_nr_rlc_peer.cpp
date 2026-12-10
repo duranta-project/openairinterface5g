@@ -679,6 +679,34 @@ TEST(nr_rlc_peer, am_nack_of_unsent_tail_keeps_tx_next_ack)
   EXPECT_EQ(available_tx_space(*m.tx), cfg.maxsize * 5);
 }
 
+/* a segment of an SDU already delivered, reaching past its end (a faulty
+ * peer), is discarded as a duplicate: the SN stays delivered and RX_Next moves
+ * past it once the SDUs before it are delivered */
+TEST(nr_rlc_peer, am_segment_of_delivered_sdu_discarded)
+{
+  AmConfig cfg;
+  auto rx = new_am(cfg);
+  set_time(*rx, 1);
+  Bytes data(80, 0x5a);
+  /* SN 1 whole: delivered at once, SN 0 still missing */
+  Bytes sn1 = l2::from_hex("80 01");
+  sn1.insert(sn1.end(), data.begin(), data.begin() + 50);
+  rx_pdu(*rx, sn1);
+  EXPECT_EQ(rx->delivered.size(), 1u);
+  /* first segment of SN 1 carrying 80 bytes */
+  Bytes late = l2::from_hex("90 01");
+  late.insert(late.end(), data.begin(), data.end());
+  rx_pdu(*rx, late);
+  EXPECT_EQ(stats(*rx).rxpdu_dup_pkts, 1u);
+  EXPECT_EQ(rx->delivered.size(), 1u);
+  /* SN 0 whole, polled: everything up to SN 1 is received */
+  Bytes sn0 = l2::from_hex("c0 00");
+  sn0.insert(sn0.end(), data.begin(), data.begin() + 10);
+  rx_pdu(*rx, sn0);
+  EXPECT_EQ(rx->delivered.size(), 2u);
+  EXPECT_EQ(l2::to_hex(make_pdu(*rx, 100)), "000200");
+}
+
 /* pollPDU and pollByte (38.322 5.3.3.2) */
 TEST(nr_rlc_peer, am_poll_pdu_and_poll_byte)
 {

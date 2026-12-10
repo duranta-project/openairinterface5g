@@ -864,8 +864,9 @@ void nr_rlc_entity_am_recv_pdu(nr_rlc_entity_t *_entity, pkt_t *rx)
     goto discard;
   }
 
-  /* discard segment if all the bytes of the segment are already there */
-  if (segment_already_received(entity, sn, so, data_size)) {
+  /* discard segment if all the bytes of the segment are already there, or
+   * if its SDU was delivered already */
+  if (sdu_delivered(entity, sn) || segment_already_received(entity, sn, so, data_size)) {
     LOG_D(RLC, "%s:%d:%s: warning: discard PDU, already received\n",
           __FILE__, __LINE__, __FUNCTION__);
 
