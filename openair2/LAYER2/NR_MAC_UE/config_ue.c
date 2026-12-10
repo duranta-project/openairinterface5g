@@ -2701,6 +2701,7 @@ static void configure_maccellgroup(NR_UE_MAC_INST_t *mac, const NR_MAC_CellGroup
 
 static void configure_csirs_resource(NR_NZP_CSI_RS_Resource_t *target, NR_NZP_CSI_RS_Resource_t *source)
 {
+  target->nzp_CSI_RS_ResourceId = source->nzp_CSI_RS_ResourceId;
   configure_csi_resourcemapping(&target->resourceMapping, &source->resourceMapping);
   target->powerControlOffset = source->powerControlOffset;
   UPDATE_IE(target->powerControlOffsetSS, source->powerControlOffsetSS, long);
@@ -2713,6 +2714,7 @@ static void configure_csirs_resource(NR_NZP_CSI_RS_Resource_t *target, NR_NZP_CS
 
 static void configure_csiim_resource(NR_CSI_IM_Resource_t *target, NR_CSI_IM_Resource_t *source)
 {
+  target->csi_IM_ResourceId = source->csi_IM_ResourceId;
   if (source->csi_IM_ResourceElementPattern)
     UPDATE_IE(target->csi_IM_ResourceElementPattern,
               source->csi_IM_ResourceElementPattern,
