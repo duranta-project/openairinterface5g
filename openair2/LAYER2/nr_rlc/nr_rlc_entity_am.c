@@ -841,6 +841,13 @@ void nr_rlc_entity_am_recv_pdu(nr_rlc_entity_t *_entity, pkt_t *rx)
     goto discard;
   }
 
+  /* the layers above could fail to keep what this PDU holds once it is
+   * acknowledged: discard it unacknowledged while the pool runs low */
+  if (pktbuf_pool_low(entity->common.pool, NR_L2_POOL_RX_RESERVE_SHIFT)) {
+    LOG_W(RLC, "discard PDU, packet pool low\n");
+    goto discard;
+  }
+
   if (!sn_in_recv_window(entity, sn)) {
     LOG_D(RLC, "%s:%d:%s: warning: discard PDU, sn out of window (sn %d rx_next %d)\n",
           __FILE__, __LINE__, __FUNCTION__,

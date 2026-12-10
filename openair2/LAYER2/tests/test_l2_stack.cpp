@@ -755,14 +755,10 @@ TEST(L2Stack, am_overlapping_last_segment_delivered)
   EXPECT_EQ(m.gnb.delivered, std::vector<Bytes>({sdu}));
 }
 
-/* An AM PDCP PDU that arrives out of order while the pool has no packet of
- * its size left. Today: RLC acknowledges it, PDCP discards it (recv_pdu,
- * "no packet buffer left") and, with t-Reordering infinite, waits for its
- * COUNT forever: SDU 1 is lost and every later SDU is held. In the
- * randomized runs this happens when the receiving sides hold more packets
- * than the pool keeps free below pktbuf_pool_low(), which only stops the
- * transmitting sides (am_large_grants with no bound on the SDUs in flight). */
-TEST(L2StackPinned, am_pdcp_without_packet_loses_acked_sdu)
+/* An AM PDU that arrives out of order while the pool has no packet of its
+ * size left: PDCP could not keep it, so RLC discards it unacknowledged and
+ * the transmitter sends it again once the pool has room. */
+TEST(L2Stack, am_pool_low_defers_reception)
 {
   const PoolUse before = pool_use(drb_pool());
   {
@@ -786,12 +782,12 @@ TEST(L2StackPinned, am_pdcp_without_packet_loses_acked_sdu)
       held.push_back(pkt_alloc(drb_pool(), 0, 2002));
     ASSERT_NE(held.back(), nullptr);
 
-    /* SN 1, borrowed as from the MAC: PDCP must copy it to keep it */
+    /* SN 1 does not reach PDCP */
     ManualSides::rx(m.gnb, ManualSides::tx(m.ue, 2100));
     nr_pdcp_statistics_t pst;
     m.gnb.pdcp->get_stats(m.gnb.pdcp, &pst);
-    EXPECT_EQ(pst.rxpdu_pkts, 1u);
-    EXPECT_EQ(pst.rxpdu_dd_pkts, 1u);
+    EXPECT_EQ(pst.rxpdu_pkts, 0u);
+    EXPECT_EQ(m.gnb.rlc->stats.rxpdu_dd_pkts, 1u);
     for (pkt_t *p : held)
       pkt_free(p);
 
@@ -808,15 +804,12 @@ TEST(L2StackPinned, am_pdcp_without_packet_loses_acked_sdu)
     std::vector<int> acked = m.ue.acked;
     std::sort(acked.begin(), acked.end());
     EXPECT_EQ(acked, (std::vector<int>{0, 1, 2}));
-    EXPECT_EQ(m.gnb.rlc->stats.txsdu_pkts, 3u);
-    /* today: SDU 1 lost, SDU 2 held for good; should be all three */
-    EXPECT_EQ(m.gnb.delivered, std::vector<Bytes>{sdus[0]});
-    EXPECT_EQ(m.gnb.pdcp->rx_deliv, 1u);
-    EXPECT_EQ(m.gnb.pdcp->rx_next, 3u);
+    EXPECT_EQ(m.gnb.delivered, sdus);
+    EXPECT_EQ(m.gnb.pdcp->rx_deliv, 3u);
   }
   const PoolUse after = pool_use(drb_pool());
   EXPECT_EQ(after.in_use, before.in_use);
-  EXPECT_EQ(after.exhausted, before.exhausted + 1);
+  EXPECT_EQ(after.exhausted, before.exhausted);
 }
 
 } // namespace
