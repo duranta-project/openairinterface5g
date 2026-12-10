@@ -571,9 +571,9 @@ void nr_rlc_entity_um_recv_sdu(nr_rlc_entity_t *_entity,
   entity->common.stats.rxsdu_bytes += size;
 
   if (size > NR_SDU_MAX) {
-    LOG_E(RLC, "%s:%d:%s: fatal: SDU size too big (%d bytes)\n",
-          __FILE__, __LINE__, __FUNCTION__, size);
-    exit(1);
+    // the size comes from the upper layers, in the end from a GTP-U peer
+    LOG_E(RLC, "SDU size too big (%d bytes), dropping it\n", size);
+    return;
   }
 
   /* log SDUs rejected at most once per 1280 ms (128 frames @ 10 ms, to match MAC cadence) */
@@ -646,6 +646,7 @@ static void check_t_reassembly(nr_rlc_entity_um_t *entity)
     /* we don't count PDU header bytes here, so be it */
     entity->common.stats.rxpdu_dd_bytes += p->size;
 
+    entity->rx_size -= p->size;
     nr_rlc_free_pdu(p);
   }
 

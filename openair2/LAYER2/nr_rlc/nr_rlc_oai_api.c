@@ -561,7 +561,7 @@ static void successful_delivery(void *_ue, nr_rlc_entity_t *entity, int sdu_id)
 #endif
 
   /* is it SRB? */
-  for (i = 0; i < 2; i++) {
+  for (i = 0; i < sizeofArray(ue->srb); i++) {
     if (entity == ue->srb[i]) {
       is_srb = 1;
       rb_id = i+1;
@@ -614,7 +614,7 @@ static void max_retx_reached(void *_ue, nr_rlc_entity_t *entity)
   int rb_id;
 
   /* is it SRB? */
-  for (i = 0; i < 2; i++) {
+  for (i = 0; i < sizeofArray(ue->srb); i++) {
     if (entity == ue->srb[i]) {
       is_srb = 1;
       rb_id = i+1;

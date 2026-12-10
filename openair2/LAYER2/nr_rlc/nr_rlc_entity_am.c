@@ -250,6 +250,11 @@ static void reception_actions(nr_rlc_entity_am_t *entity, nr_rlc_pdu_t *pdu)
         do {
           nr_rlc_pdu_t *p = l;
           l = l->next;
+          // a segment received again after the delivery of its SDU still holds its data
+          if (p->data != NULL) {
+            entity->rx_size -= p->size;
+            free(p->data);
+          }
           free(p);
         } while (l != NULL);
         nr_rlc_rx_manager_clear_pdu(entity->rx, rx_next);
@@ -619,16 +624,10 @@ process_retransmit_list_head:
         goto process_next_pdu;
       }
 
-      /* current segment SN >= ack_sn
-       * if the wait list is empty, then put the remaining retransmit list at
-       * the end of the new retransmit list (just a speedup)
-       * if not, put only this segment
+      /* current segment SN >= ack_sn: keep it in the retransmit list. (No shortcut moving the whole remaining list
+       * when the wait list is empty: the tail of the new list was not updated and the final link below dropped
+       * these segments.)
        */
-      if (cur_wait_list == NULL) {
-        new_retransmit_list->next = cur_retransmit_list;
-        cur_retransmit_list = NULL;
-        goto lists_over;
-      }
       new_retransmit_list->next = cur_retransmit_list;
       cur_retransmit_list = cur_retransmit_list->next;
       new_retransmit_list = new_retransmit_list->next;
@@ -1815,7 +1814,11 @@ void nr_rlc_entity_am_recv_sdu(nr_rlc_entity_t *_entity,
 
   entity->common.stats.rxsdu_pkts++;
 
-  AssertFatal(size <= NR_SDU_MAX, "Fatal: SDU size too big (%d bytes)\n", size);
+  // the size comes from the upper layers, in the end from a GTP-U peer
+  if (size > NR_SDU_MAX) {
+    LOG_E(RLC, "SDU size too big (%d bytes), dropping it\n", size);
+    return;
+  }
 
   /* log SDUs rejected at most once per 1280 ms (128 frames @ 10 ms, to match MAC cadence) */
   if (entity->sdu_rejected != 0
@@ -1897,9 +1900,10 @@ static void check_t_poll_retransmit(nr_rlc_entity_am_t *entity)
    */
   cur = entity->wait_list;
 
-  /* todo: do we need to for check cur == NULL?
-   * It seems that no, the wait list should not be empty here, but not sure.
-   */
+  /* the wait list is empty when the UE acknowledged, with an ACK_SN below POLL_SN, everything that was sent since
+   * the poll: t-PollRetransmit keeps running and there is nothing to retransmit */
+  if (cur == NULL)
+    return;
 
   /* increase retx count. Don't care about segmentation, so maybe we
    * increase too much.
