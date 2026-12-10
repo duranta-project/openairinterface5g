@@ -2986,7 +2986,9 @@ int gNB_app_handle_f1ap_gnb_cu_configuration_update(f1ap_gnb_cu_configuration_up
   LOG_I(GNB_APP, "cells_to_activate %d, RRC instances %d\n",
         gnb_cu_cfg_update->num_cells_to_activate, RC.nb_nr_inst);
 
-  AssertFatal(gnb_cu_cfg_update->num_cells_to_activate == 1, "only one cell supported at the moment\n");
+  // one cell here: no cell, or none matching, is answered with a failure below
+  if (gnb_cu_cfg_update->num_cells_to_activate != 1)
+    LOG_W(GNB_APP, "gNB-CU configuration update with %d cells to activate\n", gnb_cu_cfg_update->num_cells_to_activate);
   gNB_MAC_INST *mac = RC.nrmac[0];
   NR_SCHED_LOCK(&mac->sched_lock);
   for (j = 0; j < gnb_cu_cfg_update->num_cells_to_activate; j++) {
@@ -2998,13 +3000,21 @@ int gNB_app_handle_f1ap_gnb_cu_configuration_update(f1ap_gnb_cu_configuration_up
           && check_plmn_identity(&setup_req->cell[0].info.plmn, &gnb_cu_cfg_update->cells_to_activate[j].plmn) > 0
           && setup_req->cell[0].info.nr_pci == gnb_cu_cfg_update->cells_to_activate[j].nrpci) {
         // copy system information and decode it
-        AssertFatal(gnb_cu_cfg_update->cells_to_activate[j].num_SI == 0,
-                    "gNB-CU Configuration Update: handling of additional SIs not implemend\n");
+        if (gnb_cu_cfg_update->cells_to_activate[j].num_SI > 0)
+          LOG_W(GNB_APP, "gNB-CU Configuration Update: additional SIs are not handled, ignored\n");
         ret++;
-        mac->f1_config.setup_resp = malloc(sizeof(*mac->f1_config.setup_resp));
-        AssertFatal(mac->f1_config.setup_resp != NULL, "out of memory\n");
-        mac->f1_config.setup_resp->num_cells_to_activate = gnb_cu_cfg_update->num_cells_to_activate;
-        mac->f1_config.setup_resp->cells_to_activate[0] = gnb_cu_cfg_update->cells_to_activate[0];
+        if (mac->f1_config.setup_resp) {
+          free_f1ap_setup_response(mac->f1_config.setup_resp);
+          free(mac->f1_config.setup_resp);
+        }
+        /* cells_to_activate is an array to allocate (it was written through an uninitialised pointer). The SI
+           containers belong to the update, freed below: they are not copied. */
+        f1ap_setup_resp_t *resp = calloc_or_fail(1, sizeof(*resp));
+        resp->cells_to_activate = calloc_or_fail(1, sizeof(*resp->cells_to_activate));
+        resp->cells_to_activate[0] = gnb_cu_cfg_update->cells_to_activate[j];
+        resp->cells_to_activate[0].num_SI = 0;
+        resp->num_cells_to_activate = 1;
+        mac->f1_config.setup_resp = resp;
       } else {
         LOG_E(GNB_APP, "GNB_CU_CONFIGURATION_UPDATE not matching\n");
       }

@@ -1048,7 +1048,11 @@ void rrc_gNB_process_f1_du_configuration_update(f1ap_gnb_du_configuration_update
 
   if (conf_up->num_cells_to_modify > 0) {
     // here the old nrcgi is used to find the cell information, if it exist then we modify consequently otherwise we fail
-    AssertFatal(conf_up->num_cells_to_modify == 1, "cannot handle more than one cell!\n");
+    // one cell per DU here: the others of the message are not handled
+    if (conf_up->num_cells_to_modify > 1)
+      LOG_W(NR_RRC,
+            "gNB-DU configuration update with %d cells to modify, only the first one is handled\n",
+            conf_up->num_cells_to_modify);
     const uint64_t old_nci = conf_up->cell_to_modify[0].old_nr_cellid;
     const f1ap_served_cell_info_t *new_ci = &conf_up->cell_to_modify[0].info;
 
