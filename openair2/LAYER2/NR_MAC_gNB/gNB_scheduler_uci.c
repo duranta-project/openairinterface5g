@@ -1825,7 +1825,9 @@ int nr_acknack_scheduling(nr_cell_sched_t *cell,
 
       const int index = ul_buffer_index(frame_slot.f, frame_slot.s, n_slots_frame, cell->vrb_map_UL_size);
       NR_beam_alloc_t beam = beam_allocation_procedure(&cell->beam_info, frame_slot.f, frame_slot.s, ue_beam, n_slots_frame);
-      AssertFatal(beam.idx >= 0, "Beam should have been allocated with previous PUCCH allocation, it should be available\n");
+      // the beam of the UE may have changed since the PUCCH of this slot was allocated: try the next occasion
+      if (beam.idx < 0)
+        continue;
       uint16_t *vrb_map_UL = &cell->common_channels.vrb_map_UL[beam.idx][index * MAX_BWP_SIZE];
 
       // if there is SR or CSI and no HARQ, the multiplexing would be on the HARQ resource

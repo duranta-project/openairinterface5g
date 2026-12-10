@@ -612,8 +612,11 @@ void nr_schedule_periodic_srs(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, frame_
       continue;
     if (!UE->sched_srs.srs_resource) // SRS resource not configured
       continue;
-    bool ret = nr_fill_nfapi_srs(nrmac, cell, UE, sched_frame, sched_slot, &UE->sched_srs);
-    AssertFatal(ret, "Cannot allocate periodic SRS\n");
+    // fails without free beam, and when the PRBs of the SRS are already taken in that slot: the occasion is skipped
+    if (!nr_fill_nfapi_srs(nrmac, cell, UE, sched_frame, sched_slot, &UE->sched_srs)) {
+      LOG_E(NR_MAC, "UE %04x: cannot allocate periodic SRS in %d.%d\n", UE->rnti, sched_frame, sched_slot);
+      continue;
+    }
     LOG_D(NR_MAC," %d.%d Scheduling SRS reception for %d.%d\n", frame, slot, sched_frame, sched_slot);
   }
 }
