@@ -401,23 +401,17 @@ static void cuup_release_pdu_session_up(uint32_t ue_id, int pdusession_id)
  */
 void e1_bearer_context_modif(const e1ap_bearer_mod_req_t *req)
 {
-  AssertFatal(req->numPDUSessionsMod > 0 || req->numPDUSessionsRem > 0,
-              "need at least one PDU session to modify or release (mod=%u, rel=%u)\n",
-              req->numPDUSessionsMod,
-              req->numPDUSessionsRem);
-
   e1ap_bearer_modif_resp_t modif = {
       .gNB_cu_cp_ue_id = req->gNB_cu_cp_ue_id,
       .gNB_cu_up_ue_id = req->gNB_cu_up_ue_id,
   };
-  modif.pduSessionMod = calloc_or_fail(req->numPDUSessionsMod + req->numPDUSessionsRem,
-                                      sizeof(*modif.pduSessionMod));
+  // a request may modify no PDU session (security, inactivity timer...): one element keeps the allocation non-empty
+  modif.pduSessionMod = calloc_or_fail(req->numPDUSessionsMod + req->numPDUSessionsRem + 1, sizeof(*modif.pduSessionMod));
 
   instance_t f1inst = get_f1_gtp_instance();
 
   /* PDU Session Resource To Modify List (see 9.3.3.11 of TS 38.463) */
   for (int i = 0; i < req->numPDUSessionsMod; i++) {
-    DevAssert(req->pduSessionMod[i].sessionId > 0);
     const pdu_session_to_mod_t *req_pdu_mod = &req->pduSessionMod[i];
     pdu_session_modif_t *resp_pdu_mod = &modif.pduSessionMod[i];
     LOG_I(E1AP,
