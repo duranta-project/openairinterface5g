@@ -64,6 +64,16 @@ void nr_pdcp_manager_unlock(nr_pdcp_ue_manager_t *_m)
   }
 }
 
+/* must be called with lock acquired; NULL if the UE does not exist */
+nr_pdcp_ue_t *nr_pdcp_manager_find_ue(nr_pdcp_ue_manager_t *_m, ue_id_t UEid)
+{
+  nr_pdcp_ue_manager_internal_t *m = _m;
+  for (int i = 0; i < m->ue_count; i++)
+    if (m->ue_list[i]->ue_id == UEid)
+      return m->ue_list[i];
+  return NULL;
+}
+
 /* must be called with lock acquired */
 nr_pdcp_ue_t *nr_pdcp_manager_get_ue(nr_pdcp_ue_manager_t *_m, ue_id_t UEid)
 {

@@ -138,8 +138,9 @@ void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP,
     T(T_ENB_PDCP_UL, T_INT(ctxt_pP->module_id), T_INT(UEid), T_INT(rb_id), T_INT(sdu_buffer_size));
 
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, UEid);
-  rb = nr_pdcp_get_rb(ue, rb_id, srb_flagP);
+  // a late PDU must not create the UE again (it would never be released)
+  ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, UEid);
+  rb = ue ? nr_pdcp_get_rb(ue, rb_id, srb_flagP) : NULL;
 
   if (rb != NULL) {
     rb->recv_pdu(rb, (char *)sdu_buffer, sdu_buffer_size);
@@ -926,8 +927,9 @@ bool nr_pdcp_data_req_drb(protocol_ctxt_t *ctxt_pP,
 
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
 
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
-  rb = nr_pdcp_get_rb(ue, rb_id, false);
+  // a late DL packet (GTP-U) must not create the UE again (it would never be released)
+  ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
+  rb = ue ? nr_pdcp_get_rb(ue, rb_id, false) : NULL;
 
   if (rb == NULL) {
     nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
@@ -983,8 +985,9 @@ bool nr_pdcp_get_statistics(ue_id_t ue_id, int srb_flag, int rb_id, nr_pdcp_stat
   bool             ret;
 
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
-  rb = nr_pdcp_get_rb(ue, rb_id, srb_flag);
+  // statistics (telnet, E2) are asked for any UE ID: no creation
+  ue = nr_pdcp_manager_find_ue(nr_pdcp_ue_manager, ue_id);
+  rb = ue ? nr_pdcp_get_rb(ue, rb_id, srb_flag) : NULL;
 
   if (rb != NULL) {
     rb->get_stats(rb, out);
