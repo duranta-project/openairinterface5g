@@ -16,8 +16,10 @@ extern configmodule_interface_t *uniqCfg;
 
 int sdu_delivered_count = 0;
 int sdu_acked_count = 0;
-void deliver_sdu(void *deliver_sdu_data, nr_rlc_entity_t *entity, char *buf, int size)
+void deliver_sdu(void *deliver_sdu_data, nr_rlc_entity_t *entity, pkt_t *sdu)
 {
+  char *buf = (char *)pkt_data(sdu);
+  int size = pkt_len(sdu);
   UNUSED(deliver_sdu_data);
   UNUSED(entity);
   sdu_delivered_count++;
@@ -25,6 +27,7 @@ void deliver_sdu(void *deliver_sdu_data, nr_rlc_entity_t *entity, char *buf, int
   ASSERT_LE(size, sizeof(payload));
   snprintf(payload, size, "%s", buf);
   std::cout << "Delivered sdu: " << payload << std::endl;
+  pkt_free(sdu);
 }
 
 void sdu_successful_delivery(void *sdu_successful_delivery_data, nr_rlc_entity_t *entity, int sdu_id)
@@ -110,12 +113,12 @@ TEST(nr_rlc_am_entity, test_segmentation_reassembly)
     }
     int size = tx_entity->generate_pdu(tx_entity, buf, 10);
     EXPECT_GT(size, 0);
-    rx_entity->recv_pdu(rx_entity, buf, size);
+    { pkt_t rx_ = pkt_borrow(buf, size); rx_entity->recv_pdu(rx_entity, &rx_); }
   }
   EXPECT_EQ(sdu_delivered_count, 1);
   sdu_acked_count = 0;
   int size = rx_entity->generate_pdu(rx_entity, buf, 30);
-  tx_entity->recv_pdu(tx_entity, buf, size);
+  { pkt_t rx_ = pkt_borrow(buf, size); tx_entity->recv_pdu(tx_entity, &rx_); }
   EXPECT_EQ(sdu_acked_count, 1);
 
   tx_entity->delete_entity(tx_entity);
@@ -176,7 +179,7 @@ TEST(nr_rlc_am_entity, test_ack_out_of_order)
     EXPECT_GT(size, 0);
     // Do not deliver PDU 2 to RX entity
     if (i != 1) {
-      rx_entity->recv_pdu(rx_entity, pdu_buf, size);
+      { pkt_t rx_ = pkt_borrow(pdu_buf, size); rx_entity->recv_pdu(rx_entity, &rx_); }
     }
     tx_entity->set_time(tx_entity, time);
     rx_entity->set_time(rx_entity, time);
@@ -188,7 +191,7 @@ TEST(nr_rlc_am_entity, test_ack_out_of_order)
 
   int size = rx_entity->generate_pdu(rx_entity, pdu_buf, sizeof(pdu_buf));
   EXPECT_GT(size, 0);
-  tx_entity->recv_pdu(tx_entity, pdu_buf, size);
+  { pkt_t rx_ = pkt_borrow(pdu_buf, size); tx_entity->recv_pdu(tx_entity, &rx_); }
 
   // Triggers t-poll-retransmit and retransmission of the lost PDU
   for (auto i = 0; i < 5; i++) {
@@ -198,10 +201,10 @@ TEST(nr_rlc_am_entity, test_ack_out_of_order)
     EXPECT_EQ(((nr_rlc_entity_am_t *)rx_entity)->t_current, time);
     size = tx_entity->generate_pdu(tx_entity, pdu_buf, sizeof(pdu_buf));
     if (size != 0)
-      rx_entity->recv_pdu(rx_entity, pdu_buf, size);
+      { pkt_t rx_ = pkt_borrow(pdu_buf, size); rx_entity->recv_pdu(rx_entity, &rx_); }
     size = rx_entity->generate_pdu(rx_entity, pdu_buf, sizeof(pdu_buf));
     if (size != 0)
-      tx_entity->recv_pdu(tx_entity, pdu_buf, size);
+      { pkt_t rx_ = pkt_borrow(pdu_buf, size); tx_entity->recv_pdu(tx_entity, &rx_); }
     time++;
   }
   EXPECT_EQ(sdu_acked_count, 3);
@@ -247,7 +250,7 @@ TEST(nr_rlc_am_entity, test_receiver_reassembly_timer)
     int size = tx_entity->generate_pdu(tx_entity, pdu_buf, sizeof(pdu_buf));
     EXPECT_GT(size, 0);
     if (size > 0 && i != 1)
-      rx_entity->recv_pdu(rx_entity, pdu_buf, size);
+      { pkt_t rx_ = pkt_borrow(pdu_buf, size); rx_entity->recv_pdu(rx_entity, &rx_); }
   }
   EXPECT_EQ(sdu_delivered_count, 2);
   EXPECT_EQ(rx_entity->generate_pdu(rx_entity, pdu_buf, sizeof(pdu_buf)), 0);
@@ -258,11 +261,11 @@ TEST(nr_rlc_am_entity, test_receiver_reassembly_timer)
   int size = rx_entity->generate_pdu(rx_entity, pdu_buf, sizeof(pdu_buf));
   EXPECT_GT(size, 0);
   if (size > 0) {
-    tx_entity->recv_pdu(tx_entity, pdu_buf, size);
+    { pkt_t rx_ = pkt_borrow(pdu_buf, size); tx_entity->recv_pdu(tx_entity, &rx_); }
     size = tx_entity->generate_pdu(tx_entity, pdu_buf, sizeof(pdu_buf));
     EXPECT_GT(size, 0);
     if (size > 0)
-      rx_entity->recv_pdu(rx_entity, pdu_buf, size);
+      { pkt_t rx_ = pkt_borrow(pdu_buf, size); rx_entity->recv_pdu(rx_entity, &rx_); }
   }
   EXPECT_EQ(tx_entity->stats.txpdu_retx_pkts, 1u);
   EXPECT_EQ(sdu_delivered_count, 3);
@@ -274,12 +277,17 @@ TEST(nr_rlc_am_entity, test_receiver_reassembly_timer)
 /* SDUs delivered by the receiving entity */
 struct rx_sink {
   std::vector<std::vector<char>> sdus;
+  std::vector<bool> borrowed;
 };
 
-static void record_sdu(void *data, nr_rlc_entity_t *entity, char *buf, int size)
+static void record_sdu(void *data, nr_rlc_entity_t *entity, pkt_t *sdu)
 {
+  char *buf = (char *)pkt_data(sdu);
+  int size = pkt_len(sdu);
   UNUSED(entity);
   ((rx_sink *)data)->sdus.emplace_back(buf, buf + size);
+  ((rx_sink *)data)->borrowed.push_back(pkt_is_borrowed(sdu));
+  pkt_free(sdu);
 }
 
 static nr_rlc_entity_t *new_rx_entity(rx_sink *sink)
@@ -315,7 +323,8 @@ static std::vector<char> amd_pdu(int si, int sn, int so, const std::vector<char>
 
 static void send(nr_rlc_entity_t *rx, std::vector<char> pdu)
 {
-  rx->recv_pdu(rx, pdu.data(), pdu.size());
+  pkt_t p = pkt_borrow(pdu.data(), pdu.size());
+  rx->recv_pdu(rx, &p);
 }
 
 static std::vector<char> sdu_of(int n, int size)
@@ -324,6 +333,22 @@ static std::vector<char> sdu_of(int n, int size)
   for (int i = 0; i < size; i++)
     sdu[i] = n * 7 + i;
   return sdu;
+}
+
+/* a whole SDU is delivered from the received bytes, without a copy; a
+ * segmented one is reassembled into a packet the receiver owns */
+TEST(nr_rlc_am_entity, whole_sdu_not_copied)
+{
+  rx_sink sink;
+  nr_rlc_entity_t *rx = new_rx_entity(&sink);
+  std::vector<char> a = sdu_of(0, 100);
+  std::vector<char> b = sdu_of(1, 100);
+  send(rx, amd_pdu(0, 0, 0, a));
+  send(rx, amd_pdu(1, 1, 0, std::vector<char>(b.begin(), b.begin() + 40)));
+  send(rx, amd_pdu(2, 1, 40, std::vector<char>(b.begin() + 40, b.end())));
+  EXPECT_EQ(sink.sdus, std::vector<std::vector<char>>({a, b}));
+  EXPECT_EQ(sink.borrowed, std::vector<bool>({true, false}));
+  rx->delete_entity(rx);
 }
 
 TEST(nr_rlc_am_entity, whole_sdus)

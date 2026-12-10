@@ -12,12 +12,15 @@ extern configmodule_interface_t *uniqCfg;
 }
 #include <iostream>
 
-void deliver_sdu(void *deliver_sdu_data, nr_rlc_entity_t *entity, char *buf, int size)
+void deliver_sdu(void *deliver_sdu_data, nr_rlc_entity_t *entity, pkt_t *sdu)
 {
+  char *buf = (char *)pkt_data(sdu);
+  int size = pkt_len(sdu);
   UNUSED(deliver_sdu_data);
   UNUSED(entity);
   UNUSED(buf);
   UNUSED(size);
+  pkt_free(sdu);
 }
 void sdu_successful_delivery(void *sdu_successful_delivery_data, nr_rlc_entity_t *entity, int sdu_id)
 {
@@ -74,14 +77,14 @@ static void BM_nr_rlc_am_entity(benchmark::State &state)
       if (size != 0) {
         // 10% packet loss
         if (i % 10 != 0)
-          rx_entity->recv_pdu(rx_entity, pdu_buf, size);
+          { pkt_t rx_ = pkt_borrow(pdu_buf, size); rx_entity->recv_pdu(rx_entity, &rx_); }
       }
       // Allow the lists to build up before sending messages in the other direction
       if (i % 100 == 0) {
         size = rx_entity->generate_pdu(rx_entity, pdu_buf, sizeof(pdu_buf));
         if (size != 0) {
           // No packet lost in the other direction
-          tx_entity->recv_pdu(tx_entity, pdu_buf, size);
+          { pkt_t rx_ = pkt_borrow(pdu_buf, size); tx_entity->recv_pdu(tx_entity, &rx_); }
         }
       }
       tx_entity->set_time(tx_entity, i + 1);

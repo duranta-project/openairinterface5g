@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "common/utils/time_stat.h"
+#include "common/utils/pktbuf/pktbuf.h"
 
 #define NR_SDU_MAX 16000   /* max NR PDCP SDU size is 9000, let's take more */
 
@@ -82,7 +83,8 @@ typedef struct {
 
 typedef struct nr_rlc_entity_s {
   /* functions provided by the RLC module */
-  void (*recv_pdu)(struct nr_rlc_entity_s *entity, char *buffer, int size);
+  /* takes ownership of pdu, which may be borrowed */
+  void (*recv_pdu)(struct nr_rlc_entity_s *entity, pkt_t *pdu);
   nr_rlc_entity_buffer_status_t (*buffer_status)(struct nr_rlc_entity_s *entity, int maxsize);
   int (*generate_pdu)(struct nr_rlc_entity_s *entity, char *buffer, int size);
 
@@ -102,8 +104,12 @@ typedef struct nr_rlc_entity_s {
   void (*get_stats)(struct nr_rlc_entity_s *entity, nr_rlc_statistics_t *out);
 
   /* callbacks provided to the RLC module */
-  void (*deliver_sdu)(void *deliver_sdu_data, struct nr_rlc_entity_s *entity, char *buf, int size);
+  /* passes ownership of sdu, which may be borrowed */
+  void (*deliver_sdu)(void *deliver_sdu_data, struct nr_rlc_entity_s *entity, pkt_t *sdu);
   void *deliver_sdu_data;
+
+  /* pool of the received SDUs and of the segments kept for reassembly */
+  pktbuf_pool_t *pool;
 
   void (*sdu_successful_delivery)(void *sdu_successful_delivery_data, struct nr_rlc_entity_s *entity, int sdu_id);
   void *sdu_successful_delivery_data;
@@ -120,7 +126,7 @@ typedef struct nr_rlc_entity_s {
 
 nr_rlc_entity_t *new_nr_rlc_entity_am(int rx_maxsize,
                                       int tx_maxsize,
-                                      void (*deliver_sdu)(void *deliver_sdu_data, nr_rlc_entity_t *entity, char *buf, int size),
+                                      void (*deliver_sdu)(void *deliver_sdu_data, nr_rlc_entity_t *entity, pkt_t *sdu),
                                       void *deliver_sdu_data,
                                       void (*sdu_successful_delivery)(void *sdu_successful_delivery_data,
                                                                       nr_rlc_entity_t *entity,
@@ -138,13 +144,13 @@ nr_rlc_entity_t *new_nr_rlc_entity_am(int rx_maxsize,
 
 nr_rlc_entity_t *new_nr_rlc_entity_um(int rx_maxsize,
                                       int tx_maxsize,
-                                      void (*deliver_sdu)(void *deliver_sdu_data, nr_rlc_entity_t *entity, char *buf, int size),
+                                      void (*deliver_sdu)(void *deliver_sdu_data, nr_rlc_entity_t *entity, pkt_t *sdu),
                                       void *deliver_sdu_data,
                                       int t_reassembly,
                                       int sn_field_length);
 
 nr_rlc_entity_t *new_nr_rlc_entity_tm(int tx_maxsize,
-                                      void (*deliver_sdu)(void *deliver_sdu_data, nr_rlc_entity_t *entity, char *buf, int size),
+                                      void (*deliver_sdu)(void *deliver_sdu_data, nr_rlc_entity_t *entity, pkt_t *sdu),
                                       void *deliver_sdu_data);
 
 void nr_rlc_entity_um_reconfigure(nr_rlc_entity_t *_entity, int t_reassembly, int *sn_field_length);

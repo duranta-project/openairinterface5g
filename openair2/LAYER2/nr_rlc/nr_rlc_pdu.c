@@ -13,8 +13,7 @@
 /* RX PDU management                                                      */
 /**************************************************************************/
 
-nr_rlc_pdu_t *nr_rlc_new_pdu(int sn, int so, int is_first,
-    int is_last, char *data, int size)
+nr_rlc_pdu_t *nr_rlc_new_pdu(int sn, int so, int is_first, int is_last, pkt_t *pkt)
 {
   nr_rlc_pdu_t *ret = malloc(sizeof(nr_rlc_pdu_t));
   if (ret == NULL) {
@@ -23,25 +22,20 @@ nr_rlc_pdu_t *nr_rlc_new_pdu(int sn, int so, int is_first,
   }
   ret->sn = sn;
   ret->so = so;
-  ret->size = size;
+  ret->size = pkt_len(pkt);
   ret->is_first = is_first;
   ret->is_last = is_last;
   ret->next = NULL;
 
-  ret->data = malloc(size);
-  if (ret->data == NULL) {
-    LOG_E(RLC, "%s:%d:%s: out of memory\n", __FILE__, __LINE__, __FUNCTION__);
-    exit(1);
-  }
-
-  memcpy(ret->data, data, size);
+  ret->pkt = pkt;
+  ret->data = (char *)pkt_data(pkt);
 
   return ret;
 }
 
 void nr_rlc_free_pdu(nr_rlc_pdu_t *pdu)
 {
-  free(pdu->data);
+  pkt_free(pdu->pkt);
   free(pdu);
 }
 

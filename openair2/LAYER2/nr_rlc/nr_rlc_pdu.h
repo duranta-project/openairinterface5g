@@ -9,8 +9,11 @@
 /* RX PDU management                                                      */
 /**************************************************************************/
 
+#include "common/utils/pktbuf/pktbuf.h"
+
 typedef struct nr_rlc_pdu_t {
   int sn;
+  pkt_t *pkt;       /* holds 'data', NULL once delivered */
   char *data;       /* contains only SDU bytes, no PDU header */
   int size;         /* size of SDU data, no PDU header bytes counted */
   int so;
@@ -19,8 +22,8 @@ typedef struct nr_rlc_pdu_t {
   struct nr_rlc_pdu_t *next;
 } nr_rlc_pdu_t;
 
-nr_rlc_pdu_t *nr_rlc_new_pdu(int sn, int so, int is_first,
-    int is_last, char *data, int size);
+/* takes ownership of pkt, whose window holds the SDU bytes only */
+nr_rlc_pdu_t *nr_rlc_new_pdu(int sn, int so, int is_first, int is_last, pkt_t *pkt);
 
 void nr_rlc_free_pdu(nr_rlc_pdu_t *pdu);
 

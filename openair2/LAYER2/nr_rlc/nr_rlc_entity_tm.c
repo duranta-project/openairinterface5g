@@ -17,17 +17,15 @@
 /* PDU RX functions                                                      */
 /*************************************************************************/
 
-void nr_rlc_entity_tm_recv_pdu(nr_rlc_entity_t *_entity,
-                               char *buffer, int size)
+void nr_rlc_entity_tm_recv_pdu(nr_rlc_entity_t *_entity, pkt_t *pdu)
 {
   nr_rlc_entity_tm_t *entity = (nr_rlc_entity_tm_t *)_entity;
+  int size = pkt_len(pdu);
 
   entity->common.stats.rxpdu_pkts++;
   entity->common.stats.rxpdu_bytes += size;
 
-  entity->common.deliver_sdu(entity->common.deliver_sdu_data,
-                             (nr_rlc_entity_t *)entity,
-                             buffer, size);
+  entity->common.deliver_sdu(entity->common.deliver_sdu_data, (nr_rlc_entity_t *)entity, pdu);
 
   entity->common.stats.txsdu_pkts++;
   entity->common.stats.txsdu_bytes += size;

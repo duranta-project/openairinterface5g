@@ -73,8 +73,7 @@ typedef struct {
 void nr_rlc_entity_am_recv_sdu(nr_rlc_entity_t *entity,
                                char *buffer, int size,
                                int sdu_id);
-void nr_rlc_entity_am_recv_pdu(nr_rlc_entity_t *entity,
-                               char *buffer, int size);
+void nr_rlc_entity_am_recv_pdu(nr_rlc_entity_t *entity, pkt_t *pdu);
 nr_rlc_entity_buffer_status_t nr_rlc_entity_am_buffer_status(
     nr_rlc_entity_t *entity, int maxsize);
 int nr_rlc_entity_am_generate_pdu(nr_rlc_entity_t *entity,

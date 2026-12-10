@@ -173,7 +173,8 @@ void nr_mac_rlc_data_ind(const module_id_t  module_idP,
     if (rb != NULL) {
       LOG_D(RLC, "RB found! (instance %d channel ID %d) \n", module_idP, ch);
       rb->set_time(rb, get_nr_rlc_current_time());
-      rb->recv_pdu(rb, (char *)data[i].buf, data[i].len);
+      pkt_t pdu = pkt_borrow(data[i].buf, data[i].len);
+      rb->recv_pdu(rb, &pdu);
     } else {
       LOG_W(RLC, "no RB found (channel ID %d UE ID %d)\n", ch, ue_id);
     }
@@ -417,9 +418,10 @@ int nr_rlc_module_init(nr_rlc_op_mode_t mode)
   return 0;
 }
 
-static void deliver_sdu(void *_ue, nr_rlc_entity_t *entity, char *buf, int size)
+static void deliver_sdu(void *_ue, nr_rlc_entity_t *entity, pkt_t *sdu)
 {
   nr_rlc_ue_t *ue = _ue;
+  int size = pkt_len(sdu);
   int is_srb;
   int rb_id;
   protocol_ctxt_t ctx;
@@ -487,7 +489,8 @@ rb_found:
         MessageDef *msg;
         msg = itti_alloc_new_message(TASK_RLC_ENB, 0, F1AP_UL_RRC_MESSAGE);
         uint8_t *message_buffer = itti_malloc (TASK_RLC_ENB, TASK_DU_F1, size);
-        memcpy (message_buffer, buf, size);
+        memcpy(message_buffer, pkt_data(sdu), size);
+        pkt_free(sdu);
         F1AP_UL_RRC_MESSAGE(msg).gNB_CU_ue_id = ctx.rntiMaybeUEid;
         F1AP_UL_RRC_MESSAGE(msg).gNB_DU_ue_id = ue->ue_id;
         F1AP_UL_RRC_MESSAGE(msg).srb_id = rb_id;
@@ -501,13 +504,12 @@ rb_found:
 
   /* DRB UL: nr-up backend (F1-U or mono/UE direct) */
   if (!is_srb) {
-    pkt_t sdu = pkt_borrow(buf, size);
-    nr_up_dds_user_data(&ctx, ue->ue_id, rb_id, &sdu, entity->available_tx_space(entity));
+    nr_up_dds_user_data(&ctx, ue->ue_id, rb_id, sdu, entity->available_tx_space(entity));
     return;
   }
 
   /* SRB: UE or monolithic direct RLC to local PDCP */
-  pkt_t *pdu = pkt_copy_in(nr_l2_pool(true), 0, buf, size);
+  pkt_t *pdu = pkt_keep(nr_l2_pool(true), sdu);
   if (pdu == NULL) {
     LOG_E(RLC, "UE %d SRB %d: no packet buffer for %d B, drop\n", ue->ue_id, rb_id, size);
     return;
@@ -777,6 +779,7 @@ void nr_rlc_add_srb(int ue_id, int srb_id, const NR_RLC_BearerConfig_t *rlc_Bear
                                                       t_reassembly, t_status_prohibit,
                                                       poll_pdu, poll_byte, max_retx_threshold,
                                                       sn_field_length);
+    nr_rlc_am->pool = nr_l2_pool(true);
     nr_rlc_ue_add_srb_rlc_entity(ue, srb_id, nr_rlc_am);
 
     LOG_I(RLC, "Added srb %d to UE %d\n", srb_id, ue_id);
@@ -1055,11 +1058,12 @@ struct srb0_data {
   void (*send_initial_ul_rrc_message)(int ue_id, const uint8_t *sdu, sdu_size_t sdu_len, void *data);
 };
 
-void deliver_sdu_srb0(void *deliver_sdu_data, nr_rlc_entity_t *entity, char *buf, int size)
+void deliver_sdu_srb0(void *deliver_sdu_data, nr_rlc_entity_t *entity, pkt_t *sdu)
 {
   UNUSED(entity);
   struct srb0_data *s0 = (struct srb0_data *)deliver_sdu_data;
-  s0->send_initial_ul_rrc_message(s0->ue_id, (unsigned char *)buf, size, s0->data);
+  s0->send_initial_ul_rrc_message(s0->ue_id, pkt_data(sdu), pkt_len(sdu), s0->data);
+  pkt_free(sdu);
 }
 
 bool nr_rlc_activate_srb0(int ue_id,
@@ -1081,6 +1085,7 @@ bool nr_rlc_activate_srb0(int ue_id,
   srb0_data->send_initial_ul_rrc_message = send_initial_ul_rrc_message;
 
   nr_rlc_entity_t *nr_rlc_tm = new_nr_rlc_entity_tm(10000, deliver_sdu_srb0, srb0_data);
+  nr_rlc_tm->pool = nr_l2_pool(true);
   nr_rlc_ue_add_srb_rlc_entity(ue, 0, nr_rlc_tm);
 
   LOG_I(RLC, "Activated srb0 for UE %d\n", ue_id);

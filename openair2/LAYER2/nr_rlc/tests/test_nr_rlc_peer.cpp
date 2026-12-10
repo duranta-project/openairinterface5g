@@ -49,9 +49,12 @@ struct Entity {
 /* Adapter: every SDU/PDU exchanged with an entity goes through these few
  * functions, so a change of the entity data API only touches them. */
 
-void deliver_shim(void *data, nr_rlc_entity_t *, char *buf, int size)
+void deliver_shim(void *data, nr_rlc_entity_t *, pkt_t *sdu)
 {
+  char *buf = (char *)pkt_data(sdu);
+  int size = pkt_len(sdu);
   static_cast<Entity *>(data)->delivered.emplace_back(buf, buf + size);
+  pkt_free(sdu);
 }
 
 void acked_shim(void *data, nr_rlc_entity_t *, int sdu_id)
@@ -73,7 +76,7 @@ void tx_sdu(Entity &e, const Bytes &sdu, int id)
 void rx_pdu(Entity &e, const Bytes &pdu)
 {
   Bytes copy = pdu;
-  e.e->recv_pdu(e.e, reinterpret_cast<char *>(copy.data()), copy.size());
+  { pkt_t rx_ = pkt_borrow(reinterpret_cast<char *>(copy.data()), copy.size()); e.e->recv_pdu(e.e, &rx_); }
 }
 
 Bytes make_pdu(Entity &e, int grant)

@@ -112,34 +112,43 @@ int test[] = {
 #include TEST
 };
 
-void deliver_sdu_gnb_am(void *deliver_sdu_data, nr_rlc_entity_t *_entity, char *buf, int size)
+void deliver_sdu_gnb_am(void *deliver_sdu_data, nr_rlc_entity_t *_entity, pkt_t *sdu)
 {
+  char *buf = (char *)pkt_data(sdu);
+  int size = pkt_len(sdu);
   UNUSED(deliver_sdu_data);
   nr_rlc_entity_am_t *entity = (nr_rlc_entity_am_t *)_entity;
   printf("TEST: GNB: %"PRIu64": deliver SDU size %d [",
          entity->t_current, size);
   for (int i = 0; i < size; i++) printf(" %2.2x", (unsigned char)buf[i]);
   printf("]\n");
+  pkt_free(sdu);
 }
 
-void deliver_sdu_gnb_um(void *deliver_sdu_data, nr_rlc_entity_t *_entity, char *buf, int size)
+void deliver_sdu_gnb_um(void *deliver_sdu_data, nr_rlc_entity_t *_entity, pkt_t *sdu)
 {
+  char *buf = (char *)pkt_data(sdu);
+  int size = pkt_len(sdu);
   UNUSED(deliver_sdu_data);
   nr_rlc_entity_um_t *entity = (nr_rlc_entity_um_t *)_entity;
   printf("TEST: GNB: %"PRIu64": deliver SDU size %d [",
          entity->t_current, size);
   for (int i = 0; i < size; i++) printf(" %2.2x", (unsigned char)buf[i]);
   printf("]\n");
+  pkt_free(sdu);
 }
 
-void deliver_sdu_gnb_tm(void *deliver_sdu_data, nr_rlc_entity_t *_entity, char *buf, int size)
+void deliver_sdu_gnb_tm(void *deliver_sdu_data, nr_rlc_entity_t *_entity, pkt_t *sdu)
 {
+  char *buf = (char *)pkt_data(sdu);
+  int size = pkt_len(sdu);
   UNUSED(deliver_sdu_data);
   nr_rlc_entity_tm_t *entity = (nr_rlc_entity_tm_t *)_entity;
   printf("TEST: GNB: %"PRIu64": deliver SDU size %d [",
          entity->t_current, size);
   for (int i = 0; i < size; i++) printf(" %2.2x", (unsigned char)buf[i]);
   printf("]\n");
+  pkt_free(sdu);
 }
 
 void successful_delivery_gnb(void *successful_delivery_data,
@@ -161,34 +170,43 @@ void max_retx_reached_gnb(void *max_retx_reached_data,
   exit(1);
 }
 
-void deliver_sdu_ue_am(void *deliver_sdu_data, nr_rlc_entity_t *_entity, char *buf, int size)
+void deliver_sdu_ue_am(void *deliver_sdu_data, nr_rlc_entity_t *_entity, pkt_t *sdu)
 {
+  char *buf = (char *)pkt_data(sdu);
+  int size = pkt_len(sdu);
   UNUSED(deliver_sdu_data);
   nr_rlc_entity_am_t *entity = (nr_rlc_entity_am_t *)_entity;
   printf("TEST: UE: %"PRIu64": deliver SDU size %d [",
          entity->t_current, size);
   for (int i = 0; i < size; i++) printf(" %2.2x", (unsigned char)buf[i]);
   printf("]\n");
+  pkt_free(sdu);
 }
 
-void deliver_sdu_ue_um(void *deliver_sdu_data, nr_rlc_entity_t *_entity, char *buf, int size)
+void deliver_sdu_ue_um(void *deliver_sdu_data, nr_rlc_entity_t *_entity, pkt_t *sdu)
 {
+  char *buf = (char *)pkt_data(sdu);
+  int size = pkt_len(sdu);
   UNUSED(deliver_sdu_data);
   nr_rlc_entity_um_t *entity = (nr_rlc_entity_um_t *)_entity;
   printf("TEST: UE: %"PRIu64": deliver SDU size %d [",
          entity->t_current, size);
   for (int i = 0; i < size; i++) printf(" %2.2x", (unsigned char)buf[i]);
   printf("]\n");
+  pkt_free(sdu);
 }
 
-void deliver_sdu_ue_tm(void *deliver_sdu_data, nr_rlc_entity_t *_entity, char *buf, int size)
+void deliver_sdu_ue_tm(void *deliver_sdu_data, nr_rlc_entity_t *_entity, pkt_t *sdu)
 {
+  char *buf = (char *)pkt_data(sdu);
+  int size = pkt_len(sdu);
   UNUSED(deliver_sdu_data);
   nr_rlc_entity_tm_t *entity = (nr_rlc_entity_tm_t *)_entity;
   printf("TEST: UE: %"PRIu64": deliver SDU size %d [",
          entity->t_current, size);
   for (int i = 0; i < size; i++) printf(" %2.2x", (unsigned char)buf[i]);
   printf("]\n");
+  pkt_free(sdu);
 }
 
 void successful_delivery_ue(void *successful_delivery_data,
@@ -327,7 +345,7 @@ int test_main(void)
           for (k = 0; k < test[pos+1]; k++) printf(" %2.2x", (unsigned char)pdu[k]);
           printf("]\n");
           if (!ue_recv_fails)
-            ue->recv_pdu(ue, pdu, test[pos+1]);
+            { pkt_t rx_ = pkt_borrow(pdu, test[pos+1]); ue->recv_pdu(ue, &rx_); }
           pos += 2 + test[pos+1];
           break;
         case UE_PDU:
@@ -337,7 +355,7 @@ int test_main(void)
           for (k = 0; k < test[pos+1]; k++) printf(" %2.2x", (unsigned char)pdu[k]);
           printf("]\n");
           if (!gnb_recv_fails)
-            gnb->recv_pdu(gnb, pdu, test[pos+1]);
+            { pkt_t rx_ = pkt_borrow(pdu, test[pos+1]); gnb->recv_pdu(gnb, &rx_); }
           pos += 2 + test[pos+1];
           break;
         case GNB_PDU_SIZE:
@@ -406,7 +424,7 @@ int test_main(void)
       for (k = 0; k < size; k++) printf(" %2.2x", (unsigned char)pdu[k]);
       printf("]\n");
       if (!ue_recv_fails)
-        ue->recv_pdu(ue, pdu, size);
+        { pkt_t rx_ = pkt_borrow(pdu, size); ue->recv_pdu(ue, &rx_); }
     }
 
     if (ue_do_buffer_status) {
@@ -425,7 +443,7 @@ int test_main(void)
       for (k = 0; k < size; k++) printf(" %2.2x", (unsigned char)pdu[k]);
       printf("]\n");
       if (!gnb_recv_fails)
-        gnb->recv_pdu(gnb, pdu, size);
+        { pkt_t rx_ = pkt_borrow(pdu, size); gnb->recv_pdu(gnb, &rx_); }
     }
   }
 
