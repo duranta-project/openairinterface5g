@@ -269,7 +269,11 @@ void ngap_gNB_handle_sctp_association_resp(instance_t instance, sctp_new_associa
               sctp_new_association_resp->sctp_state,
               instance,
               sctp_new_association_resp->ulp_cnx_id);
-    ngap_handle_ng_setup_message(ngap_amf_data_p, sctp_new_association_resp->sctp_state == SCTP_STATE_SHUTDOWN);
+    /* an AMF we are connected to is lost whatever the reason (shutdown, or unreachable after a reset or a
+       timeout): only an AMF that is not connected yet takes the "setup did not succeed" path */
+    const bool lost = sctp_new_association_resp->sctp_state == SCTP_STATE_SHUTDOWN
+                      || ngap_amf_data_p->state == NGAP_GNB_STATE_CONNECTED;
+    ngap_handle_ng_setup_message(ngap_amf_data_p, lost);
     return;
   }
 

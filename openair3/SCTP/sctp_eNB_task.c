@@ -830,16 +830,35 @@ sctp_eNB_read_from_socket(
             }
             break;
 
-            default:
-                if ( sctp_assoc_changed->sac_state == SCTP_SHUTDOWN_COMP) 
+            default: {
+                const int state = sctp_assoc_changed->sac_state;
+                if (state == SCTP_SHUTDOWN_COMP)
                     SCTP_WARN("SCTP_ASSOC_CHANGE to SSCTP_SHUTDOWN_COMP\n");
-                if ( sctp_assoc_changed->sac_state == SCTP_RESTART) 
+                if (state == SCTP_RESTART)
                     SCTP_WARN("SCTP_ASSOC_CHANGE to SCTP_RESTART\n");
-                if ( sctp_assoc_changed->sac_state == SCTP_CANT_STR_ASSOC) 
+                if (state == SCTP_CANT_STR_ASSOC)
                     SCTP_ERROR("SCTP_ASSOC_CHANGE to SCTP_CANT_STR_ASSOC\n");
-                if ( sctp_assoc_changed->sac_state == SCTP_COMM_LOST) 
+                if (state == SCTP_COMM_LOST)
                     SCTP_ERROR("SCTP_ASSOC_CHANGE to SCTP_COMM_LOST\n");
+                /* The peer is gone (COMM_LOST, association never started) or restarted without its contexts
+                 * (RESTART): the upper layer is told as for a shutdown, so that it releases what it holds for
+                 * this peer and sets the association up again. */
+                if (state == SCTP_COMM_LOST || state == SCTP_RESTART || state == SCTP_CANT_STR_ASSOC) {
+                    itti_unsubscribe_event_fd(TASK_SCTP, sctp_cnx->sd);
+                    close(sctp_cnx->sd);
+                    sctp_itti_send_association_resp(sctp_cnx->task_id,
+                                                    sctp_cnx->instance,
+                                                    sctp_cnx->assoc_id,
+                                                    sctp_cnx->cnx_id,
+                                                    state == SCTP_CANT_STR_ASSOC ? SCTP_STATE_UNREACHABLE : SCTP_STATE_SHUTDOWN,
+                                                    0,
+                                                    0);
+                    STAILQ_REMOVE(&sctp_cnx_list, sctp_cnx, sctp_cnx_list_elm_s, entries);
+                    sctp_nb_cnx--;
+                    free(sctp_cnx);
+                }
                 break;
+            }
             }
         }
     } else {
