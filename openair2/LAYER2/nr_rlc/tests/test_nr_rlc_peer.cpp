@@ -1124,6 +1124,24 @@ INSTANTIATE_TEST_SUITE_P(nr_rlc_peer, UmPeer, testing::Values(6, 12), [](const t
   return "sn" + std::to_string(info.param);
 });
 
+/* an SDU discarded before any of it was sent (38.322 5.4) gives its room in
+ * the TX buffer back, in AM and in UM */
+TEST(nr_rlc_peer, discarded_sdu_frees_tx_space)
+{
+  AmConfig cfg;
+  cfg.maxsize = 1000;
+  for (auto &e : {new_am(cfg), new_um(12, 30, 1000)}) {
+    const int space = available_tx_space(*e);
+    l2::Rng rng(16);
+    tx_sdu(*e, make_sdu(rng, 0, 300), 0);
+    tx_sdu(*e, make_sdu(rng, 1, 200), 1);
+    EXPECT_EQ(available_tx_space(*e), space - 500);
+    e->e->discard_sdu(e->e, 1);
+    EXPECT_EQ(available_tx_space(*e), space - 300) << "mode " << e->mode;
+    EXPECT_EQ(buffer_status(*e, 1000).tx_size, 300 + (e->mode == NR_RLC_AM ? 2 : 1));
+  }
+}
+
 /* t-Reassembly (38.322 5.2.2.2.4): the segments of an incomplete SDU are
  * dropped on expiry, later SDUs are reassembled */
 TEST(nr_rlc_peer, um_t_reassembly_discards)

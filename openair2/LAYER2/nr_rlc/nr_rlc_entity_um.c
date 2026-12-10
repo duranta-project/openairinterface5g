@@ -736,6 +736,8 @@ void nr_rlc_entity_um_discard_sdu(nr_rlc_entity_t *_entity, int sdu_id)
   entity->common.bstatus.tx_size -= compute_pdu_header_size(entity, cur)
                                     + cur->size;
 
+  entity->tx_size -= cur->sdu->size;
+
   nr_rlc_free_sdu_segment(&entity->common.cache, cur);
 }
 
