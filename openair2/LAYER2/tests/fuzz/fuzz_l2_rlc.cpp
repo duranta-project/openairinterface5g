@@ -15,14 +15,17 @@ extern "C" {
 #include "openair2/LAYER2/nr_rlc/nr_rlc_entity.h"
 }
 
-static void deliver_sdu(void *data, nr_rlc_entity_t *entity, char *buf, int size)
+static void deliver_sdu(void *data, nr_rlc_entity_t *entity, pkt_t *sdu)
 {
+  char *buf = (char *)pkt_data(sdu);
+  int size = pkt_len(sdu);
   (void)data;
   (void)entity;
   /* read it all */
   volatile char sum = 0;
   for (int i = 0; i < size; i++)
     sum += buf[i];
+  pkt_free(sdu);
 }
 
 [[maybe_unused]] static void successful_delivery(void *data, nr_rlc_entity_t *entity, int sdu_id)
@@ -82,13 +85,13 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
   if (config & 2) {
     for (int i = 0; i < 4; i++) {
       char sdu[40] = {(char)i};
-      e->recv_sdu(e, sdu, sizeof(sdu), i);
+      { pkt_t tx_ = pkt_borrow(sdu, sizeof(sdu)); e->recv_sdu(e, &tx_, i); }
     }
     generate(e, 8);
   }
   std::vector<uint8_t> pdu;
   while (in.next_pdu(pdu)) {
-    e->recv_pdu(e, (char *)pdu.data(), pdu.size());
+    { pkt_t rx_ = pkt_borrow(pdu.data(), pdu.size()); e->recv_pdu(e, &rx_); }
     if (config & 4)
       generate(e, 4);
   }

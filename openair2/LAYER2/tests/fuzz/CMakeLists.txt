@@ -41,7 +41,7 @@ endfunction()
 l2_add_fuzz_target(fuzz_l2_mac_dl SOURCES fuzz_l2_mac_dl.cpp LIBS l2_ue_mac_dl)
 l2_add_fuzz_target(fuzz_l2_rlc_am SOURCES fuzz_l2_rlc.cpp LIBS nr_rlc_core DEFINITIONS FUZZ_RLC_AM)
 l2_add_fuzz_target(fuzz_l2_rlc_um SOURCES fuzz_l2_rlc.cpp LIBS nr_rlc_core)
-l2_add_fuzz_target(fuzz_l2_pdcp SOURCES fuzz_l2_pdcp.cpp ${L2_PDCP_SRC} LIBS nr_pdcp_snow3g SECURITY)
+l2_add_fuzz_target(fuzz_l2_pdcp SOURCES fuzz_l2_pdcp.cpp ${L2_PDCP_SRC} LIBS nr_pdcp_snow3g SECURITY nr_l2_pool)
 
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)

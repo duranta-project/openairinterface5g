@@ -12,16 +12,20 @@
 #include "fuzz_input.h"
 extern "C" {
 #include "openair2/LAYER2/nr_pdcp/nr_pdcp_entity.h"
+#include "openair2/LAYER2/nr_l2_pool/nr_l2_pool.h"
 }
 
-static void deliver_sdu(void *data, nr_pdcp_entity_t *entity, char *buf, int size, const nr_pdcp_integrity_data_t *mi)
+static void deliver_sdu(void *data, nr_pdcp_entity_t *entity, pkt_t *sdu, const nr_pdcp_integrity_data_t *mi)
 {
+  char *buf = (char *)pkt_data(sdu);
+  int size = pkt_len(sdu);
   (void)data;
   (void)entity;
   (void)mi;
   volatile char sum = 0;
   for (int i = 0; i < size; i++)
     sum += buf[i];
+  pkt_free(sdu);
 }
 
 extern "C" int LLVMFuzzerInitialize(int *argc, char ***argv)
@@ -55,8 +59,11 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
   uint64_t now = 1;
   e->set_time(e, now);
   std::vector<uint8_t> pdu;
-  while (in.next_pdu(pdu))
-    e->recv_pdu(e, (char *)pdu.data(), pdu.size());
+  while (in.next_pdu(pdu)) {
+    pkt_t *p = pkt_copy_in(nr_l2_pool(false), 0, pdu.data(), pdu.size());
+    if (p != NULL)
+      e->recv_pdu(e, p);
+  }
   for (int i = 0; i < 3; i++) {
     now += 60;
     e->set_time(e, now);

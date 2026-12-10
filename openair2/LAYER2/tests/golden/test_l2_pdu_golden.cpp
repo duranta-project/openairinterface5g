@@ -24,6 +24,7 @@ extern "C" {
 #include "openair2/LAYER2/NR_MAC_COMMON/nr_mac.h"
 #include "openair2/LAYER2/NR_MAC_UE/mac_proto.h"
 #include "openair2/LAYER2/nr_pdcp/nr_pdcp_entity.h"
+#include "openair2/LAYER2/nr_l2_pool/nr_l2_pool.h"
 #include "openair2/LAYER2/nr_rlc/nr_rlc_entity.h"
 #include "openair2/LAYER2/nr_rlc/nr_rlc_entity_am.h"
 #include "openair2/LAYER2/nr_rlc/nr_rlc_entity_um.h"
@@ -238,10 +239,13 @@ TEST(mac_ul, bsr_phr_encoding)
 struct RlcSink {
   std::vector<Bytes> sdus;
   std::set<int> acked;
-  static void deliver(void *data, nr_rlc_entity_t *entity, char *buf, int size)
+  static void deliver(void *data, nr_rlc_entity_t *entity, pkt_t *sdu)
   {
+    char *buf = (char *)pkt_data(sdu);
+    int size = pkt_len(sdu);
     (void)entity;
     ((RlcSink *)data)->sdus.emplace_back((uint8_t *)buf, (uint8_t *)buf + size);
+    pkt_free(sdu);
   }
   static void successful_delivery(void *data, nr_rlc_entity_t *entity, int sdu_id)
   {
@@ -321,7 +325,7 @@ static void am_tx_at(nr_rlc_entity_t *e, int sn)
 
 static void recv(nr_rlc_entity_t *e, Bytes pdu)
 {
-  e->recv_pdu(e, (char *)pdu.data(), pdu.size());
+  { pkt_t rx_ = pkt_borrow(pdu.data(), pdu.size()); e->recv_pdu(e, &rx_); }
 }
 
 static nr_rlc_statistics_t stats(nr_rlc_entity_t *e)
@@ -415,11 +419,11 @@ static void check_rlc_tx(const std::string &file, bool am)
         ((nr_rlc_entity_um_t *)e.get())->tx_next = f.num("sn");
     }
     Bytes sdu = sdu_of(chain);
-    e->recv_sdu(e.get(), (char *)sdu.data(), sdu.size(), 0);
+    { pkt_t tx_ = pkt_borrow((char *)sdu.data(), sdu.size()); e->recv_sdu(e.get(), &tx_, 0); }
     /* an SDU waiting after this one: no poll */
     Bytes next(5, 0xee);
     if (am && f.str("part") == "full" && f.num("p") == 0)
-      e->recv_sdu(e.get(), (char *)next.data(), next.size(), 1);
+      { pkt_t tx_ = pkt_borrow((char *)next.data(), next.size()); e->recv_sdu(e.get(), &tx_, 1); }
     for (const GoldenPdu &g : chain) {
       Bytes pdu(g.pdu.size() + 16);
       int size = e->generate_pdu(e.get(), (char *)pdu.data(), g.pdu.size());
@@ -530,7 +534,7 @@ TEST(rlc_status, receive)
     for (int i = 0; i < s.count; i++) {
       const int sn = (s.base + i) % s.modulus;
       Bytes sdu = sdu_bytes(sn);
-      e->recv_sdu(e.get(), (char *)sdu.data(), sdu.size(), sn);
+      { pkt_t tx_ = pkt_borrow((char *)sdu.data(), sdu.size()); e->recv_sdu(e.get(), &tx_, sn); }
       char pdu[64];
       ASSERT_GT(e->generate_pdu(e.get(), pdu, sizeof(pdu)), sdu_size);
       if (!s.missing.count(sn))
@@ -656,12 +660,15 @@ TEST(rlc_status, transmit)
 struct PdcpSink {
   std::vector<Bytes> sdus;
   std::vector<nr_pdcp_integrity_data_t> integrity;
-  static void deliver(void *data, nr_pdcp_entity_t *entity, char *buf, int size, const nr_pdcp_integrity_data_t *mi)
+  static void deliver(void *data, nr_pdcp_entity_t *entity, pkt_t *sdu, const nr_pdcp_integrity_data_t *mi)
   {
+    char *buf = (char *)pkt_data(sdu);
+    int size = pkt_len(sdu);
     (void)entity;
     PdcpSink *s = (PdcpSink *)data;
     s->sdus.emplace_back((uint8_t *)buf, (uint8_t *)buf + size);
     s->integrity.push_back(*mi);
+    pkt_free(sdu);
   }
 };
 
@@ -716,7 +723,7 @@ TEST(pdcp, receive_data)
       PdcpEntity e = new_pdcp(g.fields, &sink);
       e->rx_next = e->rx_deliv = sn;
       Bytes pdu = g.pdu;
-      e->recv_pdu(e.get(), (char *)pdu.data(), pdu.size());
+      e->recv_pdu(e.get(), pkt_copy_in(nr_l2_pool(false), 0, pdu.data(), pdu.size()));
       ASSERT_EQ(sink.sdus, std::vector<Bytes>{g.fields.bytes("data")});
       EXPECT_EQ(stats(e.get()).rxpdu_sn, (uint32_t)sn);
       if (g.fields.has("mac_i")) {
@@ -731,7 +738,7 @@ TEST(pdcp, receive_data)
       PdcpEntity e = new_pdcp(g.fields, &sink);
       e->rx_next = e->rx_deliv = sn + 1;
       Bytes pdu = g.pdu;
-      e->recv_pdu(e.get(), (char *)pdu.data(), pdu.size());
+      e->recv_pdu(e.get(), pkt_copy_in(nr_l2_pool(false), 0, pdu.data(), pdu.size()));
       EXPECT_TRUE(sink.sdus.empty());
       EXPECT_EQ(stats(e.get()).rxpdu_dd_pkts, 1u);
     }
@@ -748,10 +755,10 @@ TEST(pdcp, transmit_data)
     PdcpEntity e = new_pdcp(g.fields, &sink);
     e->tx_next = g.fields.num("sn");
     Bytes sdu = g.fields.bytes("data");
-    Bytes pdu(nr_max_pdcp_pdu_size(sdu.size()));
-    int size = e->process_sdu(e.get(), (char *)sdu.data(), sdu.size(), 0, (char *)pdu.data(), pdu.size());
-    ASSERT_GT(size, 0);
-    pdu.resize(size);
+    pkt_t *p = e->process_sdu(e.get(), pkt_copy_in(nr_l2_pool(false), PKTBUF_HEADROOM, sdu.data(), sdu.size()), 0);
+    ASSERT_NE(p, nullptr);
+    Bytes pdu(pkt_data(p), pkt_data(p) + pkt_len(p));
+    pkt_free(p);
     if (g.fields.has("mac_i") && g.fields.bytes("mac_i") != Bytes(4, 0)) {
       /* integrity is off: OAI writes a zero MAC-I (TS 38.323 6.3.4) */
       EXPECT_EQ(Bytes(pdu.begin(), pdu.end() - 4), Bytes(g.pdu.begin(), g.pdu.end() - 4));
