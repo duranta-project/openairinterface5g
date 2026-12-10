@@ -1236,17 +1236,26 @@ void nr_rlc_srb_recv_sdu(const int ue_id, const logical_chan_id_t channel_id, un
 {
   T(T_ENB_RLC_DL, T_INT(0), T_INT(ue_id), T_INT(0), T_INT(size));
 
+  /* The UE and the SRB are named by the CU (DL RRC message transfer): the UE may just have been released, and
+     the SRB id is what the CU sent. */
   nr_rlc_ue_t *ue = nr_rlc_manager_find_ue(nr_rlc_ue_manager, ue_id);
-  AssertFatal(ue != NULL, "SDU sent to unknown UE-ID %d SRB %d\n", ue_id, channel_id);
+  if (ue == NULL) {
+    LOG_W(RLC, "SDU sent to unknown UE-ID %d SRB %d, dropping it\n", ue_id, channel_id);
+    return;
+  }
 
   nr_rlc_entity_t *rb = NULL;
   if (channel_id == 0) {
     rb = ue->srb0;
-  } else {
+  } else if (channel_id <= sizeofArray(ue->srb)) {
     rb = ue->srb[channel_id - 1];
   }
 
-  AssertFatal(rb != NULL, "SDU sent to unknown RB UE-ID %d SRB %d\n", ue_id, channel_id);
+  if (rb == NULL) {
+    LOG_W(RLC, "SDU sent to unknown RB UE-ID %d SRB %d, dropping it\n", ue_id, channel_id);
+    nr_rlc_manager_unlock_ue(ue);
+    return;
+  }
 
   rb->set_time(rb, get_nr_rlc_current_time());
   rb->recv_sdu(rb, (char *)buf, size, -1);
