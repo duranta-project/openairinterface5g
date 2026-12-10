@@ -111,17 +111,7 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity, pkt_t *pdu)
 
   if (entity->has_sdap_rx) sdap_header_size = 1; // SDAP Header is one byte
 
-  if (entity->sn_size == SHORT_SN_SIZE) {
-    rcvd_sn = ((buffer[0] & 0xf) <<  8) |
-                buffer[1];
-    header_size = SHORT_PDCP_HEADER_SIZE;
-  } else {
-    rcvd_sn = ((buffer[0] & 0x3) << 16) |
-               (buffer[1]        <<  8) |
-                buffer[2];
-    header_size = LONG_PDCP_HEADER_SIZE;
-  }
-  entity->stats.rxpdu_sn = rcvd_sn;
+  header_size = entity->sn_size == SHORT_SN_SIZE ? SHORT_PDCP_HEADER_SIZE : LONG_PDCP_HEADER_SIZE;
 
   /* SRBs always have MAC-I, even if integrity is not active */
   if (entity->has_integrity || entity->type == NR_PDCP_SRB) {
@@ -139,6 +129,16 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity, pkt_t *pdu)
     pkt_free(pdu);
     return;
   }
+
+  if (entity->sn_size == SHORT_SN_SIZE) {
+    rcvd_sn = ((buffer[0] & 0xf) <<  8) |
+                buffer[1];
+  } else {
+    rcvd_sn = ((buffer[0] & 0x3) << 16) |
+               (buffer[1]        <<  8) |
+                buffer[2];
+  }
+  entity->stats.rxpdu_sn = rcvd_sn;
 
   rx_deliv_sn  = entity->rx_deliv & entity->sn_max;
   rx_deliv_hfn = entity->rx_deliv >> entity->sn_size;

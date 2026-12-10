@@ -36,6 +36,11 @@ function(l2_add_fuzz_target name)
   endforeach()
   add_test(NAME ${name}_replay COMMAND ${name}_replay ${CMAKE_CURRENT_SOURCE_DIR}/corpus/${name})
   set_tests_properties(${name}_replay PROPERTIES LABELS l2)
+  # inputs that crashed the target once
+  if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/crashes/${name})
+    add_test(NAME ${name}_crashes COMMAND ${name}_replay ${CMAKE_CURRENT_SOURCE_DIR}/crashes/${name})
+    set_tests_properties(${name}_crashes PROPERTIES LABELS l2)
+  endif()
 endfunction()
 
 l2_add_fuzz_target(fuzz_l2_mac_dl SOURCES fuzz_l2_mac_dl.cpp LIBS l2_ue_mac_dl)
