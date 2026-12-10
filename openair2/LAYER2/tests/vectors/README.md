@@ -36,3 +36,8 @@ segments of one SDU, in transmission order.
   run by hand, not by CI. With Wireshark 4.6 all PDUs match; Wireshark takes
   a two-octet eLCID subheader as fixed size, without L, so the
   `mac_dl_elcid.hex` PDUs are compared up to the eLCID field only.
+
+`test_l2_pdu_golden` (`../golden`, label `l2`) decodes every PDU with OAI's
+MAC, RLC, PDCP and SDAP code and checks the fields, and encodes them again
+where OAI has an encoder. `ue_mac_dl` (`../ue_mac_dl`) is the UE MAC it
+feeds DL-SCH transport blocks to, with the upper layers stubbed.

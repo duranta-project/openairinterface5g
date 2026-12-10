@@ -12,3 +12,8 @@ add_subdirectory(NR_MAC_COMMON)
 add_subdirectory(nr_up)
 add_subdirectory(NR_MAC_UE)
 add_subdirectory(NR_MAC_gNB)
+if(ENABLE_TESTS)
+  # helpers and tests that link the L2 libraries
+  add_subdirectory(tests/ue_mac_dl)
+  add_subdirectory(tests/golden)
+endif()
