@@ -540,6 +540,25 @@ static uint32_t nr_pdcch_decode_candidate(c16_t *e_rx,
   return polar_decoder_int16(tmp_e, payload, 1, polar_msg_type, payload_size, L);
 }
 
+/* Candidates with mostly zero LLRs are not decoded
+ *
+ * The PDCCH LLRs are (y h*) >> log2_maxh, with a shift sized for the REs carrying signal. In an empty RE, y and the
+ * channel estimate h are both noise: their product is ~1/SNR of a signal-level LLR and rounds to 0 at high SNR
+ * (~50% zeros in an empty AL4 candidate at 20 dB in dlsim, all zeros without noise). The decoder is free to choose
+ * the bits of zero LLRs, so a word decoded from mostly zero LLRs passes the CRC by chance as often as one decoded from
+ * noise (~2^-24), but fits the other LLRs like a genuine one. A genuine PDCCH has few zero LLRs (dlsim AL4: median 2%,
+ * max 7% near the decoding limit, none at 20 dB); up to ~20% zeros, words decoded from noise fit the LLRs no better. */
+#define PDCCH_MAX_ZERO_LLR_PERCENT 20
+
+/// @return number of zero LLRs among the n_re REs (2 LLRs each) of a candidate
+static int nr_pdcch_zero_llrs(const c16_t *e_rx, int n_re)
+{
+  int zeros = 0;
+  for (int i = 0; i < n_re; i++)
+    zeros += (e_rx[i].r == 0) + (e_rx[i].i == 0);
+  return zeros;
+}
+
 /* DMRS presence check: candidates without the expected DMRS are not decoded
  *
  * A candidate is classified as without DMRS if its z (see nr_pdcch_candidate_dmrs()) is below a threshold t,
@@ -655,6 +674,21 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
       e_rx_cand_idx += RE_PER_RB_OUT_DMRS * L * 6;
       continue;
     }
+    const int n_llr = L * 108;
+    const int zero_llrs = nr_pdcch_zero_llrs(&pdcch_e_rx[e_rx_cand_idx], n_llr / 2);
+    if (100 * zero_llrs > PDCCH_MAX_ZERO_LLR_PERCENT * n_llr) {
+      LOG_D(NR_PHY_DCI,
+            "%4i.%2i PDCCH candidate %d CCE %d L %d not decoded: %d zero LLRs out of %d\n",
+            proc->frame_rx,
+            proc->nr_slot_rx,
+            j,
+            CCEind,
+            L,
+            zero_llrs,
+            n_llr);
+      e_rx_cand_idx += RE_PER_RB_OUT_DMRS * L * 6;
+      continue;
+    }
 
     // Loop over possible DCI lengths
     
@@ -694,7 +728,8 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
       rnti_t n_rnti = rel15->rnti;
       if (crc == n_rnti) {
         LOG_D(NR_PHY_DCI,
-              "(%i.%i) Received DCI indication (rnti %x,dci format %d,n_CCE %d,L %d,payloadSize %d,payload %llx), DMRS coh %.3f z %.2f\n",
+              "(%i.%i) Received DCI indication (rnti %x,dci format %d,n_CCE %d,L %d,payloadSize %d,payload %llx), DMRS coh %.3f "
+              "z %.2f, zero LLRs %d/%d\n",
               proc->frame_rx,
               proc->nr_slot_rx,
               n_rnti,
@@ -704,7 +739,9 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
               dci_length,
               *(unsigned long long *)dci_estimation,
               cand_dmrs.coh,
-              cand_dmrs.z);
+              cand_dmrs.z,
+              zero_llrs,
+              n_llr);
         AssertFatal(dci_ind->number_of_dcis < sizeofArray(dci_ind->dci_list), "Fix allocation\n");
         fapi_nr_dci_indication_pdu_t *dci = dci_ind->dci_list + dci_ind->number_of_dcis;
         int n_rb, cset_start;
