@@ -1312,9 +1312,9 @@ unsigned char factor2(unsigned int x);
 
 int8_t dB_fixed(uint32_t x);
 int dB_fixed64(uint64_t x);
-int8_t dB_fixed2(uint32_t x,uint32_t y);
-int16_t dB_fixed_times10(uint32_t x);
-int16_t dB_fixed_x10(uint32_t x);
+int8_t dB_fixed2(uint32_t x, uint32_t y);
+int16_t dB_fixed_x10(uint32_t x); // 0 for x = 0
+int dB_fixed64_x10(uint64_t x); // -900 for x = 0
 
 c32_t dot_product(const c16_t *x,
                   const c16_t *y,
