@@ -589,7 +589,7 @@ static int nr_ulsch_procedures(PHY_VARS_gNB *gNB,
 
   // CRC check per uplink shared channel
   for (int pusch_id = 0; pusch_id < nb_pusch; pusch_id++) {
-    uint8_t ULSCH_id = ulsch_to_decode[pusch_id];
+    int ULSCH_id = ulsch_to_decode[pusch_id];
     NR_gNB_ULSCH_t *ulsch = &gNB->ulsch[ULSCH_id];
     NR_gNB_PUSCH *pusch = &gNB->pusch_vars[ULSCH_id];
     NR_UL_gNB_HARQ_t *ulsch_harq = ulsch->harq_process;

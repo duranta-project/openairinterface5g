@@ -113,7 +113,7 @@ int nr_ulsch_decoding(PHY_VARS_gNB *phy_vars_gNB,
   size_t c_size = 0; // bytes of the decoded code blocks of all the TBs
 
   for (uint8_t pusch_id = 0; pusch_id < nb_pusch; pusch_id++) {
-    uint8_t ULSCH_id = ULSCH_ids[pusch_id];
+    int ULSCH_id = ULSCH_ids[pusch_id];
     NR_gNB_ULSCH_t *ulsch = &phy_vars_gNB->ulsch[ULSCH_id];
     NR_gNB_PUSCH *pusch = &phy_vars_gNB->pusch_vars[ULSCH_id];
     NR_UL_gNB_HARQ_t *harq_process = ulsch->harq_process;
@@ -236,7 +236,7 @@ int nr_ulsch_decoding(PHY_VARS_gNB *phy_vars_gNB,
 #endif
 
   for (uint8_t pusch_id = 0; pusch_id < nb_pusch; pusch_id++) {
-    uint8_t ULSCH_id = ULSCH_ids[pusch_id];
+    int ULSCH_id = ULSCH_ids[pusch_id];
     NR_gNB_ULSCH_t *ulsch = &phy_vars_gNB->ulsch[ULSCH_id];
     NR_UL_gNB_HARQ_t *harq_process = ulsch->harq_process;
     const nfapi_nr_pusch_pdu_t *pusch_pdu = &harq_process->ulsch_pdu;
@@ -299,7 +299,7 @@ int nr_ulsch_decoding(PHY_VARS_gNB *phy_vars_gNB,
   // post decode
   int slot_type = nr_slot_select(&phy_vars_gNB->gNB_config, frame, nr_tti_rx);
   for (uint8_t pusch_id = 0; pusch_id < nb_pusch; pusch_id++) {
-    uint8_t ULSCH_id = ULSCH_ids[pusch_id];
+    int ULSCH_id = ULSCH_ids[pusch_id];
     NR_gNB_ULSCH_t *ulsch = &phy_vars_gNB->ulsch[ULSCH_id];
     NR_UL_gNB_HARQ_t *harq_process = ulsch->harq_process;
     const nfapi_nr_pusch_pdu_t *pusch_pdu = &harq_process->ulsch_pdu;

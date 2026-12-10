@@ -1695,7 +1695,8 @@ void handle_nr_srs_measurements(gNB_MAC_INST *nrmac,
       const int ul_prbblack_SNR_threshold = cell->radio_config.ul_prbblack_SNR_threshold;
       uint16_t *ulprbbl = cell->ulprbbl;
 
-      uint16_t num_rbs = nr_srs_bf_report.prg_size * nr_srs_bf_report.reported_symbol_list[0].num_prgs;
+      // the report is sized by the MAC (prg_size x num_prgs can exceed the band): bounded by the blacklist
+      const int num_rbs = min(nr_srs_bf_report.prg_size * nr_srs_bf_report.reported_symbol_list[0].num_prgs, MAX_BWP_SIZE);
       memset(ulprbbl, 0, num_rbs * sizeof(uint16_t));
       for (int rb = 0; rb < num_rbs; rb++) {
         int snr = (nr_srs_bf_report.reported_symbol_list[0].prg_list[rb / nr_srs_bf_report.prg_size].rb_snr >> 1) - 64;
