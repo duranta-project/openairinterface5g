@@ -63,24 +63,32 @@ void *nrmac_stats_thread(void *arg) {
       break;
     }
     char *p = output;
+    // snprintf() returns the length it would have written: p never goes beyond end, where the size left is 0
+#define STATS_APPEND(call)         \
+  do {                             \
+    p += (call);                   \
+    if (p > end)                   \
+      p = output + MACSTATSSTRLEN; \
+  } while (0)
     NR_SCHED_LOCK(&gNB->sched_lock);
     FOR_EACH_SEQ_ARR(nr_cell_sched_t *, cell, &gNB->cells) {
       const size_t i = nr_mac_get_cell_idx(gNB, cell);
-      p += snprintf(p, end - p, "=== Cell %zu === frame %d\n", i, gNB->frame);
-      p += dump_mac_stats(gNB, cell, p, end - p, false);
-      p += snprintf(p, end - p, "\n");
-      p += print_meas_log_header(NULL, NULL, p, end - p, cpu_meas_enabled);
-      p += print_meas_log(&cell->gNB_scheduler, "gNB_scheduler", NULL, NULL, p, end - p);
-      p += print_meas_log(&cell->rx_ulsch_sdu, "rx_ulsch_sdu", NULL, NULL, p, end - p);
-      p += print_meas_log(&cell->schedule_dlsch, "dlsch scheduler", NULL, NULL, p, end - p);
-      p += print_meas_log(&cell->schedule_ulsch, "ulsch scheduler", NULL, NULL, p, end - p);
-      p += print_meas_log(&cell->schedule_ra, "RA scheduler", NULL, NULL, p, end - p);
-      p += print_meas_log(&cell->schedule_periodic, "periodic channels scheduler", NULL, NULL, p, end - p);
-      p += print_meas_log(&cell->rlc_data_req, "rlc_data_req", NULL, NULL, p, end - p);
-      p += print_meas_log(&cell->nr_srs_ri_computation_timer, "UL-RI computation time", NULL, NULL, p, end - p);
-      p += print_meas_log(&cell->nr_srs_tpmi_computation_timer, "UL-TPMI computation time", NULL, NULL, p, end - p);
+      STATS_APPEND(snprintf(p, end - p, "=== Cell %zu === frame %d\n", i, gNB->frame));
+      STATS_APPEND(dump_mac_stats(gNB, cell, p, end - p, false));
+      STATS_APPEND(snprintf(p, end - p, "\n"));
+      STATS_APPEND(print_meas_log_header(NULL, NULL, p, end - p, cpu_meas_enabled));
+      STATS_APPEND(print_meas_log(&cell->gNB_scheduler, "gNB_scheduler", NULL, NULL, p, end - p));
+      STATS_APPEND(print_meas_log(&cell->rx_ulsch_sdu, "rx_ulsch_sdu", NULL, NULL, p, end - p));
+      STATS_APPEND(print_meas_log(&cell->schedule_dlsch, "dlsch scheduler", NULL, NULL, p, end - p));
+      STATS_APPEND(print_meas_log(&cell->schedule_ulsch, "ulsch scheduler", NULL, NULL, p, end - p));
+      STATS_APPEND(print_meas_log(&cell->schedule_ra, "RA scheduler", NULL, NULL, p, end - p));
+      STATS_APPEND(print_meas_log(&cell->schedule_periodic, "periodic channels scheduler", NULL, NULL, p, end - p));
+      STATS_APPEND(print_meas_log(&cell->rlc_data_req, "rlc_data_req", NULL, NULL, p, end - p));
+      STATS_APPEND(print_meas_log(&cell->nr_srs_ri_computation_timer, "UL-RI computation time", NULL, NULL, p, end - p));
+      STATS_APPEND(print_meas_log(&cell->nr_srs_tpmi_computation_timer, "UL-TPMI computation time", NULL, NULL, p, end - p));
     }
     NR_SCHED_UNLOCK(&gNB->sched_lock);
+#undef STATS_APPEND
     size_t len = p - output;
     if (len >= MACSTATSSTRLEN - 1 && !truncated_warned) {
       LOG_W(NR_MAC, "nrMAC_stats.log truncated at %d bytes: some UEs are missing\n", MACSTATSSTRLEN);

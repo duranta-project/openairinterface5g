@@ -65,7 +65,7 @@ static nr_uci_decoder_result_t uci_on_pusch_decoded_helper(const int16_t *llrs, 
 void nr_uci_decoding(PHY_VARS_gNB *phy_vars_gNB, nfapi_nr_uci_indication_t *uci_ind, int nb_pusch, const int *ULSCH_ids, int sfn, int slot)
 {
   for (uint8_t pusch_id = 0; pusch_id < nb_pusch; pusch_id++) {
-    uint8_t ULSCH_id = ULSCH_ids[pusch_id];
+    int ULSCH_id = ULSCH_ids[pusch_id];
     NR_gNB_ULSCH_t *ulsch = &phy_vars_gNB->ulsch[ULSCH_id];
     nfapi_nr_pusch_pdu_t *pusch_pdu = &ulsch->harq_process->ulsch_pdu;
     if (!(pusch_pdu->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_UCI))
