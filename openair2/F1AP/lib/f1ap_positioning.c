@@ -38,7 +38,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
           f1_srs_resource->nrofSRS_Ports = F1AP_SRSResource__nrofSRS_Ports_ports4;
           break;
         default:
-          AssertFatal(false, "illegal number of srs ports %d\n", srs_resource->nr_of_srs_ports);
+          PRINT_ERROR("illegal number of srs ports %d\n", srs_resource->nr_of_srs_ports);
           break;
       }
 
@@ -60,7 +60,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
           f1_n4->cyclicShift_n4 = srs_res_tx_comb->choice.n4.cyclic_shift_n4;
           break;
         default:
-          AssertFatal(false, "illegal transmissionComb %d\n", srs_res_tx_comb->present);
+          PRINT_ERROR("illegal transmissionComb %d\n", srs_res_tx_comb->present);
           break;
       }
 
@@ -77,7 +77,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
           f1_srs_resource->nrofSymbols = F1AP_SRSResource__nrofSymbols_n4;
           break;
         default:
-          AssertFatal(false, "illegal number of symbols %d\n", srs_resource->nr_of_symbols);
+          PRINT_ERROR("illegal number of symbols %d\n", srs_resource->nr_of_symbols);
           break;
       }
 
@@ -92,7 +92,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
           f1_srs_resource->repetitionFactor = F1AP_SRSResource__repetitionFactor_n4;
           break;
         default:
-          AssertFatal(false, "illegal repetition factor %d\n", srs_resource->repetition_factor);
+          PRINT_ERROR("illegal repetition factor %d\n", srs_resource->repetition_factor);
           break;
       }
 
@@ -113,7 +113,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
           f1_srs_resource->groupOrSequenceHopping = F1AP_SRSResource__groupOrSequenceHopping_sequenceHopping;
           break;
         default:
-          AssertFatal(false, "illegal groupOrSequenceHopping %d\n", srs_resource->group_or_sequence_hopping);
+          PRINT_ERROR("illegal groupOrSequenceHopping %d\n", srs_resource->group_or_sequence_hopping);
           break;
       }
 
@@ -177,7 +177,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
             f1_periodic->periodicity = F1AP_ResourceTypePeriodic__periodicity_slot2560;
             break;
           default:
-            AssertFatal(false, "illegal periodicity %d\n", resource_type->choice.periodic.periodicity);
+            PRINT_ERROR("illegal periodicity %d\n", resource_type->choice.periodic.periodicity);
             break;
         }
         f1_periodic->offset = resource_type->choice.periodic.offset;
@@ -237,7 +237,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
             f1_semi_persistent->periodicity = F1AP_ResourceTypeSemi_persistent__periodicity_slot2560;
             break;
           default:
-            AssertFatal(false, "illegal periodicity %d\n", resource_type->choice.semi_persistent.periodicity);
+            PRINT_ERROR("illegal periodicity %d\n", resource_type->choice.semi_persistent.periodicity);
             break;
         }
         f1_semi_persistent->offset = resource_type->choice.semi_persistent.offset;
@@ -246,7 +246,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
         asn1cCalloc(f1_resourceType->choice.aperiodic, f1_aperiodic);
         f1_aperiodic->aperiodicResourceType = resource_type->choice.aperiodic;
       } else {
-        AssertFatal(false, "illegal resourceType %d\n", resource_type->present);
+        PRINT_ERROR("illegal resourceType %d\n", resource_type->present);
       }
 
       f1_srs_resource->sequenceId = srs_resource->sequence_id;
@@ -290,7 +290,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
           f1_pos_srs_resource_n8->cyclicShift_n8 = pos_srs_resource_n8->cyclic_shift_n8;
           break;
         default:
-          AssertFatal(false, "illegal transmissionComb %d\n", pos_srs_res_tx_comb->present);
+          PRINT_ERROR("illegal transmissionComb %d\n", pos_srs_res_tx_comb->present);
           break;
       }
 
@@ -313,7 +313,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
           f1_pos_srs_resource->nrofSymbols = F1AP_PosSRSResource_Item__nrofSymbols_n12;
           break;
         default:
-          AssertFatal(false, "illegal number of symbols %d\n", pos_srs_resource->nr_of_symbols);
+          PRINT_ERROR("illegal number of symbols %d\n", pos_srs_resource->nr_of_symbols);
           break;
       }
 
@@ -331,7 +331,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
           f1_pos_srs_resource->groupOrSequenceHopping = F1AP_PosSRSResource_Item__groupOrSequenceHopping_sequenceHopping;
           break;
         default:
-          AssertFatal(false, "illegal groupOrSequenceHopping %d\n", pos_srs_resource->group_or_sequence_hopping);
+          PRINT_ERROR("illegal groupOrSequenceHopping %d\n", pos_srs_resource->group_or_sequence_hopping);
           break;
       }
 
@@ -410,7 +410,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
             f1_pos_periodic->periodicity = F1AP_ResourceTypePeriodicPos__periodicity_slot81920;
             break;
           default:
-            AssertFatal(false, "illegal periodicity %d\n", resource_type_pos->choice.periodic.periodicity);
+            PRINT_ERROR("illegal periodicity %d\n", resource_type_pos->choice.periodic.periodicity);
             break;
         }
 
@@ -486,7 +486,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
             f1_pos_semi_persistent->periodicity = F1AP_ResourceTypeSemi_persistentPos__periodicity_slot81920;
             break;
           default:
-            AssertFatal(false, "illegal periodicity %d\n", resource_type_pos->choice.semi_persistent.periodicity);
+            PRINT_ERROR("illegal periodicity %d\n", resource_type_pos->choice.semi_persistent.periodicity);
             break;
         }
         f1_pos_semi_persistent->offset = resource_type_pos->choice.semi_persistent.offset;
@@ -495,7 +495,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
         asn1cCalloc(f1_resourceTypePos->choice.aperiodic, f1_pos_aperiodic);
         f1_pos_aperiodic->slotOffset = resource_type_pos->choice.aperiodic.slot_offset;
       } else {
-        AssertFatal(false, "illegal resourceType %d\n", resource_type_pos->present);
+        PRINT_ERROR("illegal resourceType %d\n", resource_type_pos->present);
       }
 
       f1_pos_srs_resource->sequenceId = pos_srs_resource->sequence_id;
@@ -540,7 +540,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
           f1_aperiodic_set_type->slotoffset = resource_set_type->choice.aperiodic.slot_offset;
           break;
         default:
-          AssertFatal(false, "illegal resource set type %d\n", resource_set_type->present);
+          PRINT_ERROR("illegal resource set type %d\n", resource_set_type->present);
           break;
       }
     }
@@ -583,7 +583,7 @@ static F1AP_SRSConfig_t encode_srs_config(const f1ap_srs_config_t *in_config)
           f1_pos_aperiodic_set_type->sRSResourceTrigger_List = pos_resource_set_type->choice.srs_resource;
           break;
         default:
-          AssertFatal(false, "illegal resource set type pos %d\n", pos_resource_set_type->present);
+          PRINT_ERROR("illegal resource set type pos %d\n", pos_resource_set_type->present);
           break;
       }
     }
@@ -622,7 +622,7 @@ static F1AP_SRSCarrier_List_Item_t encode_srs_carrier_list_item(const f1ap_srs_c
         f1_scs_specific_carrier->subcarrierSpacing = F1AP_SCS_SpecificCarrier__subcarrierSpacing_kHz120;
         break;
       default:
-        AssertFatal(false, "illegal subcarrier spacing %d\n", scs_specific_carrier->subcarrier_spacing);
+        PRINT_ERROR("illegal subcarrier spacing %d\n", scs_specific_carrier->subcarrier_spacing);
         break;
     }
     // carrier bandwidth
@@ -650,7 +650,7 @@ static F1AP_SRSCarrier_List_Item_t encode_srs_carrier_list_item(const f1ap_srs_c
       f1_active_ul_bwp->subcarrierSpacing = F1AP_ActiveULBWP__subcarrierSpacing_kHz120;
       break;
     default:
-      AssertFatal(false, "illegal subcarrier spacing %d\n", active_ul_bwp->subcarrier_spacing);
+      PRINT_ERROR("illegal subcarrier spacing %d\n", active_ul_bwp->subcarrier_spacing);
       break;
   }
 
@@ -705,7 +705,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
           srs_resource->nr_of_srs_ports = F1AP_SRS_NUMBER_OF_PORTS_N4;
           break;
         default:
-          AssertFatal(false, "illegal number of srs ports %ld\n", f1_srs_resource->nrofSRS_Ports);
+          PRINT_ERROR("illegal number of srs ports %ld\n", f1_srs_resource->nrofSRS_Ports);
           break;
       }
 
@@ -726,7 +726,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
           srs_tx_comb->choice.n4.cyclic_shift_n4 = f1_srs_tx_comb->choice.n4->cyclicShift_n4;
           break;
         default:
-          AssertFatal(false, "illegal transmissionComb %d\n", f1_srs_tx_comb->present);
+          PRINT_ERROR("illegal transmissionComb %d\n", f1_srs_tx_comb->present);
           break;
       }
 
@@ -743,7 +743,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
           srs_resource->nr_of_symbols = F1AP_SRS_NUMBER_OF_SYMBOLS_N4;
           break;
         default:
-          AssertFatal(false, "illegal number of symbols %ld\n", f1_srs_resource->nrofSymbols);
+          PRINT_ERROR("illegal number of symbols %ld\n", f1_srs_resource->nrofSymbols);
           break;
       }
 
@@ -758,7 +758,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
           srs_resource->repetition_factor = F1AP_SRS_REPETITION_FACTOR_RF4;
           break;
         default:
-          AssertFatal(false, "illegal repetition factor %ld\n", f1_srs_resource->repetitionFactor);
+          PRINT_ERROR("illegal repetition factor %ld\n", f1_srs_resource->repetitionFactor);
           break;
       }
 
@@ -779,7 +779,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
           srs_resource->group_or_sequence_hopping = F1AP_GROUPORSEQUENCEHOPPING_SEQUENCEHOPPING;
           break;
         default:
-          AssertFatal(false, "illegal groupOrSequenceHopping %ld\n", f1_srs_resource->groupOrSequenceHopping);
+          PRINT_ERROR("illegal groupOrSequenceHopping %ld\n", f1_srs_resource->groupOrSequenceHopping);
           break;
       }
 
@@ -843,7 +843,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
             periodic->periodicity = F1AP_SRS_RESOURCE_TYPE_PERIODICITY_SLOT2560;
             break;
           default:
-            AssertFatal(false, "illegal periodicity %ld\n", f1_resourceType->choice.periodic->periodicity);
+            PRINT_ERROR("illegal periodicity %ld\n", f1_resourceType->choice.periodic->periodicity);
             break;
         }
         periodic->offset = f1_resourceType->choice.periodic->offset;
@@ -903,7 +903,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
             semi_persistent->periodicity = F1AP_SRS_RESOURCE_TYPE_PERIODICITY_SLOT2560;
             break;
           default:
-            AssertFatal(false, "illegal periodicity %ld\n", f1_resourceType->choice.semi_persistent->periodicity);
+            PRINT_ERROR("illegal periodicity %ld\n", f1_resourceType->choice.semi_persistent->periodicity);
             break;
         }
         semi_persistent->offset = f1_resourceType->choice.semi_persistent->offset;
@@ -911,7 +911,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
         resource_type->present = F1AP_RESOURCE_TYPE_PR_APERIODIC;
         resource_type->choice.aperiodic = f1_resourceType->choice.aperiodic->aperiodicResourceType;
       } else {
-        AssertFatal(false, "illegal resourceType %d\n", f1_resourceType->present);
+        PRINT_ERROR("illegal resourceType %d\n", f1_resourceType->present);
       }
 
       srs_resource->sequence_id = f1_srs_resource->sequenceId;
@@ -953,7 +953,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
           tx_comb_pos->choice.n8.cyclic_shift_n8 = f1_tx_comb_pos->choice.n8->cyclicShift_n8;
           break;
         default:
-          AssertFatal(false, "illegal transmissionComb %d\n", f1_tx_comb_pos->present);
+          PRINT_ERROR("illegal transmissionComb %d\n", f1_tx_comb_pos->present);
           break;
       }
 
@@ -976,7 +976,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
           pos_srs_resource->nr_of_symbols = F1AP_SRS_RESOURCE_ITEM_NUMBER_OF_SYMBOLS_N12;
           break;
         default:
-          AssertFatal(false, "illegal number of symbols %ld\n", f1_pos_srs_resource->nrofSymbols);
+          PRINT_ERROR("illegal number of symbols %ld\n", f1_pos_srs_resource->nrofSymbols);
           break;
       }
 
@@ -994,7 +994,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
           pos_srs_resource->group_or_sequence_hopping = F1AP_GROUPORSEQUENCEHOPPING_SEQUENCEHOPPING;
           break;
         default:
-          AssertFatal(false, "illegal groupOrSequenceHopping %ld\n", f1_pos_srs_resource->groupOrSequenceHopping);
+          PRINT_ERROR("illegal groupOrSequenceHopping %ld\n", f1_pos_srs_resource->groupOrSequenceHopping);
           break;
       }
 
@@ -1073,7 +1073,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
             pos_periodic->periodicity = F1AP_SRS_RESOURCE_TYPE_POS_PERIODICITY_SLOT81920;
             break;
           default:
-            AssertFatal(false, "illegal periodicity %ld\n", f1_res_type_pos->choice.periodic->periodicity);
+            PRINT_ERROR("illegal periodicity %ld\n", f1_res_type_pos->choice.periodic->periodicity);
             break;
         }
         pos_periodic->offset = f1_res_type_pos->choice.periodic->offset;
@@ -1148,7 +1148,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
             pos_semi_persistent->periodicity = F1AP_SRS_RESOURCE_TYPE_POS_PERIODICITY_SLOT81920;
             break;
           default:
-            AssertFatal(false, "illegal periodicity %ld\n", f1_res_type_pos->choice.semi_persistent->periodicity);
+            PRINT_ERROR("illegal periodicity %ld\n", f1_res_type_pos->choice.semi_persistent->periodicity);
             break;
         }
         pos_semi_persistent->offset = f1_res_type_pos->choice.semi_persistent->offset;
@@ -1156,7 +1156,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
         res_type_pos->present = F1AP_RESOURCE_TYPE_POS_PR_APERIODIC;
         res_type_pos->choice.aperiodic.slot_offset = f1_res_type_pos->choice.aperiodic->slotOffset;
       } else {
-        AssertFatal(false, "illegal resourceType %d\n", f1_res_type_pos->present);
+        PRINT_ERROR("illegal resourceType %d\n", f1_res_type_pos->present);
       }
 
       pos_srs_resource->sequence_id = f1_pos_srs_resource->sequenceId;
@@ -1204,7 +1204,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
           res_set_type->choice.aperiodic.slot_offset = f1_res_set_type->choice.aperiodic->slotoffset;
           break;
         default:
-          AssertFatal(false, "illegal resource set type %d\n", f1_res_set_type->present);
+          PRINT_ERROR("illegal resource set type %d\n", f1_res_set_type->present);
           break;
       }
     }
@@ -1251,7 +1251,7 @@ static void decode_srs_config(const F1AP_SRSConfig_t *in_config, f1ap_srs_config
           pos_res_set_type->choice.srs_resource = f1_pos_res_set_type->choice.aperiodic->sRSResourceTrigger_List;
           break;
         default:
-          AssertFatal(false, "illegal resource set type pos %d\n", f1_pos_res_set_type->present);
+          PRINT_ERROR("illegal resource set type pos %d\n", f1_pos_res_set_type->present);
           break;
       }
     }
@@ -1292,7 +1292,7 @@ static void decode_srs_carrier_list_item(const F1AP_SRSCarrier_List_Item_t *in_i
         scs_specific_carrier->subcarrier_spacing = F1AP_SUBCARRIER_SPACING_120KHZ;
         break;
       default:
-        AssertFatal(false, "illegal subcarrier spacing %ld\n", f1_scs_specific_carrier->subcarrierSpacing);
+        PRINT_ERROR("illegal subcarrier spacing %ld\n", f1_scs_specific_carrier->subcarrierSpacing);
         break;
     }
     // carrier bandwidth
@@ -1320,7 +1320,7 @@ static void decode_srs_carrier_list_item(const F1AP_SRSCarrier_List_Item_t *in_i
       active_ul_bwp->subcarrier_spacing = F1AP_SUBCARRIER_SPACING_120KHZ;
       break;
     default:
-      AssertFatal(false, "illegal subcarrier spacing %ld\n", f1_active_ul_bwp->subcarrierSpacing);
+      PRINT_ERROR("illegal subcarrier spacing %ld\n", f1_active_ul_bwp->subcarrierSpacing);
       break;
   }
 
@@ -1385,7 +1385,7 @@ static f1ap_srs_config_t cp_srs_config(const f1ap_srs_config_t *in_config)
           f1_srs_tx_comb->choice.n4.cyclic_shift_n4 = srs_tx_comb->choice.n4.cyclic_shift_n4;
           break;
         default:
-          AssertFatal(false, "illegal transmissionComb %d\n", srs_tx_comb->present);
+          PRINT_ERROR("illegal transmissionComb %d\n", srs_tx_comb->present);
           break;
       }
 
@@ -1414,7 +1414,7 @@ static f1ap_srs_config_t cp_srs_config(const f1ap_srs_config_t *in_config)
       } else if (res_type->present == F1AP_RESOURCE_TYPE_PR_APERIODIC) {
         f1_res_type->choice.aperiodic = res_type->choice.aperiodic;
       } else {
-        AssertFatal(false, "illegal resourceType %d\n", res_type->present);
+        PRINT_ERROR("illegal resourceType %d\n", res_type->present);
       }
 
       f1_srs_resource->sequence_id = srs_resource->sequence_id;
@@ -1455,7 +1455,7 @@ static f1ap_srs_config_t cp_srs_config(const f1ap_srs_config_t *in_config)
           f1_tx_comb_pos->choice.n8.cyclic_shift_n8 = tx_comb_pos->choice.n8.cyclic_shift_n8;
           break;
         default:
-          AssertFatal(false, "illegal transmissionComb %d\n", tx_comb_pos->present);
+          PRINT_ERROR("illegal transmissionComb %d\n", tx_comb_pos->present);
           break;
       }
 
@@ -1479,7 +1479,7 @@ static f1ap_srs_config_t cp_srs_config(const f1ap_srs_config_t *in_config)
       } else if (res_type_pos->present == F1AP_RESOURCE_TYPE_POS_PR_APERIODIC) {
         f1_res_type_pos->choice.aperiodic.slot_offset = res_type_pos->choice.aperiodic.slot_offset;
       } else {
-        AssertFatal(false, "illegal resourceType %d\n", res_type_pos->present);
+        PRINT_ERROR("illegal resourceType %d\n", res_type_pos->present);
       }
 
       f1_pos_srs_resource->sequence_id = pos_srs_resource->sequence_id;
@@ -1525,7 +1525,7 @@ static f1ap_srs_config_t cp_srs_config(const f1ap_srs_config_t *in_config)
           f1_res_set_type->choice.aperiodic.slot_offset = res_set_type->choice.aperiodic.slot_offset;
           break;
         default:
-          AssertFatal(false, "illegal resource set type %d\n", res_set_type->present);
+          PRINT_ERROR("illegal resource set type %d\n", res_set_type->present);
           break;
       }
     }
@@ -1571,7 +1571,7 @@ static f1ap_srs_config_t cp_srs_config(const f1ap_srs_config_t *in_config)
           f1_pos_res_set_type->choice.srs_resource = pos_res_set_type->choice.srs_resource;
           break;
         default:
-          AssertFatal(false, "illegal resource set type pos %d\n", pos_res_set_type->present);
+          PRINT_ERROR("illegal resource set type pos %d\n", pos_res_set_type->present);
           break;
       }
     }
@@ -1674,7 +1674,7 @@ static bool eq_srs_config(const f1ap_srs_config_t *f1_sRSConfig, const f1ap_srs_
           _EQ_CHECK_INT(f1_srs_tx_comb->choice.n4.cyclic_shift_n4, srs_tx_comb->choice.n4.cyclic_shift_n4);
           break;
         default:
-          AssertFatal(false, "illegal transmissionComb %d\n", srs_tx_comb->present);
+          PRINT_ERROR("illegal transmissionComb %d\n", srs_tx_comb->present);
           break;
       }
 
@@ -1702,7 +1702,7 @@ static bool eq_srs_config(const f1ap_srs_config_t *f1_sRSConfig, const f1ap_srs_
       } else if (res_type->present == F1AP_RESOURCE_TYPE_PR_APERIODIC) {
         _EQ_CHECK_INT(f1_res_type->choice.aperiodic, res_type->choice.aperiodic);
       } else {
-        AssertFatal(false, "illegal resourceType %d\n", res_type->present);
+        PRINT_ERROR("illegal resourceType %d\n", res_type->present);
       }
 
       _EQ_CHECK_INT(f1_srs_resource->sequence_id, srs_resource->sequence_id);
@@ -1743,7 +1743,7 @@ static bool eq_srs_config(const f1ap_srs_config_t *f1_sRSConfig, const f1ap_srs_
           _EQ_CHECK_INT(f1_srs_tx_comb_pos->choice.n8.cyclic_shift_n8, srs_tx_comb_pos->choice.n8.cyclic_shift_n8);
           break;
         default:
-          AssertFatal(false, "illegal transmissionComb %d\n", srs_tx_comb_pos->present);
+          PRINT_ERROR("illegal transmissionComb %d\n", srs_tx_comb_pos->present);
           break;
       }
 
@@ -1767,7 +1767,7 @@ static bool eq_srs_config(const f1ap_srs_config_t *f1_sRSConfig, const f1ap_srs_
       } else if (res_type_pos->present == F1AP_RESOURCE_TYPE_POS_PR_APERIODIC) {
         _EQ_CHECK_INT(f1_res_type_pos->choice.aperiodic.slot_offset, res_type_pos->choice.aperiodic.slot_offset);
       } else {
-        AssertFatal(false, "illegal resourceType %d\n", res_type_pos->present);
+        PRINT_ERROR("illegal resourceType %d\n", res_type_pos->present);
       }
 
       _EQ_CHECK_INT(f1_pos_srs_resource->sequence_id, pos_srs_resource->sequence_id);
@@ -1813,7 +1813,7 @@ static bool eq_srs_config(const f1ap_srs_config_t *f1_sRSConfig, const f1ap_srs_
           _EQ_CHECK_LONG(f1_res_set_type->choice.aperiodic.slot_offset, res_set_type->choice.aperiodic.slot_offset);
           break;
         default:
-          AssertFatal(false, "illegal resource set type %d\n", res_set_type->present);
+          PRINT_ERROR("illegal resource set type %d\n", res_set_type->present);
           break;
       }
     }
@@ -1857,7 +1857,7 @@ static bool eq_srs_config(const f1ap_srs_config_t *f1_sRSConfig, const f1ap_srs_
           _EQ_CHECK_INT(f1_pos_res_set_type->choice.srs_resource, pos_res_set_type->choice.srs_resource);
           break;
         default:
-          AssertFatal(false, "illegal resource set type pos %d\n", pos_res_set_type->present);
+          PRINT_ERROR("illegal resource set type pos %d\n", pos_res_set_type->present);
           break;
       }
     }
@@ -1986,7 +1986,7 @@ static F1AP_SRSType_t encode_f1ap_srstype(const f1ap_srs_type_t *srs_type)
       ap_srs->aperiodic = *srs_type->choice.aperiodic;
       break;
     default:
-      AssertFatal(false, "unknown SRS type %d\n", srs_type->present);
+      PRINT_ERROR("unknown SRS type %d\n", srs_type->present);
       break;
   }
   return f1_srstype;
@@ -2031,7 +2031,7 @@ static F1AP_AbortTransmission_t encode_f1ap_abort_transmission(const f1ap_abort_
       f1_abort_tx.present = F1AP_AbortTransmission_PR_releaseALL;
       break;
     default:
-      AssertFatal(false, "unknown Abort Transmission %d\n", abort_tx->present);
+      PRINT_ERROR("unknown Abort Transmission %d\n", abort_tx->present);
       break;
   }
   return f1_abort_tx;
@@ -2096,7 +2096,7 @@ static F1AP_TRPReferencePointType_t encode_reference_point_type(const f1ap_trp_r
       f1_locationUncertainty_c->verticalConfidence = locationUncertainty_c->vertical_confidence;
       break;
     default:
-      AssertFatal(false, "illegal trp reference point type entry %d\n", in->present);
+      PRINT_ERROR("illegal trp reference point type entry %d\n", in->present);
       break;
   }
   return out;
@@ -2151,7 +2151,7 @@ static F1AP_GeographicalCoordinates_t encode_geographical_coordinates(const f1ap
         F1AP_NGRANHighAccuracyAccessPointPosition_t *f1_trp_ha_pos = f1_direct->accuracy.choice.tRPHAposition;
         *f1_trp_ha_pos = encode_trp_ha_pos(trp_ha_pos);
       } else {
-        AssertFatal(false, "illegal direct accuracy entry %d\n", direct->accuracy.present);
+        PRINT_ERROR("illegal direct accuracy entry %d\n", direct->accuracy.present);
       }
       break;
     case F1AP_TRP_POSITION_DEFINITION_TYPE_PR_REFERENCED:
@@ -2185,7 +2185,7 @@ static F1AP_GeographicalCoordinates_t encode_geographical_coordinates(const f1ap
         asn1cCalloc(f1_referencePoint->choice.referencePointCoordinateHA, f1_referencePointCoordinateHA);
         *f1_referencePointCoordinateHA = encode_trp_ha_pos(referencePointCoordinateHA);
       } else {
-        AssertFatal(false, "illegal reference point entry %d\n", referencePoint->present);
+        PRINT_ERROR("illegal reference point entry %d\n", referencePoint->present);
       }
 
       F1AP_TRPReferencePointType_t *f1_referencePointType = &f1_referenced->referencePointType;
@@ -2193,7 +2193,7 @@ static F1AP_GeographicalCoordinates_t encode_geographical_coordinates(const f1ap
       *f1_referencePointType = encode_reference_point_type(referencePointType);
       break;
     default:
-      AssertFatal(false, "illegal Geographical Coordinates entry\n");
+      PRINT_ERROR("illegal Geographical Coordinates entry\n");
       break;
   }
   return out;
@@ -2236,7 +2236,7 @@ static void decode_reference_point_type(const F1AP_TRPReferencePointType_t *in, 
       locationUncertainty_c->vertical_confidence = f1_locationUncertainty_c->verticalConfidence;
       break;
     default:
-      AssertFatal(false, "illegal trp reference point type entry %d\n", in->present);
+      PRINT_ERROR("illegal trp reference point type entry %d\n", in->present);
       break;
   }
 }
@@ -2288,7 +2288,7 @@ static void decode_geographical_coordinates(const F1AP_GeographicalCoordinates_t
         F1AP_NGRANHighAccuracyAccessPointPosition_t *f1_trp_ha_pos = f1_direct->accuracy.choice.tRPHAposition;
         decode_trp_ha_pos(f1_trp_ha_pos, trp_ha_pos);
       } else {
-        AssertFatal(false, "illegal direct accuracy entry %d\n", direct->accuracy.present);
+        PRINT_ERROR("illegal direct accuracy entry %d\n", direct->accuracy.present);
       }
       break;
     case F1AP_TRPPositionDefinitionType_PR_referenced:
@@ -2323,7 +2323,7 @@ static void decode_geographical_coordinates(const F1AP_GeographicalCoordinates_t
             f1_referencePoint->choice.referencePointCoordinateHA;
         decode_trp_ha_pos(f1_referencePointCoordinateHA, referencePointCoordinateHA);
       } else {
-        AssertFatal(false, "illegal reference point entry %d\n", referencePoint->present);
+        PRINT_ERROR("illegal reference point entry %d\n", referencePoint->present);
       }
 
       F1AP_TRPReferencePointType_t *f1_referencePointType = &f1_referenced->referencePointType;
@@ -2331,7 +2331,7 @@ static void decode_geographical_coordinates(const F1AP_GeographicalCoordinates_t
       decode_reference_point_type(f1_referencePointType, referencePointType);
       break;
     default:
-      AssertFatal(false, "illegal Geographical Coordinates entry\n");
+      PRINT_ERROR("illegal Geographical Coordinates entry\n");
       break;
   }
 }
@@ -2374,7 +2374,7 @@ static f1ap_trp_reference_point_type_t cp_encode_reference_point_type(const f1ap
       locationUncertainty_c->vertical_confidence = f1_locationUncertainty_c->vertical_confidence;
       break;
     default:
-      AssertFatal(false, "illegal trp reference point type entry %d\n", in->present);
+      PRINT_ERROR("illegal trp reference point type entry %d\n", in->present);
       break;
   }
   return out;
@@ -2429,7 +2429,7 @@ static f1ap_geographical_coordinates_t cp_geographical_coordinates(const f1ap_ge
         const f1ap_ngran_high_accuracy_access_point_position_t *f1_trp_ha_pos = &f1_direct->accuracy.choice.trp_HAposition;
         *trp_ha_pos = cp_trp_ha_pos(f1_trp_ha_pos);
       } else {
-        AssertFatal(false, "illegal direct accuracy entry %d\n", direct->accuracy.present);
+        PRINT_ERROR("illegal direct accuracy entry %d\n", direct->accuracy.present);
       }
       break;
     case F1AP_TRP_POSITION_DEFINITION_TYPE_PR_REFERENCED:
@@ -2464,7 +2464,7 @@ static f1ap_geographical_coordinates_t cp_geographical_coordinates(const f1ap_ge
             &f1_referencePoint->choice.reference_point_coordinateHA;
         *referencePointCoordinateHA = cp_trp_ha_pos(f1_referencePointCoordinateHA);
       } else {
-        AssertFatal(false, "illegal reference point entry %d\n", referencePoint->present);
+        PRINT_ERROR("illegal reference point entry %d\n", referencePoint->present);
       }
 
       const f1ap_trp_reference_point_type_t *f1_referencePointType = &f1_referenced->reference_point_type;
@@ -2472,7 +2472,7 @@ static f1ap_geographical_coordinates_t cp_geographical_coordinates(const f1ap_ge
       *referencePointType = cp_encode_reference_point_type(f1_referencePointType);
       break;
     default:
-      AssertFatal(false, "illegal Geographical Coordinates entry\n");
+      PRINT_ERROR("illegal Geographical Coordinates entry\n");
       break;
   }
   return out;
@@ -2634,7 +2634,7 @@ static long encode_prs_value(int value, const int *lut, int n, const char *name)
   for (int i = 0; i < n; i++)
     if (lut[i] == value)
       return i;
-  AssertFatal(false, "PRS %s %d not representable in F1AP\n", name, value);
+  PRINT_ERROR("PRS %s %d not representable in F1AP\n", name, value);
   return 0;
 }
 
@@ -2752,15 +2752,15 @@ static F1AP_TRPInformationTypeResponseItem_t encode_trp_info_type_response_item(
       break;
     case F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_SSBINFORMATION:
       out.present = F1AP_TRPInformationTypeResponseItem_PR_sSBinformation;
-      AssertFatal(false, "TRP information type response item SSB Information unsupported\n");
+      PRINT_ERROR("TRP information type response item SSB Information unsupported\n");
       break;
     case F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_SFNINITIALISATIONTIME:
       out.present = F1AP_TRPInformationTypeResponseItem_PR_sFNInitialisationTime;
-      AssertFatal(false, "TRP information type response item SFN Initialization Time unsupported\n");
+      PRINT_ERROR("TRP information type response item SFN Initialization Time unsupported\n");
       break;
     case F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_SPATIALDIRECTIONINFORMATION:
       out.present = F1AP_TRPInformationTypeResponseItem_PR_spatialDirectionInformation;
-      AssertFatal(false, "TRP information type response item Spatial Direction Information unsupported\n");
+      PRINT_ERROR("TRP information type response item Spatial Direction Information unsupported\n");
       break;
     case F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_GEOGRAPHICALCOORDINATES:
       out.present = F1AP_TRPInformationTypeResponseItem_PR_geographicalCoordinates;
@@ -2769,7 +2769,7 @@ static F1AP_TRPInformationTypeResponseItem_t encode_trp_info_type_response_item(
       *f1_geo_coord = encode_geographical_coordinates(&geo_coord);
       break;
     default:
-      AssertFatal(false, "received illegal trp information type response item %d\n", in->present);
+      PRINT_ERROR("received illegal trp information type response item %d\n", in->present);
       break;
   }
   return out;
@@ -2806,15 +2806,15 @@ static bool decode_trp_info_type_response_item(const F1AP_TRPInformationTypeResp
       break;
     case F1AP_TRPInformationTypeResponseItem_PR_sSBinformation:
       out->present = F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_SSBINFORMATION;
-      AssertFatal(false, "TRP information type response item SSB Information unsupported\n");
+      PRINT_ERROR("TRP information type response item SSB Information unsupported\n");
       break;
     case F1AP_TRPInformationTypeResponseItem_PR_sFNInitialisationTime:
       out->present = F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_SFNINITIALISATIONTIME;
-      AssertFatal(false, "TRP information type response item SFN Initialization Time unsupported\n");
+      PRINT_ERROR("TRP information type response item SFN Initialization Time unsupported\n");
       break;
     case F1AP_TRPInformationTypeResponseItem_PR_spatialDirectionInformation:
       out->present = F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_SPATIALDIRECTIONINFORMATION;
-      AssertFatal(false, "TRP information type response item Spatial Direction Information unsupported\n");
+      PRINT_ERROR("TRP information type response item Spatial Direction Information unsupported\n");
       break;
     case F1AP_TRPInformationTypeResponseItem_PR_geographicalCoordinates:
       out->present = F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_GEOGRAPHICALCOORDINATES;
@@ -2914,22 +2914,22 @@ static f1ap_trp_information_type_response_item_t cp_trp_info_type_response_item(
       break;
     case F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_SSBINFORMATION:
       out.present = F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_SSBINFORMATION;
-      AssertFatal(false, "TRP information type response item SSB Information unsupported\n");
+      PRINT_ERROR("TRP information type response item SSB Information unsupported\n");
       break;
     case F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_SFNINITIALISATIONTIME:
       out.present = F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_SFNINITIALISATIONTIME;
-      AssertFatal(false, "TRP information type response item SFN Initialization Time unsupported\n");
+      PRINT_ERROR("TRP information type response item SFN Initialization Time unsupported\n");
       break;
     case F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_SPATIALDIRECTIONINFORMATION:
       out.present = F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_SPATIALDIRECTIONINFORMATION;
-      AssertFatal(false, "TRP information type response item Spatial Direction Information unsupported\n");
+      PRINT_ERROR("TRP information type response item Spatial Direction Information unsupported\n");
       break;
     case F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_GEOGRAPHICALCOORDINATES:
       out.present = F1AP_TRP_INFORMATION_TYPE_RESPONSE_ITEM_PR_GEOGRAPHICALCOORDINATES;
       out.choice.geographical_coordinates = cp_geographical_coordinates(&in->choice.geographical_coordinates);
       break;
     default:
-      AssertFatal(false, "received illegal trp information type response item %d\n", in->present);
+      PRINT_ERROR("received illegal trp information type response item %d\n", in->present);
       break;
   }
   return out;
@@ -3057,7 +3057,7 @@ static F1AP_PosMeasurementResult_t encode_positioning_measurement_result(const f
             f1_ul_rtoa_meas_item->choice.k5 = ul_rtoa_meas_item->choice.k5;
             break;
           default:
-            AssertFatal(false, "Illegal uL_RTOA_MeasurementItem %d\n", ul_rtoa_meas_item->present);
+            PRINT_ERROR("Illegal uL_RTOA_MeasurementItem %d\n", ul_rtoa_meas_item->present);
             break;
         }
         break;
@@ -3099,12 +3099,12 @@ static F1AP_PosMeasurementResult_t encode_positioning_measurement_result(const f
             f1_rxTxTimeDiff->choice.k5 = rx_tx_time_diff->choice.k5;
             break;
           default:
-            AssertFatal(false, "Illegal rxTxTimeDiff value %d\n", rx_tx_time_diff->present);
+            PRINT_ERROR("Illegal rxTxTimeDiff value %d\n", rx_tx_time_diff->present);
             break;
         }
         break;
       default:
-        AssertFatal(false, "Illegal measuredResultsValue %d\n", measuredResultsValue->present);
+        PRINT_ERROR("Illegal measuredResultsValue %d\n", measuredResultsValue->present);
         break;
     }
 
@@ -3135,7 +3135,7 @@ static F1AP_PosMeasurementResult_t encode_positioning_measurement_result(const f
         f1_slotIndex->choice.sCS_120 = slot_index->choice.scs_120;
         break;
       default:
-        AssertFatal(false, "Illegal slotIndex value %d\n", slot_index->present);
+        PRINT_ERROR("Illegal slotIndex value %d\n", slot_index->present);
         break;
     }
   }
@@ -3384,7 +3384,7 @@ static f1ap_pos_measurement_result_t cp_positioning_measurement_result(const f1a
             ul_rtoa_meas_item->choice.k5 = f1_ul_rtoa_meas_item->choice.k5;
             break;
           default:
-            AssertFatal(false, "Illegal uL_RTOA_MeasurementItem %d\n", f1_uL_RTOA->ul_rtoa_measurement_item.present);
+            PRINT_ERROR("Illegal uL_RTOA_MeasurementItem %d\n", f1_uL_RTOA->ul_rtoa_measurement_item.present);
             break;
         }
         break;
@@ -3419,13 +3419,13 @@ static f1ap_pos_measurement_result_t cp_positioning_measurement_result(const f1a
             rx_tx_time_diff->choice.k5 = f1_rx_tx_time_diff->choice.k5;
             break;
           default:
-            AssertFatal(false, "Illegal rxTxTimeDiff value %d\n", f1_rx_tx_time_diff->present);
+            PRINT_ERROR("Illegal rxTxTimeDiff value %d\n", f1_rx_tx_time_diff->present);
             break;
         }
         break;
       }
       default:
-        AssertFatal(false, "Illegal measuredResultsValue %d\n", f1_measuredResultsValue->present);
+        PRINT_ERROR("Illegal measuredResultsValue %d\n", f1_measuredResultsValue->present);
         break;
     }
 
@@ -3453,7 +3453,7 @@ static f1ap_pos_measurement_result_t cp_positioning_measurement_result(const f1a
         slot_index->choice.scs_120 = f1_slot_index->choice.scs_120;
         break;
       default:
-        AssertFatal(false, "Illegal slotIndex value %d\n", f1_slot_index->present);
+        PRINT_ERROR("Illegal slotIndex value %d\n", f1_slot_index->present);
         break;
     }
   }
