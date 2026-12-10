@@ -102,17 +102,23 @@ typedef struct {
   pkt_t *pdu;
 } pdcp_data_ind_queue_item;
 
-#define PDCP_DATA_IND_QUEUE_SIZE 10000
+/* RX PDUs are queued to one of PDCP_RX_WORKERS threads chosen by UE ID, so
+ * the PDUs of a UE are processed in order and UEs do not wait for each other */
+#define PDCP_RX_WORKERS 2
+#define PDCP_DATA_IND_QUEUE_SIZE 4096
 
 typedef struct {
   pdcp_data_ind_queue_item q[PDCP_DATA_IND_QUEUE_SIZE];
-  volatile int start;
-  volatile int length;
+  int start;
+  int length;
   pthread_mutex_t m;
-  pthread_cond_t c;
+  pthread_cond_t not_empty;
+  pthread_cond_t not_full;
+  unsigned int full_count;
+  uint64_t t_log_full;
 } pdcp_data_ind_queue;
 
-static pdcp_data_ind_queue pq;
+static pdcp_data_ind_queue pq[PDCP_RX_WORKERS];
 
 void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_flagP, const rb_id_t rb_id, pkt_t *pdu)
 {
@@ -146,77 +152,71 @@ void do_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb
   nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
 }
 
-static void *pdcp_data_ind_thread(void *_)
+static void *pdcp_data_ind_thread(void *arg)
 {
-  int i;
+  pdcp_data_ind_queue *q = arg;
+  pdcp_data_ind_queue_item item;
 
-  pthread_setname_np(pthread_self(), "PDCP data ind");
   while (1) {
-    if (pthread_mutex_lock(&pq.m) != 0) abort();
-    while (pq.length == 0)
-      if (pthread_cond_wait(&pq.c, &pq.m) != 0) abort();
-    i = pq.start;
-    if (pthread_mutex_unlock(&pq.m) != 0) abort();
+    if (pthread_mutex_lock(&q->m) != 0) abort();
+    while (q->length == 0)
+      if (pthread_cond_wait(&q->not_empty, &q->m) != 0) abort();
+    item = q->q[q->start];
+    q->start = (q->start + 1) % PDCP_DATA_IND_QUEUE_SIZE;
+    q->length--;
+    if (pthread_cond_signal(&q->not_full) != 0) abort();
+    if (pthread_mutex_unlock(&q->m) != 0) abort();
 
-    do_pdcp_data_ind(&pq.q[i].ctxt_pP, pq.q[i].srb_flagP, pq.q[i].rb_id, pq.q[i].pdu);
-
-    if (pthread_mutex_lock(&pq.m) != 0) abort();
-
-    pq.length--;
-    pq.start = (pq.start + 1) % PDCP_DATA_IND_QUEUE_SIZE;
-
-    if (pthread_cond_signal(&pq.c) != 0) abort();
-    if (pthread_mutex_unlock(&pq.m) != 0) abort();
+    do_pdcp_data_ind(&item.ctxt_pP, item.srb_flagP, item.rb_id, item.pdu);
   }
+  return NULL;
 }
 
 static void init_nr_pdcp_data_ind_queue(void)
 {
-  pthread_t t;
-
-  pthread_mutex_init(&pq.m, NULL);
-  pthread_cond_init(&pq.c, NULL);
-
-  if (pthread_create(&t, NULL, pdcp_data_ind_thread, NULL) != 0) {
-    LOG_E(PDCP, "%s:%d:%s: fatal\n", __FILE__, __LINE__, __FUNCTION__);
-    exit(1);
+  for (int w = 0; w < PDCP_RX_WORKERS; w++) {
+    pdcp_data_ind_queue *q = &pq[w];
+    pthread_mutex_init(&q->m, NULL);
+    pthread_cond_init(&q->not_empty, NULL);
+    pthread_cond_init(&q->not_full, NULL);
+    pthread_t t;
+    if (pthread_create(&t, NULL, pdcp_data_ind_thread, q) != 0) {
+      LOG_E(PDCP, "%s:%d:%s: fatal\n", __FILE__, __LINE__, __FUNCTION__);
+      exit(1);
+    }
+    char name[16];
+    snprintf(name, sizeof(name), "PDCP rx %d", w);
+    pthread_setname_np(t, name);
   }
 }
 
 static void enqueue_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_flagP, const rb_id_t rb_id, pkt_t *pdu)
 {
-  int i;
-  int logged = 0;
+  pdcp_data_ind_queue *q = &pq[ctxt_pP->rntiMaybeUEid % PDCP_RX_WORKERS];
+  bool logged = false;
 
-  if (pthread_mutex_lock(&pq.m) != 0) abort();
-  while (pq.length == PDCP_DATA_IND_QUEUE_SIZE) {
+  if (pthread_mutex_lock(&q->m) != 0) abort();
+  while (q->length == PDCP_DATA_IND_QUEUE_SIZE) {
     if (!logged) {
-      logged = 1;
-      static unsigned int queue_full_count = 0;
-      static uint64_t t_log_queue_full = 0;
+      logged = true;
       uint64_t now = nr_pdcp_current_time();
-
       /* 1280 ms = 128 frames @ 10 ms, to match MAC cadence */
-      if (queue_full_count != 0 && now > t_log_queue_full + 1280) {
-        LOG_W(PDCP, "%s: pdcp_data_ind queue is full (%u times)\n", __FUNCTION__, queue_full_count);
-        queue_full_count = 0;
-        t_log_queue_full = now;
+      if (q->full_count != 0 && now > q->t_log_full + 1280) {
+        LOG_W(PDCP, "%s: pdcp_data_ind queue is full (%u times)\n", __FUNCTION__, q->full_count);
+        q->full_count = 0;
+        q->t_log_full = now;
       }
-      queue_full_count++;
+      q->full_count++;
     }
-    if (pthread_cond_wait(&pq.c, &pq.m) != 0) abort();
+    if (pthread_cond_wait(&q->not_full, &q->m) != 0) abort();
   }
 
-  i = (pq.start + pq.length) % PDCP_DATA_IND_QUEUE_SIZE;
-  pq.length++;
+  int i = (q->start + q->length) % PDCP_DATA_IND_QUEUE_SIZE;
+  q->length++;
+  q->q[i] = (pdcp_data_ind_queue_item){.ctxt_pP = *ctxt_pP, .srb_flagP = srb_flagP, .rb_id = rb_id, .pdu = pdu};
 
-  pq.q[i].ctxt_pP         = *ctxt_pP;
-  pq.q[i].srb_flagP       = srb_flagP;
-  pq.q[i].rb_id           = rb_id;
-  pq.q[i].pdu             = pdu;
-
-  if (pthread_cond_signal(&pq.c) != 0) abort();
-  if (pthread_mutex_unlock(&pq.m) != 0) abort();
+  if (pthread_cond_signal(&q->not_empty) != 0) abort();
+  if (pthread_mutex_unlock(&q->m) != 0) abort();
 }
 
 bool nr_pdcp_data_ind(const protocol_ctxt_t *const ctxt_pP, const srb_flag_t srb_flagP, const rb_id_t rb_id, pkt_t *pdu)
