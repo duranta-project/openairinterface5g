@@ -201,6 +201,21 @@ struct NR_UE_NR_Capability *get_ue_nr_capability(int rnti, uint8_t *buf, uint32_
   return cap;
 }
 
+bool nr_rrc_ul_msg_ok(const asn_TYPE_descriptor_t *td, const void *msg, asn_dec_rval_t dec, int ue_id)
+{
+  if (dec.code != RC_OK || dec.consumed == 0 || msg == NULL) {
+    LOG_E(NR_RRC, "UE %d: failed to decode %s (code %d, %zu bytes consumed)\n", ue_id, td->name, dec.code, dec.consumed);
+    return false;
+  }
+  char err[128] = {0};
+  size_t len = sizeof(err);
+  if (asn_check_constraints(td, msg, err, &len) != 0) {
+    LOG_E(NR_RRC, "UE %d: %s violates its ASN.1 constraints: %s\n", ue_id, td->name, err);
+    return false;
+  }
+  return true;
+}
+
 NR_UE_NR_Capability_t *decode_nr_ue_capability(int rnti, const NR_UE_CapabilityRAT_ContainerList_t *clist)
 {
   if (!clist) return NULL;
@@ -216,10 +231,9 @@ NR_UE_NR_Capability_t *decode_nr_ue_capability(int rnti, const NR_UE_CapabilityR
                                       c->ue_CapabilityRAT_Container.buf,
                                       c->ue_CapabilityRAT_Container.size,
                                       0, 0);
-    if (rval.code == RC_OK)
+    if (nr_rrc_ul_msg_ok(&asn_DEF_NR_UE_NR_Capability, cap, rval, rnti))
       return cap;
 
-    LOG_W(NR_MAC, "UE RNTI %04x: Failed to decode NR capability (%zu bytes)\n", rnti, rval.consumed);
     ASN_STRUCT_FREE(asn_DEF_NR_UE_NR_Capability, cap);
   }
   return NULL;
