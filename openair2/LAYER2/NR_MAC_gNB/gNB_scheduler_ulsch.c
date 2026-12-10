@@ -1047,7 +1047,7 @@ static void _nr_rx_sdu_crc(gNB_MAC_INST *gNB_mac,
   }
 
   // if not missed detection (10dB threshold for now)
-  if (crc->rssi > 0) {
+  if (crc->rssi != 0xffff) {
     int txpower_calc = UE_scheduling_control->ul_harq_processes[crc->harq_id].sched_pusch.phr_txpower_calc;
     UE->mac_stats.deltaMCS = txpower_calc;
     UE->mac_stats.NPRB = UE_scheduling_control->ul_harq_processes[crc->harq_id].sched_pusch.rbSize;
