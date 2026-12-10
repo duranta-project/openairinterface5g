@@ -452,6 +452,8 @@ static bool e1_decode_pdu_session_to_setup_item(const E1AP_PDU_Session_Resource_
     E1AP_DRB_To_Setup_Item_NG_RAN_t *drb2Setup = drb2SetupList->list.array[j];
     // DRB ID (M)
     drb->id = drb2Setup->dRB_ID;
+    // DRB-ID is extensible (1..maxnoofDRBs, ...): the PDCP entities are indexed by it
+    CHECK_E1AP_DEC(drb->id >= 1 && drb->id <= E1AP_MAX_NUM_DRBS);
     // SDAP Configuration (M)
     CHECK_E1AP_DEC(e1_decode_sdap_config(&drb2Setup->sDAP_Configuration, &drb->sdap_config));
     // PDCP Configuration (M)
@@ -1793,6 +1795,8 @@ static bool e1_decode_pdu_session_to_setup_mod_item(const E1AP_PDU_Session_Resou
     const E1AP_DRB_To_Setup_Mod_Item_NG_RAN_t *drb2Setup = drb2SetupList->list.array[j];
     // DRB ID (M)
     drb->id = drb2Setup->dRB_ID;
+    // DRB-ID is extensible (1..maxnoofDRBs, ...): the PDCP entities are indexed by it
+    CHECK_E1AP_DEC(drb->id >= 1 && drb->id <= E1AP_MAX_NUM_DRBS);
     // SDAP Configuration (M)
     CHECK_E1AP_DEC(e1_decode_sdap_config(&drb2Setup->sDAP_Configuration, &drb->sdap_config));
     // PDCP Configuration (M)
@@ -1825,13 +1829,15 @@ static bool e1_decode_pdu_session_to_mod_item(const E1AP_PDU_Session_Resource_To
   out->sessionId = in->pDU_Session_ID;
   // DRB to modify list
   E1AP_DRB_To_Modify_List_NG_RAN_t *drb2ModList = in->dRB_To_Modify_List_NG_RAN;
-  out->numDRB2Modify = drb2ModList->list.count;
-  CHECK_E1AP_DEC(out->numDRB2Modify > 0 && out->numDRB2Modify <= E1AP_MAX_NUM_DRBS);
-  for (int j = 0; j < drb2ModList->list.count; j++) {
+  out->numDRB2Modify = drb2ModList ? drb2ModList->list.count : 0;
+  CHECK_E1AP_DEC(out->numDRB2Modify <= E1AP_MAX_NUM_DRBS);
+  for (int j = 0; j < out->numDRB2Modify; j++) {
     DRB_nGRAN_to_mod_t *drb = out->DRBnGRanModList + j;
     // DRB to modify item
     E1AP_DRB_To_Modify_Item_NG_RAN_t *drb2Mod = drb2ModList->list.array[j];
     drb->id = drb2Mod->dRB_ID;
+    // DRB-ID is extensible (1..maxnoofDRBs, ...): the PDCP entities are indexed by it
+    CHECK_E1AP_DEC(drb->id >= 1 && drb->id <= E1AP_MAX_NUM_DRBS);
     // PDCP Config (O)
     if (drb2Mod->pDCP_Configuration) {
       drb->pdcp_config = calloc_or_fail(1, sizeof(*drb->pdcp_config));
@@ -1893,6 +1899,8 @@ static bool e1_decode_pdu_session_to_mod_item(const E1AP_PDU_Session_Resource_To
     for (int r = 0; r < out->n_drb_to_remove; r++) {
       E1AP_DRB_To_Remove_Item_NG_RAN_t *item = rm->list.array[r];
       out->drbs_to_remove[r].id = item->dRB_ID;
+      // DRB-ID is extensible (1..maxnoofDRBs, ...): the PDCP entities are indexed by it
+      CHECK_E1AP_DEC(out->drbs_to_remove[r].id >= 1 && out->drbs_to_remove[r].id <= E1AP_MAX_NUM_DRBS);
     }
   }
   return true;
