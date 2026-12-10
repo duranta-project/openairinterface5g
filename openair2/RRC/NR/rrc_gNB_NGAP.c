@@ -386,8 +386,12 @@ void trigger_bearer_setup(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, uint64_t ueAggMax
   FOR_EACH_SEQ_ARR (rrc_pdu_session_param_t *, pduSession, &UE->pduSessions) {
     if (pduSession->status == PDU_SESSION_STATUS_NEW) {
       if (n_to_setup >= MAX_PDUS_PER_UE) {
+        // reported as failed in the response instead of established without tunnel
         LOG_E(NR_RRC, "UE %d: Maximum number of PDU sessions (%d) exceeded\n", UE->rrc_ue_id, MAX_PDUS_PER_UE);
-        break;
+        pduSession->status = PDU_SESSION_STATUS_FAILED;
+        pduSession->cause =
+            (ngap_cause_t){.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_RADIO_RESOURCES_NOT_AVAILABLE};
+        continue;
       }
       memcpy(&to_setup[n_to_setup++], &pduSession->param, sizeof(pdusession_t));
     }
@@ -592,7 +596,7 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
       // Reject bearers setup if there's no CU-UP associated
       if (!is_cuup_associated(rrc)) {
         LOG_W(NR_RRC, "UE %d: reject PDU Session Setup in Initial Context Setup Response\n", UE->rrc_ue_id);
-        ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_RESOURCES_NOT_AVAILABLE_FOR_THE_SLICE};
+        ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_RADIO_RESOURCES_NOT_AVAILABLE};
         send_ngap_initial_context_setup_resp_fail(rrc->module_id, req, cause);
         rrc_forward_ue_nas_message(rrc, UE);
         return -1;
@@ -685,6 +689,9 @@ void rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(gNB_RRC_INST *rrc, gNB_RRC_UE_
 
   resp->nb_of_pdusessions = pdu_sessions_done;
   resp->nb_of_pdusessions_failed = pdu_sessions_failed;
+  // the AMF is told these sessions failed: forget them, so that it can set them up again with the same ID
+  for (int i = 0; i < pdu_sessions_failed; i++)
+    rm_pduSession(&UE->pduSessions, &UE->drbs, resp->pdusessions_failed[i].pdusession_id);
   itti_send_msg_to_task (TASK_NGAP, rrc->module_id, msg_p);
 }
 
@@ -814,6 +821,10 @@ void rrc_gNB_send_NGAP_PDUSESSION_SETUP_RESP(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE
     resp->nb_of_pdusessions_failed = pdu_sessions_failed;
   }
 
+  // the AMF is told these sessions failed: forget them, so that it can set them up again with the same ID
+  for (int i = 0; i < pdu_sessions_failed; i++)
+    rm_pduSession(&UE->pduSessions, &UE->drbs, resp->pdusessions_failed[i].pdusession_id);
+
   if ((pdu_sessions_done > 0 || pdu_sessions_failed)) {
     LOG_I(NR_RRC, "NGAP_PDUSESSION_SETUP_RESP: sending the message\n");
     itti_send_msg_to_task(TASK_NGAP, rrc->module_id, msg_p);
@@ -910,7 +921,7 @@ void rrc_gNB_process_NGAP_PDUSESSION_SETUP_REQ(MessageDef *msg_p, instance_t ins
   if (!is_cuup_associated(rrc)) {
     // Reject PDU Session Resource setup if there's no CU-UP associated
     LOG_W(NR_RRC, "UE %d: reject PDU Session Setup in PDU Session Resource Setup Response\n", UE->rrc_ue_id);
-    ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_RESOURCES_NOT_AVAILABLE_FOR_THE_SLICE};
+    ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_RADIO_RESOURCES_NOT_AVAILABLE};
     send_ngap_pdu_session_setup_resp_fail(instance, msg, cause);
     rrc_forward_ue_nas_message(rrc, UE);
     return;
