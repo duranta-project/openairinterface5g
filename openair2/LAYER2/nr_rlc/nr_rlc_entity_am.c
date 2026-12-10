@@ -1504,7 +1504,7 @@ static int status_to_report(nr_rlc_entity_am_t *entity)
 {
   return entity->status_triggered &&
          (entity->t_status_prohibit_start == 0 ||
-          entity->t_current - entity->t_status_prohibit_start >
+          entity->t_current - entity->t_status_prohibit_start >=
               entity->t_status_prohibit);
 }
 
@@ -1918,7 +1918,7 @@ static void check_t_poll_retransmit(nr_rlc_entity_am_t *entity)
   /* 38.322 5.3.3.4 */
   /* did t_poll_retransmit expire? */
   if (entity->t_poll_retransmit_start == 0 ||
-      entity->t_current <= entity->t_poll_retransmit_start +
+      entity->t_current < entity->t_poll_retransmit_start +
                                entity->t_poll_retransmit)
     return;
 
@@ -2006,7 +2006,7 @@ static void check_t_reassembly(nr_rlc_entity_am_t *entity)
 
   /* is t_reassembly running and if yes has it expired? */
   if (entity->t_reassembly_start == 0 ||
-      entity->t_current <= entity->t_reassembly_start + entity->t_reassembly)
+      entity->t_current < entity->t_reassembly_start + entity->t_reassembly)
     return;
 
   /* stop timer */

@@ -644,7 +644,7 @@ static void check_t_reassembly(nr_rlc_entity_um_t *entity)
 
   /* is t_reassembly running and if yes has it expired? */
   if (entity->t_reassembly_start == 0 ||
-      entity->t_current <= entity->t_reassembly_start + entity->t_reassembly)
+      entity->t_current < entity->t_reassembly_start + entity->t_reassembly)
     return;
 
   /* stop timer */

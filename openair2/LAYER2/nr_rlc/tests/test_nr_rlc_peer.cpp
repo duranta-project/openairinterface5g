@@ -555,10 +555,10 @@ TEST(nr_rlc_peer, am_status_nack_and_so_ranges)
   EXPECT_EQ(l2::to_hex(make_pdu(*m.rx, 1000)), l2::to_hex(l2::from_hex("00 01 00")));
   EXPECT_TRUE(make_pdu(*m.rx, 1000).empty());
 
-  /* t-Reassembly started at 1 by the SN 2 segment: expires at 1 + 35 + 1 */
-  m.time(36);
+  /* t-Reassembly started at 1 by the SN 2 segment: expires at 1 + 35 */
+  m.time(35);
   EXPECT_TRUE(make_pdu(*m.rx, 1000).empty());
-  m.time(37);
+  m.time(36);
   /* today: ACK_SN = last NACK_SN + 1 = 3; 38.322 5.3.4 says ACK_SN = SN of the
    * next not received SDU not indicated as missing, that is 4 (SN 3 was received) */
   Bytes status = make_pdu(*m.rx, 1000);
@@ -569,10 +569,10 @@ TEST(nr_rlc_peer, am_status_nack_and_so_ranges)
   EXPECT_EQ(bs.tx_size, 0);
   EXPECT_EQ(bs.retx_size, 102 + 104);
 
-  /* t-Reassembly restarted at 37 (SN 5 received): expires at 73 */
-  m.time(72);
+  /* t-Reassembly restarted at 36 (SN 5 received): expires at 71 */
+  m.time(70);
   EXPECT_TRUE(make_pdu(*m.rx, 1000).empty());
-  m.time(73);
+  m.time(71);
   /* today: ACK_SN 5; 38.322 5.3.4: 6 */
   status = make_pdu(*m.rx, 1000);
   EXPECT_EQ(l2::to_hex(status), l2::to_hex(l2::from_hex("00 05 80  00 18  00 2c 0064 00c7  00 40")));
@@ -591,9 +591,8 @@ TEST(nr_rlc_peer, am_status_nack_and_so_ranges)
   EXPECT_EQ(m.rx->delivered, (std::vector<Bytes>{sdus[0], sdus[3], sdus[5], sdus[1], sdus[2], sdus[4]}));
   EXPECT_EQ(stats(*m.tx).txpdu_retx_pkts, 3u);
 
-  /* today: with t-StatusProhibit 0, no second STATUS in the ms of the previous one */
-  EXPECT_TRUE(make_pdu(*m.rx, 1000).empty());
-  m.time(74);
+  /* with t-StatusProhibit 0, the STATUS answering the poll goes out in the
+   * ms of the previous one */
   status = make_pdu(*m.rx, 1000);
   EXPECT_EQ(l2::to_hex(status), "000600");
   rx_pdu(*m.tx, status);
@@ -740,9 +739,8 @@ TEST(nr_rlc_peer, am_t_poll_retransmit)
     EXPECT_EQ(pdu, first) << "same PDU, poll included";
     sent_at.push_back(t);
   }
-  /* today: the timer started at 1 expires at 1 + 45 + 1, then every 46 ms;
-   * 38.322 5.3.3.4: at 1 + 45 */
-  EXPECT_EQ(sent_at, (std::vector<uint64_t>{47, 93, 139, 185}));
+  /* the timer started at 1 expires at 1 + 45, then every 45 ms */
+  EXPECT_EQ(sent_at, (std::vector<uint64_t>{46, 91, 136, 181}));
   EXPECT_EQ(stats(*m.tx).txpdu_retx_pkts, 4u);
 
   /* the STATUS answering the poll stops the timer */
@@ -781,7 +779,7 @@ TEST(nr_rlc_peer, am_t_poll_retransmit_lost_tail)
     for (Bytes pdu; !(pdu = make_pdu(*m.rx, 1000)).empty();)
       rx_pdu(*m.tx, pdu);
   }
-  EXPECT_EQ(retx, (std::vector<std::pair<uint64_t, int>>{{47, 0}, {93, 1}, {139, 2}, {185, 3}}));
+  EXPECT_EQ(retx, (std::vector<std::pair<uint64_t, int>>{{46, 0}, {91, 1}, {136, 2}, {181, 3}}));
   EXPECT_EQ(m.tx->acked, (std::vector<int>{0, 1, 2, 3}));
 }
 
@@ -918,10 +916,9 @@ TEST(nr_rlc_peer, am_t_status_prohibit)
     status_at.push_back(t);
     rx_pdu(*m.tx, status);
   }
-  /* today: sent again only 21 ms later; 38.322 5.3.4: once the 20 ms timer
-   * expired, that is 20 ms later */
-  EXPECT_EQ(status_at, (std::vector<uint64_t>{1, 22, 43, 64, 85}));
-  EXPECT_EQ(m.tx->acked.size(), 85u) << "SDUs sent up to the last STATUS are acked";
+  /* sent again once the 20 ms timer expired */
+  EXPECT_EQ(status_at, (std::vector<uint64_t>{1, 21, 41, 61, 81}));
+  EXPECT_EQ(m.tx->acked.size(), 81u) << "SDUs sent up to the last STATUS are acked";
 }
 
 /* t-Reassembly (38.322 5.2.3.2.4): a gap triggers a STATUS on expiry only */
@@ -949,9 +946,9 @@ TEST(nr_rlc_peer, am_t_reassembly)
     /* ACK_SN 1 (today; 38.322 5.3.4: 3), NACK_SN 0 */
     EXPECT_EQ(l2::to_hex(status), l2::to_hex(l2::from_hex("00 01 80 00 00")));
   }
-  /* expiry at 5 + 15 + 1; the timer is not restarted since nothing is beyond
+  /* expiry at 5 + 15; the timer is not restarted since nothing is beyond
    * RX_Highest_Status + 1 */
-  EXPECT_EQ(status_at, std::vector<uint64_t>{21});
+  EXPECT_EQ(status_at, std::vector<uint64_t>{20});
 }
 
 /* re-establishment of both entities in the middle of a transfer (38.322 5.1.2):
@@ -1160,10 +1157,10 @@ TEST(nr_rlc_peer, um_t_reassembly_discards)
     rx_pdu(*rx, pdus[0]);
     rx_pdu(*rx, pdus[2]);
     EXPECT_TRUE(rx->delivered.empty());
-    set_time(*rx, 31);
+    set_time(*rx, 30);
     EXPECT_EQ(stats(*rx).rxpdu_dd_pkts, 0u);
-    /* today: expiry at 1 + 30 + 1; 38.322 5.2.2.2.4: at 1 + 30 */
-    set_time(*rx, 32);
+    /* expiry at 1 + 30 */
+    set_time(*rx, 31);
     EXPECT_EQ(stats(*rx).rxpdu_dd_pkts, 2u) << "both received segments of SN 0 dropped";
     /* the lost segment arriving late is out of the reassembly window */
     rx_pdu(*rx, pdus[1]);
