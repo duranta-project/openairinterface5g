@@ -18,7 +18,7 @@ ngap_gNB_amf_data_t *ngap_gNB_nnsf_select_amf(ngap_gNB_instance_t *instance_p, c
 {
   struct ngap_gNB_amf_data_s *amf_data_p = NULL;
   struct ngap_gNB_amf_data_s *amf_highest_capacity_p = NULL;
-  uint8_t current_capacity = 0;
+  int current_capacity = -1; // RelativeAMFCapacity 0 is valid: an AMF with it is still selected when it is the only one
 
   RB_FOREACH(amf_data_p, ngap_amf_map, &instance_p->ngap_amf_head) {
     if (amf_data_p->state != NGAP_GNB_STATE_CONNECTED) {
@@ -71,7 +71,7 @@ ngap_gNB_amf_data_t *ngap_gNB_nnsf_select_amf_by_plmn_id(ngap_gNB_instance_t *in
 {
   struct ngap_gNB_amf_data_s *amf_data_p = NULL;
   struct ngap_gNB_amf_data_s *amf_highest_capacity_p = NULL;
-  uint8_t current_capacity = 0;
+  int current_capacity = -1; // RelativeAMFCapacity 0 is valid: an AMF with it is still selected when it is the only one
 
   RB_FOREACH(amf_data_p, ngap_amf_map, &instance_p->ngap_amf_head) {
     struct served_guami_s *guami_p = NULL;
@@ -263,7 +263,7 @@ ngap_gNB_amf_data_t *ngap_gNB_nnsf_select_amf_by_guami_no_cause(ngap_gNB_instanc
 {
   struct ngap_gNB_amf_data_s *amf_data_p             = NULL;
   struct ngap_gNB_amf_data_s *amf_highest_capacity_p = NULL;
-  uint8_t                     current_capacity       = 0;
+  int current_capacity = -1; // RelativeAMFCapacity 0 is valid: an AMF with it is still selected when it is the only one
 
 
   RB_FOREACH(amf_data_p, ngap_amf_map, &instance_p->ngap_amf_head) {
