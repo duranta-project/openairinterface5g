@@ -593,7 +593,12 @@ static NR_UE_info_t *create_new_UE(gNB_MAC_INST *mac,
   bool success = du_add_f1_ue_data(rnti, &new_ue_data);
   DevAssert(success);
   NR_UE_info_t *UE = get_new_nr_ue_inst(&mac->UE_info.uid_allocator, rnti, NULL, cell);
-  AssertFatal(UE->uid < MAX_MOBILES_PER_GNB, "cannot create UE context, UE context setup failure not implemented\n");
+  if (UE->uid >= MAX_MOBILES_PER_GNB) { // the cell is full: the caller answers with a UE Context Setup Failure
+    LOG_W(NR_MAC, "cannot create UE context for CU UE ID %u: cell full\n", cu_id);
+    release_ra_ue_inst(&mac->UE_info.uid_allocator, UE);
+    du_remove_f1_ue_data(rnti);
+    return NULL;
+  }
 
   NR_CellGroupConfig_t *cellGroupConfig = NULL;
   NR_COMMON_channels_t *cc = &cell->common_channels;
@@ -631,6 +636,7 @@ static NR_UE_info_t *create_new_UE(gNB_MAC_INST *mac,
   } else {
     if (!add_new_ra_ue(&mac->UE_info, UE)) {
       release_ra_ue_inst(&mac->UE_info.uid_allocator, UE);
+      du_remove_f1_ue_data(rnti);
       LOG_E(NR_MAC, "UE list full while creating new UE\n");
       return NULL;
     }
@@ -779,7 +785,23 @@ void ue_context_setup_request(const f1ap_ue_context_setup_req_t *req)
   /* create_new_UE() returns NULL if no RNTI is available or the RA list is full
    * (e.g. many simultaneous handovers into this cell), find_connected_nr_ue() if the CU
    * sent an unknown gNB_DU_ue_id: check here, before any dereference below */
-  AssertFatal(UE, "no UE found or could not be created, but UE Context Setup Failed not implemented\n");
+  if (!UE) {
+    NR_SCHED_UNLOCK(&mac->sched_lock);
+    LOG_W(NR_MAC, "CU UE ID %u: no UE context could be created or found, sending UE Context Setup Failure\n", req->gNB_CU_ue_id);
+    const f1ap_ue_context_setup_failure_t fail = {
+        .gNB_CU_ue_id = req->gNB_CU_ue_id,
+        .cause = F1AP_CAUSE_RADIO_NETWORK,
+        .cause_value = ue_id_provided ? F1AP_CauseRadioNetwork_unknown_or_already_allocated_gnb_du_ue_f1ap_id
+                                      : F1AP_CauseRadioNetwork_no_radio_resources_available,
+    };
+    mac->mac_rrc.ue_context_setup_failure(&fail);
+    free_ue_context_setup_resp(&resp);
+    ASN_STRUCT_FREE(asn_DEF_NR_CG_ConfigInfo, cg_configinfo);
+    ASN_STRUCT_FREE(asn_DEF_NR_MeasurementTimingConfiguration, mtc);
+    ASN_STRUCT_FREE(asn_DEF_NR_UE_NR_Capability, ue_cap);
+    ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, source_cg);
+    return;
+  }
   resp.gNB_DU_ue_id = UE->rnti;
   if (!ue_id_provided) {
     /* new UE: report the C-RNTI we allocated back to the CU */

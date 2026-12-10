@@ -2856,6 +2856,36 @@ static bool rrc_detect_reestablishment(const byte_array_t *cgc)
   return is_reestablishment;
 }
 
+/** @brief The DU could not create the UE context (e.g. its cell is full): undo what waited for it */
+static void rrc_CU_process_ue_context_setup_failure(gNB_RRC_INST *rrc, const f1ap_ue_context_setup_failure_t *fail)
+{
+  rrc_gNB_ue_context_t *ue_context_p = rrc_gNB_get_ue_context(rrc, fail->gNB_CU_ue_id);
+  if (!ue_context_p) {
+    LOG_E(RRC, "UE Context Setup Failure for unknown CU UE ID %u\n", fail->gNB_CU_ue_id);
+    return;
+  }
+  gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
+  LOG_W(NR_RRC, "UE %d: UE Context Setup Failure from the DU (cause %d/%ld)\n", UE->rrc_ue_id, fail->cause, fail->cause_value);
+
+  if (UE->nrdc && rrc_gnb_nrdc_wait_for_f1_context_setup_response(UE)) {
+    // the SCG DU refused: NR-DC is not activated, the UE stays on the MCG
+    rrc_gnb_free_nrdc(UE);
+    return;
+  }
+  if (UE->ho_context && UE->ho_context->target) {
+    if (UE->ho_context->source) {
+      // F1 handover: the target DU has no context, the UE stays on the source
+      nr_rrc_finalize_ho(UE);
+    } else if (UE->ho_context->target->ho_failure) {
+      // N2/Xn handover: the target gNB cannot take the UE
+      UE->ho_context->target->ho_failure(rrc, UE->rrc_ue_id, HO_CAUSE_FAILURE_IN_TARGET);
+    }
+    return;
+  }
+  // initial context or re-establishment on another DU: the UE cannot be served
+  ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_RADIO_RESOURCES_NOT_AVAILABLE};
+  rrc_gNB_send_NGAP_UE_CONTEXT_RELEASE_REQ(rrc->module_id, ue_context_p, cause);
+}
 
 static void rrc_CU_process_ue_context_setup_response(MessageDef *msg_p, instance_t instance)
 {
@@ -4167,6 +4197,10 @@ void *rrc_gnb_task(void *args_p)
       case F1AP_UE_CONTEXT_SETUP_RESP:
         rrc_CU_process_ue_context_setup_response(msg_p, instance);
         free_ue_context_setup_resp(&F1AP_UE_CONTEXT_SETUP_RESP(msg_p));
+        break;
+
+      case F1AP_UE_CONTEXT_SETUP_FAILURE:
+        rrc_CU_process_ue_context_setup_failure(RC.nrrrc[instance], &F1AP_UE_CONTEXT_SETUP_FAILURE(msg_p));
         break;
 
       case F1AP_UE_CONTEXT_MODIFICATION_RESP:
