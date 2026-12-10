@@ -48,7 +48,8 @@ nr_pdcp_sdu_t *nr_pdcp_sdu_list_add(nr_pdcp_sdu_t *l, nr_pdcp_sdu_t *sdu)
 
 int nr_pdcp_sdu_in_list(nr_pdcp_sdu_t *l, uint32_t count)
 {
-  while (l != NULL) {
+  // the list is sorted by count: stop at the first count above
+  while (l != NULL && l->count <= count) {
     if (l->count == count)
       return 1;
     l = l->next;
