@@ -113,23 +113,47 @@ void nr_ue_measurements(PHY_VARS_NR_UE *ue,
   }
 }
 
-// This function calculates:
-// - SS reference signal received digital power in dB/RE
+// SS reference signal received digital power per RE, on the SSS REs of the SSB symbol rxdataF.
+// Nid_cell < 0: total power of these REs. Otherwise the power of the SSS of this cell only (TS 38.215 5.1.1): the REs are
+// correlated with its SSS sequence over blocks short enough for the channel to be flat, which rejects the SSS of the
+// other cells sending their SSB on the same REs (synchronized intra-frequency neighbors) by about 10log10(block) dB
 uint32_t nr_ue_calculate_ssb_rsrp(const NR_DL_FRAME_PARMS *fp,
                                   const c16_t rxdataF[][fp->ofdm_symbol_size],
-                                  int ssb_start_subcarrier)
+                                  int ssb_start_subcarrier,
+                                  int Nid_cell)
 {
   const int k_start = 56;
   const int k_end = 183;
   uint64_t rsrp = 0;
 
-  for (int aarx = 0; aarx < fp->nb_antennas_rx; aarx++) {
-    const c16_t *rxF_sss = rxdataF[aarx] + ssb_start_subcarrier;
-    for (int k = k_start; k < k_end; k++)
-      rsrp += squaredMod(rxF_sss[k]);
+  if (Nid_cell < 0) {
+    for (int aarx = 0; aarx < fp->nb_antennas_rx; aarx++) {
+      const c16_t *rxF_sss = rxdataF[aarx] + ssb_start_subcarrier;
+      for (int k = k_start; k < k_end; k++)
+        rsrp += squaredMod(rxF_sss[k]);
+    }
+    rsrp /= fp->nb_antennas_rx * (k_end - k_start);
+    LOG_D(PHY, "RSRP/nb_re: %ld\n", rsrp);
+    return rsrp;
   }
 
-  rsrp /= fp->nb_antennas_rx * (k_end - k_start);
+  const int block = NR_SSB_RSRP_BLOCK;
+  const int nb_blocks = LENGTH_SSS_NR / block;
+  int16_t d_sss[LENGTH_SSS_NR];
+  nr_sss_sequence(Nid_cell, d_sss);
+  for (int aarx = 0; aarx < fp->nb_antennas_rx; aarx++) {
+    const c16_t *rxF_sss = rxdataF[aarx] + ssb_start_subcarrier + k_start;
+    for (int b = 0; b < nb_blocks; b++) {
+      c64_t acc = {0};
+      for (int n = b * block; n < (b + 1) * block; n++) {
+        acc.r += d_sss[n] * rxF_sss[n].r;
+        acc.i += d_sss[n] * rxF_sss[n].i;
+      }
+      rsrp += squaredMod(acc);
+    }
+  }
+
+  rsrp /= fp->nb_antennas_rx * nb_blocks * block * block;
   LOG_D(PHY, "RSRP/nb_re: %ld\n", rsrp);
   return rsrp;
 }
@@ -190,7 +214,7 @@ void nr_ue_ssb_rsrp_measurements(PHY_VARS_NR_UE *ue,
 {
   const NR_DL_FRAME_PARMS *fp = &ue->frame_parms;
 
-  uint32_t rsrp_avg = nr_ue_calculate_ssb_rsrp(fp, rxdataF, fp->ssb_start_subcarrier);
+  uint32_t rsrp_avg = nr_ue_calculate_ssb_rsrp(fp, rxdataF, fp->ssb_start_subcarrier, fp->Nid_cell);
   float rsrp_db_per_re = 10 * log10(rsrp_avg);
 
   openair0_config_t *cfg = &openair0_cfg_g[ue->rf_map.card];
@@ -203,7 +227,9 @@ void nr_ue_ssb_rsrp_measurements(PHY_VARS_NR_UE *ue,
                                                - dB_fixed(fp->ofdm_symbol_size);
 
   // to obtain non-integer dB value with a resoluion of 0.5dB
-  uint32_t signal_pwr = rsrp_avg > ue->measurements.n0_power_avg ? rsrp_avg - ue->measurements.n0_power_avg : 0;
+  // the correlation over NR_SSB_RSRP_BLOCK REs leaves 1/NR_SSB_RSRP_BLOCK of the noise power in rsrp_avg
+  const uint32_t noise_in_rsrp = ue->measurements.n0_power_avg / NR_SSB_RSRP_BLOCK;
+  uint32_t signal_pwr = rsrp_avg > noise_in_rsrp ? rsrp_avg - noise_in_rsrp : 0;
   int SNRtimes10 = dB_fixed_x10(signal_pwr) - dB_fixed_x10(ue->measurements.n0_power_avg);
   ue->measurements.ssb_sinr_dB[ssb_index] = SNRtimes10 / 10.0;
 
@@ -570,7 +596,11 @@ static void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_N
 
     // RSRP measurements
     uint8_t sss_symbol = SSS_SYMBOL_NB - PSS_SYMBOL_NB;
-    neighboring_cell_info->ssb_rsrp = nr_ue_calculate_ssb_rsrp(frame_parms, rxdataF[sss_symbol], frame_parms->ssb_start_subcarrier);
+    neighboring_cell_info->ssb_rsrp =
+        nr_ue_calculate_ssb_rsrp(frame_parms, rxdataF[sss_symbol], frame_parms->ssb_start_subcarrier, neighbor_cell->Nid_cell);
+    // no energy correlated with the SSS of the cell: no measurement (log10(0) would reach the L3 filter as INT_MIN)
+    if (neighboring_cell_info->ssb_rsrp == 0)
+      continue;
 
     neighboring_cell_info->ssb_rsrp_dBm =
         10 * log10(neighboring_cell_info->ssb_rsrp) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
