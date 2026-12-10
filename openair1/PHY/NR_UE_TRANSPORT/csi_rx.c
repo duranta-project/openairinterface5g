@@ -161,9 +161,8 @@ static int nr_get_csi_rs_signal(const PHY_VARS_NR_UE *ue,
   }
 
   *rsrp = rsrp_sum / meas_count;
-  *rsrp_dBm = dB_fixed(*rsrp) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
-              - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
-              - dB_fixed(fp->ofdm_symbol_size);
+  *rsrp_dBm = dB_x10_to_dB(dB_fixed_x10(*rsrp) - dB_fixed_x10(fp->ofdm_symbol_size)) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
+              - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0]);
 
   *noise_power =
     sum_nr2 / n_count - (sum_nr / n_count) * (sum_nr / n_count) + sum_ni2 / n_count - (sum_ni / n_count) * (sum_ni / n_count);

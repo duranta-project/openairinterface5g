@@ -25,6 +25,7 @@ static void check(uint64_t x)
     EXPECT_NEAR(dB_fixed(x), std::min(ref, 90.0), max_err_int) << "x = " << x;
   }
   EXPECT_NEAR(dB_fixed64(x), dB(x), max_err_int) << "x = " << x;
+  EXPECT_NEAR(dB_fixed64_x10(x) / 10.0, dB(x), max_err_x10) << "x = " << x;
 }
 
 TEST(dB_fixed, zero)
@@ -32,6 +33,7 @@ TEST(dB_fixed, zero)
   EXPECT_EQ(dB_fixed(0), -90);
   EXPECT_EQ(dB_fixed64(0), -90);
   EXPECT_EQ(dB_fixed_x10(0), -900);
+  EXPECT_EQ(dB_fixed64_x10(0), -900);
   EXPECT_EQ(dB_fixed2(1, 0), 127);
   EXPECT_EQ(dB_fixed2(0, 1), -128);
 }
@@ -52,6 +54,15 @@ TEST(dB_fixed, sweep)
 {
   for (uint64_t x = 1; x < UINT64_MAX / 2; x += x / 16 + 1)
     check(x);
+}
+
+TEST(dB_fixed, x10_to_dB)
+{
+  EXPECT_EQ(dB_x10_to_dB(14), 1);
+  EXPECT_EQ(dB_x10_to_dB(15), 2);
+  EXPECT_EQ(dB_x10_to_dB(-14), -1);
+  EXPECT_EQ(dB_x10_to_dB(-15), -2);
+  EXPECT_EQ(dB_x10_to_dB(0), 0);
 }
 
 TEST(dB_fixed, ratio)
