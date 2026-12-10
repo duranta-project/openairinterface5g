@@ -1454,7 +1454,11 @@ static NR_MU_MIMO_job_groups_t group_pusch_jobs(PHY_VARS_gNB *gNB, NR_gNB_PUSCH_
       continue;
     }
     int g = pusch[i].mu_group_idx;
-    AssertFatal(g >= 0, "Ungrouped ULSCH_id %d\n", ULSCH_id);
+    // more PUSCH in the slot than groups: the MAC leaves the PUSCH beyond without group, they are not received
+    if (g < 0 || g >= NFAPI_MAX_NUM_GROUPS) {
+      LOG_E(NR_PHY, "ULSCH_id %d without group, not received\n", ULSCH_id);
+      continue;
+    }
     if (groups.size[g] == 0) {
       groups.active_groups[groups.n_active_groups++] = g;
     }
@@ -1682,13 +1686,14 @@ void nr_save_ul_tti_req(PHY_VARS_gNB *gNB, nfapi_nr_ul_tti_request_t *UL_tti_req
   int frame = UL_tti_req->SFN;
   int slot = UL_tti_req->Slot;
 
-  int16_t pdu_group_idx[MAX_UL_PDUS_PER_SLOT] = {[0 ... MAX_UL_PDUS_PER_SLOT - 1] = -1};
-  uint8_t pdu_group_size[MAX_UL_PDUS_PER_SLOT] = {0};
-  for (int g = 0; g < UL_tti_req->n_group; g++) {
+  // indexed by the position of the PDU in pdus_list: PRACH, SRS and PUCCH PDUs are in the same list
+  int16_t pdu_group_idx[NFAPI_MAX_NUM_UL_PDU] = {[0 ... NFAPI_MAX_NUM_UL_PDU - 1] = -1};
+  uint8_t pdu_group_size[NFAPI_MAX_NUM_UL_PDU] = {0};
+  for (int g = 0; g < UL_tti_req->n_group && g < NFAPI_MAX_NUM_GROUPS; g++) {
     const nfapi_nr_ul_tti_request_number_of_groups_t *grp = &UL_tti_req->groups_list[g];
     for (int u = 0; u < grp->n_ue; u++) {
       int pdu_idx = grp->ue_list[u].pdu_idx;
-      if (pdu_idx >= 0 && pdu_idx < UL_tti_req->n_pdus) {
+      if (pdu_idx >= 0 && pdu_idx < UL_tti_req->n_pdus && pdu_idx < NFAPI_MAX_NUM_UL_PDU) {
         pdu_group_idx[pdu_idx] = g;
         pdu_group_size[pdu_idx] = grp->n_ue;
       }

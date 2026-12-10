@@ -121,6 +121,11 @@ static void nr_fill_pusch_fapi_groups(nfapi_nr_ul_tti_request_t *UL_tti_req)
   for (int i = 0; i < UL_tti_req->n_pdus; i++) {
     if (UL_tti_req->pdus_list[i].pdu_type != NFAPI_NR_UL_CONFIG_PUSCH_PDU_TYPE)
       continue;
+    // data, Msg3 and retransmissions of a slot can exceed the groups: the PUSCH beyond have no group
+    if (UL_tti_req->n_group >= NFAPI_MAX_NUM_GROUPS) {
+      LOG_E(NR_MAC, "%d.%d more than %d PUSCH in the slot\n", UL_tti_req->SFN, UL_tti_req->Slot, NFAPI_MAX_NUM_GROUPS);
+      break;
+    }
     nfapi_nr_ul_tti_request_number_of_groups_t *group = &UL_tti_req->groups_list[UL_tti_req->n_group];
     group->n_ue = 0;
     group->ue_list[group->n_ue++].pdu_idx = i;
