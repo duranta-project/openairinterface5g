@@ -198,8 +198,10 @@ static void rx_func(processingData_L1_t *info)
 
     // UE-specific RX processing for subframe n
     int phy_id = 0;
-    // Intentionally not zero-initialized: each indication fills only its used PDUs.
-    NR_UL_IND_t UL_INFO;
+    /* Intentionally not zero-initialized: each indication fills only its used PDUs. Not on the stack: its SRS
+       reports (8 x 278 kB) took 2.2 MB of the 8 MB of the L1 RX thread every slot, on top of the PUSCH buffers.
+       rx_func() runs only in the L1 RX thread of the gNB (NUMBER_OF_gNB_MAX is 1). */
+    static NR_UL_IND_t UL_INFO;
     UL_INFO.uci_ind.header = fapi_get_header(phy_id, NFAPI_NR_PHY_MSG_TYPE_UCI_INDICATION);
     UL_INFO.uci_ind.uci_list = UL_INFO.uci_pdu_list;
     UL_INFO.crc_ind.header = fapi_get_header(phy_id, NFAPI_NR_PHY_MSG_TYPE_CRC_INDICATION);
