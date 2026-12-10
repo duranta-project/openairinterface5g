@@ -189,7 +189,15 @@ static bool rrc_delay_transaction(instance_t instance, MessageDef *msg_p)
 
   gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
   bool delay = UE->delayed_action.ongoing_transaction && UE->delayed_action.max_delays > 0;
-  /* Check if any PDU session action is ongoing */
+  /* Check if any PDU session action is ongoing. A transaction the UE never answers would delay the message for
+     ever (re-armed every 10 ms until the UE is released): after MAX_DELAYS more delays it proceeds anyway. */
+  if ((delay || transaction_ongoing(UE)) && UE->delayed_action.max_delays <= -MAX_DELAYS) {
+    LOG_W(NR_RRC,
+          "UE %d: transaction still ongoing after %d delays, proceeding with the incoming transaction\n",
+          UE->rrc_ue_id,
+          MAX_DELAYS);
+    return false;
+  }
   if (delay || transaction_ongoing(UE)) {
     int wait_us = 10000;
     LOG_I(NR_RRC,
