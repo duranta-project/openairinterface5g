@@ -306,6 +306,8 @@ void configure_UE_BWP(nr_cell_sched_t *cell,
 /* functions for creating/deleting UE data */
 NR_UE_info_t *get_new_nr_ue_inst(uid_allocator_t *uia, rnti_t rnti, NR_CellGroupConfig_t *CellGroup, nr_cell_sched_t *cell);
 void release_nr_ue_inst(uid_allocator_t *uia, NR_UE_info_t *UE);
+/* for a UE that never got further than its RA: also gives back the RLC context taken by get_new_nr_ue_inst() */
+void release_ra_ue_inst(uid_allocator_t *uia, NR_UE_info_t *UE);
 void delete_nr_ue_data(void *UE); /* void * so can pass into collections */
 
 /* remove a UE, whether in "access mode" or "connected mode" */

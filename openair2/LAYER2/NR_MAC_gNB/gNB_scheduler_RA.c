@@ -831,7 +831,7 @@ void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
     UE = get_new_nr_ue_inst(&nr_mac->UE_info.uid_allocator, rnti, NULL, cell);
     if (!add_new_ra_ue(&nr_mac->UE_info, UE)) {
       LOG_E(NR_MAC, "FAILURE: %4d.%2d initiating RA procedure for preamble index %d: no free RA process\n", frame, slot, preamble_index);
-      release_nr_ue_inst(&nr_mac->UE_info.uid_allocator, UE);
+      release_ra_ue_inst(&nr_mac->UE_info.uid_allocator, UE);
       return;
     }
   }
@@ -2252,12 +2252,14 @@ bool nr_check_Msg4_MsgB_Ack(gNB_MAC_INST *nr_mac, nr_cell_sched_t *cell, frame_t
       if (UE->CellGroup) {
         // we configure the UE using common search space with DCIX0 while waiting for a reconfiguration
         configure_UE_BWP(cell, scc, UE, false, NR_SearchSpace__searchSpaceType_PR_common, -1, -1);
-        if (!transition_ra_connected_nr_ue(nr_mac, UE))
-          release_nr_ue_inst(&nr_mac->UE_info.uid_allocator, UE);
+        if (!transition_ra_connected_nr_ue(nr_mac, UE)) {
+          release_ra_ue_inst(&nr_mac->UE_info.uid_allocator, UE);
+          return true; // UE and its sched_ctrl are gone
+        }
       } else {  // in case of  UE reject
         NR_UE_info_t *ue = remove_ra_ue(&nr_mac->UE_info, UE->rnti);
         if (ue)
-          release_nr_ue_inst(&nr_mac->UE_info.uid_allocator, ue);
+          release_ra_ue_inst(&nr_mac->UE_info.uid_allocator, ue);
         return true;
       }
     } else {
@@ -2348,7 +2350,7 @@ void nr_schedule_RA(gNB_MAC_INST *mac,
   for (int i = 0; i < num_release; i++) {
     NR_UE_info_t *UE = remove_ra_ue(&mac->UE_info, to_release[i]);
     DevAssert(UE); // must exist, otherwise would not be handled here
-    release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
+    release_ra_ue_inst(&mac->UE_info.uid_allocator, UE);
   }
   for (int i = 0; i < num_complete; i++)
     nr_mac_complete_cfra(mac, cell, find_ra_ue(&mac->UE_info, to_complete[i]), frameP);

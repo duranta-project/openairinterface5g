@@ -2957,6 +2957,12 @@ NR_UE_info_t *get_new_nr_ue_inst(uid_allocator_t *uia, rnti_t rnti, NR_CellGroup
   return UE;
 }
 
+void release_ra_ue_inst(uid_allocator_t *uia, NR_UE_info_t *UE)
+{
+  nr_rlc_remove_ue(UE->rnti);
+  release_nr_ue_inst(uia, UE);
+}
+
 void release_nr_ue_inst(uid_allocator_t *uia, NR_UE_info_t *UE)
 {
   LOG_I(NR_MAC, "Remove NR rnti 0x%04x\n", UE->rnti);
