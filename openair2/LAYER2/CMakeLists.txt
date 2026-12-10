@@ -2,7 +2,7 @@
 
 # first: defines l2_add_test() and l2_add_alloc_counting() for the L2 tests
 if(ENABLE_TESTS)
-  add_subdirectory(tests/l2_harness)
+  add_subdirectory(tests)
   add_subdirectory(tests/vectors)
 endif()
 
