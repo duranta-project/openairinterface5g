@@ -220,7 +220,8 @@ pdusession_level_qos_parameter_t fill_qos(uint8_t qfi, const NGAP_QosFlowLevelQo
     out.fiveQI_type = NON_DYNAMIC;
     /** For NonDynamic5QI, fiveQI is mandatory and indicates standardized or pre-configured 5QI
      * (5G QoS characteristics are not signaled, they are derived from the 5QI value) */
-    out_non_dyn->fiveQI = nonDyn->fiveQI;
+    // FiveQI is extensible (0..255, ...): a value beyond is not standardized, the flow is refused when added (0)
+    out_non_dyn->fiveQI = nonDyn->fiveQI <= MAX_FIVEQI ? nonDyn->fiveQI : 0;
     // Extract priorityLevelQos if present (optional for NonDynamic5QI)
     if (nonDyn->priorityLevelQos != NULL) {
       out_non_dyn->qos_priority = calloc_or_fail(1, sizeof(*out_non_dyn->qos_priority));
@@ -235,7 +236,7 @@ pdusession_level_qos_parameter_t fill_qos(uint8_t qfi, const NGAP_QosFlowLevelQo
     /** Extract fiveQI if present (optional for Dynamic5QI)
      * For Dynamic5QI, fiveQI is optional and indicates dynamically assigned 5QI
      * (5G QoS characteristics are signaled as part of the QoS profile) */
-    if (dyn->fiveQI != NULL) {
+    if (dyn->fiveQI != NULL && *dyn->fiveQI <= MAX_FIVEQI) { // optional, and extensible: left out beyond 255
       out_dyn->fiveQI = calloc_or_fail(1, sizeof(*out_dyn->fiveQI));
       *out_dyn->fiveQI = *dyn->fiveQI;
     }
@@ -249,7 +250,9 @@ pdusession_level_qos_parameter_t fill_qos(uint8_t qfi, const NGAP_QosFlowLevelQo
     out_dyn->per.scalar = dyn->packetErrorRate.pERScalar;
     out_dyn->per.exponent = dyn->packetErrorRate.pERExponent;
   } else {
-    AssertFatal(0, "Unsupported QoS Characteristics present value: %d\n", qosChar->present);
+    // choice-Extensions: not handled. Non-dynamic 5QI 0 is not standardized, so the flow is refused when added
+    NGAP_ERROR("Unsupported QoS Characteristics present value: %d, QoS flow %d refused\n", qosChar->present, qfi);
+    out.fiveQI_type = NON_DYNAMIC;
   }
   // Allocation and Retention Priority
   const NGAP_AllocationAndRetentionPriority_t *arp = &params->allocationAndRetentionPriority;

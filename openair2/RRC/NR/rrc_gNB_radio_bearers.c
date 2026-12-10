@@ -219,7 +219,8 @@ static bool eq_drb_pdu_session_id(const void *vval, const void *vit)
 drb_t *find_drb_by_pdusession_id(seq_arr_t *seq, int pdusession_id)
 {
   DevAssert(seq);
-  DevAssert(pdusession_id > 0 && pdusession_id <= NR_MAX_NB_PDU_SESSIONS);
+  if (pdusession_id <= 0 || pdusession_id > NR_MAX_NB_PDU_SESSIONS)
+    return NULL;
   elm_arr_t elm = find_if(seq, &pdusession_id, eq_drb_pdu_session_id);
   if (elm.found)
     return (drb_t *)elm.it;
@@ -283,7 +284,11 @@ drb_t *nr_rrc_add_drb(seq_arr_t *drb_ptr, int pdusession_id, nr_pdcp_configurati
 {
   DevAssert(drb_ptr);
   DevAssert(pdcp != NULL);
-  DevAssert(pdusession_id > 0 && pdusession_id <= NR_MAX_NB_PDU_SESSIONS);
+  // the PDU session ID comes from the AMF (0..255): 0 is not handled here
+  if (pdusession_id <= 0 || pdusession_id > NR_MAX_NB_PDU_SESSIONS) {
+    LOG_E(NR_RRC, "Cannot set up a DRB for PDU session ID %d\n", pdusession_id);
+    return NULL;
+  }
 
   // Get next available DRB ID
   int drb_id = 0;
@@ -627,7 +632,12 @@ bool nr_rrc_assign_drb_to_qos_flow(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const pd
   if (drb_id == -1) {
     // Create a new DRB
     drb_t *rrc_drb = nr_rrc_add_drb(&UE->drbs, session->pdusession_id, &rrc->pdcp_config);
-    DevAssert(rrc_drb);
+    // all DRBs of the UE in use (32), or a PDU session ID we do not handle: the flow has no DRB (drb_id 0)
+    if (!rrc_drb) {
+      LOG_E(NR_RRC, "UE %d: no DRB for QFI %d in PDU session %d\n", UE->rrc_ue_id, qos->qos.qfi, session->pdusession_id);
+      qos->drb_id = 0;
+      return false;
+    }
     // Store the assigned DRB ID
     drb_id = rrc_drb->drb_id;
     is_new_drb = true;
@@ -666,6 +676,8 @@ void nr_rrc_add_bearers(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, int n, pdusession_t
     // Intelligent QoS to DRB mapping based on 3GPP TS 23.501
     FOR_EACH_SEQ_ARR(nr_rrc_qos_t *, qos, &session->qos) {
       nr_rrc_assign_drb_to_qos_flow(rrc, UE, session, qos);
+      if (qos->drb_id == 0)
+        continue; // no DRB: the flow is not set up (and the session has no DRB if it is its only flow)
       /* TS 23.501 §5.7.2.7: the QoS Flow associated with the default QoS rule should be a Non-GBR QoS Flow
        * from the standardized value range. Therefore, we prefer the DRB mapped from the first Non-GBR QoS flow here. */
       const uint16_t five_qi = get_qos_fiveqi(&qos->qos);
