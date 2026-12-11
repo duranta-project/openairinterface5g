@@ -91,6 +91,7 @@
 #define CONFIG_STRING_ORAN_FH "fh_config"
 
 #define ORAN_CONFIG_CP_MULTISECTION "RunSlotPrbMapBySymbol"
+#define ORAN_CONFIG_CP_SYMINC_ONE_SYMBOL "symInc_one_symbol"
 #define ORAN_FH_CONFIG_T1A_CP_DL "T1a_cp_dl"
 #define ORAN_FH_CONFIG_T1A_CP_UL "T1a_cp_ul"
 #define ORAN_FH_CONFIG_T1A_UP "T1a_up"
@@ -101,6 +102,7 @@
 // clang-format off
 #define ORAN_FH_DESC { \
   {ORAN_CONFIG_CP_MULTISECTION,         "C-plane: sections of a slot and eAxC in one message\n", PARAMFLAG_BOOL, .iptr=NULL, .defintval=1, TYPE_INT32, 0}, \
+  {ORAN_CONFIG_CP_SYMINC_ONE_SYMBOL,    "C-plane: the RU takes symInc as +1 symbol\n", PARAMFLAG_BOOL, .iptr=NULL, .defintval=0, TYPE_INT32, 0}, \
   {ORAN_FH_CONFIG_T1A_CP_DL,            "T1a_cp_dl" ORAN_FH_HLP_CPLT,  PARAMFLAG_MANDATORY, .uptr=NULL, .defintarrayval=0, TYPE_UINTARRAY, 0}, \
   {ORAN_FH_CONFIG_T1A_CP_UL,            "T1a_cp_ul" ORAN_FH_HLP_CPLT,  PARAMFLAG_MANDATORY, .uptr=NULL, .defintarrayval=0, TYPE_UINTARRAY, 0}, \
   {ORAN_FH_CONFIG_T1A_UP,               "T1a_up" ORAN_FH_HLP_CPLT,     PARAMFLAG_MANDATORY, .uptr=NULL, .defintarrayval=0, TYPE_UINTARRAY, 0}, \

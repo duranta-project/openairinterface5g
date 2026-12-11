@@ -80,7 +80,13 @@ typedef struct fhi72_transport_s {
   split7_config_t s7cfg;
   pthread_t pthread;
   void (*dl_up)(split7_config_t *s7cfg, c16_t **txdataF, int frame, int slot);
-  void (*cp)(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int slot);
+  /*! C-plane of a UL or mixed slot (dl_cp: DL or mixed): the full band of its UL (DL) symbols, with the beam IDs L1 set
+   * in beam_id (NULL: no beamforming) */
+  void (*ul_cp)(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int slot);
+  void (*dl_cp)(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int slot);
+  /*! PRACH PRB maps of a UL or mixed slot, if it is a PRACH slot: the PRACH PRBs and symbols, with the beam IDs L1 set in
+   * beam_id (NULL: no beamforming) */
+  void (*prach_cp)(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int slot);
 } fhi72_transport_t;
 
 typedef int (*fhi72_init_t)(struct PHY_VARS_gNB_s *gNB);

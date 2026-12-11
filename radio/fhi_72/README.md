@@ -40,12 +40,27 @@ documentation.
 
 During normal operation, `split7_thread()` reads PUSCH and PRACH through
 `process_ul_data()`, and OAI calls into the driver through `fhi72_transport_t`:
-`oran_dl_up()` for PDSCH
-and `oran_cp()` for CP UL/DL.
+`oran_dl_up()` for PDSCH, and `oran_ul_cp()`/`oran_dl_cp()`/`oran_prach_cp()` for
+CP UL/DL/PRACH.
+
+`oran_ul_cp()`/`oran_dl_cp()` rebuild the UL/DL C-plane PRB maps of each eAxC
+every slot, from C-plane sections (`cp_section_t`), with `xran_build_cp_eaxc()`:
+the full band of the slot's UL/DL symbols, one section per beam that L1 set on
+them (`beam_id`). It makes one C-plane section per section and run of symbols
+carrying the same sections. In a PRACH slot, `oran_prach_cp()` builds the PRACH
+PRB maps the same way, on the PRBs and symbols of the PRACH C-plane that xran
+generates. With `symInc_one_symbol`, a slot of several runs gets one-symbol
+sections instead, for an RU that takes symInc as +1 symbol. The maps are empty
+until then, so xran sends nothing for a slot OAI has not processed.
 
 For PDSCH, `oran_dl_up()` calls `xran_fh_tx_send_slot_ant()` for each xran port
-and antenna, which optionally compresses IQ data, then writes it into IQ
-buffers of xran.
+and antenna, which optionally compresses IQ data, then writes it into IQ buffers
+of xran. xran sends a PRB map element in one U-plane packet per symbol, so the
+library splits each C-plane section into elements that fit the MTU, with
+`oran_prb_map_add_section()`: at most `xran_get_max_prb_per_pkt()` PRBs each,
+all with the section's sectionId and PRBs (O-RAN CUS §8.3.3.11), and
+`generateCpPkt` on the last, so xran sends one C-plane section for all of them.
+This needs `xran_get_max_prb_per_pkt()` of the OAI fork of xran.
 
 If `num_tp_cores`/`tp_cores` are set in the `RUs` section, an RU thread pool is
 created on these cores and passed to the library in `split7_config_t`;

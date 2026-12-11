@@ -54,11 +54,16 @@ static void tx_split72(PHY_VARS_gNB *gNB, int slot_type, int frame_tx, int slot_
 {
   const bool dl_slot = slot_type & NR_DOWNLINK_SLOT;
   fhi72_transport_t *t = gNB->fhi72_transport;
-  // beam API - fill TX and/or RX beam IDs
-  if (gNB->common_vars.beam_id)
-    t->cp(&t->s7cfg, gNB->common_vars.beam_id, frame_tx, slot_tx);
-  if (dl_slot) // xran sends DL U-plane only in DL/mixed slots
+  // C-plane PRB maps of this slot's directions (both in a mixed slot), with the beam IDs if any
+  if (slot_type & NR_UPLINK_SLOT) {
+    t->ul_cp(&t->s7cfg, gNB->common_vars.beam_id, frame_tx, slot_tx);
+    t->prach_cp(&t->s7cfg, gNB->common_vars.beam_id, frame_tx, slot_tx);
+  }
+  if (dl_slot) {
+    // before dl_up, which fills the U-plane of the DL PRB maps
+    t->dl_cp(&t->s7cfg, gNB->common_vars.beam_id, frame_tx, slot_tx);
     t->dl_up(&t->s7cfg, gNB->common_vars.txdataF, frame_tx, slot_tx);
+  }
 }
 
 /* other splits: precoding, BF and IDFT, control and TX through the RU */

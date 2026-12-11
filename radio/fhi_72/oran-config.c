@@ -964,6 +964,14 @@ static bool set_activeMUs(xran_active_numerologies_per_tti *p_activeMUs, uint8_t
   return true;
 }
 
+static oran_port_config_t g_port_cfg[XRAN_PORTS_NUM];
+
+const oran_port_config_t *get_oran_port_config(int port)
+{
+  DevAssert(port >= 0 && port < XRAN_PORTS_NUM);
+  return &g_port_cfg[port];
+}
+
 static bool set_fh_config(void *mplane_api, int ru_idx, int num_rus, enum xran_category xran_cat, split7_config_t *s7cfg, struct xran_fh_config *fh_config)
 {
   AssertFatal(num_rus == 1 || num_rus == 2, "only support 1 or 2 RUs as of now\n");
@@ -1057,6 +1065,7 @@ static bool set_fh_config(void *mplane_api, int ru_idx, int num_rus, enum xran_c
   /* xran puts the PRB map elements of a slot and eAxC in as few C-plane messages as symInc allows (O-RAN CUS §7.5.3.3), else
    * one message per element */
   fh_config->RunSlotPrbMapBySymbolEnable = *gpd(fhp, nfh, ORAN_CONFIG_CP_MULTISECTION)->iptr;
+  g_port_cfg[ru_idx].symInc_one_symbol = *gpd(fhp, nfh, ORAN_CONFIG_CP_SYMINC_ONE_SYMBOL)->iptr;
 
   fh_config->dssEnable = 0; // enable DSS (extension-9)
   fh_config->dssPeriod = 0; // DSS pattern period for LTE/NR

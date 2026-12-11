@@ -32,19 +32,18 @@ static struct xran_fh_init g_fh_init = {0};
 static struct xran_fh_config g_fh_config[XRAN_PORTS_NUM] = {0};
 static nr_prach_info_t g_prach_info[XRAN_PORTS_NUM] = {0};
 
-static uint32_t get_nSW_ToFpga_FTH_TxBufferLen(int mu, int sections)
+/* DL U-plane buffer of one symbol (xran_fh_tx_send_slot_ant()): the IQ of the whole carrier, and before the payload of
+ * each U-plane packet, one per PRB map element on the symbol, room for its headers, as xran_add_hdr_offset() */
+static uint32_t dl_uplane_buf_len(const struct xran_fh_config *fh_config)
 {
-  uint32_t xran_max_sections_per_slot = RTE_MAX(sections, XRAN_MIN_SECTIONS_PER_SLOT);
-  uint32_t overhead = xran_max_sections_per_slot
-                      * (RTE_PKTMBUF_HEADROOM + sizeof(struct rte_ether_hdr) + sizeof(struct xran_ecpri_hdr)
-                         + sizeof(struct radio_app_common_hdr) + sizeof(struct data_section_hdr));
-  if (mu <= 1) {
-    return 13168 + overhead; /* 273*12*4 + 64* + ETH AND ORAN HDRs */
-  } else if (mu == 3) {
-    return 3328 + overhead;
-  } else {
-    assert(false && "numerology not supported\n");
-  }
+  const int nRB = fh_config->perMu[fh_config->mu_number[0]].nDLRBs;
+  const int iqWidth = fh_config->ru_conf.iqWidth ? fh_config->ru_conf.iqWidth : 16;
+  const int compMeth = fh_config->ru_conf.compMeth;
+  const uint32_t hdr = RTE_PKTMBUF_HEADROOM + sizeof(struct xran_ecpri_hdr) + sizeof(struct radio_app_common_hdr)
+                       + sizeof(struct data_section_hdr) + sizeof(struct data_section_compression_hdr) + 63;
+  // as xran_compress_iq_section(): 16-bit IQ, or block floating point with one exponent byte per PRB
+  const uint32_t iq = compMeth == XRAN_COMPMETHOD_NONE ? nRB * 12 * 4 : nRB * (3 * iqWidth + 1);
+  return iq + XRAN_MAX_SECTIONS_PER_SLOT * hdr;
 }
 
 static uint32_t get_nFpgaToSW_FTH_RxBufferLen(int mu)
@@ -63,53 +62,6 @@ static uint32_t get_nFpgaToSW_FTH_RxBufferLen(int mu)
   } else {
     assert(false && "numerology not supported\n");
   }
-}
-
-static struct xran_prb_map get_xran_prb_map(const struct xran_fh_config *f, const uint8_t dir, const int16_t start_sym, const int16_t num_sym)
-{
-  struct xran_prb_map prbmap = {
-      .dir = dir,
-      .xran_port = 0,
-      .band_id = 0,
-      .cc_id = 0,
-      .ru_port_id = 0,
-      .tti_id = 0,
-      .nPrbElm = 1, // represents the number of fragments on DL only; calculated in xran_init_PrbMap_from_cfg()
-  };
-  struct xran_prb_elm *e = &prbmap.prbMap[0];
-  e->nStartSymb = start_sym;
-  e->numSymb = num_sym;
-  e->nRBStart = 0;
-  uint8_t mu_number = f->mu_number[0];
-  e->nRBSize = (dir == XRAN_DIR_DL) ? f->perMu[mu_number].nDLRBs : f->perMu[mu_number].nULRBs;
-  e->nBeamIndex = 0;
-  e->compMethod = f->ru_conf.compMeth;
-  e->iqWidth = f->ru_conf.iqWidth;
-  memset(&prbmap.sFrontHaulRxPacketCtrl, 0, XRAN_NUM_OF_SYMBOL_PER_SLOT * sizeof(struct xran_rx_packet_ctl));
-  return prbmap;
-}
-
-static struct xran_prb_map get_xran_prb_map_prach(const struct xran_fh_config *f)
-{
-  struct xran_prb_map prbmap = {
-      .dir = XRAN_DIR_UL,
-      .xran_port = 0,
-      .band_id = 0,
-      .cc_id = 0,
-      .ru_port_id = 0,
-      .tti_id = 0,
-      .nPrbElm = 1,
-  };
-  struct xran_prb_elm *e = &prbmap.prbMap[0];
-  e->nStartSymb = 0;
-  e->numSymb = 14;
-  e->nRBStart = 0;
-  e->nRBSize = 12;
-  e->nBeamIndex = 0;
-  e->compMethod = f->ru_conf.compMeth;
-  e->iqWidth = f->ru_conf.iqWidth;
-  memset(&prbmap.sFrontHaulRxPacketCtrl, 0, XRAN_NUM_OF_SYMBOL_PER_SLOT * sizeof(struct xran_rx_packet_ctl));
-  return prbmap;
 }
 
 static uint32_t next_power_2(uint32_t num)
@@ -162,103 +114,42 @@ static uint32_t oran_allocate_uplane_buffers(
   return pool;
 }
 
-typedef struct oran_mixed_slot {
-  uint32_t idx;
-  uint32_t num_dlsym;
-  uint32_t num_ulsym;
-  uint32_t start_ulsym;
-} oran_mixed_slot_t;
-static oran_mixed_slot_t get_mixed_slot_info(const struct xran_frame_config *fconfig)
-{
-  oran_mixed_slot_t info = {0};
-  for (size_t sl = 0; sl < fconfig->nTddPeriod; ++sl) {
-    info.num_dlsym = info.num_ulsym = 0;
-    for (size_t sym = 0; sym < XRAN_NUM_OF_SYMBOL_PER_SLOT; ++sym) {
-      uint8_t t = fconfig->sSlotConfig[sl].nSymbolType[sym];
-      if (t == 0 /* DL */) {
-        info.num_dlsym++;
-      } else if (t == 1 /* UL */) {
-        if (info.num_ulsym == 0)
-          info.start_ulsym = sym;
-        info.num_ulsym++;
-      } else if (t == 2 /* Mixed */) {
-        info.idx = sl;
-      } else {
-        AssertFatal(false, "unknown symbol type %d\n", t);
-      }
-    }
-    if (info.idx > 0)
-      return info;
-  }
-  AssertFatal(false, "could not find mixed slot!\n");
-  return info;
-}
-
-typedef struct oran_cplane_prb_config {
-  uint8_t nTddPeriod;
-  uint32_t mixed_slot_index;
-  struct xran_prb_map slotMap;
-  struct xran_prb_map mixedSlotMap;
-} oran_cplane_prb_config;
-
-static void oran_allocate_cplane_buffers(void *instHandle,
-                                         struct xran_buffer_list list[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN],
+/* PRB maps of prb_map_cap elements, empty: oran_ul_cp()/oran_dl_cp()/oran_prach_cp() build them every slot. Plain memory:
+ * only the CPU accesses them, and xran does not use their mbuf (pCtrl) */
+static void oran_allocate_cplane_buffers(struct xran_buffer_list list[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN],
                                          struct xran_flat_buffer buf[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN],
                                          uint32_t ant,
-                                         uint32_t sect,
-                                         uint32_t mtu,
-                                         const struct xran_fh_config *fh_config,
-                                         uint32_t size_of_prb_map,
-                                         oran_cplane_prb_config *prb_conf)
+                                         uint8_t dir,
+                                         uint32_t prb_map_cap)
 {
-  xran_status_t status;
-  uint32_t count1 = 0;
-  uint32_t poolPrb;
-  uint32_t numBufsPrb = next_power_2(XRAN_N_FE_BUF_LEN * ant * XRAN_NUM_OF_SYMBOL_PER_SLOT) - 1;
-  uint32_t bufSizePrb = size_of_prb_map;
-  status = xran_bm_init(instHandle, &poolPrb, numBufsPrb, bufSizePrb);
-  AssertFatal(XRAN_STATUS_SUCCESS == status, "Failed at xran_bm_init(), status %d\n", status);
-  printf("xran_bm_init() hInstance %p poolIdx %u elements %u size %u\n", instHandle, poolPrb, numBufsPrb, bufSizePrb);
-
+  // the 1st element is part of struct xran_prb_map
+  const uint32_t size = sizeof(struct xran_prb_map) + sizeof(struct xran_prb_elm) * (prb_map_cap - 1);
+  // zeroed: no elements, and the RX state of xran in the header (sFrontHaulRxPacketCtrl) cleared
+  uint8_t *maps = calloc_or_fail(ant * XRAN_N_FE_BUF_LEN, size);
   for (uint32_t a = 0; a < ant; a++) {
     for (uint32_t j = 0; j < XRAN_N_FE_BUF_LEN; ++j) {
-      list[a][j].pBuffers = &buf[a][j];
-      struct xran_flat_buffer *fb = list[a][j].pBuffers;
-      fb->nElementLenInBytes = bufSizePrb;
+      struct xran_flat_buffer *fb = &buf[a][j];
+      fb->nElementLenInBytes = size;
       fb->nNumberOfElements = 1;
       fb->nOffsetInBytes = 0;
-      void *ptr;
-      void *mb;
-      status = xran_bm_allocate_buffer(instHandle, poolPrb, &ptr, &mb);
-      AssertFatal(XRAN_STATUS_SUCCESS == status && ptr != NULL && mb != NULL,
-                  "Failed at xran_bm_allocate_buffer(), status %d\n",
-                  status);
-      count1++;
-      fb->pData = ptr;
-      fb->pCtrl = mb;
-
-      struct xran_prb_map *src = &prb_conf->slotMap;
-      // get mixed slot map if in TDD and in mixed slot
-      if (prb_conf->nTddPeriod != 0 && (j % prb_conf->nTddPeriod) == prb_conf->mixed_slot_index)
-        src = &prb_conf->mixedSlotMap;
-      xran_init_PrbMap_from_cfg(src, ptr, mtu);
+      fb->pData = maps + (a * XRAN_N_FE_BUF_LEN + j) * size;
+      fb->pCtrl = NULL;
+      ((struct xran_prb_map *)fb->pData)->dir = dir;
+      list[a][j].pBuffers = fb;
     }
   }
-  printf("xran_bm_allocate_buffer() hInstance %p poolIdx %u count %u\n", instHandle, poolPrb, count1);
 }
 
 static void oran_allocate_buffers(void *handle,
                                   int xran_inst,
                                   int num_sectors,
                                   oran_port_instance_t *portInstances,
-                                  uint32_t mtu,
                                   const struct xran_fh_config *fh_config)
 {
   AssertFatal(num_sectors == 1, "only support one sector at the moment\n");
   oran_port_instance_t *pi = &portInstances[0];
   AssertFatal(handle != NULL, "no handle provided\n");
   uint32_t xran_max_antenna_nr = RTE_MAX(fh_config->neAxc, fh_config->neAxcUl);
-  uint32_t xran_max_sections_per_slot = RTE_MAX(fh_config->max_sections_per_slot, XRAN_MIN_SECTIONS_PER_SLOT);
 
 #if defined(__arm__) || defined(__aarch64__)
     // ARM-specific memory allocation
@@ -277,85 +168,32 @@ static void oran_allocate_buffers(void *handle,
   printf("-> hInstance %p\n", pi->instanceHandle);
   AssertFatal(status == XRAN_STATUS_SUCCESS, "get sector instance failed for XRAN nInstanceNum %d\n", xran_inst);
 
-  // DL/UL PRB mapping depending on the duplex mode
-  struct xran_prb_map dlPm = get_xran_prb_map(fh_config, XRAN_DIR_DL, 0, 14);
-  struct xran_prb_map ulPm = get_xran_prb_map(fh_config, XRAN_DIR_UL, 0, 14);
-  struct xran_prb_map prachPm = get_xran_prb_map_prach(fh_config);
-  struct xran_prb_map dlPmMixed = {0};
-  struct xran_prb_map ulPmMixed = {0};
-  uint32_t idx = 0;
-
-  if (fh_config->frame_conf.nFrameDuplexType == XRAN_TDD) {
-    oran_mixed_slot_t info = get_mixed_slot_info(&fh_config->frame_conf);
-    dlPmMixed = get_xran_prb_map(fh_config, XRAN_DIR_DL, 0, info.num_dlsym);
-    ulPmMixed = get_xran_prb_map(fh_config, XRAN_DIR_UL, info.start_ulsym, info.num_ulsym);
-    idx = info.idx;
-  }
-
-  oran_cplane_prb_config dlConf = {
-      .nTddPeriod = fh_config->frame_conf.nTddPeriod,
-      .mixed_slot_index = idx,
-      .slotMap = dlPm,
-      .mixedSlotMap = dlPmMixed,
-  };
-
-  oran_cplane_prb_config ulConf = {
-      .nTddPeriod = fh_config->frame_conf.nTddPeriod,
-      .mixed_slot_index = idx,
-      .slotMap = ulPm,
-      .mixedSlotMap = ulPmMixed,
-  };
-
-  uint32_t numPrbElm = xran_get_num_prb_elm(&dlPm, mtu);
-  uint32_t size_of_prb_map = sizeof(struct xran_prb_map) + sizeof(struct xran_prb_elm) * (numPrbElm);
-  oran_cplane_prb_config prachConf = {
-      .nTddPeriod = fh_config->frame_conf.nTddPeriod,
-      .mixed_slot_index = idx,
-      .slotMap = prachPm,
-      .mixedSlotMap = prachPm,
-  };
-
-  uint32_t numPrbElmPrach = xran_get_num_prb_elm(&prachPm, mtu);
-  uint32_t size_of_prb_map_prach  = sizeof(struct xran_prb_map) + sizeof(struct xran_prb_elm) * (numPrbElmPrach);
-
   // PDSCH
-  const uint32_t txBufSize = get_nSW_ToFpga_FTH_TxBufferLen(fh_config->nNumerology[0], fh_config->max_sections_per_slot);
+  const uint32_t txBufSize = dl_uplane_buf_len(fh_config);
   oran_allocate_uplane_buffers(pi->instanceHandle, bl->src, bl->bufs.tx, xran_max_antenna_nr, txBufSize);
-  oran_allocate_cplane_buffers(pi->instanceHandle,
-                               bl->srccp,
+  oran_allocate_cplane_buffers(bl->srccp,
                                bl->bufs.tx_prbmap,
                                xran_max_antenna_nr,
-                               xran_max_sections_per_slot,
-                               mtu,
-                               fh_config,
-                               size_of_prb_map,
-                               &dlConf);
+                               XRAN_DIR_DL,
+                               XRAN_MAX_SECTIONS_PER_SLOT);
 
   // PUSCH
   const uint32_t rxBufSize = get_nFpgaToSW_FTH_RxBufferLen(fh_config->nNumerology[0]);
   oran_allocate_uplane_buffers(pi->instanceHandle, bl->dst, bl->bufs.rx, xran_max_antenna_nr, rxBufSize);
-  oran_allocate_cplane_buffers(pi->instanceHandle,
-                               bl->dstcp,
+  oran_allocate_cplane_buffers(bl->dstcp,
                                bl->bufs.rx_prbmap,
                                xran_max_antenna_nr,
-                               xran_max_sections_per_slot,
-                               mtu,
-                               fh_config,
-                               size_of_prb_map,
-                               &ulConf);
+                               XRAN_DIR_UL,
+                               XRAN_MAX_SECTIONS_PER_SLOT);
 
   // PRACH
   const uint32_t prachBufSize = PRACH_PLAYBACK_BUFFER_BYTES;
   oran_allocate_uplane_buffers(pi->instanceHandle, bl->prachdst, bl->bufs.prach, xran_max_antenna_nr, prachBufSize);
-  oran_allocate_cplane_buffers(pi->instanceHandle,
-                               bl->prachdstdecomp,
+  oran_allocate_cplane_buffers(bl->prachdstdecomp,
                                bl->bufs.prachdecomp,
                                xran_max_antenna_nr,
-                               xran_max_sections_per_slot,
-                               mtu,
-                               fh_config,
-                               size_of_prb_map_prach,
-                               &prachConf);
+                               XRAN_DIR_UL,
+                               XRAN_MAX_SECTIONS_PER_SLOT);
 
   struct xran_buffer_list *src[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN];
   struct xran_buffer_list *srccp[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN];
@@ -416,7 +254,7 @@ void *oai_oran_initialize(struct xran_fh_init *xran_fh_init, struct xran_fh_conf
     pi->prach_tag = tag;
     pi->pusch_tag = tag;
 
-    oran_allocate_buffers(gxran_handle[0], o_xu_id, 1, pi, xran_fh_init->mtu, &xran_fh_config[o_xu_id]);
+    oran_allocate_buffers(gxran_handle[0], o_xu_id, 1, pi, &xran_fh_config[o_xu_id]);
     if ((xret = xran_timingsource_reg_tticb(NULL, oai_physide_dl_tti_call_back, NULL, 0, XRAN_CB_TTI)) != XRAN_STATUS_SUCCESS) {
       printf("xran_timingsource_reg_tticb failed %d\n", xret);
       exit(-1);
