@@ -88,6 +88,7 @@ check_supported_distribution() {
         "ubuntu22.04") return 0 ;;
         "debian11")    return 0 ;;
         "debian12")    return 0 ;;
+        "debian13")    return 0 ;;
         "fedora44")    return 0 ;;
         "fedora45")    return 0 ;;
         rhel9.*)       return 0 ;;
@@ -178,8 +179,10 @@ check_install_usrp_uhd_driver(){
         boost_libs_ubuntu="libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-program-options-dev libboost-thread-dev libboost-test-dev libboost-regex-dev"
         #first we remove old installation
         $SUDO apt-get remove uhd* libuhd* -y || true
-        v=$(lsb_release -cs)
-        $SUDO apt-add-repository --remove "deb http://files.ettus.com/binaries/uhd/repo/uhd/ubuntu/$v $v main"
+        if [[ "$OS_DISTRO" == "ubuntu" ]]; then
+            v=$(lsb_release -cs)
+            $SUDO apt-add-repository --remove "deb http://files.ettus.com/binaries/uhd/repo/uhd/ubuntu/$v $v main"
+        fi
         if [[ -v BUILD_UHD_FROM_SOURCE ]] || [[ "$OS_DISTRO" == "debian" ]]; then
             $SUDO apt-get install -y $boost_libs_ubuntu libusb-1.0-0-dev doxygen python3-docutils python3-mako python3-numpy python3-requests python3-setuptools ninja-build
             # UHD 4.11 (also the default when UHD_VERSION is unset) needs gRPC/protobuf for MPM (ENABLE_MPMD)
@@ -368,7 +371,7 @@ check_install_additional_tools (){
         libforms-bin \
         libforms-dev \
         libxft-dev \
-        libpcre3-dev \
+        libpcre2-dev \
         libssh-dev \
         libxml2-dev"
   elif [[ "$OS_DISTRO" == "rhel" ]] || [[ "$OS_DISTRO" == "centos" && "$OS_RELEASE" == "9" ]] || [[ "$OS_DISTRO" == "rocky" ]] || [[ "$OS_DISTRO" == "fedora" ]]; then
@@ -405,7 +408,9 @@ check_install_oai_software() {
     fi
     $SUDO $INSTALLER update -y
   if [[ "$OS_BASEDISTRO" == "debian" ]]; then
-    $SUDO apt install -y software-properties-common
+    if [[ "$OS_DISTRO" == "ubuntu" ]]; then
+      $SUDO apt install -y software-properties-common
+    fi
     case "$(get_distribution_release)" in
          "debian11" | "debian12" )
             specific_packages="libz-dev"
