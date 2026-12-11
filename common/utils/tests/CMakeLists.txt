@@ -18,3 +18,8 @@ add_test(NAME test_utils COMMAND ./test_utils)
 add_executable(test_bits test_bits.c)
 add_dependencies(tests test_bits)
 add_test(NAME test_bits COMMAND ./test_bits)
+
+add_executable(test_byteswap16 test_byteswap16.cpp)
+add_dependencies(tests test_byteswap16)
+target_link_libraries(test_byteswap16 PRIVATE utils GTest::gtest)
+add_test(NAME test_byteswap16 COMMAND ./test_byteswap16)
