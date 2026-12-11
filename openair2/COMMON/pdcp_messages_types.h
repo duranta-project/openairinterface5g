@@ -17,9 +17,6 @@
 #define RRC_DCCH_DATA_COPY_IND(mSGpTR)          (mSGpTR)->ittiMsg.rrc_dcch_data_copy_ind
 
 // gNB
-#define NR_RRC_DCCH_DATA_REQ(mSGpTR)            (mSGpTR)->ittiMsg.nr_rrc_dcch_data_req
-#define NR_RRC_DCCH_DATA_IND(mSGpTR)            (mSGpTR)->ittiMsg.nr_rrc_dcch_data_ind
-
 #define NR_RRC_RAW_PDCP(mSGpTR)                 (mSGpTR)->ittiMsg.nr_rrc_raw_pdcp
 
 //-------------------------------------------------------------------------------------------//
