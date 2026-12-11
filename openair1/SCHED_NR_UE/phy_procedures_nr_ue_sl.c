@@ -831,7 +831,9 @@ void phy_procedures_nrUE_SL_TX(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc
 
   const int samplesF_per_slot = NR_SYMBOLS_PER_SLOT * fp->ofdm_symbol_size;
   c16_t txdataF_buf[fp->nb_antennas_tx * samplesF_per_slot] __attribute__((aligned(32)));
-  memset(txdataF_buf, 0, sizeof(txdataF_buf));
+  // With no TX action, the modulator clears time samples without reading txdataF.
+  if (phy_data->sl_tx_action)
+    memset(txdataF_buf, 0, sizeof(txdataF_buf));
   c16_t *txdataF[fp->nb_antennas_tx]; /* workaround to be compatible with current txdataF usage in all tx procedures. */
   for (int i = 0; i < fp->nb_antennas_tx; ++i)
     txdataF[i] = &txdataF_buf[i * samplesF_per_slot];
