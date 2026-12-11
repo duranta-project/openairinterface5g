@@ -507,8 +507,7 @@ uint8_t sl_determine_sci_1a_len(uint16_t *num_subchannels,
   return sci_1a_len;
 }
 
-static void compute_params(int module_idP,
-                           SL_ResourcePool_params_t *pool,
+static void compute_params(SL_ResourcePool_params_t *pool,
                            psfch_params_t *psfch_params,
                            uint16_t pssch_start_subchannel,
                            uint16_t pssch_num_subchannels,
@@ -517,7 +516,6 @@ static void compute_params(int module_idP,
                            uint8_t cast_type,
                            uint16_t feedback_member_id)
 {
-  (void)module_idP;
   const NR_SL_ResourcePool_r16_t *resource_pool = pool->respool;
   if (!resource_pool || !resource_pool->sl_PSFCH_Config_r16
       || resource_pool->sl_PSFCH_Config_r16->present != NR_SetupRelease_SL_PSFCH_Config_r16_PR_setup)
@@ -600,8 +598,7 @@ static void compute_params(int module_idP,
   psfch_params->prb_ordinal_base = selected_subchannel * n_psfch_pssch * m_psfch_subch_slot + prb_offset;
 }
 
-static void configure_psfch_params_tx(int module_idP,
-                               NR_UE_MAC_INST_t *mac,
+static void configure_psfch_params_tx(NR_UE_MAC_INST_t *mac,
                                sl_nr_rx_indication_t *rx_ind,
                                int pdu_id)
 {
@@ -628,8 +625,7 @@ static void configure_psfch_params_tx(int module_idP,
     return;
   LOG_D(NR_MAC, "tx_frame %4u.%2u, ack_nack %d rx: %4u.%2u\n", tx_frame, tx_slot, ack_nack, rx_ind->sfn, rx_ind->slot);
   psfch_params_t psfch_params = {0};
-  compute_params(module_idP,
-                 mac->SL_MAC_PARAMS->sl_RxPool[0],
+  compute_params(mac->SL_MAC_PARAMS->sl_RxPool[0],
                  &psfch_params,
                  rx_slsch->pssch_start_subchannel,
                  rx_slsch->pssch_num_subchannels,
@@ -644,11 +640,8 @@ static void configure_psfch_params_tx(int module_idP,
                          rx_ind,
                          pdu_id,
                          psfch_period,
-                         tx_frame,
-                         tx_slot,
                          ack_nack,
                          &psfch_params,
-                         nr_slots_frame,
                          psfch_index);
 }
 
@@ -720,11 +713,8 @@ void fill_psfch_params_tx(NR_UE_MAC_INST_t *mac,
                           sl_nr_rx_indication_t *rx_ind,
                           int pdu_id,
                           long psfch_period,
-                          uint16_t frame,
-                          uint16_t slot,
                           uint8_t ack_nack,
                           psfch_params_t *psfch_params,
-                          const int nr_slots_frame,
                           int psfch_index)
 {
   NR_SL_BWP_Generic_r16_t *sl_bwp = mac->sl_bwp->sl_BWP_Generic_r16;
@@ -853,7 +843,7 @@ void update_harq_lists(NR_UE_MAC_INST_t *mac, frame_t frame, sub_frame_t slot, N
       harq->feedback_slot = -1;
       harq->is_waiting = false;
       if (harq->round >= HARQ_ROUND_MAX - 1) {
-        abort_nr_ue_sl_harq(mac, cur, UE);
+        abort_nr_ue_sl_harq(cur, UE);
       } else {
         id_list_push_back(&sched_ctrl->retrans_sl_harq, cur);
         harq->round++;
@@ -863,8 +853,7 @@ void update_harq_lists(NR_UE_MAC_INST_t *mac, frame_t frame, sub_frame_t slot, N
   }
 }
 
-void configure_psfch_params_rx(int module_idP,
-                            NR_UE_MAC_INST_t *mac,
+void configure_psfch_params_rx(NR_UE_MAC_INST_t *mac,
                             sl_nr_rx_config_request_t *rx_config)
 {
   const uint16_t slot = rx_config->slot;
@@ -908,8 +897,7 @@ void configure_psfch_params_rx(int module_idP,
       /* Each pending HARQ retains the identity and frequency allocation of
        * its actual PSSCH transmission.  Multiple HARQs may share this PSFCH
        * occasion, so derive every resource independently. */
-      compute_params(module_idP,
-                     mac->SL_MAC_PARAMS->sl_TxPool[0],
+      compute_params(mac->SL_MAC_PARAMS->sl_TxPool[0],
                      &psfch_params,
                      cur_harq->sched_pssch.pssch_start_subchannel,
                      cur_harq->sched_pssch.pssch_num_subchannels,
@@ -1080,7 +1068,7 @@ void nr_ue_process_mac_sl_pdu(int module_idP,
       && rx_pool_psfch->choice.setup && rx_pool_psfch->choice.setup->sl_PSFCH_Period_r16)
     psfch_period = psfch_periods[*rx_pool_psfch->choice.setup->sl_PSFCH_Period_r16];
   if (psfch_period && rx_slsch_pdu->harq_feedback) {
-    configure_psfch_params_tx(module_idP, mac, rx_ind, pdu_id);
+    configure_psfch_params_tx(mac, rx_ind, pdu_id);
   }
 
 
