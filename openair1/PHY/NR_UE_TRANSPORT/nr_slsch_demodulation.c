@@ -486,7 +486,7 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
                               rxF_ch_magc,
                               pusch_vars->rxdataF_comp,
                               nrOfLayers > 1 ? rho : NULL,
-                              (c16_t){.r = INT16_MAX},
+                              &(c16_t){.r = INT16_MAX},
                               qam_orders,
                               symbol,
                               pusch_vars->log2_maxh);

@@ -165,7 +165,7 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                      int output_shift,
                      uint32_t nvar,
                      uint16_t ptrs_symb_pos,
-                     c16_t cpe,
+                     const c16_t *cpe,
                      c16_t *rxFext_slot,
                      c16_t *chFext_slot,
                      const uint8_t mod_orders[rel15_ul->nrOfLayers])
@@ -515,7 +515,7 @@ typedef struct puschSymbolProc_s {
   int numSymbols;
   uint32_t nvar;
   uint16_t ptrs_symb_pos;
-  c16_t *ptrs_cpe;
+  const c16_t *ptrs_cpe;
   int beam_nb;
   // TODO: Remove assumption of contiguous ports after DAS is properly handled in beamforming
   uint16_t ant_port_start;
@@ -705,7 +705,7 @@ static void nr_pusch_symbol_processing(void *arg)
              rdata->log2_maxh + rdata->layers_attenuation,
              rdata->nvar,
              rdata->ptrs_symb_pos,
-             rdata->ptrs_cpe[symbol],
+             rdata->ptrs_cpe ? &rdata->ptrs_cpe[symbol] : NULL,
              rdata->rxFext_slot_mem,
              rdata->pusch_ch_est_dmrs_interpl_slot_mem,
              mod_orders);
@@ -1272,7 +1272,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
       rdata->llr_offset = llr_offset;
       rdata->log2_maxh = log2_maxh;
       rdata->ptrs_symb_pos = ptrs_info.ptrs_symbols;
-      rdata->ptrs_cpe = cpe;
+      rdata->ptrs_cpe = !is_ptrs && group_max_qam == 2 ? NULL : cpe;
       rdata->nvar = nvar;
       rdata->ant_port_start = ant_port_start;
       rdata->rxFext_slot_mem = rxFext_slot_mem;
