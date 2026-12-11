@@ -955,9 +955,14 @@ void olla_nack(const NR_bler_options_t *o, olla_stats_t *s)
   s->delta_olla = max(-(OLLA_MAX_DIV_SNR) - 0.001, s->delta_olla);
 }
 
+int olla_get_snrx10(const olla_stats_t *s)
+{
+  return s->snrx10_equiv + s->delta_olla * 10.f;
+}
+
 void olla_set_snr(const NR_bler_options_t *o, int snrx10, olla_stats_t *s, bool force)
 {
-  int current_snrx10 = s->snrx10_equiv + s->delta_olla * 10.f;
+  int current_snrx10 = olla_get_snrx10(s);
   bool good_channel = olla_get_current_bler(s) * 2 < o->target_bler;
   bool bad_channel = olla_get_current_bler(s) > o->target_bler * 2;
   if (force
