@@ -938,9 +938,12 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
   dlsch_pdu->pduBitmap = 0;
   NR_UE_DL_BWP_t *current_DL_BWP = mac->current_DL_BWP;
   nr_rnti_type_t rnti_type = get_rnti_type(mac, dci_ind->rnti);
-  /* Dedicated PDSCH-Config does not apply to P-RNTI PCCH or SIB1 acquisition: use common defaults. */
-  NR_PDSCH_Config_t *pdsch_config =
-      (rnti_type == TYPE_P_RNTI_ || !current_DL_BWP || mac->get_sib1) ? NULL : current_DL_BWP->pdsch_Config;
+  // SIB1 is the only SI-RNTI PDSCH received while SIB1 acquisition is pending. The pending
+  // acquisition must not change the other PDSCHs: it lasts after a handover when the target
+  // SIB1 is not decodable, and the RAR of the next random access would be lost.
+  const bool is_sib1 = rnti_type == TYPE_SI_RNTI_ && mac->get_sib1;
+  /* Dedicated PDSCH-Config does not apply to P-RNTI PCCH or SIB1: use common defaults. */
+  NR_PDSCH_Config_t *pdsch_config = (rnti_type == TYPE_P_RNTI_ || !current_DL_BWP || is_sib1) ? NULL : current_DL_BWP->pdsch_Config;
   if (dci_ind->ss_type == NR_SearchSpace__searchSpaceType_PR_common) {
     dlsch_pdu->BWPSize =
         mac->type0_PDCCH_CSS_config.num_rbs ? mac->type0_PDCCH_CSS_config.num_rbs : mac->sc_info.initial_dl_BWPSize;
@@ -1020,7 +1023,8 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
     return -1;
   }
 
-  dlsch_pdu->refPoint = mac->get_sib1 ? 1 : 0;
+  // TS 38.211 7.4.1.1.2: DMRS reference point is CORESET 0 only for SIB1 (SI-RNTI in Type0-PDCCH CSS)
+  dlsch_pdu->refPoint = is_sib1;
 
   /* TIME_DOM_RESOURCE_ASSIGNMENT */
   int dmrs_typeA_pos = mac->dmrs_TypeA_Position;
