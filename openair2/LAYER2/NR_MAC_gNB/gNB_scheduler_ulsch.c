@@ -2878,8 +2878,7 @@ static int collect_ul_candidates(gNB_MAC_INST *mac,
     cand.pending_bytes = B;
     cand.current_mcs = min(UE->mac_stats.ul.mcs, max_mcs_table);
     cand.max_mcs = max_mcs;
-    cand.delta_olla = sched_ctrl->ul_olla_stats.delta_olla;
-    cand.snrx10 = sched_ctrl->ul_olla_stats.snrx10_equiv;
+    cand.snrx10 = olla_get_snrx10(&sched_ctrl->ul_olla_stats);
     cand.sr_cnt = sched_ctrl->sr_cnt;
 
     LOG_D(NR_MAC,

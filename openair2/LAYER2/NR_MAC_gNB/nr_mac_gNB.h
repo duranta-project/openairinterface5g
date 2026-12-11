@@ -1108,7 +1108,6 @@ struct nr_ul_candidate {
   int sched_srs;
   uint32_t pending_bytes;
   float avg_throughput;
-  float delta_olla;
   int snrx10;
   int current_mcs;
   int max_mcs;
