@@ -1732,7 +1732,8 @@ void nr_ue_sidelink_scheduler(nr_sidelink_indication_t *sl_ind, NR_UE_MAC_INST_t
       mac->sl_prev_rx_slot = slot;
   }
 
-  const bool tx_slot_available = mac->is_synced && !is_psbch_slot && sl_ind->slot_type == SIDELINK_SLOT_TYPE_TX;
+  const bool sl_timing_ready = sl_mac->tx_sl_bch.status || sl_mac->rx_sl_bch.status;
+  const bool tx_slot_available = sl_timing_ready && !is_psbch_slot && sl_ind->slot_type == SIDELINK_SLOT_TYPE_TX;
   if (resource && tx_slot_available) {
     //Check if reserved slot or a sidelink resource configured in Rx/Tx resource pool timeresource bitmap
     nr_ue_sl_pssch_scheduler(mac, sl_ind, mac->sl_bwp, mac->sl_tx_res_pool, &tx_config, resource, &tti_action);
