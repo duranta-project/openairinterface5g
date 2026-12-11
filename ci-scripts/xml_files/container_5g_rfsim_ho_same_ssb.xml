@@ -1,0 +1,582 @@
+<!-- SPDX-License-Identifier: LicenseRef-CSSL-1.0 -->
+
+<!-- N2 and Xn handovers, rfsim, between two gNBs (CU-CP/CU-UP/DU) whose cells are on the same SSB frequency and send
+     their SSB at the same position, as in a network, Open5GS 5GC: N2 and Xn there and back triggered by telnet, then
+     8 A3-triggered handovers (Xn): the path loss of the link to the serving gNB jumps from 10 to 18 dB (SIR -8 dB), the
+     UE has to measure the neighbour, report A3 and get the handover command before T310 expires; any RRC
+     re-establishment fails the test -->
+
+<testCaseList>
+  <htmlTabName>SA TDD N2/Xn Handover, same SSB</htmlTabName>
+
+  <testCase>
+    <class>Pull_Local_Registry</class>
+    <desc>Pull Images from Local Registry</desc>
+    <node>localhost</node>
+    <images>oai-gnb-asan oai-nr-cuup-asan oai-nr-ue-asan</images>
+  </testCase>
+
+  <testCase>
+    <class>Create_Workspace</class>
+    <desc>Create new Workspace</desc>
+    <node>localhost</node>
+  </testCase>
+
+  <testCase>
+    <class>Deploy_Object</class>
+    <desc>Deploy Open5GS 5G CoreNetwork</desc>
+    <node>localhost</node>
+    <yaml_path>ci-scripts/yaml_files/5g_rfsimulator_ho_same_ssb</yaml_path>
+    <services>mongo open5gs oai-ext-dn</services>
+  </testCase>
+
+  <testCase>
+    <class>Deploy_Object</class>
+    <desc>Deploy OAI 5G CU-CP/CU-UP/DU 0 + UE RFsim SA</desc>
+    <node>localhost</node>
+    <yaml_path>ci-scripts/yaml_files/5g_rfsimulator_ho_same_ssb</yaml_path>
+    <services>oai-cucp-0 oai-cuup-0 oai-du-0 oai-nr-ue</services>
+  </testCase>
+
+  <testCase>
+    <class>Attach_UE</class>
+    <desc>Attach OAI UE (Wait for IP)</desc>
+    <id>rfsim5g_ue</id>
+    <node>localhost</node>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>Ping ext-dn from NR-UE</desc>
+    <id>rfsim5g_ue</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ext_dn</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 20 -i0.5</ping_args>
+    <ping_packetloss_threshold>80</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 50 -i 0.25</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Deploy_Object</class>
+    <desc>Deploy OAI 5G CU-CP/CU-UP/DU 1 RFsim SA</desc>
+    <node>localhost</node>
+    <yaml_path>ci-scripts/yaml_files/5g_rfsimulator_ho_same_ssb</yaml_path>
+    <services>oai-cucp-1 oai-cuup-1 oai-du-1</services>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>Sleep</desc>
+    <idle_sleep_time_in_sec>5</idle_sleep_time_in_sec>
+  </testCase>
+
+  <!-- HOP 1: N2 handover gNB-0 -> gNB-1 (telnet) -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 1 - Trigger N2 Handover gNB-0 -> gNB-1</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_n2_ho 1,1 | ncat 192.168.71.150 9090</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 1 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HOP 1 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 50 -i 0.25 -w25</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 1 - UE (1) connected to gNB-1 (DU 1234)?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.180 9090 | grep "1234"</command>
+  </testCase>
+
+  <!-- HOP 2: N2 handover gNB-1 -> gNB-0 (telnet) -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 2 - Trigger N2 Handover gNB-1 -> gNB-0</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_n2_ho 0,1 | ncat 192.168.71.180 9090</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 2 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HOP 2 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 50 -i 0.25 -w25</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 2 - UE (1) connected to gNB-0 (DU 3584)?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.150 9090 | grep "3584"</command>
+  </testCase>
+
+  <!-- HOP 3: XN handover gNB-0 -> gNB-1 (telnet) -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 3 - Trigger XN Handover gNB-0 -> gNB-1</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_xn_ho 1,1 | ncat 192.168.71.150 9090</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 3 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HOP 3 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 50 -i 0.25 -w25</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 3 - UE (1) connected to gNB-1 (DU 1234)?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.180 9090 | grep "1234"</command>
+  </testCase>
+
+  <!-- HOP 4: XN handover gNB-1 -> gNB-0 (telnet) -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 4 - Trigger XN Handover gNB-1 -> gNB-0</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_xn_ho 0,1 | ncat 192.168.71.180 9090</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 4 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HOP 4 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 50 -i 0.25 -w25</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 4 - UE (1) connected to gNB-0 (DU 3584)?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.150 9090 | grep "3584"</command>
+  </testCase>
+
+  <!-- HOP 5: A3 handover gNB-0 -> gNB-1 -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 5 - Path loss of the gNB-0 link 10 -> 18 dB: handover to gNB-1 on A3</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 0 ploss 18 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 5 - Sleep</desc>
+    <idle_sleep_time_in_sec>5</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 5 - UE (1) connected to gNB-1 (DU 1234)?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.180 9090 | grep "1234"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 5 - No RRC re-establishment (handover, not radio link failure)?</desc>
+    <node>localhost</node>
+    <command><![CDATA[! docker logs rfsim5g-oai-cucp-0 2>&1 | grep -q "Reestablishment RNTI" && ! docker logs rfsim5g-oai-cucp-1 2>&1 | grep -q "Reestablishment RNTI"]]></command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 5 - Restore the gNB-0 link (ploss 10)</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 0 ploss 10 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 5 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <!-- HOP 6: A3 handover gNB-1 -> gNB-0 -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 6 - Path loss of the gNB-1 link 10 -> 18 dB: handover to gNB-0 on A3</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 1 ploss 18 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 6 - Sleep</desc>
+    <idle_sleep_time_in_sec>5</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 6 - UE (1) connected to gNB-0 (DU 3584)?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.150 9090 | grep "3584"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 6 - No RRC re-establishment (handover, not radio link failure)?</desc>
+    <node>localhost</node>
+    <command><![CDATA[! docker logs rfsim5g-oai-cucp-0 2>&1 | grep -q "Reestablishment RNTI" && ! docker logs rfsim5g-oai-cucp-1 2>&1 | grep -q "Reestablishment RNTI"]]></command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 6 - Restore the gNB-1 link (ploss 10)</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 1 ploss 10 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 6 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <!-- HOP 7: A3 handover gNB-0 -> gNB-1 -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 7 - Path loss of the gNB-0 link 10 -> 18 dB: handover to gNB-1 on A3</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 0 ploss 18 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 7 - Sleep</desc>
+    <idle_sleep_time_in_sec>5</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 7 - UE (1) connected to gNB-1 (DU 1234)?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.180 9090 | grep "1234"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 7 - No RRC re-establishment (handover, not radio link failure)?</desc>
+    <node>localhost</node>
+    <command><![CDATA[! docker logs rfsim5g-oai-cucp-0 2>&1 | grep -q "Reestablishment RNTI" && ! docker logs rfsim5g-oai-cucp-1 2>&1 | grep -q "Reestablishment RNTI"]]></command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 7 - Restore the gNB-0 link (ploss 10)</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 0 ploss 10 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 7 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <!-- HOP 8: A3 handover gNB-1 -> gNB-0 -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 8 - Path loss of the gNB-1 link 10 -> 18 dB: handover to gNB-0 on A3</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 1 ploss 18 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 8 - Sleep</desc>
+    <idle_sleep_time_in_sec>5</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 8 - UE (1) connected to gNB-0 (DU 3584)?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.150 9090 | grep "3584"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 8 - No RRC re-establishment (handover, not radio link failure)?</desc>
+    <node>localhost</node>
+    <command><![CDATA[! docker logs rfsim5g-oai-cucp-0 2>&1 | grep -q "Reestablishment RNTI" && ! docker logs rfsim5g-oai-cucp-1 2>&1 | grep -q "Reestablishment RNTI"]]></command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 8 - Restore the gNB-1 link (ploss 10)</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 1 ploss 10 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 8 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <!-- HOP 9: A3 handover gNB-0 -> gNB-1 -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 9 - Path loss of the gNB-0 link 10 -> 18 dB: handover to gNB-1 on A3</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 0 ploss 18 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 9 - Sleep</desc>
+    <idle_sleep_time_in_sec>5</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 9 - UE (1) connected to gNB-1 (DU 1234)?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.180 9090 | grep "1234"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 9 - No RRC re-establishment (handover, not radio link failure)?</desc>
+    <node>localhost</node>
+    <command><![CDATA[! docker logs rfsim5g-oai-cucp-0 2>&1 | grep -q "Reestablishment RNTI" && ! docker logs rfsim5g-oai-cucp-1 2>&1 | grep -q "Reestablishment RNTI"]]></command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 9 - Restore the gNB-0 link (ploss 10)</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 0 ploss 10 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 9 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <!-- HOP 10: A3 handover gNB-1 -> gNB-0 -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 10 - Path loss of the gNB-1 link 10 -> 18 dB: handover to gNB-0 on A3</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 1 ploss 18 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 10 - Sleep</desc>
+    <idle_sleep_time_in_sec>5</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 10 - UE (1) connected to gNB-0 (DU 3584)?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.150 9090 | grep "3584"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 10 - No RRC re-establishment (handover, not radio link failure)?</desc>
+    <node>localhost</node>
+    <command><![CDATA[! docker logs rfsim5g-oai-cucp-0 2>&1 | grep -q "Reestablishment RNTI" && ! docker logs rfsim5g-oai-cucp-1 2>&1 | grep -q "Reestablishment RNTI"]]></command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 10 - Restore the gNB-1 link (ploss 10)</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 1 ploss 10 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 10 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <!-- HOP 11: A3 handover gNB-0 -> gNB-1 -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 11 - Path loss of the gNB-0 link 10 -> 18 dB: handover to gNB-1 on A3</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 0 ploss 18 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 11 - Sleep</desc>
+    <idle_sleep_time_in_sec>5</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 11 - UE (1) connected to gNB-1 (DU 1234)?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.180 9090 | grep "1234"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 11 - No RRC re-establishment (handover, not radio link failure)?</desc>
+    <node>localhost</node>
+    <command><![CDATA[! docker logs rfsim5g-oai-cucp-0 2>&1 | grep -q "Reestablishment RNTI" && ! docker logs rfsim5g-oai-cucp-1 2>&1 | grep -q "Reestablishment RNTI"]]></command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 11 - Restore the gNB-0 link (ploss 10)</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 0 ploss 10 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 11 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <!-- HOP 12: A3 handover gNB-1 -> gNB-0 -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 12 - Path loss of the gNB-1 link 10 -> 18 dB: handover to gNB-0 on A3</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 1 ploss 18 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 12 - Sleep</desc>
+    <idle_sleep_time_in_sec>5</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 12 - UE (1) connected to gNB-0 (DU 3584)?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.150 9090 | grep "3584"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 12 - No RRC re-establishment (handover, not radio link failure)?</desc>
+    <node>localhost</node>
+    <command><![CDATA[! docker logs rfsim5g-oai-cucp-0 2>&1 | grep -q "Reestablishment RNTI" && ! docker logs rfsim5g-oai-cucp-1 2>&1 | grep -q "Reestablishment RNTI"]]></command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 12 - Restore the gNB-1 link (ploss 10)</desc>
+    <node>localhost</node>
+    <command>echo channelmod modify 1 ploss 10 | ncat 192.168.71.190 8091</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 12 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>Ping NR-UE from ext-dn after the A3 handovers</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 50 -i 0.25 -w25</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Undeploy_Object</class>
+    <always_exec>true</always_exec>
+    <desc>Undeploy all OAI 5G stack</desc>
+    <node>localhost</node>
+    <yaml_path>ci-scripts/yaml_files/5g_rfsimulator_ho_same_ssb</yaml_path>
+    <analysis>
+      <services>oai-cucp-0=EndsWithBye oai-cuup-0=EndsWithBye oai-du-0=RetxCheck=15,100,100,100 oai-du-0=EndsWithBye oai-cucp-1=EndsWithBye oai-cuup-1=EndsWithBye oai-du-1=RetxCheck=15,100,100,100 oai-du-1=EndsWithBye oai-nr-ue</services>
+    </analysis>
+  </testCase>
+
+  <testCase>
+    <class>Clean_Test_Server_Images</class>
+    <always_exec>true</always_exec>
+    <desc>Clean Test Images on Test Server</desc>
+    <node>localhost</node>
+    <images>oai-gnb-asan oai-nr-cuup-asan oai-nr-ue-asan</images>
+  </testCase>
+
+</testCaseList>
