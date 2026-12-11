@@ -446,7 +446,7 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
                       int frame,
                       int slot,
                       nfapi_nr_uci_pucch_pdu_format_0_1_t *uci_pdu,
-                      nfapi_nr_pucch_pdu_t *pucch_pdu)
+                      const nfapi_nr_pucch_pdu_t *pucch_pdu)
 {
 #ifdef DEBUG_NR_PUCCH_RX
   printf(
@@ -497,7 +497,7 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
   // regardless of whether the frequency-hop distance is zero or not,
   // otherwise no intra-slot frequency hopping shall be assumed
   // uint8_t PUCCH_Frequency_Hopping = 0 ; // from higher layers
-  const bool intraSlotFrequencyHopping = pucch_pdu->prb_start != pucch_pdu->second_hop_prb;
+  const bool intraSlotFrequencyHopping = pucch_pdu->freq_hop_flag;
   const float inv_sqrt2 = 0.70710678118f; // 1 / sqrt(2)
   int64_t signal_energy = 0, signal_energy_ant0 = 0;
   uint8_t nb_re_pucch = pucch_pdu->prb_size * NR_NB_SC_PER_RB;
@@ -525,13 +525,15 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
   c16_t z_rx[16][MAX_SIZE_Z] = {0};
   c16_t z_dmrs_rx[16][MAX_SIZE_Z] = {0};
   c16_t z[16][12] = {0};
+  // PRB of the current hop
+  int prb_start = pucch_pdu->bwp_start + pucch_pdu->prb_start;
   for (int l = 0; l < nb_symbols; l++) { // extracting data and dmrs from rxdataF
     if (intraSlotFrequencyHopping && (l >= nb_symbols / 2)) { // intra-slot hopping enabled, we need
       // to calculate new offset PRB
-      pucch_pdu->prb_start = pucch_pdu->bwp_start + pucch_pdu->second_hop_prb;
+      prb_start = pucch_pdu->bwp_start + pucch_pdu->second_hop_prb;
     }
 
-    int re_offset = (l + pucch_pdu->start_symbol_index) * symb_sz + NR_NB_SC_PER_RB * pucch_pdu->prb_start;
+    int re_offset = (l + pucch_pdu->start_symbol_index) * symb_sz + NR_NB_SC_PER_RB * prb_start;
 
     for (int n = 0; n < NR_NB_SC_PER_RB; n++) {
       const int current_subcarrier = (l / 2) * NR_NB_SC_PER_RB + n;
@@ -581,8 +583,9 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
   signal_energy /= (nb_symbols * n_rx);
   signal_energy_ant0 /= nb_symbols;
   int pucch_power_dBtimes10 = 10 * dB_fixed(signal_energy);
-  int max_n0 = max(gNB->measurements.n0_subband_power_tot_dB[pucch_pdu->bwp_start + pucch_pdu->prb_start],
-                   gNB->measurements.n0_subband_power_tot_dB[pucch_pdu->bwp_start + pucch_pdu->second_hop_prb]);
+  int max_n0 = gNB->measurements.n0_subband_power_tot_dB[pucch_pdu->bwp_start + pucch_pdu->prb_start];
+  if (pucch_pdu->freq_hop_flag)
+    max_n0 = max(max_n0, gNB->measurements.n0_subband_power_tot_dB[pucch_pdu->bwp_start + pucch_pdu->second_hop_prb]);
   const int SNRtimes10 = pucch_power_dBtimes10 - (10 * max_n0);
 
   LOG_D(PHY,
