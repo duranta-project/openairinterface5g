@@ -14,15 +14,6 @@
 #include "common/utils/assertions.h"
 #include "common/utils/LOG/log.h"
 
-/* PRACH data samples are 32 bits wide (16bits for I/Q). Each packet contains
- * 840 samples for long sequence or 144 for short sequence. The payload length
- * is 840*16*2/8 octets.*/
-#ifdef FCN_1_2_6_EARLIER
-#define PRACH_PLAYBACK_BUFFER_BYTES (144 * 4L)
-#else
-#define PRACH_PLAYBACK_BUFFER_BYTES (840 * 4L)
-#endif
-
 // structure holding allocated memory for ports (multiple DUs) and sectors
 // (multiple CCs)
 static oran_port_instance_t gPortInst[XRAN_PORTS_NUM][XRAN_MAX_SECTOR_NR];
@@ -46,24 +37,6 @@ static uint32_t dl_uplane_buf_len(const struct xran_fh_config *fh_config)
   return iq + XRAN_MAX_SECTIONS_PER_SLOT * hdr;
 }
 
-static uint32_t get_nFpgaToSW_FTH_RxBufferLen(int mu)
-{
-  /* note: previous code checked MTU:
-   * mu <= 1: return mtu > XRAN_MTU_DEFAULT ? 13168 : XRAN_MTU_DEFAULT;
-   * mu == 3: return mtu > XRAN_MTU_DEFAULT ? 3328 : XRAN_MTU_DEFAULT;
-   * but I don't understand the interest: if the buffer is a big bigger, there
-   * is no problem, or we could just set the MTU size as buffer size?!
-   * Go with Max for the moment
-   */
-  if (mu <= 1) {
-    return 13168; /* 273*12*4 + 64*/
-  } else if (mu == 3) {
-    return 3328;
-  } else {
-    assert(false && "numerology not supported\n");
-  }
-}
-
 static uint32_t next_power_2(uint32_t num)
 {
   uint32_t power = 2;
@@ -72,7 +45,9 @@ static uint32_t next_power_2(uint32_t num)
   return power;
 }
 
-static uint32_t oran_allocate_uplane_buffers(
+/* DL U-plane buffers: xran attaches them to the mbufs it sends (zero copy), so they come from its buffer pools (DPDK
+ * memory, with an mbuf each) */
+static void oran_allocate_uplane_buffers(
     void *instHandle,
     struct xran_buffer_list list[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN],
     struct xran_flat_buffer buf[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN][XRAN_NUM_OF_SYMBOL_PER_SLOT],
@@ -111,7 +86,6 @@ static uint32_t oran_allocate_uplane_buffers(
     }
   }
   printf("xran_bm_allocate_buffer() hInstance %p poolIdx %u count %d\n", instHandle, pool, count);
-  return pool;
 }
 
 /* PRB maps of prb_map_cap elements, empty: oran_ul_cp()/oran_dl_cp()/oran_prach_cp() build them every slot. Plain memory:
@@ -177,18 +151,16 @@ static void oran_allocate_buffers(void *handle,
                                XRAN_DIR_DL,
                                XRAN_MAX_SECTIONS_PER_SLOT);
 
+  /* PUSCH/PRACH: no U-plane buffers, as an O-DU's xran leaves the received IQ in its RX mbufs and records them in the
+   * header of the PRB maps (sFrontHaulRxPacketCtrl), where xran_fh_rx_read_slot_ant()/xran_fh_rx_prach_read_slot_ant()
+   * read it */
   // PUSCH
-  const uint32_t rxBufSize = get_nFpgaToSW_FTH_RxBufferLen(fh_config->nNumerology[0]);
-  oran_allocate_uplane_buffers(pi->instanceHandle, bl->dst, bl->bufs.rx, xran_max_antenna_nr, rxBufSize);
   oran_allocate_cplane_buffers(bl->dstcp,
                                bl->bufs.rx_prbmap,
                                xran_max_antenna_nr,
                                XRAN_DIR_UL,
                                XRAN_MAX_SECTIONS_PER_SLOT);
-
   // PRACH
-  const uint32_t prachBufSize = PRACH_PLAYBACK_BUFFER_BYTES;
-  oran_allocate_uplane_buffers(pi->instanceHandle, bl->prachdst, bl->bufs.prach, xran_max_antenna_nr, prachBufSize);
   oran_allocate_cplane_buffers(bl->prachdstdecomp,
                                bl->bufs.prachdecomp,
                                xran_max_antenna_nr,
@@ -197,17 +169,15 @@ static void oran_allocate_buffers(void *handle,
 
   struct xran_buffer_list *src[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN];
   struct xran_buffer_list *srccp[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN];
-  struct xran_buffer_list *dst[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN];
+  struct xran_buffer_list *dst[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN] = {0};
   struct xran_buffer_list *dstcp[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN];
-  struct xran_buffer_list *prachdst[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN];
+  struct xran_buffer_list *prachdst[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN] = {0};
   struct xran_buffer_list *prachdstdecomp[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN];
   for (uint32_t a = 0; a < XRAN_MAX_ANTENNA_NR; ++a) {
     for (uint32_t j = 0; j < XRAN_N_FE_BUF_LEN; ++j) {
       src[a][j] = &bl->src[a][j];
       srccp[a][j] = &bl->srccp[a][j];
-      dst[a][j] = &bl->dst[a][j];
       dstcp[a][j] = &bl->dstcp[a][j];
-      prachdst[a][j] = &bl->prachdst[a][j];
       prachdstdecomp[a][j] = &bl->prachdstdecomp[a][j];
     }
   }
