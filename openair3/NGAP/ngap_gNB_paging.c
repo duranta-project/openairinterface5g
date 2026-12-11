@@ -126,15 +126,15 @@ void free_ng_paging(ngap_paging_ind_t *msg)
 /** @brief Decode NGAP Paging message (9.2.4.1 of 3GPP TS 38.413)
  * @param out Pointer to output structure to fill
  * @param pdu Pointer to NGAP PDU containing the Paging message
- * @return true on success, false on failure */
-bool decode_ng_paging(ngap_paging_ind_t *out, const NGAP_NGAP_PDU_t *pdu)
+ * @return 0 on success, -1 on failure */
+int decode_ng_paging(ngap_paging_ind_t *out, const NGAP_NGAP_PDU_t *pdu)
 {
   DevAssert(pdu != NULL);
   DevAssert(out != NULL);
 
   if (pdu->present != NGAP_NGAP_PDU_PR_initiatingMessage) {
     NGAP_ERROR("Invalid PDU present value for Paging message\n");
-    return false;
+    return -1;
   }
 
   const NGAP_Paging_t *container = &pdu->choice.initiatingMessage->value.choice.Paging;
@@ -154,7 +154,7 @@ bool decode_ng_paging(ngap_paging_ind_t *out, const NGAP_NGAP_PDU_t *pdu)
     OCTET_STRING_TO_INT32(&fiveG_S_TMSI->fiveG_TMSI, s_tmsi->m_tmsi);
   } else {
     NGAP_ERROR("Unsupported UE Paging Identity type\n");
-    return false;
+    return -1;
   }
 
   // TAI List for Paging (M)
@@ -164,7 +164,7 @@ bool decode_ng_paging(ngap_paging_ind_t *out, const NGAP_NGAP_PDU_t *pdu)
   int tai_count = ie->value.choice.TAIListForPaging.list.count;
   if (tai_count < 1 || tai_count > NGAP_MAX_NO_TAI_PAGING) {
     NGAP_ERROR("Invalid TAI list count: %d (must be 1..%d)\n", tai_count, NGAP_MAX_NO_TAI_PAGING);
-    return false;
+    return -1;
   }
 
   out->n_tai = 0;
@@ -255,7 +255,7 @@ bool decode_ng_paging(ngap_paging_ind_t *out, const NGAP_NGAP_PDU_t *pdu)
 
   NGAP_DEBUG("Decoded Paging: m_tmsi=0x%08x, TAI=%d", s_tmsi->m_tmsi, out->n_tai);
 
-  return true;
+  return 0;
 }
 
 /** @brief Check equality of two NGAP paging indication structures

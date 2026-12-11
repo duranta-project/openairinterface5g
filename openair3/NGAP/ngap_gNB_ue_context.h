@@ -42,8 +42,8 @@ typedef struct ngap_gNB_ue_context_s {
   uint64_t amf_ue_ngap_id;
 
   /* Stream used for this particular UE */
-  int32_t tx_stream;
-  int32_t rx_stream;
+  uint16_t tx_stream;
+  uint16_t rx_stream;
 
   /* Current UE state. */
   ngap_ue_state ue_state;
