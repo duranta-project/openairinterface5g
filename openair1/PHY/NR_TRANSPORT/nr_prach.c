@@ -495,7 +495,9 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
     uint64_t energy;
     uint distance;
     uint preamble;
-  } max = {0, UINT_MAX, 0};
+    uint64_t root_energy; // correlation energy over all the delays of the root of the preamble
+  } max = {0, UINT_MAX, 0, 0};
+  uint64_t root_energy = 0;
 
   for (int preamble_index = 0; preamble_index < 64; preamble_index++) {
     if (LOG_DEBUGFLAG(DEBUG_PRACH)) {
@@ -592,6 +594,9 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
           prach_ifft[i] += squaredMod(tmp);
         }
       }
+      root_energy = 0;
+      for (int i = 0; i < dft_sz; i++)
+        root_energy += prach_ifft[i];
     }
 
     // Search window of this preamble: its cyclic shift converted to IFFT bins
@@ -602,6 +607,7 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
         max.energy = search[i];
         max.distance = i;
         max.preamble = preamble_index;
+        max.root_energy = root_energy;
         LOG_D(NR_PHY_RACH,
               "preamble_index %d, delay %d en %d dB/10\n",
               preamble_index,
@@ -630,6 +636,10 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
   // Energy normalized over the IFFT size and the receive antennas (-900, i.e. 0 in dB x10, for an empty occasion)
   rx_prach_out_t out = {.max_preamble_energy = dB_fixed_times10(max.energy / (dft_sz * nb_rx))};
   if (max.energy > 0) {
+    // A preamble concentrates the energy of its root on a few delays. The correlation with the preamble of another root
+    // (e.g. a UE of a neighbour cell) has a constant magnitude over all the delays (N_ZC prime): it has no peak, but it
+    // can exceed an absolute threshold when the SNR is high.
+    out.is_peak = max.energy * dft_sz >= PRACH_PEAK_TO_MEAN * max.root_energy;
     out.max_preamble = max.preamble;
     out.max_preamble_delay_raw = max.distance;
     const uint32_t raw_delay = out.max_preamble_delay_raw;

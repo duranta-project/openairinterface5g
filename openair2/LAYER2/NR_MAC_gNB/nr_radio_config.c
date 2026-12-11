@@ -2022,7 +2022,8 @@ static NR_PUCCH_Config_t *config_pucch(const nr_mac_config_t *configuration,
                                        int scs,
                                        int uid)
 {
-  if(uecap) {
+  // phy-ParametersFRX-Diff is optional in the UE capabilities
+  if (uecap && uecap->phy_Parameters.phy_ParametersFRX_Diff) {
     long *pucch_F0_2WithoutFH = uecap->phy_Parameters.phy_ParametersFRX_Diff->pucch_F0_2WithoutFH;
     AssertFatal(pucch_F0_2WithoutFH == NULL,
                 "UE does not support PUCCH F0 without frequency hopping. Current configuration is without FH\n");

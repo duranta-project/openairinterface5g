@@ -1483,13 +1483,12 @@ int rrc_gNB_process_Handover_Request(gNB_RRC_INST *rrc, ngap_handover_request_t 
      and take it into use as defined in TS 33.501 */
   set_UE_security_algos(rrc, UE, &msg->security_capabilities);
   UE->nh_ncc = msg->security_context.next_hop_chain_count;
-  memcpy(UE->nh, msg->security_context.next_hop, SECURITY_KEY_LENGTH);
-  // Reset KgNB
-  memset(UE->kgnb, 0, SECURITY_KEY_LENGTH);
-  // Derive KgNB*
+  // Derive KgNB* from the NH: the {NH, NCC} pair is then used, the next handover derives from KgNB until the
+  // AMF provides a fresh pair (Path Switch Request Acknowledge), TS 33.501 6.9.2.3
   const nr_rrc_cell_info_t *cell_info = &cell->info;
   uint32_t ssb_arfcn = get_ssb_arfcn(cell);
-  nr_derive_key_ng_ran_star(cell_info->pci, ssb_arfcn, UE->nh, UE->kgnb);
+  nr_derive_key_ng_ran_star(cell_info->pci, ssb_arfcn, msg->security_context.next_hop, UE->kgnb);
+  memset(UE->nh, 0, SECURITY_KEY_LENGTH);
   UE->as_security_active = true;
   // Activate SRBs
   activate_srb(UE, SRB1);

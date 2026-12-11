@@ -38,5 +38,7 @@ sss_detection_result_t rx_sss_nr(nr_sss_params_t *params,
                                  pss_detection_result_t *pss,
                                  int target_Nid_cell,
                                  c16_t rxdataF[NR_N_SYMBOLS_SSB][params->nb_antennas_rx][params->ofdm_symbol_size]);
+// SSS sequence d_sss(n) of a cell, TS 38.211 7.4.2.3.1
+void nr_sss_sequence(int Nid_cell, int16_t d_sss[LENGTH_SSS_NR]);
 
 #endif /* SSS_NR_H */
