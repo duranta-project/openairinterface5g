@@ -2412,6 +2412,20 @@ static void rrc_gNB_generate_UECapabilityEnquiry(gNB_RRC_INST *rrc, gNB_RRC_UE_t
   nr_rrc_transfer_protected_rrc_message(rrc, ue, DL_SCH_LCID_DCCH, msg_id, buffer, size);
 }
 
+static bool validate_gnb_cu_du_ue_id(uint32_t cu_ue_id, uint32_t du_ue_id)
+{
+  if (!cu_exists_f1_ue_data(cu_ue_id)) {
+    LOG_E(NR_RRC, "unexpected/unknown CU UE ID %u received\n", cu_ue_id);
+    return false;
+  }
+  f1_ue_data_t ued = cu_get_f1_ue_data(cu_ue_id);
+  if (ued.secondary_ue != du_ue_id) {
+    LOG_E(NR_RRC, "unexpected DU UE ID: received %u, expected %u\n", du_ue_id, ued.secondary_ue);
+    return false;
+  }
+  return true;
+}
+
 static int rrc_gNB_decode_dcch(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *msg)
 {
   /* we look up by CU UE ID! Do NOT change back to RNTI! */
@@ -3815,6 +3829,9 @@ static void srb_max_count_reached(gNB_RRC_INST *rrc, const nr_rrc_pdcp_srb_max_c
 
 static void rrc_gNB_process_raw_pdcp(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *msg)
 {
+  if (!validate_gnb_cu_du_ue_id(msg->gNB_CU_ue_id, msg->gNB_DU_ue_id))
+    return;
+
   uint8_t pdcp_processed[9000];
   nr_pdcp_integrity_data_t integrity;
   uint32_t rcvd_count = 0;
