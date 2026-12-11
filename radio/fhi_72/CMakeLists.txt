@@ -45,7 +45,7 @@ elseif(NOT xran_FOUND AND xran_DOWNLOAD)
   ExternalProject_Add(extern_xran
       PREFIX ${CMAKE_BINARY_DIR}/.deps
       GIT_REPOSITORY https://github.com/openairinterface/o-du-phy.git
-      GIT_TAG ${K_VERSION}
+      GIT_TAG prb-map-section
       CONFIGURE_COMMAND ""  # nothing to configure
       BUILD_COMMAND cd fhi_lib/lib && WIRELESS_SDK_TOOLCHAIN=gcc RTE_SDK=${dpdk_fh_PREFIX} XRAN_DIR=.. make XRAN_LIB_SO=1
       BUILD_IN_SOURCE ON
