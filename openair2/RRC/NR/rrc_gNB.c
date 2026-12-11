@@ -2421,8 +2421,23 @@ static void rrc_gNB_generate_UECapabilityEnquiry(gNB_RRC_INST *rrc, gNB_RRC_UE_t
   nr_rrc_transfer_protected_rrc_message(rrc, ue, DL_SCH_LCID_DCCH, msg_id, buffer, size);
 }
 
+#define RETURN_IF_UNKNOWN_GNB_CU_DU_UE_ID(cU_uE_iD, dU_uE_iD)                                      \
+  do {                                                                                             \
+    if (!cu_exists_f1_ue_data(cU_uE_iD)) {                                                         \
+      LOG_E(NR_RRC, "unexpected/unknown CU UE ID %u received\n", cU_uE_iD);                        \
+      return -1;                                                                                   \
+    }                                                                                              \
+    f1_ue_data_t dD = cu_get_f1_ue_data(cU_uE_iD);                                                 \
+    if (dD.secondary_ue != dU_uE_iD) {                                                             \
+      LOG_E(NR_RRC, "unexpected DU UE ID %u received (expected %u)\n", dD.secondary_ue, dU_uE_iD); \
+      return -1;                                                                                   \
+    }                                                                                              \
+  } while (0)
+
 static int rrc_gNB_decode_dcch(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *msg)
 {
+  RETURN_IF_UNKNOWN_GNB_CU_DU_UE_ID(msg->gNB_CU_ue_id, msg->gNB_DU_ue_id);
+
   /* we look up by CU UE ID! Do NOT change back to RNTI! */
   rrc_gNB_ue_context_t *ue_context_p = rrc_gNB_get_ue_context(rrc, msg->gNB_CU_ue_id);
   if (!ue_context_p) {

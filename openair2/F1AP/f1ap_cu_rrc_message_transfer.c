@@ -84,13 +84,6 @@ int CU_handle_UL_RRC_MESSAGE_TRANSFER(instance_t instance, sctp_assoc_t assoc_id
     return -1;
   }
 
-  /* TODO relevant? should be in RRC? */
-  if (!cu_exists_f1_ue_data(msg.gNB_CU_ue_id)) {
-    LOG_E(F1AP, "unknown CU UE ID %d\n", msg.gNB_CU_ue_id);
-    free_ul_rrc_message_transfer(&msg);
-    return -1;
-  }
-
   // create an ITTI message and copy SDU
   MessageDef *message_p = itti_alloc_new_message(TASK_CU_F1, 0, F1AP_UL_RRC_MESSAGE);
   message_p->ittiMsgHeader.originInstance = assoc_id;
