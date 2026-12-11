@@ -3569,6 +3569,7 @@ void *rrc_nrue(void *notUsed)
 
   case NR_RRC_RAW_PDCP:
     nr_rrc_ue_process_raw_pdcp(rrc, &NR_RRC_RAW_PDCP(msg_p));
+    free(NR_RRC_RAW_PDCP(msg_p).buffer);
     break;
 
   case NAS_KENB_REFRESH_REQ:
