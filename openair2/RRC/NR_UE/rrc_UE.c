@@ -3016,7 +3016,15 @@ static int nr_rrc_ue_decode_dcch(NR_UE_RRC_INST_t *rrc,
             rrc->reconfig_after_reestab = false;
           }
           nr_rrc_ue_process_rrcReconfiguration(rrc, gNB_indexP, c1->choice.rrcReconfiguration);
-          nr_rrc_ue_generate_RRCReconfigurationComplete(rrc, Srb_id, c1->choice.rrcReconfiguration->rrc_TransactionIdentifier);
+          const int tid = c1->choice.rrcReconfiguration->rrc_TransactionIdentifier;
+          // reconfigurationWithSync: the MAC applies it asynchronously. Submitted now, the complete could be sent in the
+          // source cell before the MAC switches to the target, and be lost: submit it when the random access succeeds.
+          if (nr_timer_is_active(&rrc->timers_and_constants.T304)) {
+            rrc->ho_complete_pending = true;
+            rrc->ho_complete_tid = tid;
+          } else {
+            nr_rrc_ue_generate_RRCReconfigurationComplete(rrc, Srb_id, tid);
+          }
         } break;
 
         case NR_DL_DCCH_MessageType__c1_PR_rrcResume:
@@ -3348,6 +3356,10 @@ static void nr_rrc_handle_ra_indication(NR_UE_RRC_INST_t *rrc, bool ra_succeeded
     if (nr_timer_is_active(&timers->T304))
       nr_timer_stop(&timers->T304);
     nr_rrc_clear_ho_source(rrc);
+    if (rrc->ho_complete_pending) {
+      rrc->ho_complete_pending = false;
+      nr_rrc_ue_generate_RRCReconfigurationComplete(rrc, 1, rrc->ho_complete_tid); // reconfigurationWithSync comes on SRB1
+    }
 
     // TODO apply the parts of the CQI reporting configuration,
     // the scheduling request configuration and the sounding RS
@@ -3796,6 +3808,7 @@ void handle_rlf_detection(NR_UE_RRC_INST_t *rrc)
 /** @brief T304 expiry (TS 38.331 5.3.5.8.3, non-DAPS): revert back to the source PCell and initiate re-establishment */
 void handle_t304_expiry(NR_UE_RRC_INST_t *rrc)
 {
+  rrc->ho_complete_pending = false;
   // MAC: release rach-ConfigDedicated, revert back to the source PCell
   nr_mac_rrc_message_t rrc_msg = {0};
   rrc_msg.payload_type = NR_MAC_RRC_CONFIG_RESET;

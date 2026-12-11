@@ -253,6 +253,9 @@ typedef struct NR_UE_RRC_INST_s {
   Rrc_State_NR_t nrRrcState;
   // flag to identify 1st reconfiguration after reestablishment
   bool reconfig_after_reestab;
+  // RRCReconfigurationComplete of a reconfigurationWithSync, submitted when the random access to the target cell succeeds
+  bool ho_complete_pending;
+  int ho_complete_tid;
   // 5G-S-TMSI
   uint64_t fiveG_S_TMSI;
   // Frame timing received from MAC
