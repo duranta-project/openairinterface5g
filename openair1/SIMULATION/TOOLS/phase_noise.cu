@@ -132,13 +132,13 @@ void add_noise_cuda(const float **r_re,
                     void *h_r_sig_void,
                     void *h_output_temp_void)
 {
-  float2 *d_r_sig = (float2 *)d_r_sig_void;
   short2 *d_output_sig = (short2 *)d_output_sig_void;
   curandState_t *d_curand_states = (curandState_t *)d_curand_states_void;
 
   float2 *kernel_input_ptr;
 
 #if defined(USE_UNIFIED_MEMORY)
+  float2 *d_r_sig = (float2 *)d_r_sig_void;
   for (int ii = 0; ii < nb_rx; ii++) {
     for (int i = 0; i < num_samples; i++) {
       d_r_sig[ii * num_samples + i] = make_float2(r_re[ii][i], r_im[ii][i]);
@@ -154,6 +154,7 @@ void add_noise_cuda(const float **r_re,
   }
   kernel_input_ptr = h_r_sig;
 #else // EXPLICIT COPY
+  float2 *d_r_sig = (float2 *)d_r_sig_void;
   float2 *h_r_sig = (float2 *)h_r_sig_void;
   for (int ii = 0; ii < nb_rx; ii++) {
     for (int i = 0; i < num_samples; i++) {

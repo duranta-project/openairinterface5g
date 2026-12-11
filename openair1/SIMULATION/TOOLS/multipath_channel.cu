@@ -153,19 +153,18 @@ void multipath_channel_cuda(float **rx_sig_re,
                             void *d_channel_coeffs_void,
                             void *h_tx_sig_pinned_void)
 {
-  float *d_tx_sig = (float *)d_tx_sig_void;
   float2 *d_rx_sig = (float2 *)d_rx_sig_void;
   float2 *d_channel_coeffs = (float2 *)d_channel_coeffs_void;
   int num_samples = length - (int)channel_offset;
   float *kernel_input_ptr;
 
-  const int padding_len = channel_length - 1;
-  const size_t total_padded_tx_bytes = nb_tx * (num_samples + padding_len) * 2 * sizeof(float);
-
 #if defined(USE_UNIFIED_MEMORY) || defined(USE_ATS_MEMORY)
   kernel_input_ptr = (float *)h_tx_sig_pinned_void;
 #else // EXPLICIT COPY
+  float *d_tx_sig = (float *)d_tx_sig_void;
   float *h_tx_sig_pinned = (float *)h_tx_sig_pinned_void;
+  const int padding_len = channel_length - 1;
+  const size_t total_padded_tx_bytes = nb_tx * (num_samples + padding_len) * 2 * sizeof(float);
   CHECK_CUDA(cudaMemcpy(d_tx_sig, h_tx_sig_pinned, total_padded_tx_bytes, cudaMemcpyHostToDevice));
   kernel_input_ptr = d_tx_sig;
 #endif

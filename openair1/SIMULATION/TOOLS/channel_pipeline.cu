@@ -245,14 +245,13 @@ void run_channel_pipeline_cuda(c16_t **output_signal,
   curandState_t *d_curand_states = (curandState_t *)d_curand_states_void;
   float2 *d_channel_coeffs = (float2 *)d_channel_coeffs_void;
 
-  const int padding_len = channel_length - 1;
-  const size_t padded_stride_bytes = (num_samples + padding_len) * 2 * sizeof(float);
-  const size_t total_padded_tx_bytes = nb_tx * padded_stride_bytes;
-
   float *kernel_input_ptr;
 #if defined(USE_UNIFIED_MEMORY) || defined(USE_ATS_MEMORY)
   kernel_input_ptr = (float *)h_tx_sig_pinned_void;
 #else
+  const int padding_len = channel_length - 1;
+  const size_t padded_stride_bytes = (num_samples + padding_len) * 2 * sizeof(float);
+  const size_t total_padded_tx_bytes = nb_tx * padded_stride_bytes;
   float *d_tx_sig = (float *)d_tx_sig_void;
   float *h_tx_sig_pinned = (float *)h_tx_sig_pinned_void;
   CHECK_CUDA(cudaMemcpy(d_tx_sig, h_tx_sig_pinned, total_padded_tx_bytes, cudaMemcpyHostToDevice));
