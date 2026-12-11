@@ -1864,23 +1864,25 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
   // layers." which is not the case here.
   nr_add_msg3(cell, frameP, slotP, UE, (uint8_t *)&tx_req->TLVs[0].value.direct[0], beam.idx);
 
-  if (!ra->cfra) {
-    LOG_D(NR_MAC,
-          "UE %04x: %d.%d: Setting RA-Msg3 reception for SFN.Slot %d.%d\n",
-          UE->rnti,
-          frameP,
-          slotP,
-          ra->Msg3_frame,
-          ra->Msg3_slot);
+  LOG_D(NR_MAC,
+        "UE %04x: %d.%d: Setting RA-Msg3 reception for SFN.Slot %d.%d\n",
+        UE->rnti,
+        frameP,
+        slotP,
+        ra->Msg3_frame,
+        ra->Msg3_slot);
 
-    // Start RA contention resolution timer in Msg3 transmission slot (current slot + K2)
-    // 3GPP TS 38.321 Section 5.1.5 Contention Resolution
-    start_ra_contention_resolution_timer(
-        ra,
-        scc->uplinkConfigCommon->initialUplinkBWP->rach_ConfigCommon->choice.setup->ra_ContentionResolutionTimer,
-        *ul_bwp->tdaList_Common->list.array[ra->Msg3_tda_id]->k2 + get_NTN_Koffset(scc),
-        ul_bwp->scs);
-
+  const int k2 = *ul_bwp->tdaList_Common->list.array[ra->Msg3_tda_id]->k2 + get_NTN_Koffset(scc);
+  start_ra_contention_resolution_timer(
+      ra,
+      scc->uplinkConfigCommon->initialUplinkBWP->rach_ConfigCommon->choice.setup->ra_ContentionResolutionTimer,
+      k2,
+      ul_bwp->scs);
+  if (ra->cfra) {
+    // Allow the RAR window to close and the UE to reach another PRACH occasion for its SSB.
+    const int association_slots = cc->association_period * cc->prach_info.x * n_slots_frame;
+    const int retry_slots = get_response_window(rrc_ra_ResponseWindow) + association_slots + 2 * k2;
+    ra->contention_resolution_timer = max(ra->contention_resolution_timer, retry_slots);
   }
 
   tx_req->PDU_index = pduindex;
@@ -2256,6 +2258,8 @@ void nr_schedule_RA(gNB_MAC_INST *mac,
   // releasing a UE modifies access_ue_list: collect them and release after the loop
   rnti_t to_release[NR_NB_RA_PROC_MAX];
   int num_release = 0;
+  rnti_t to_complete[NR_NB_RA_PROC_MAX];
+  int num_complete = 0;
   FOR_EACH_RA_UE(&mac->UE_info, UE) {
     if (UE->pcell != cell)
       continue;
@@ -2266,6 +2270,12 @@ void nr_schedule_RA(gNB_MAC_INST *mac,
     // Check RA Contention Resolution timer
     if (ra->ra_type == RA_4_STEP && ra->ra_state >= nrRA_WAIT_Msg3) {
       ra->contention_resolution_timer--;
+      if (ra->cfra && ra->contention_resolution_timer == 0) {
+        // nothing received on the RAR grant and no repeated preamble: assume the UE got the RAR
+        LOG_W(NR_MAC, "UE %04x: nothing received after CFRA RAR, completing CFRA\n", UE->rnti);
+        to_complete[num_complete++] = UE->rnti;
+        continue;
+      }
       if (ra->contention_resolution_timer == 0) {
         LOG_W(NR_MAC, "(%d.%d) RA Contention Resolution timer expired for UE 0x%04x, RA procedure failed...\n", frameP, slotP, UE->rnti);
         bool requested = false;
@@ -2298,5 +2308,7 @@ void nr_schedule_RA(gNB_MAC_INST *mac,
     DevAssert(UE); // must exist, otherwise would not be handled here
     release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
   }
+  for (int i = 0; i < num_complete; i++)
+    nr_mac_complete_cfra(mac, cell, find_ra_ue(&mac->UE_info, to_complete[i]), frameP);
   stop_meas(&cell->schedule_ra);
 }
