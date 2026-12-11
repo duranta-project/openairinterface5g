@@ -18,6 +18,7 @@
 #include "LAYER2/NR_MAC_UE/nr_sl_slot_bitmap.h"
 
 /* utils */
+#include "common/utils/bits.h"
 #include "assertions.h"
 #include "oai_asn1.h"
 #include "SIMULATION/TOOLS/sim.h" // for taus
@@ -498,60 +499,67 @@ size_t sl_abs_slot_to_bit_pos(uint64_t abs_slot, size_t phy_map_sz)
   return (size_t)(abs_slot % phy_map_sz);
 }
 
+/* Count only meaningful MSB-first bitmap bits; padding is not part of the pool. */
+static size_t sl_count_slots_before(const SL_ResourcePool_params_t *pool, size_t end_slot)
+{
+  size_t sl_slot_count = pool->sl_slot_counts[end_slot / 8];
+  if (end_slot % 8) {
+    const uint32_t leading_bits = pool->phy_sl_bitmap.buf[end_slot / 8] >> (8 - end_slot % 8);
+    sl_slot_count += count_bits(&leading_bits, 1);
+  }
+  return sl_slot_count;
+}
+
 /* Return the global ordinal k of a resource-pool slot (TS 38.213 16.3), or -1
  * when abs_slot is not in the pool.  Unlike a bitmap-local index, k continues
  * across bitmap repetitions, so the PSFCH phase is not restarted every cycle. */
-static int64_t sl_pool_slot_ordinal(const BIT_STRING_t *phy_sl_bitmap, size_t phy_map_sz, uint64_t abs_slot)
+static int64_t sl_pool_slot_ordinal(const SL_ResourcePool_params_t *pool, size_t phy_map_sz, uint64_t abs_slot)
 {
+  const BIT_STRING_t *phy_sl_bitmap = &pool->phy_sl_bitmap;
   if (phy_map_sz == 0)
     return -1;
   const size_t bit_pos = sl_abs_slot_to_bit_pos(abs_slot, phy_map_sz);
   if (!get_bit_from_map(phy_sl_bitmap->buf, bit_pos))
     return -1;
-  size_t slots_per_cycle = 0;
-  size_t slots_before = 0;
-  for (size_t p = 0; p < phy_map_sz; p++) {
-    if (get_bit_from_map(phy_sl_bitmap->buf, p)) {
-      slots_per_cycle++;
-      if (p < bit_pos)
-        slots_before++;
-    }
-  }
+  const size_t slots_per_cycle = sl_count_slots_before(pool, phy_map_sz);
+  const size_t slots_before = sl_count_slots_before(pool, bit_pos);
   return (int64_t)((abs_slot / phy_map_sz) * slots_per_cycle + slots_before);
 }
 
 /* TS 38.213 16.3 uses the zero-based resource-pool slot index k for the
  * PSFCH-period test: t'^SL_k carries PSFCH when k mod N_PSSCH^PSFCH is zero. */
-bool sl_slot_carries_psfch(const BIT_STRING_t *phy_sl_bitmap, size_t phy_map_sz,
+bool sl_slot_carries_psfch(const SL_ResourcePool_params_t *pool, size_t phy_map_sz,
                            uint64_t abs_slot, uint8_t psfch_period)
 {
   if (psfch_period == 0)
     return false;
-  const int64_t k = sl_pool_slot_ordinal(phy_sl_bitmap, phy_map_sz, abs_slot);
+  const int64_t k = sl_pool_slot_ordinal(pool, phy_map_sz, abs_slot);
   return k >= 0 && (k % psfch_period) == 0;
 }
 
 /* Find the first PSFCH occasion at least sl-MinTimeGapPSFCH resource-pool slots
  * after the PSSCH slot, as required by TS 38.213 16.3. */
-int64_t get_feedback_abs_slot(const BIT_STRING_t *phy_sl_bitmap, size_t phy_map_sz,
+int64_t get_feedback_abs_slot(const SL_ResourcePool_params_t *pool, size_t phy_map_sz,
                               uint64_t tx_abs_slot, uint8_t min_time_gap, uint8_t psfch_period)
 {
+  const BIT_STRING_t *phy_sl_bitmap = &pool->phy_sl_bitmap;
   if (psfch_period == 0 || phy_map_sz == 0)
     return -1;
-  size_t slots_per_cycle = 0;
-  for (size_t p = 0; p < phy_map_sz; p++)
-    slots_per_cycle += get_bit_from_map(phy_sl_bitmap->buf, p) != 0;
+  const size_t slots_per_cycle = sl_count_slots_before(pool, phy_map_sz);
   if (slots_per_cycle == 0)
     return -1;
   const size_t cycles = 1 + (min_time_gap + psfch_period) / slots_per_cycle;
+  // Carry the global pool ordinal forward instead of rescanning the bitmap for each candidate.
+  uint64_t next_ordinal = (tx_abs_slot / phy_map_sz) * slots_per_cycle
+                          + sl_count_slots_before(pool, tx_abs_slot % phy_map_sz + 1);
   size_t pool_slots_after_pssch = 0;
   for (size_t i = 1; i <= cycles * phy_map_sz; i++) {
     const uint64_t cand = tx_abs_slot + i;
-    if (sl_pool_slot_ordinal(phy_sl_bitmap, phy_map_sz, cand) < 0)
+    if (!get_bit_from_map(phy_sl_bitmap->buf, cand % phy_map_sz))
       continue;
+    const uint64_t ordinal = next_ordinal++;
     pool_slots_after_pssch++;
-    if (pool_slots_after_pssch >= min_time_gap
-        && sl_slot_carries_psfch(phy_sl_bitmap, phy_map_sz, cand, psfch_period))
+    if (pool_slots_after_pssch >= min_time_gap && ordinal % psfch_period == 0)
       return (int64_t)cand;
   }
   return -1;
@@ -579,10 +587,10 @@ int32_t nr_sl_psfch_feedback_offset(const NR_UE_MAC_INST_t *mac, uint64_t pssch_
     return -1;
 
   const size_t map_size = (pool->phy_sl_bitmap.size << 3) - pool->phy_sl_bitmap.bits_unused;
-  if (sl_psfch_pssch_slot_index(&pool->phy_sl_bitmap, map_size, pssch_abs_slot, min_time_gap, period) < 0)
+  if (sl_psfch_pssch_slot_index(pool, map_size, pssch_abs_slot, min_time_gap, period) < 0)
     return -1;
   const int64_t feedback_abs_slot =
-      get_feedback_abs_slot(&pool->phy_sl_bitmap, map_size, pssch_abs_slot, min_time_gap, period);
+      get_feedback_abs_slot(pool, map_size, pssch_abs_slot, min_time_gap, period);
   if (feedback_abs_slot < 0)
     return -1;
   return (int32_t)(feedback_abs_slot - pssch_abs_slot);
@@ -591,23 +599,23 @@ int32_t nr_sl_psfch_feedback_offset(const NR_UE_MAC_INST_t *mac, uint64_t pssch_
 /* Returns the ordinal position (0-based) of the PSSCH slot within the group of
  * psfch_period consecutive PSSCH slots associated with one PSFCH occasion.
  * The group phase depends on sl-MinTimeGapPSFCH. */
-int sl_psfch_pssch_slot_index(const BIT_STRING_t *phy_sl_bitmap, size_t phy_map_sz,
+int sl_psfch_pssch_slot_index(const SL_ResourcePool_params_t *pool, size_t phy_map_sz,
                               uint64_t abs_slot, uint8_t min_time_gap, uint8_t psfch_period)
 {
   if (psfch_period == 0 || phy_map_sz == 0)
     return -1;
-  const int64_t k = sl_pool_slot_ordinal(phy_sl_bitmap, phy_map_sz, abs_slot);
+  const int64_t k = sl_pool_slot_ordinal(pool, phy_map_sz, abs_slot);
   return nr_sl_psfch_row(k, min_time_gap, psfch_period);
 }
 
-bool slot_has_psfch(NR_UE_MAC_INST_t *mac, BIT_STRING_t *phy_sl_bitmap, uint64_t abs_index_cur_slot, uint8_t psfch_period, size_t phy_sl_map_size, NR_TDD_UL_DL_ConfigCommon_t *conf) {
+bool slot_has_psfch(NR_UE_MAC_INST_t *mac, const SL_ResourcePool_params_t *pool, uint64_t abs_index_cur_slot, uint8_t psfch_period, size_t phy_sl_map_size, NR_TDD_UL_DL_ConfigCommon_t *conf) {
   (void)mac;
   (void)conf;
   if (psfch_period == 0)
     return false;
   const size_t bit_pos = sl_abs_slot_to_bit_pos(abs_index_cur_slot, phy_sl_map_size);
   const bool has_psfch =
-      sl_slot_carries_psfch(phy_sl_bitmap, phy_sl_map_size, abs_index_cur_slot, psfch_period);
+      sl_slot_carries_psfch(pool, phy_sl_map_size, abs_index_cur_slot, psfch_period);
   LOG_D(NR_MAC,
         "has_psfch %d abs_slot %lu bit_pos %zu psfch_period %u\n",
         has_psfch,
@@ -739,7 +747,7 @@ void preprocess(NR_UE_MAC_INST_t *mac,
       uint64_t rcv_tx_abs = (uint64_t)rcv_tx_frame * nr_slots_frame + rcv_tx_slot;
       SL_ResourcePool_params_t *sl_tx_pool_p = sl_mac->sl_TxPool[0];
       size_t tx_pool_map_sz = (sl_tx_pool_p->phy_sl_bitmap.size << 3) - sl_tx_pool_p->phy_sl_bitmap.bits_unused;
-      int64_t fb_abs = get_feedback_abs_slot(&sl_tx_pool_p->phy_sl_bitmap, tx_pool_map_sz,
+      int64_t fb_abs = get_feedback_abs_slot(sl_tx_pool_p, tx_pool_map_sz,
                                              rcv_tx_abs, min_tg, (uint8_t)psfch_period);
       /* update_harq_lists() was moved to the top of the SL_UE_iterator body so
        * it runs even when available_sl_harq is empty (all HARQs in feedback
@@ -1651,7 +1659,7 @@ void nr_ue_sidelink_scheduler(nr_sidelink_indication_t *sl_ind, NR_UE_MAC_INST_t
           && mac->sl_rx_res_pool->sl_PSFCH_Config_r16->choice.setup->sl_PSFCH_Period_r16)
         rx_psfch_period = psfch_periods[*mac->sl_rx_res_pool->sl_PSFCH_Config_r16->choice.setup->sl_PSFCH_Period_r16];
       bool rx_slot_has_psfch = slot_has_psfch(mac,
-                                              &sl_rx_rsrc_pool->phy_sl_bitmap,
+                                              sl_rx_rsrc_pool,
                                               rx_abs_slot,
                                               rx_psfch_period,
                                               phy_map_sz,
@@ -1674,7 +1682,7 @@ void nr_ue_sidelink_scheduler(nr_sidelink_indication_t *sl_ind, NR_UE_MAC_INST_t
       SL_ResourcePool_params_t *sl_tx_rsrc_pool = sl_mac->sl_TxPool[pool_id];
       size_t tx_phy_map_sz = (sl_tx_rsrc_pool->phy_sl_bitmap.size << 3) - sl_tx_rsrc_pool->phy_sl_bitmap.bits_unused;
       bool feedback_slot_has_psfch = slot_has_psfch(mac,
-                                                    &sl_tx_rsrc_pool->phy_sl_bitmap,
+                                                    sl_tx_rsrc_pool,
                                                     rx_abs_slot,
                                                     psfch_period,
                                                     tx_phy_map_sz,
@@ -1822,7 +1830,7 @@ seq_arr_t get_nr_sl_comm_opportunities(NR_UE_MAC_INST_t *mac,
       uint8_t start_sl_pscch_sym = 1;
       // PSSCH
       uint16_t sl_pssch_sym_start = *mac->sl_bwp->sl_BWP_Generic_r16->sl_StartSymbol_r16;
-      sl_has_psfch = slot_has_psfch(mac, &sl_tx_rsrc_pool->phy_sl_bitmap, i, psfch_period, phy_map_sz, mac->SL_MAC_PARAMS->sl_TDD_config);
+      sl_has_psfch = slot_has_psfch(mac, sl_tx_rsrc_pool, i, psfch_period, phy_map_sz, mac->SL_MAC_PARAMS->sl_TDD_config);
       int num_psfch_symbols = 0;
       if (sl_has_psfch && resource_pool->sl_PSFCH_Config_r16 && resource_pool->sl_PSFCH_Config_r16->choice.setup->sl_PSFCH_Period_r16
           && *resource_pool->sl_PSFCH_Config_r16->choice.setup->sl_PSFCH_Period_r16 > 0) {

@@ -395,7 +395,7 @@ void nr_schedule_slsch(NR_UE_MAC_INST_t *mac, int frameP, int slotP, nr_sci_pdu_
   uint64_t tx_abs_slot = normalize(&fs, mu);
   SL_ResourcePool_params_t *sl_tx_rsrc_pool = sl_mac->sl_TxPool[pool_id];
   size_t phy_map_sz = ((sl_tx_rsrc_pool->phy_sl_bitmap.size << 3) - sl_tx_rsrc_pool->phy_sl_bitmap.bits_unused);
-  bool sl_has_psfch = slot_has_psfch(mac, &sl_tx_rsrc_pool->phy_sl_bitmap, tx_abs_slot, psfch_period, phy_map_sz, mac->SL_MAC_PARAMS->sl_TDD_config);
+  bool sl_has_psfch = slot_has_psfch(mac, sl_tx_rsrc_pool, tx_abs_slot, psfch_period, phy_map_sz, mac->SL_MAC_PARAMS->sl_TDD_config);
   /* TS 38.214 8.1.3.2: for periods 2 and 4, SCI 1-A signals whether
    * this PSSCH allocation has the three-symbol PSFCH overhead. */
   sci_pdu->psfch_overhead.val =
