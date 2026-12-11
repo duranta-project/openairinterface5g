@@ -162,7 +162,7 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                      int output_shift,
                      uint32_t nvar,
                      uint16_t ptrs_symb_pos,
-                     c16_t cpe,
+                     const c16_t *cpe,
                      c16_t *rxFext_slot,
                      c16_t *chFext_slot)
 {
@@ -219,21 +219,21 @@ static void inner_rx(PHY_VARS_gNB *gNB,
   for (int i = 0; i < nb_layer; i++)
     memset(&pusch_vars->rxdataF_comp[i][symbol * buffer_length], 0, sizeof(int32_t) * buffer_length);
 
-  nr_channel_compensation(buffer_length,
-                          buffer_length,
-                          nb_rx_ant,
-                          nb_layer,
-                          rxFext,
-                          chFext,
-                          rxF_ch_maga,
-                          rxF_ch_magb,
-                          rxF_ch_magc,
-                          pusch_vars->rxdataF_comp,
-                          (nb_layer > 1) ? rho : NULL,
-                          cpe,
-                          rel15_ul->qam_mod_order,
-                          symbol,
-                          output_shift);
+  nr_channel_compensation_optional_cpe(buffer_length,
+                                       buffer_length,
+                                       nb_rx_ant,
+                                       nb_layer,
+                                       rxFext,
+                                       chFext,
+                                       rxF_ch_maga,
+                                       rxF_ch_magb,
+                                       rxF_ch_magc,
+                                       pusch_vars->rxdataF_comp,
+                                       (nb_layer > 1) ? rho : NULL,
+                                       cpe,
+                                       rel15_ul->qam_mod_order,
+                                       symbol,
+                                       output_shift);
 
   if (nb_layer == 1 && rel15_ul->transform_precoding == transformPrecoder_enabled && rel15_ul->qam_mod_order <= 6) {
     if (rel15_ul->qam_mod_order > 2)
@@ -497,7 +497,7 @@ typedef struct puschSymbolProc_s {
   int numSymbols;
   uint32_t nvar;
   uint16_t ptrs_symb_pos;
-  c16_t *ptrs_cpe;
+  const c16_t *ptrs_cpe;
   int beam_nb;
   // TODO: Remove assumption of contiguous ports after DAS is properly handled in beamforming
   uint16_t ant_port_start;
@@ -652,7 +652,7 @@ static void nr_pusch_symbol_processing(void *arg)
              pusch_vars->log2_maxh + rdata->layers_attenuation,
              rdata->nvar,
              rdata->ptrs_symb_pos,
-             rdata->ptrs_cpe[symbol],
+             rdata->ptrs_cpe ? &rdata->ptrs_cpe[symbol] : NULL,
              rdata->rxFext_slot_mem,
              rdata->pusch_ch_est_dmrs_interpl_slot_mem);
 
@@ -913,10 +913,10 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   // PTRS processing.
   const bool is_ptrs = rel15_ul_ref->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_PTRS;
   c16_t cpe[NR_SYMBOLS_PER_SLOT];
-  for (uint s = 0; s < NR_SYMBOLS_PER_SLOT; s++)
-    cpe[s] = (c16_t){.r = INT16_MAX}; // zero phase error.
   nr_ptrs_info_t ptrs_info = {0};
   if (is_ptrs) {
+    for (uint s = 0; s < NR_SYMBOLS_PER_SLOT; s++)
+      cpe[s] = (c16_t){.r = INT16_MAX}; // zero phase error.
     if (rel15_ul_ref->pusch_ptrs.num_ptrs_ports != 1)
       LOG_W(NR_PHY, "Multi-port PTRS not supported, skipping PTRS processing\n");
     else {
@@ -1168,7 +1168,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
       rdata->numSymbols = task_index == loop_iter - 1 ? rel15_ul_ref->nr_of_symbols - (loop_iter - 1) * numSymbols : numSymbols;
       rdata->pusch_vars = joint_pv;
       rdata->ptrs_symb_pos = ptrs_info.ptrs_symbols;
-      rdata->ptrs_cpe = cpe;
+      rdata->ptrs_cpe = is_ptrs ? cpe : NULL;
       rdata->nvar = nvar;
       rdata->ant_port_start = ant_port_start;
       rdata->rxFext_slot_mem = rxFext_slot_mem;
