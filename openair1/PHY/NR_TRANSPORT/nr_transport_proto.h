@@ -124,11 +124,15 @@ void nr_fill_ulsch(PHY_VARS_gNB *gNB,
 void nr_schedule_rx_prach(PHY_VARS_gNB *gNB, int SFN, int Slot, nfapi_nr_prach_pdu_t *prach_pdu);
 void nr_prach_rb_mask_update(PHY_VARS_gNB *gNB, const prach_item_t *prach);
 
+/// minimum ratio between the energy of a detected preamble and the mean energy over the delays of its root (10 dB)
+#define PRACH_PEAK_TO_MEAN 10
+
 typedef struct rx_prach_out {
   uint16_t max_preamble;
   int max_preamble_energy; // dB x10, -900 when energy is 0: must stay signed
   uint16_t max_preamble_delay;
   uint16_t max_preamble_delay_raw; // raw PRACH correlation-bin delay before TA normalization
+  bool is_peak; // the energy of the preamble is at least PRACH_PEAK_TO_MEAN times the mean over the delays of its root
 } rx_prach_out_t;
 rx_prach_out_t rx_nr_prach(const prach_item_t *, int occasion);
 
