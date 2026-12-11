@@ -2186,6 +2186,8 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
   NR_UE_Timers_Constants_t *timers = &rrc->timers_and_constants;
   if (nr_timer_is_active(&timers->T311)) {
     nr_timer_stop(&timers->T311);
+    // TS 38.331 5.3.7.3: upon selecting a suitable cell, stop T311 and start T301
+    nr_timer_start(&timers->T301);
     rrc->ra_trigger = RRC_CONNECTION_REESTABLISHMENT;
     // stored SIB1 is not valid for another cell
     if (cell_changed) {
@@ -2281,7 +2283,6 @@ static void nr_rrc_handle_msg3_indication(NR_UE_RRC_INST_t *rrc, rnti_t rnti)
       break;
     case RRC_CONNECTION_REESTABLISHMENT:
       rrc->rnti = rnti;
-      nr_timer_start(&tac->T301);
       int srb_id = 1;
       // re-establish PDCP for SRB1
       // (and suspend integrity protection and ciphering for SRB1)
