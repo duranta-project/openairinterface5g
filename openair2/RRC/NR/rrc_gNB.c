@@ -1715,8 +1715,7 @@ static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
       f1ap_ue_context_rel_cmd_t cmd = {
           .gNB_CU_ue_id = UE->rrc_ue_id,
           .gNB_DU_ue_id = old_du_ue_id,
-          .cause = F1AP_CAUSE_RADIO_NETWORK,
-          .cause_value = F1AP_CauseRadioNetwork_normal_release,
+          .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_NORMAL_RELEASE},
       };
       rrc->mac_rrc.ue_context_release_command(old_du_assoc_id, &cmd);
       LOG_I(NR_RRC,
@@ -2899,6 +2898,61 @@ static void rrc_CU_process_ue_context_setup_response(MessageDef *msg_p, instance
   }
 }
 
+/** @brief Process F1 UE Context Setup Failure (TS 38.473 clause 8.3.1.3).
+ *  During inter-DU HO (TS 38.401 clause 8.2.1.1 steps 3-4) Failure means the
+ *  target DU never created a UE context: drop HO without an F1 Release. */
+static void rrc_CU_process_ue_context_setup_failure(MessageDef *msg_p, instance_t instance)
+{
+  f1ap_ue_context_setup_failure_t *fail = &F1AP_UE_CONTEXT_SETUP_FAILURE(msg_p);
+  gNB_RRC_INST *rrc = RC.nrrrc[instance];
+  rrc_gNB_ue_context_t *ue_context_p = rrc_gNB_get_ue_context(rrc, fail->gNB_CU_ue_id);
+  if (!ue_context_p) {
+    LOG_E(RRC, "could not find UE context for CU UE ID %u on Setup Failure, aborting\n", fail->gNB_CU_ue_id);
+    return;
+  }
+  gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
+  LOG_E(NR_RRC,
+        "UE %u: F1 UE Context Setup Failure cause (%d, %d)\n",
+        UE->rrc_ue_id,
+        fail->cause.type,
+        fail->cause.value);
+
+  if (!UE->ho_context)
+    return;
+
+  /* N2/Xn target: report preparation failure (AMF / source gNB) */
+  if (UE->ho_context->target && UE->ho_context->target->ho_failure) {
+    UE->ho_context->target->ho_failure(rrc, UE->rrc_ue_id, HO_CAUSE_FAILURE_IN_TARGET);
+    return;
+  }
+
+  nr_rrc_finalize_ho(UE);
+}
+
+/** @brief Process F1 UE Context Modification Failure (TS 38.473 clause 8.3.4.3). */
+static void rrc_CU_process_ue_context_modification_failure(MessageDef *msg_p, instance_t instance)
+{
+  f1ap_ue_context_modification_failure_t *fail = &F1AP_UE_CONTEXT_MODIFICATION_FAILURE(msg_p);
+  gNB_RRC_INST *rrc = RC.nrrrc[instance];
+  rrc_gNB_ue_context_t *ue_context_p = rrc_gNB_get_ue_context(rrc, fail->gNB_CU_ue_id);
+  if (!ue_context_p) {
+    LOG_E(RRC, "could not find UE context for CU UE ID %u on Modification Failure, aborting\n", fail->gNB_CU_ue_id);
+    return;
+  }
+  gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
+  LOG_E(NR_RRC, "UE %u: F1 UE Context Modification Failure cause (%d, %d)\n", UE->rrc_ue_id, fail->cause.type, fail->cause.value);
+
+  if (!UE->ho_context)
+    return;
+
+  if (UE->ho_context->target && UE->ho_context->target->ho_failure) {
+    UE->ho_context->target->ho_failure(rrc, UE->rrc_ue_id, HO_CAUSE_FAILURE_IN_TARGET);
+    return;
+  }
+
+  nr_rrc_finalize_ho(UE);
+}
+
 static void rrc_CU_process_ue_context_release_request(MessageDef *msg_p, sctp_assoc_t assoc_id)
 {
   const int instance = 0;
@@ -2914,8 +2968,7 @@ static void rrc_CU_process_ue_context_release_request(MessageDef *msg_p, sctp_as
     f1ap_ue_context_rel_cmd_t ue_context_release_cmd = {
         .gNB_CU_ue_id = req->gNB_CU_ue_id,
         .gNB_DU_ue_id = req->gNB_DU_ue_id,
-        .cause = F1AP_CAUSE_RADIO_NETWORK,
-        .cause_value = 10, // 10 = F1AP_CauseRadioNetwork_normal_release
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_NORMAL_RELEASE},
         .srb_id = &srbid, // C-ifRRCContainer => is added below
     };
     deliver_ue_ctxt_release_data_t data = {.rrc = rrc, .release_cmd = &ue_context_release_cmd, .assoc_id = assoc_id};
@@ -2943,8 +2996,7 @@ static void rrc_CU_process_ue_context_release_request(MessageDef *msg_p, sctp_as
       f1ap_ue_context_rel_cmd_t cmd = {
           .gNB_CU_ue_id = UE->rrc_ue_id,
           .gNB_DU_ue_id = source_ctx->du_ue_id,
-          .cause = F1AP_CAUSE_RADIO_NETWORK,
-          .cause_value = 5, // 5 = F1AP_CauseRadioNetwork_interaction_with_other_procedure
+          .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_INTERACTION_WITH_OTHER_PROCEDURE},
       };
       rrc->mac_rrc.ue_context_release_command(assoc_id, &cmd);
       nr_rrc_finalize_ho(UE);
@@ -3114,10 +3166,9 @@ static void rrc_CU_process_ue_modification_required(MessageDef *msg_p, instance_
   if (ue_context_p == NULL) {
     LOG_E(RRC, "Could not find UE context for CU UE ID %d, cannot handle UE context modification request\n", required->gNB_CU_ue_id);
     f1ap_ue_context_modif_refuse_t refuse = {
-      .gNB_CU_ue_id = required->gNB_CU_ue_id,
-      .gNB_DU_ue_id = required->gNB_DU_ue_id,
-      .cause = F1AP_CAUSE_RADIO_NETWORK,
-      .cause_value = F1AP_CauseRadioNetwork_unknown_or_already_allocated_gnb_cu_ue_f1ap_id,
+        .gNB_CU_ue_id = required->gNB_CU_ue_id,
+        .gNB_DU_ue_id = required->gNB_DU_ue_id,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_UNKNOWN_OR_ALREADY_ALLOCATED_GNB_CU_UE_F1AP_ID},
     };
     rrc->mac_rrc.ue_context_modification_refuse(msg_p->ittiMsgHeader.originInstance, &refuse);
     return;
@@ -3127,7 +3178,14 @@ static void rrc_CU_process_ue_modification_required(MessageDef *msg_p, instance_
   bool on_source_du = UE->ho_context && UE->ho_context->source && UE->ho_context->source->cell
                       && UE->ho_context->source->cell->assoc_id == assoc_id;
   if (on_source_du) {
-    LOG_W(NR_RRC, "UE %d: UE Context Modification Required during handover, ignoring message\n", UE->rrc_ue_id);
+    /* TS 38.473 clause 8.3.5.2A: refuse if none of the requested mods can run */
+    LOG_W(NR_RRC, "UE %d: UE Context Modification Required during handover, refusing\n", UE->rrc_ue_id);
+    f1ap_ue_context_modif_refuse_t refuse = {
+        .gNB_CU_ue_id = required->gNB_CU_ue_id,
+        .gNB_DU_ue_id = required->gNB_DU_ue_id,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_INTERACTION_WITH_OTHER_PROCEDURE},
+    };
+    rrc->mac_rrc.ue_context_modification_refuse(msg_p->ittiMsgHeader.originInstance, &refuse);
     return;
   }
 
@@ -3155,8 +3213,7 @@ static void rrc_CU_process_ue_modification_required(MessageDef *msg_p, instance_
     f1ap_ue_context_modif_refuse_t refuse = {
         .gNB_CU_ue_id = required->gNB_CU_ue_id,
         .gNB_DU_ue_id = required->gNB_DU_ue_id,
-        .cause = F1AP_CAUSE_RADIO_NETWORK,
-        .cause_value = F1AP_CauseRadioNetwork_interaction_with_other_procedure,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_INTERACTION_WITH_OTHER_PROCEDURE},
     };
     rrc->mac_rrc.ue_context_modification_refuse(msg_p->ittiMsgHeader.originInstance, &refuse);
     return;
@@ -3168,7 +3225,18 @@ static void rrc_CU_process_ue_modification_required(MessageDef *msg_p, instance_
     LOG_W(NR_RRC, "UE %d: handling of requestedP_MaxFR1 not implemented, ignoring it\n", UE->rrc_ue_id);
 
   if (required->du_to_cu_rrc_information && required->du_to_cu_rrc_information->cell_group_config.len > 0) {
-    gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
+    /* TS 38.473 clause 8.3.5.2A: refuse if none of the requested mods can run */
+    if (UE->ongoing_reconfiguration) {
+      LOG_W(NR_RRC, "UE %d UE Context Modification Required: ongoing reconfiguration, refusing\n", UE->rrc_ue_id);
+      f1ap_ue_context_modif_refuse_t refuse = {
+          .gNB_CU_ue_id = required->gNB_CU_ue_id,
+          .gNB_DU_ue_id = required->gNB_DU_ue_id,
+          .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_INTERACTION_WITH_OTHER_PROCEDURE},
+      };
+      rrc->mac_rrc.ue_context_modification_refuse(msg_p->ittiMsgHeader.originInstance, &refuse);
+      return;
+    }
+
     LOG_I(RRC,
           "UE Context Modification Required: new CellGroupConfig for UE ID %d/RNTI %04x, triggering reconfiguration\n",
           UE->rrc_ue_id,
@@ -3176,21 +3244,19 @@ static void rrc_CU_process_ue_modification_required(MessageDef *msg_p, instance_
 
     // Store the encoded CellGroupConfig for transparent forwarding
     store_cgc(UE, &required->du_to_cu_rrc_information->cell_group_config);
-
-    /* trigger reconfiguration */
-    if (!UE->ongoing_reconfiguration) {
-      nr_rrc_reconfiguration_req(rrc, UE);
-    } else {
-      LOG_W(NR_RRC, "UE %d UE Context Modification Request: has ongoing reconfiguration\n", UE->rrc_ue_id);
-      /* TODO send reject? */
-    }
-
+    nr_rrc_reconfiguration_req(rrc, UE);
     return;
   }
+  /* TS 38.473 clause 8.3.5.2: Confirm closes Class-1 when no further action */
   LOG_W(RRC,
-        "nothing to be done after UE Context Modification Required for UE ID %d/RNTI %04x\n",
+        "nothing to be done after UE Context Modification Required for UE ID %d/RNTI %04x, confirming\n",
         required->gNB_CU_ue_id,
         required->gNB_DU_ue_id);
+  f1ap_ue_context_modif_confirm_t confirm = {
+      .gNB_CU_ue_id = required->gNB_CU_ue_id,
+      .gNB_DU_ue_id = required->gNB_DU_ue_id,
+  };
+  rrc->mac_rrc.ue_context_modification_confirm(msg_p->ittiMsgHeader.originInstance, &confirm);
 }
 
 unsigned int mask_flip(unsigned int x) {
@@ -4069,9 +4135,19 @@ void *rrc_gnb_task(void *args_p)
         free_ue_context_setup_resp(&F1AP_UE_CONTEXT_SETUP_RESP(msg_p));
         break;
 
+      case F1AP_UE_CONTEXT_SETUP_FAILURE:
+        rrc_CU_process_ue_context_setup_failure(msg_p, instance);
+        free_ue_context_setup_failure(&F1AP_UE_CONTEXT_SETUP_FAILURE(msg_p));
+        break;
+
       case F1AP_UE_CONTEXT_MODIFICATION_RESP:
         rrc_CU_process_ue_context_modification_response(msg_p, instance);
         free_ue_context_mod_resp(&F1AP_UE_CONTEXT_MODIFICATION_RESP(msg_p));
+        break;
+
+      case F1AP_UE_CONTEXT_MODIFICATION_FAILURE:
+        rrc_CU_process_ue_context_modification_failure(msg_p, instance);
+        free_ue_context_modification_failure(&F1AP_UE_CONTEXT_MODIFICATION_FAILURE(msg_p));
         break;
 
       case F1AP_UE_CONTEXT_MODIFICATION_REQUIRED:
@@ -4329,11 +4405,10 @@ void rrc_gNB_generate_RRCRelease(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
   RETURN_IF_INVALID_ASSOC_ID(ue_data.du_assoc_id);
   int srbid = 1;
   f1ap_ue_context_rel_cmd_t ue_context_release_cmd = {
-    .gNB_CU_ue_id = UE->rrc_ue_id,
-    .gNB_DU_ue_id = ue_data.secondary_ue,
-    .cause = F1AP_CAUSE_RADIO_NETWORK,
-    .cause_value = 10, // 10 = F1AP_CauseRadioNetwork_normal_release
-    .srb_id = &srbid, // C-ifRRCContainer => is added below
+      .gNB_CU_ue_id = UE->rrc_ue_id,
+      .gNB_DU_ue_id = ue_data.secondary_ue,
+      .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_NORMAL_RELEASE},
+      .srb_id = &srbid, // C-ifRRCContainer => is added below
   };
   deliver_ue_ctxt_release_data_t data = {.rrc = rrc, .release_cmd = &ue_context_release_cmd, .assoc_id = ue_data.du_assoc_id};
   nr_pdcp_data_req_srb(UE->rrc_ue_id, DL_SCH_LCID_DCCH, rrc_gNB_mui++, size, buffer, rrc_deliver_ue_ctxt_release_cmd, &data);

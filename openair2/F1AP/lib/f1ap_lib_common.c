@@ -120,56 +120,57 @@ nssai_t decode_nssai(const F1AP_SNSSAI_t *nssai)
   return dec;
 }
 
-F1AP_Cause_t encode_f1ap_cause(f1ap_Cause_t cause, long cause_value)
+F1AP_Cause_t encode_f1ap_cause(const f1ap_cause_t *cause)
 {
-  F1AP_Cause_t f1_cause = {0};
-  switch (cause) {
+  F1AP_Cause_t ie = {0};
+  switch (cause->type) {
     case F1AP_CAUSE_RADIO_NETWORK:
-      f1_cause.present = F1AP_Cause_PR_radioNetwork;
-      f1_cause.choice.radioNetwork = cause_value;
+      ie.present = F1AP_Cause_PR_radioNetwork;
+      ie.choice.radioNetwork = cause->value;
       break;
     case F1AP_CAUSE_TRANSPORT:
-      f1_cause.present = F1AP_Cause_PR_transport;
-      f1_cause.choice.transport = cause_value;
+      ie.present = F1AP_Cause_PR_transport;
+      ie.choice.transport = cause->value;
       break;
     case F1AP_CAUSE_PROTOCOL:
-      f1_cause.present = F1AP_Cause_PR_protocol;
-      f1_cause.choice.protocol = cause_value;
+      ie.present = F1AP_Cause_PR_protocol;
+      ie.choice.protocol = cause->value;
       break;
     case F1AP_CAUSE_MISC:
-      f1_cause.present = F1AP_Cause_PR_misc;
-      f1_cause.choice.misc = cause_value;
+      ie.present = F1AP_Cause_PR_misc;
+      ie.choice.misc = cause->value;
       break;
     case F1AP_CAUSE_NOTHING:
     default:
-      AssertFatal(false, "unknown cause value %d\n", cause);
+      ie.present = F1AP_Cause_PR_NOTHING;
+      PRINT_ERROR("encode_f1ap_cause: no cause value provided\n");
       break;
   }
-  return f1_cause;
+  return ie;
 }
 
-bool decode_f1ap_cause(F1AP_Cause_t f1_cause, f1ap_Cause_t *cause, long *cause_value)
+bool decode_f1ap_cause(const F1AP_Cause_t *ie, f1ap_cause_t *out)
 {
-  switch (f1_cause.present) {
+  switch (ie->present) {
     case F1AP_Cause_PR_radioNetwork:
-      *cause = F1AP_CAUSE_RADIO_NETWORK;
-      *cause_value = f1_cause.choice.radioNetwork;
+      out->type = F1AP_CAUSE_RADIO_NETWORK;
+      out->value = ie->choice.radioNetwork;
       break;
     case F1AP_Cause_PR_transport:
-      *cause = F1AP_CAUSE_TRANSPORT;
-      *cause_value = f1_cause.choice.transport;
+      out->type = F1AP_CAUSE_TRANSPORT;
+      out->value = ie->choice.transport;
       break;
     case F1AP_Cause_PR_protocol:
-      *cause = F1AP_CAUSE_PROTOCOL;
-      *cause_value = f1_cause.choice.protocol;
+      out->type = F1AP_CAUSE_PROTOCOL;
+      out->value = ie->choice.protocol;
       break;
     case F1AP_Cause_PR_misc:
-      *cause = F1AP_CAUSE_MISC;
-      *cause_value = f1_cause.choice.misc;
+      out->type = F1AP_CAUSE_MISC;
+      out->value = ie->choice.misc;
       break;
     case F1AP_Cause_PR_NOTHING:
     default:
-      PRINT_ERROR("received illegal F1AP cause %d\n", f1_cause.present);
+      PRINT_ERROR("decode_f1ap_cause: no cause value provided\n");
       return false;
   }
   return true;

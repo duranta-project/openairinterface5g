@@ -1944,7 +1944,7 @@ void handle_nr_srs_toa_vendor_ext_measurements(gNB_MAC_INST *mac,
     f1ap_positioning_measurement_failure_t fail = {.transaction_id = req->transaction_id,
                                                    .lmf_measurement_id = req->lmf_measurement_id,
                                                    .ran_measurement_id = req->ran_measurement_id};
-    fail.cause = F1AP_CAUSE_RADIO_NETWORK;
+    fail.cause = (f1ap_cause_t){.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_UNSPECIFIED};
     mac->mac_rrc.positioning_measurement_failure(&fail);
     // since we suppport 1 measurement report per positioning request, we deactive the UE after sending failure message
     rm_pos_act_ue_context(mac, rnti);
@@ -1975,7 +1975,7 @@ void handle_nr_srs_toa_vendor_ext_measurements(gNB_MAC_INST *mac,
     f1ap_positioning_measurement_failure_t fail = {.transaction_id = req->transaction_id,
                                                    .lmf_measurement_id = req->lmf_measurement_id,
                                                    .ran_measurement_id = req->ran_measurement_id};
-    fail.cause = F1AP_CAUSE_RADIO_NETWORK;
+    fail.cause = (f1ap_cause_t){.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_UNSPECIFIED};
     mac->mac_rrc.positioning_measurement_failure(&fail);
     // since we suppport 1 measurement report per positioning request, we deactive the UE after sending failure message
     rm_pos_act_ue_context(mac, rnti);

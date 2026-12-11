@@ -62,11 +62,19 @@ int CU_handle_UE_CONTEXT_SETUP_RESPONSE(instance_t instance, sctp_assoc_t assoc_
 
 int CU_handle_UE_CONTEXT_SETUP_FAILURE(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream, F1AP_F1AP_PDU_t *pdu)
 {
-  UNUSED(instance);
-  UNUSED(assoc_id);
   UNUSED(stream);
-  UNUSED(pdu);
-  AssertFatal(1==0,"Not implemented yet\n");
+  f1ap_ue_context_setup_failure_t fail = {0};
+  if (!decode_ue_context_setup_failure(pdu, &fail)) {
+    LOG_E(F1AP, "cannot decode F1 UE Context Setup Failure\n");
+    free_ue_context_setup_failure(&fail);
+    return -1;
+  }
+
+  MessageDef *msg_p = itti_alloc_new_message(TASK_DU_F1, 0, F1AP_UE_CONTEXT_SETUP_FAILURE);
+  msg_p->ittiMsgHeader.originInstance = assoc_id;
+  F1AP_UE_CONTEXT_SETUP_FAILURE(msg_p) = fail;
+  itti_send_msg_to_task(TASK_RRC_GNB, instance, msg_p);
+  return 0;
 }
 
 int CU_handle_UE_CONTEXT_RELEASE_REQUEST(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream, F1AP_F1AP_PDU_t *pdu)
@@ -153,11 +161,19 @@ int CU_handle_UE_CONTEXT_MODIFICATION_RESPONSE(instance_t instance, sctp_assoc_t
 
 int CU_handle_UE_CONTEXT_MODIFICATION_FAILURE(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream, F1AP_F1AP_PDU_t *pdu)
 {
-  UNUSED(instance);
-  UNUSED(assoc_id);
   UNUSED(stream);
-  UNUSED(pdu);
-  AssertFatal(1 == 0, "Not implemented yet\n");
+  f1ap_ue_context_modification_failure_t fail = {0};
+  if (!decode_ue_context_modification_failure(pdu, &fail)) {
+    LOG_E(F1AP, "cannot decode F1 UE Context Modification Failure\n");
+    free_ue_context_modification_failure(&fail);
+    return -1;
+  }
+
+  MessageDef *msg_p = itti_alloc_new_message(TASK_DU_F1, 0, F1AP_UE_CONTEXT_MODIFICATION_FAILURE);
+  msg_p->ittiMsgHeader.originInstance = assoc_id;
+  F1AP_UE_CONTEXT_MODIFICATION_FAILURE(msg_p) = fail;
+  itti_send_msg_to_task(TASK_RRC_GNB, instance, msg_p);
+  return 0;
 }
 
 int CU_handle_UE_CONTEXT_MODIFICATION_REQUIRED(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream, F1AP_F1AP_PDU_t *pdu)
@@ -185,6 +201,7 @@ int CU_send_UE_CONTEXT_MODIFICATION_CONFIRM(sctp_assoc_t assoc_id, f1ap_ue_conte
   uint32_t len = 0;
   if (f1ap_encode_pdu(pdu, &buffer, &len) < 0) {
     LOG_E(F1AP, "Failed to encode F1 UE Context Modification Confirm\n");
+    ASN_STRUCT_FREE(asn_DEF_F1AP_F1AP_PDU, pdu);
     return -1;
   }
 
@@ -201,6 +218,7 @@ int CU_send_UE_CONTEXT_MODIFICATION_REFUSE(sctp_assoc_t assoc_id, f1ap_ue_contex
   uint32_t len = 0;
   if (f1ap_encode_pdu(pdu, &buffer, &len) < 0) {
     LOG_E(F1AP, "Failed to encode F1 UE Context Modification Refuse\n");
+    ASN_STRUCT_FREE(asn_DEF_F1AP_F1AP_PDU, pdu);
     return -1;
   }
 

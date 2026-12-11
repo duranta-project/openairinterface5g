@@ -210,9 +210,9 @@ void f1_setup_response(const f1ap_setup_resp_t *resp)
 void f1_setup_failure(const f1ap_setup_failure_t *failure)
 {
   LOG_E(MAC,
-        "the CU reported F1AP Setup Failure (cause %d/%ld), is there a configuration mismatch?\n",
-        failure->cause,
-        failure->cause_value);
+        "the CU reported F1AP Setup Failure (cause %d/%u), is there a configuration mismatch?\n",
+        failure->cause.type,
+        failure->cause.value);
   exit(1);
 }
 
@@ -582,7 +582,12 @@ static NR_UE_info_t *create_new_UE(gNB_MAC_INST *mac,
   bool success = du_add_f1_ue_data(rnti, &new_ue_data);
   DevAssert(success);
   NR_UE_info_t *UE = get_new_nr_ue_inst(&mac->UE_info.uid_allocator, rnti, NULL, cell);
-  AssertFatal(UE->uid < MAX_MOBILES_PER_GNB, "cannot create UE context, UE context setup failure not implemented\n");
+  if (UE->uid >= MAX_MOBILES_PER_GNB) {
+    du_remove_f1_ue_data(rnti);
+    release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
+    LOG_E(NR_MAC, "cannot create UE context, uid exhausted\n");
+    return NULL;
+  }
 
   NR_CellGroupConfig_t *cellGroupConfig = NULL;
   NR_COMMON_channels_t *cc = &cell->common_channels;
@@ -619,6 +624,7 @@ static NR_UE_info_t *create_new_UE(gNB_MAC_INST *mac,
     DevAssert(res);
   } else {
     if (!add_new_ra_ue(&mac->UE_info, UE)) {
+      du_remove_f1_ue_data(rnti);
       release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
       LOG_E(NR_MAC, "UE list full while creating new UE\n");
       return NULL;
@@ -765,10 +771,29 @@ void ue_context_setup_request(const f1ap_ue_context_setup_req_t *req)
     DevAssert(is_SA);
     UE = find_connected_nr_ue(&mac->UE_info, *req->gNB_DU_ue_id);
   }
-  /* create_new_UE() returns NULL if no RNTI is available or the RA list is full
-   * (e.g. many simultaneous handovers into this cell), find_connected_nr_ue() if the CU
-   * sent an unknown gNB_DU_ue_id: check here, before any dereference below */
-  AssertFatal(UE, "no UE found or could not be created, but UE Context Setup Failed not implemented\n");
+  /* create_new_UE() returns NULL if no RNTI is available, uid exhausted, or the RA list
+   * is full; find_connected_nr_ue() if the CU sent an unknown gNB_DU_ue_id.
+   * TS 38.473 clause 8.3.1.3: reply with UE Context Setup Failure */
+  if (!UE) {
+    NR_SCHED_UNLOCK(&mac->sched_lock);
+    f1ap_ue_context_setup_failure_t fail = {
+        .gNB_CU_ue_id = req->gNB_CU_ue_id,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK,
+                  .value = ue_id_provided ? F1AP_RADIO_CAUSE_UNKNOWN_OR_ALREADY_ALLOCATED_GNB_DU_UE_F1AP_ID
+                                          : F1AP_RADIO_CAUSE_NO_RADIO_RESOURCES_AVAILABLE},
+    };
+    if (req->gNB_DU_ue_id) {
+      fail.gNB_DU_ue_id = malloc_or_fail(sizeof(*fail.gNB_DU_ue_id));
+      *fail.gNB_DU_ue_id = *req->gNB_DU_ue_id;
+    }
+    mac->mac_rrc.ue_context_setup_failure(&fail);
+    free_ue_context_setup_failure(&fail);
+    ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, source_cg);
+    ASN_STRUCT_FREE(asn_DEF_NR_CG_ConfigInfo, cg_configinfo);
+    ASN_STRUCT_FREE(asn_DEF_NR_MeasurementTimingConfiguration, mtc);
+    ASN_STRUCT_FREE(asn_DEF_NR_UE_NR_Capability, ue_cap);
+    return;
+  }
   resp.gNB_DU_ue_id = UE->rnti;
   if (!ue_id_provided) {
     /* new UE: report the C-RNTI we allocated back to the CU */
@@ -889,8 +914,17 @@ void ue_context_modification_request(const f1ap_ue_context_mod_req_t *req)
   NR_SCHED_LOCK(&mac->sched_lock);
   UE = find_connected_nr_ue(&RC.nrmac[0]->UE_info, req->gNB_DU_ue_id);
   if (!UE) {
+    /* TS 38.473 clause 8.3.4.3: reply with UE Context Modification Failure */
     LOG_E(NR_MAC, "could not find UE with RNTI %04x\n", req->gNB_DU_ue_id);
     NR_SCHED_UNLOCK(&mac->sched_lock);
+    f1ap_ue_context_modification_failure_t fail = {
+        .gNB_CU_ue_id = req->gNB_CU_ue_id,
+        .gNB_DU_ue_id = req->gNB_DU_ue_id,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_UNKNOWN_OR_ALREADY_ALLOCATED_GNB_DU_UE_F1AP_ID},
+    };
+    mac->mac_rrc.ue_context_modification_failure(&fail);
+    free_ue_context_modification_failure(&fail);
+    ASN_STRUCT_FREE(asn_DEF_NR_UE_NR_Capability, ue_cap);
     return;
   }
 
@@ -900,9 +934,16 @@ void ue_context_modification_request(const f1ap_ue_context_mod_req_t *req)
    * which cannot be encoded. */
   const bool config_query = req->gNB_DU_Configuration_Query != NULL && *req->gNB_DU_Configuration_Query;
   if (config_query && UE->reestablish_rlc && seq_arr_size(&UE->UE_sched_ctrl.lc_config) <= 1) {
-    // TODO UE Context Modification Failure does not exist, stop handling the request.
-    LOG_E(NR_MAC, "UE %04x: re-establishment with only one LCID, ignoring UE Context Modification Request\n", UE->rnti);
+    /* TS 38.473 clause 8.3.4.3: none of the requested modifications can be performed */
+    LOG_E(NR_MAC, "UE %04x: re-establishment with only one LCID, sending UE Context Modification Failure\n", UE->rnti);
     NR_SCHED_UNLOCK(&mac->sched_lock);
+    f1ap_ue_context_modification_failure_t fail = {
+        .gNB_CU_ue_id = req->gNB_CU_ue_id,
+        .gNB_DU_ue_id = req->gNB_DU_ue_id,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_UNSPECIFIED},
+    };
+    mac->mac_rrc.ue_context_modification_failure(&fail);
+    free_ue_context_modification_failure(&fail);
     ASN_STRUCT_FREE(asn_DEF_NR_UE_NR_Capability, ue_cap);
     return;
   }
@@ -1098,10 +1139,9 @@ void ue_context_modification_refuse(const f1ap_ue_context_modif_refuse_t *refuse
   if (release) {
     LOG_W(NR_MAC, "Context Modification Required after MSG3 with C-RNTI, requesting release\n");
     f1ap_ue_context_rel_req_t request = {
-      .gNB_CU_ue_id = refuse->gNB_CU_ue_id,
-      .gNB_DU_ue_id = refuse->gNB_DU_ue_id,
-      .cause = F1AP_CAUSE_RADIO_NETWORK,
-      .cause_value = F1AP_CauseRadioNetwork_procedure_cancelled,
+        .gNB_CU_ue_id = refuse->gNB_CU_ue_id,
+        .gNB_DU_ue_id = refuse->gNB_DU_ue_id,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_PROCEDURE_CANCELLED},
     };
     mac->mac_rrc.ue_context_release_request(&request);
   }
@@ -1315,7 +1355,7 @@ void trp_information_request(const f1ap_trp_information_req_t *req)
   if (positioning_config == NULL) {
     LOG_E(NR_PHY, "No TRPs configured for positioning in the configuration file\n");
     f1ap_trp_information_failure_t fail = {.transaction_id = req->transaction_id};
-    fail.cause = F1AP_CAUSE_RADIO_NETWORK;
+    fail.cause = (f1ap_cause_t){.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_UNSPECIFIED};
     mac->mac_rrc.trp_information_failure(&fail);
     return;
   }
@@ -1338,7 +1378,7 @@ void trp_information_request(const f1ap_trp_information_req_t *req)
     if (unsupported) {
       LOG_E(NR_MAC, "TRP Information Request: requested information type %d not available\n", types->trp_information_type_item[i]);
       f1ap_trp_information_failure_t fail = {.transaction_id = req->transaction_id};
-      fail.cause = F1AP_CAUSE_RADIO_NETWORK;
+      fail.cause = (f1ap_cause_t){.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_UNSPECIFIED};
       mac->mac_rrc.trp_information_failure(&fail);
       return;
     }

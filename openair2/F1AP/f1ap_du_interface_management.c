@@ -8,6 +8,7 @@
 #include "f1ap_itti_messaging.h"
 #include "f1ap_du_interface_management.h"
 #include "lib/f1ap_interface_management.h"
+#include "lib/f1ap_lib_common.h"
 #include "openair2/LAYER2/NR_MAC_gNB/mac_rrc_dl_handler.h"
 #include "assertions.h"
 
@@ -48,31 +49,7 @@ int DU_handle_RESET(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream,
   
   /* Cause */
   F1AP_FIND_PROTOCOLIE_BY_ID(F1AP_ResetIEs_t, ie, container, F1AP_ProtocolIE_ID_id_Cause, true);
-  switch(ie->value.choice.Cause.present) 
-  {
-    case F1AP_Cause_PR_radioNetwork:
-      LOG_D(F1AP, "Cause: Radio Network\n");
-      f1ap_reset->cause = F1AP_CAUSE_RADIO_NETWORK;
-      f1ap_reset->cause_value = ie->value.choice.Cause.choice.radioNetwork;
-      break;
-    case F1AP_Cause_PR_transport:
-      LOG_D(F1AP, "Cause: Transport\n");
-      f1ap_reset->cause = F1AP_CAUSE_TRANSPORT;
-      f1ap_reset->cause_value = ie->value.choice.Cause.choice.transport;
-      break;
-    case F1AP_Cause_PR_protocol:
-      LOG_D(F1AP, "Cause: Protocol\n");
-      f1ap_reset->cause = F1AP_CAUSE_PROTOCOL;
-      f1ap_reset->cause_value = ie->value.choice.Cause.choice.protocol;
-      break;
-    case F1AP_Cause_PR_misc:
-      LOG_D(F1AP, "Cause: Misc\n");
-      f1ap_reset->cause = F1AP_CAUSE_MISC;
-      f1ap_reset->cause_value = ie->value.choice.Cause.choice.misc;
-      break;
-    default:
-      AssertFatal(1==0,"Unknown cause\n");
-  }
+  AssertFatal(decode_f1ap_cause(&ie->value.choice.Cause, &f1ap_reset->cause), "Unknown cause\n");
 
   /* ResetType */
   F1AP_FIND_PROTOCOLIE_BY_ID(F1AP_ResetIEs_t, ie, container, F1AP_ProtocolIE_ID_id_ResetType, true);

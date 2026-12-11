@@ -77,7 +77,7 @@ uint8_t *cp_octet_string(const struct OCTET_STRING *os, int *len);
 F1AP_SNSSAI_t encode_nssai(const nssai_t *nssai);
 nssai_t decode_nssai(const F1AP_SNSSAI_t *nssai);
 
-F1AP_Cause_t encode_f1ap_cause(f1ap_Cause_t cause, long cause_value);
-bool decode_f1ap_cause(F1AP_Cause_t f1_cause, f1ap_Cause_t *cause, long *cause_value);
+F1AP_Cause_t encode_f1ap_cause(const f1ap_cause_t *cause);
+bool decode_f1ap_cause(const F1AP_Cause_t *ie, f1ap_cause_t *out);
 
 #endif /* F1AP_LIB_COMMON_H_ */

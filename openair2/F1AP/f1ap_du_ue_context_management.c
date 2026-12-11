@@ -52,10 +52,21 @@ int DU_send_UE_CONTEXT_SETUP_RESPONSE(sctp_assoc_t assoc_id, f1ap_ue_context_set
   return 0;
 }
 
-int DU_send_UE_CONTEXT_SETUP_FAILURE(sctp_assoc_t assoc_id)
+int DU_send_UE_CONTEXT_SETUP_FAILURE(sctp_assoc_t assoc_id, const f1ap_ue_context_setup_failure_t *fail)
 {
-  UNUSED(assoc_id);
-  AssertFatal(1==0,"Not implemented yet\n");
+  F1AP_F1AP_PDU_t *pdu = encode_ue_context_setup_failure(fail);
+
+  uint8_t *buffer = NULL;
+  uint32_t len = 0;
+  if (f1ap_encode_pdu(pdu, &buffer, &len) < 0) {
+    LOG_E(F1AP, "Failed to encode F1 UE CONTEXT SETUP FAILURE\n");
+    ASN_STRUCT_FREE(asn_DEF_F1AP_F1AP_PDU, pdu);
+    return -1;
+  }
+
+  f1ap_itti_send_sctp_data_req(assoc_id, buffer, len);
+  ASN_STRUCT_FREE(asn_DEF_F1AP_F1AP_PDU, pdu);
+  return 0;
 }
 
 int DU_send_UE_CONTEXT_RELEASE_REQUEST(sctp_assoc_t assoc_id, f1ap_ue_context_rel_req_t *req)
@@ -140,10 +151,21 @@ int DU_send_UE_CONTEXT_MODIFICATION_RESPONSE(sctp_assoc_t assoc_id, f1ap_ue_cont
   return 0;
 }
 
-int DU_send_UE_CONTEXT_MODIFICATION_FAILURE(sctp_assoc_t assoc_id)
+int DU_send_UE_CONTEXT_MODIFICATION_FAILURE(sctp_assoc_t assoc_id, const f1ap_ue_context_modification_failure_t *fail)
 {
-  UNUSED(assoc_id);
-  AssertFatal(1==0,"Not implemented yet\n");
+  F1AP_F1AP_PDU_t *pdu = encode_ue_context_modification_failure(fail);
+
+  uint8_t *buffer = NULL;
+  uint32_t len = 0;
+  if (f1ap_encode_pdu(pdu, &buffer, &len) < 0) {
+    LOG_E(F1AP, "Failed to encode F1 UE CONTEXT MODIFICATION FAILURE\n");
+    ASN_STRUCT_FREE(asn_DEF_F1AP_F1AP_PDU, pdu);
+    return -1;
+  }
+
+  f1ap_itti_send_sctp_data_req(assoc_id, buffer, len);
+  ASN_STRUCT_FREE(asn_DEF_F1AP_F1AP_PDU, pdu);
+  return 0;
 }
 
 int DU_send_UE_CONTEXT_MODIFICATION_REQUIRED(sctp_assoc_t assoc_id, f1ap_ue_context_modif_required_t *required)
@@ -154,6 +176,7 @@ int DU_send_UE_CONTEXT_MODIFICATION_REQUIRED(sctp_assoc_t assoc_id, f1ap_ue_cont
   uint32_t len = 0;
   if (f1ap_encode_pdu(pdu, &buffer, &len) < 0) {
     LOG_E(F1AP, "Failed to encode F1 UE Context Modification Required\n");
+    ASN_STRUCT_FREE(asn_DEF_F1AP_F1AP_PDU, pdu);
     return -1;
   }
 

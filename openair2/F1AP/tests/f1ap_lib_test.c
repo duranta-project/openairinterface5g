@@ -9,6 +9,12 @@
 
 #include "common/utils/assertions.h"
 #include "common/utils/utils.h"
+#include "common/utils/LOG/log.h"
+#include "config/config_load_configmodule.h"
+#include "openair1/SIMULATION/TOOLS/sim.h"
+
+/* Stub required by UTIL/LOG (see ngap_lib_test) */
+configmodule_interface_t *uniqCfg = NULL;
 
 #include "f1ap_messages_types.h"
 #include "F1AP_F1AP-PDU.h"
@@ -20,6 +26,38 @@
 #include "f1ap_ue_context.h"
 #include "f1ap_positioning.h"
 #include "f1ap_paging.h"
+
+/** Uniform integer in [lo, hi] via uniformrandom() */
+static long f1ap_test_rand_range(long lo, long hi)
+{
+  DevAssert(hi >= lo);
+  long v = lo + uniformrandom() * (hi - lo + 1);
+  LOG_D(F1AP, "rand[%ld..%ld] = %ld\n", lo, hi, v);
+  return v;
+}
+
+/** Cause value within the local enum range for the given group (TS 38.473) */
+static uint8_t f1ap_test_rand_cause_value(f1ap_cause_type_t type)
+{
+  switch (type) {
+    case F1AP_CAUSE_RADIO_NETWORK:
+      return f1ap_test_rand_range(F1AP_RADIO_CAUSE_UNSPECIFIED, F1AP_RADIO_CAUSE_INSUFFICIENT_UE_CAPABILITIES);
+    case F1AP_CAUSE_TRANSPORT:
+      return f1ap_test_rand_range(F1AP_TRANSPORT_CAUSE_UNSPECIFIED, F1AP_TRANSPORT_CAUSE_UNKNOWN_UP_TNL_INFORMATION_FOR_IAB);
+    case F1AP_CAUSE_PROTOCOL:
+      return f1ap_test_rand_range(F1AP_PROTOCOL_CAUSE_TRANSFER_SYNTAX_ERROR, F1AP_PROTOCOL_CAUSE_UNSPECIFIED);
+    case F1AP_CAUSE_MISC:
+      return f1ap_test_rand_range(F1AP_MISC_CAUSE_CONTROL_PROCESSING_OVERLOAD, F1AP_MISC_CAUSE_UNSPECIFIED);
+    case F1AP_CAUSE_NOTHING:
+    default:
+      return 0;
+  }
+}
+
+static f1ap_cause_t f1ap_test_rand_cause(f1ap_cause_type_t type)
+{
+  return (f1ap_cause_t){.type = type, .value = f1ap_test_rand_cause_value(type)};
+}
 
 static F1AP_F1AP_PDU_t *f1ap_encode_decode(const F1AP_F1AP_PDU_t *enc_pdu)
 {
@@ -419,19 +457,16 @@ static void test_f1ap_setup_failure(void)
   int time_to_wait = F1AP_TimeToWait_v1s;
   f1ap_setup_failure_t orig = {
       .transaction_id = 2,
-      .cause = F1AP_CAUSE_MISC,
-      .cause_value = F1AP_CauseMisc_unspecified,
+      .cause = f1ap_test_rand_cause(F1AP_CAUSE_MISC),
       .time_to_wait = &time_to_wait,
   };
   _test_f1ap_setup_failure(&orig);
 
-  orig.cause = F1AP_CAUSE_PROTOCOL;
-  orig.cause_value = F1AP_CauseProtocol_semantic_error;
+  orig.cause = f1ap_test_rand_cause(F1AP_CAUSE_PROTOCOL);
   time_to_wait = F1AP_TimeToWait_v60s;
   _test_f1ap_setup_failure(&orig);
 
-  orig.cause = F1AP_CAUSE_RADIO_NETWORK;
-  orig.cause_value = F1AP_CauseRadioNetwork_plmn_not_served_by_the_gNB_CU;
+  orig.cause = f1ap_test_rand_cause(F1AP_CAUSE_RADIO_NETWORK);
   orig.time_to_wait = NULL;
   _test_f1ap_setup_failure(&orig);
 }
@@ -466,8 +501,7 @@ static void test_f1ap_reset_all(void)
 {
   f1ap_reset_t orig = {
       .transaction_id = 2,
-      .cause = F1AP_CAUSE_TRANSPORT,
-      .cause_value = 3, /* no type -> whatever */
+      .cause = f1ap_test_rand_cause(F1AP_CAUSE_TRANSPORT),
       .reset_type = F1AP_RESET_ALL,
   };
   _test_f1ap_reset_msg(&orig);
@@ -481,8 +515,7 @@ static void test_f1ap_reset_part(void)
 {
   f1ap_reset_t orig = {
       .transaction_id = 3,
-      .cause = F1AP_CAUSE_MISC,
-      .cause_value = 3, /* no type -> whatever */
+      .cause = f1ap_test_rand_cause(F1AP_CAUSE_MISC),
       .reset_type = F1AP_RESET_PART_OF_F1_INTERFACE,
       .num_ue_to_reset = 4,
   };
@@ -787,7 +820,8 @@ static void test_f1ap_cu_configuration_update_acknowledge(void)
   orig.cells_failed_to_be_activated[0].plmn.mcc = 001;
   orig.cells_failed_to_be_activated[0].plmn.mnc = 01;
   orig.cells_failed_to_be_activated[0].plmn.mnc_digit_length = 2;
-  orig.cells_failed_to_be_activated[0].cause = F1AP_CAUSE_RADIO_NETWORK;
+  orig.cells_failed_to_be_activated[0].cause =
+      f1ap_test_rand_range(F1AP_RADIO_CAUSE_UNSPECIFIED, F1AP_RADIO_CAUSE_INSUFFICIENT_UE_CAPABILITIES);
   // F1AP Enc/dec
   F1AP_F1AP_PDU_t *f1enc = encode_f1ap_cu_configuration_update_acknowledge(&orig);
   F1AP_F1AP_PDU_t *f1dec = f1ap_encode_decode(f1enc);
@@ -1115,6 +1149,82 @@ static void test_f1ap_ue_context_setup_response_simple()
   printf("%s() successful\n", __func__);
 }
 
+static void test_f1ap_ue_context_setup_failure(void)
+{
+  f1ap_ue_context_setup_failure_t orig = {
+      .gNB_CU_ue_id = f1ap_test_rand_range(0, F1AP_GNB_CU_UE_F1AP_ID_MAX),
+      .gNB_DU_ue_id = malloc_or_fail(sizeof(*orig.gNB_DU_ue_id)),
+      .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_CELL_NOT_AVAILABLE},
+  };
+  *orig.gNB_DU_ue_id = f1ap_test_rand_range(0, F1AP_GNB_DU_UE_F1AP_ID_MAX);
+
+  F1AP_F1AP_PDU_t *f1enc = encode_ue_context_setup_failure(&orig);
+  F1AP_F1AP_PDU_t *f1dec = f1ap_encode_decode(f1enc);
+  f1ap_msg_free(f1enc);
+
+  f1ap_ue_context_setup_failure_t decoded = {0};
+  bool ret = decode_ue_context_setup_failure(f1dec, &decoded);
+  AssertFatal(ret, "decode_ue_context_setup_failure(): could not decode message\n");
+  f1ap_msg_free(f1dec);
+
+  AssertFatal(eq_ue_context_setup_failure(&orig, &decoded), "eq_ue_context_setup_failure(): decoded message doesn't match\n");
+  free_ue_context_setup_failure(&decoded);
+
+  f1ap_ue_context_setup_failure_t cp = cp_ue_context_setup_failure(&orig);
+  AssertFatal(eq_ue_context_setup_failure(&orig, &cp), "eq_ue_context_setup_failure(): copied message doesn't match\n");
+
+  free_ue_context_setup_failure(&orig);
+  free_ue_context_setup_failure(&cp);
+
+  f1ap_ue_context_setup_failure_t orig_no_du = {
+      .gNB_CU_ue_id = f1ap_test_rand_range(0, F1AP_GNB_CU_UE_F1AP_ID_MAX),
+      .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_CELL_NOT_AVAILABLE},
+  };
+  f1enc = encode_ue_context_setup_failure(&orig_no_du);
+  f1dec = f1ap_encode_decode(f1enc);
+  f1ap_msg_free(f1enc);
+  memset(&decoded, 0, sizeof(decoded));
+  ret = decode_ue_context_setup_failure(f1dec, &decoded);
+  AssertFatal(ret, "decode_ue_context_setup_failure() without DU id failed\n");
+  f1ap_msg_free(f1dec);
+  AssertFatal(eq_ue_context_setup_failure(&orig_no_du, &decoded),
+              "eq_ue_context_setup_failure(): no-DU decoded message doesn't match\n");
+  free_ue_context_setup_failure(&decoded);
+  free_ue_context_setup_failure(&orig_no_du);
+
+  printf("%s() successful\n", __func__);
+}
+
+static void test_f1ap_ue_context_modification_failure(void)
+{
+  f1ap_ue_context_modification_failure_t orig = {
+      .gNB_CU_ue_id = f1ap_test_rand_range(0, F1AP_GNB_CU_UE_F1AP_ID_MAX),
+      .gNB_DU_ue_id = f1ap_test_rand_range(0, F1AP_GNB_DU_UE_F1AP_ID_MAX),
+      .cause = f1ap_test_rand_cause(F1AP_CAUSE_RADIO_NETWORK),
+  };
+
+  F1AP_F1AP_PDU_t *f1enc = encode_ue_context_modification_failure(&orig);
+  F1AP_F1AP_PDU_t *f1dec = f1ap_encode_decode(f1enc);
+  f1ap_msg_free(f1enc);
+
+  f1ap_ue_context_modification_failure_t decoded = {0};
+  bool ret = decode_ue_context_modification_failure(f1dec, &decoded);
+  AssertFatal(ret, "decode_ue_context_modification_failure(): could not decode message\n");
+  f1ap_msg_free(f1dec);
+
+  AssertFatal(eq_ue_context_modification_failure(&orig, &decoded),
+              "eq_ue_context_modification_failure(): decoded message doesn't match\n");
+  free_ue_context_modification_failure(&decoded);
+
+  f1ap_ue_context_modification_failure_t cp = cp_ue_context_modification_failure(&orig);
+  AssertFatal(eq_ue_context_modification_failure(&orig, &cp),
+              "eq_ue_context_modification_failure(): copied message doesn't match\n");
+  free_ue_context_modification_failure(&orig);
+  free_ue_context_modification_failure(&cp);
+
+  printf("%s() successful\n", __func__);
+}
+
 static void test_f1ap_ue_context_modification_request()
 {
   f1ap_ue_context_mod_req_t orig = {
@@ -1332,10 +1442,9 @@ static void test_f1ap_ue_context_modification_response_simple()
 static void test_f1ap_ue_context_modification_required()
 {
   f1ap_ue_context_modif_required_t orig = {
-    .gNB_CU_ue_id = 9876,
-    .gNB_DU_ue_id = 5432,
-    .cause = F1AP_CAUSE_RADIO_NETWORK,
-    .cause_value = F1AP_CauseRadioNetwork_action_desirable_for_radio_reasons,
+      .gNB_CU_ue_id = 9876,
+      .gNB_DU_ue_id = 5432,
+      .cause = f1ap_test_rand_cause(F1AP_CAUSE_RADIO_NETWORK),
   };
 
   f1ap_du_to_cu_rrc_info_t du2cu = {
@@ -1400,10 +1509,9 @@ static void test_f1ap_ue_context_modification_confirm()
 static void test_f1ap_ue_context_modification_refuse()
 {
   f1ap_ue_context_modif_refuse_t orig = {
-    .gNB_CU_ue_id = 9876,
-    .gNB_DU_ue_id = 5432,
-    .cause = F1AP_CAUSE_RADIO_NETWORK,
-    .cause_value = F1AP_CauseRadioNetwork_interaction_with_other_procedure,
+      .gNB_CU_ue_id = 9876,
+      .gNB_DU_ue_id = 5432,
+      .cause = f1ap_test_rand_cause(F1AP_CAUSE_RADIO_NETWORK),
   };
 
   F1AP_F1AP_PDU_t *f1enc = encode_ue_context_modif_refuse(&orig);
@@ -1431,10 +1539,9 @@ static void test_f1ap_ue_context_modification_refuse()
 static void test_f1ap_ue_context_release_request()
 {
   f1ap_ue_context_rel_req_t orig = {
-    .gNB_CU_ue_id = 1111,
-    .gNB_DU_ue_id = 2222,
-    .cause = F1AP_CAUSE_MISC,
-    .cause_value = 3,
+      .gNB_CU_ue_id = 1111,
+      .gNB_DU_ue_id = 2222,
+      .cause = f1ap_test_rand_cause(F1AP_CAUSE_MISC),
   };
 
   F1AP_F1AP_PDU_t *f1enc = encode_ue_context_rel_req(&orig);
@@ -1462,10 +1569,9 @@ static void test_f1ap_ue_context_release_request()
 static void test_f1ap_ue_context_release_command()
 {
   f1ap_ue_context_rel_cmd_t orig = {
-    .gNB_CU_ue_id = 1111,
-    .gNB_DU_ue_id = 2222,
-    .cause = F1AP_CAUSE_RADIO_NETWORK,
-    .cause_value = 2,
+      .gNB_CU_ue_id = 1111,
+      .gNB_DU_ue_id = 2222,
+      .cause = f1ap_test_rand_cause(F1AP_CAUSE_RADIO_NETWORK),
   };
 
   orig.rrc_container = get_malloced_test_ba("some reject message");
@@ -1868,8 +1974,7 @@ static void test_f1ap_positioning_information_failure()
   f1ap_positioning_information_failure_t orig = {
       .gNB_CU_ue_id = 12,
       .gNB_DU_ue_id = 19,
-      .cause = F1AP_CAUSE_MISC,
-      .cause_value = 3,
+      .cause = f1ap_test_rand_cause(F1AP_CAUSE_MISC),
   };
 
   F1AP_F1AP_PDU_t *f1enc = encode_positioning_information_failure(&orig);
@@ -1975,8 +2080,7 @@ static void test_f1ap_positioning_activation_failure()
   f1ap_positioning_activation_failure_t orig = {
       .gNB_CU_ue_id = 12,
       .gNB_DU_ue_id = 19,
-      .cause = F1AP_CAUSE_MISC,
-      .cause_value = 3,
+      .cause = f1ap_test_rand_cause(F1AP_CAUSE_MISC),
   };
   F1AP_F1AP_PDU_t *f1enc = encode_positioning_activation_failure(&orig);
   F1AP_F1AP_PDU_t *f1dec = f1ap_encode_decode(f1enc);
@@ -2234,8 +2338,7 @@ static void test_f1ap_trp_information_failure()
 {
   f1ap_trp_information_failure_t orig = {
       .transaction_id = 12,
-      .cause = F1AP_CAUSE_MISC,
-      .cause_value = 3,
+      .cause = f1ap_test_rand_cause(F1AP_CAUSE_MISC),
   };
   F1AP_F1AP_PDU_t *f1enc = encode_trp_information_failure(&orig);
   F1AP_F1AP_PDU_t *f1dec = f1ap_encode_decode(f1enc);
@@ -2425,8 +2528,7 @@ static void test_f1ap_positioning_measurement_failure()
       .transaction_id = 12,
       .lmf_measurement_id = 1999,
       .ran_measurement_id = 2225,
-      .cause = F1AP_CAUSE_MISC,
-      .cause_value = 3,
+      .cause = f1ap_test_rand_cause(F1AP_CAUSE_MISC),
   };
   F1AP_F1AP_PDU_t *f1enc = encode_positioning_measurement_failure(&orig);
   F1AP_F1AP_PDU_t *f1dec = f1ap_encode_decode(f1enc);
@@ -2587,8 +2689,7 @@ static void test_f1ap_positioning_measurement_failure_indication()
       .transaction_id = 12,
       .lmf_measurement_id = 1999,
       .ran_measurement_id = 2225,
-      .cause = F1AP_CAUSE_MISC,
-      .cause_value = 3,
+      .cause = f1ap_test_rand_cause(F1AP_CAUSE_MISC),
   };
   F1AP_F1AP_PDU_t *f1enc = encode_positioning_measurement_failure_indication(&orig);
   F1AP_F1AP_PDU_t *f1dec = f1ap_encode_decode(f1enc);
@@ -2732,6 +2833,9 @@ static void test_f1ap_paging(void)
 
 int main()
 {
+  logInit();
+  set_log(F1AP, OAILOG_DEBUG);
+  randominit();
   test_initial_ul_rrc_message_transfer();
   test_dl_rrc_message_transfer();
   test_ul_rrc_message_transfer();
@@ -2749,6 +2853,8 @@ int main()
   test_f1ap_ue_context_setup_request_simple();
   test_f1ap_ue_context_setup_response();
   test_f1ap_ue_context_setup_response_simple();
+  test_f1ap_ue_context_setup_failure();
+  test_f1ap_ue_context_modification_failure();
   test_f1ap_ue_context_modification_request();
   test_f1ap_ue_context_modification_request_simple();
   test_f1ap_ue_context_modification_response();

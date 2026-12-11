@@ -672,8 +672,7 @@ void rrc_gNB_process_f1_setup_req(f1ap_setup_req_t *req, sctp_assoc_t assoc_id)
             it->gNB_DU_name,
             it->assoc_id,
             it->gNB_DU_id);
-      fail.cause = F1AP_CAUSE_MISC;
-      fail.cause_value = F1AP_CauseMisc_unspecified;
+      fail.cause = (f1ap_cause_t){.type = F1AP_CAUSE_MISC, .value = F1AP_MISC_CAUSE_UNSPECIFIED};
       rrc->mac_rrc.f1_setup_failure(assoc_id, &fail);
       return;
     }
@@ -712,8 +711,7 @@ void rrc_gNB_process_f1_setup_req(f1ap_setup_req_t *req, sctp_assoc_t assoc_id)
             cell_info->plmn.mcc,
             cell_info->plmn.mnc_digit_length,
             cell_info->plmn.mnc);
-      fail.cause = F1AP_CAUSE_RADIO_NETWORK;
-      fail.cause_value = F1AP_CauseRadioNetwork_plmn_not_served_by_the_gNB_CU;
+      fail.cause = (f1ap_cause_t){.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_PLMN_NOT_SERVED_BY_THE_GNB_CU};
       rrc->mac_rrc.f1_setup_failure(assoc_id, &fail);
       free_f1ap_setup_response(&resp);
       return;
@@ -721,8 +719,7 @@ void rrc_gNB_process_f1_setup_req(f1ap_setup_req_t *req, sctp_assoc_t assoc_id)
 
     if (rrc->neighbour_cell_configuration && !valid_du_in_neighbour_configs(rrc->neighbour_cell_configuration, cell_info)) {
       LOG_E(NR_RRC, "problem with DU %ld in neighbor configuration, rejecting DU\n", req->gNB_DU_id);
-      fail.cause = F1AP_CAUSE_MISC;
-      fail.cause_value = F1AP_CauseMisc_unspecified;
+      fail.cause = (f1ap_cause_t){.type = F1AP_CAUSE_MISC, .value = F1AP_MISC_CAUSE_UNSPECIFIED};
       rrc->mac_rrc.f1_setup_failure(assoc_id, &fail);
       free_f1ap_setup_response(&resp);
       return;
@@ -734,8 +731,7 @@ void rrc_gNB_process_f1_setup_req(f1ap_setup_req_t *req, sctp_assoc_t assoc_id)
     if (sys_info != NULL && sys_info->mib != NULL && !(sys_info->sib1 == NULL && IS_SA_MODE(get_softmodem_params()))) {
       if (!extract_sys_info(sys_info, &mib, &sib1)) {
         LOG_W(NR_RRC, "rejecting DU ID %ld\n", req->gNB_DU_id);
-        fail.cause = F1AP_CAUSE_PROTOCOL;
-        fail.cause_value = F1AP_CauseProtocol_semantic_error;
+        fail.cause = (f1ap_cause_t){.type = F1AP_CAUSE_PROTOCOL, .value = F1AP_PROTOCOL_CAUSE_SEMANTIC_ERROR};
         rrc->mac_rrc.f1_setup_failure(assoc_id, &fail);
         free_f1ap_setup_response(&resp);
         return;
@@ -759,8 +755,7 @@ void rrc_gNB_process_f1_setup_req(f1ap_setup_req_t *req, sctp_assoc_t assoc_id)
             du_name,
             collision->assoc_id);
       rrc_free_cell_container(new);
-      fail.cause = F1AP_CAUSE_RADIO_NETWORK;
-      fail.cause_value = F1AP_CauseRadioNetwork_cell_not_available;
+      fail.cause = (f1ap_cause_t){.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_CELL_NOT_AVAILABLE};
       rrc->mac_rrc.f1_setup_failure(assoc_id, &fail);
       free_f1ap_setup_response(&resp);
       return;
@@ -1196,10 +1191,9 @@ nr_rrc_du_container_t *find_target_du(gNB_RRC_INST *rrc, sctp_assoc_t source_ass
 void trigger_f1_reset(gNB_RRC_INST *rrc, sctp_assoc_t du_assoc_id)
 {
   f1ap_reset_t reset = {
-    .transaction_id = F1AP_get_next_transaction_identifier(0, 0),
-    .cause = F1AP_CAUSE_TRANSPORT,
-    .cause_value = 1, // F1AP_CauseTransport_transport_resource_unavailable
-    .reset_type = F1AP_RESET_ALL, // DU does not support partial reset yet
+      .transaction_id = F1AP_get_next_transaction_identifier(0, 0),
+      .cause = {.type = F1AP_CAUSE_TRANSPORT, .value = F1AP_TRANSPORT_CAUSE_TRANSPORT_RESOURCE_UNAVAILABLE},
+      .reset_type = F1AP_RESET_ALL, // DU does not support partial reset yet
   };
   rrc->mac_rrc.f1_reset(du_assoc_id, &reset);
 }
