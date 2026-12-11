@@ -2091,6 +2091,31 @@ void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
   free_byte_array(msg);
 }
 
+/* follow initial connection setup: if initial PDU sessions received, set them
+ * up, else forward the received NAS message */
+void rrc_gNB_handle_initial_pdu_sess_forward_nas(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
+{
+  if (UE->n_initial_pdu > 0) {
+    /* there were PDU sessions with the NG UE Context setup, but we had to set
+     * up security and request capabilities, so trigger PDU sessions now. The
+     * UE NAS message will be forwarded in the corresponding reconfiguration,
+     * the Initial context setup response after reconfiguration complete. */
+    if (!is_cuup_associated(rrc)) {
+      LOG_W(NR_RRC, "Failed to setup bearers for UE %d: send Initial Context Setup Response\n", UE->rrc_ue_id);
+      rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
+      rrc_forward_ue_nas_message(rrc, UE);
+      return;
+    }
+    // Add to UE context lists
+    nr_rrc_add_bearers(rrc, UE, UE->n_initial_pdu, UE->initial_pdus);
+    // Trigger bearer setup
+    trigger_bearer_setup(rrc, UE, UE->ambr.dl_br);
+  } else {
+    rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
+    rrc_forward_ue_nas_message(rrc, UE);
+  }
+}
+
 static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const NR_UECapabilityInformation_t *ue_cap_info)
 {
   int xid = ue_cap_info->rrc_TransactionIdentifier;
@@ -2205,25 +2230,7 @@ static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, 
 
   rrc_gNB_send_NGAP_UE_CAPABILITIES_IND(rrc, UE, ue_cap_info);
 
-  if (UE->n_initial_pdu > 0) {
-    /* there were PDU sessions with the NG UE Context setup, but we had to set
-     * up security and request capabilities, so trigger PDU sessions now. The
-     * UE NAS message will be forwarded in the corresponding reconfiguration,
-     * the Initial context setup response after reconfiguration complete. */
-    if (!is_cuup_associated(rrc)) {
-      LOG_W(NR_RRC, "Failed to setup bearers for UE %d: send Initial Context Setup Response\n", UE->rrc_ue_id);
-      rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
-      rrc_forward_ue_nas_message(rrc, UE);
-      return;
-    }
-    // Add to UE context lists
-    nr_rrc_add_bearers(rrc, UE, UE->n_initial_pdu, UE->initial_pdus);
-    // Trigger bearer setup
-    trigger_bearer_setup(rrc, UE, UE->ambr.dl_br);
-  } else {
-    rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
-    rrc_forward_ue_nas_message(rrc, UE);
-  }
+  rrc_gNB_handle_initial_pdu_sess_forward_nas(rrc, UE);
 
   return;
 }
@@ -2484,30 +2491,11 @@ static int rrc_gNB_decode_dcch(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *m
         nr_rrc_pdcp_config_security(UE, true);
         UE->as_security_active = true;
 
-        /* trigger UE capability enquiry if we don't have them yet */
-        if (UE->ue_cap_buffer.len == 0) {
-          //rrc_gNB_generate_UECapabilityEnquiry(rrc, UE);
-          /* else blocks are executed after receiving UE capability info */
-        } else if (UE->n_initial_pdu > 0) {
-          /* there were PDU sessions with the NG UE Context setup, but we had
-           * to set up security, so trigger PDU sessions now. The UE NAS
-           * message will be forwarded in the corresponding reconfiguration,
-           * the Initial context setup response after reconfiguration complete. */
-          if (!is_cuup_associated(rrc)) {
-            LOG_W(NR_RRC, "Failed to setup bearers for UE %d: send Initial Context Setup Response\n", UE->rrc_ue_id);
-            rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
-            rrc_forward_ue_nas_message(rrc, UE);
-            return -1;
-          }
-          // Add to UE context lists
-          nr_rrc_add_bearers(rrc, UE, UE->n_initial_pdu, UE->initial_pdus);
-          // Trigger bearer setup
-          trigger_bearer_setup(rrc, UE, UE->ambr.dl_br);
-        } else {
-          /* we already have capabilities, and no PDU sessions to setup, ack
-           * this UE */
-          rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
-          rrc_forward_ue_nas_message(rrc, UE);
+        if (UE->ue_cap_buffer.len > 0) {
+          // if we have UE capabilities, this means we did not request them. In
+          // that case, continue connection setup, else UE capabilities
+          // reception will trigger this
+          rrc_gNB_handle_initial_pdu_sess_forward_nas(rrc, UE);
         }
         break;
       }
@@ -4329,12 +4317,15 @@ void rrc_gNB_generate_SecurityModeCommand(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue_p)
   const uint32_t msg_id = NR_DL_DCCH_MessageType__c1_PR_securityModeCommand;
   nr_rrc_transfer_protected_rrc_message(rrc, ue_p, DL_SCH_LCID_DCCH, msg_id, buffer, size);
 
-  // this is what commercial stuff does: send security mode command + UE cap
-  // enq together, where the second is encrypted
-  nr_rrc_pdcp_config_security(ue_p, true);
-  rrc_gNB_generate_UECapabilityEnquiry(rrc, ue_p);
-  nr_rrc_pdcp_config_security(ue_p, false); // disable ciphering for reception
-                                            // of security mode command
+  // if we don't have UE capabilities yet, request them
+  if (ue_p->ue_cap_buffer.len == 0) {
+    // this is what commercial gNBs seem to ds: send security mode command + UE cap
+    // enq together, where the second is encrypted. This saves time
+    nr_rrc_pdcp_config_security(ue_p, true);
+    rrc_gNB_generate_UECapabilityEnquiry(rrc, ue_p);
+    // disable ciphering for reception of security mode command
+    nr_rrc_pdcp_config_security(ue_p, false);
+  }
 }
 
 //-----------------------------------------------------------------------------
