@@ -5,6 +5,7 @@
 #ifndef _NR_RLC_ENTITY_AM_H_
 #define _NR_RLC_ENTITY_AM_H_
 
+#include <stdbool.h>
 #include "nr_rlc_entity.h"
 #include "nr_rlc_sdu.h"
 #include "nr_rlc_pdu.h"
@@ -32,6 +33,11 @@ typedef struct {
   int rx_next_highest;
 
   int status_triggered;
+  /* STATUS PDU size computed by buffer_status() for cached_status_maxsize,
+   * valid until the RX state changes (cached_status_valid set to false) */
+  bool cached_status_valid;
+  int cached_status_size;
+  int cached_status_maxsize;
 
   /* runtime tx */
   int tx_next;
