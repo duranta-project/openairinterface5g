@@ -336,6 +336,10 @@ configuration](../RRC/rrc-usage.md) as well for SIB configuration.
   Default setting of CSI reporting quantity is SSB-RSRP.
 * `min_rxtxtime` (default 2): minimum feedback time for UE to respond to
   transmissions (k1 and k2 in 3GPP spec)
+* `min_k1`: minimum feedback time for ACK of a PDSCH,
+  if not present defaulting to `min_rxtxtime`
+* `min_k2`: minimum feedback time from DCI to PUSCH,
+  if not present defaulting to `min_rxtxtime`
 * `ul_prbblacklist`: PRBs that should not be used for UL scheduling. Cf with
   parameter `ul_prbblack_SNR_threshold` that does a similar thing based on
   measurements

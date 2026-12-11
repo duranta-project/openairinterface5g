@@ -220,7 +220,8 @@ typedef struct {
 typedef struct nr_mac_config_s {
   nr_pdsch_AntennaPorts_t pdsch_AntennaPorts;
   int pusch_AntennaPorts;
-  int minRXTXTIME;
+  int min_k1;
+  int min_k2;
   int do_CSIRS;
   nr_srs_type_t do_SRS;
   int do_TCI;

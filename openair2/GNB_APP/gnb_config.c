@@ -1613,8 +1613,22 @@ static nr_mac_config_t get_mac_config(configmodule_interface_t *cfg,
         config.pdsch_AntennaPorts.XP,
         config.pusch_AntennaPorts);
 
-  config.minRXTXTIME = *gnb_p[GNB_MINRXTXTIME_IDX].iptr;
-  LOG_I(GNB_APP, "minTXRXTIME %d\n", config.minRXTXTIME);
+  int minRXTXTIME = *gnb_p[GNB_MINRXTXTIME_IDX].iptr;
+  int k1 = *gnb_p[GNB_MIN_K1_IDX].iptr;
+  if (k1 >= 0) {
+    AssertFatal(k1 >= minRXTXTIME, "Invalid K1 %d! It shouldn't be lower than minRXTXTIME %d\n", k1, minRXTXTIME);
+    config.min_k1 = k1;
+  } else {
+    config.min_k1 = minRXTXTIME;
+  }
+  int k2 = *gnb_p[GNB_MIN_K2_IDX].iptr;
+  if (k2 >= 0) {
+    AssertFatal(k2 >= minRXTXTIME, "Invalid K2 %d! It shouldn't be lower than minRXTXTIME %d\n", k2, minRXTXTIME);
+    config.min_k2 = k2;
+  } else {
+    config.min_k2 = minRXTXTIME;
+  }
+  LOG_I(GNB_APP, "minTXRXTIME %d min_k1 %d min_k2 %d\n", minRXTXTIME, config.min_k1, config.min_k2);
   config.do_TCI = *gnb_p[GNB_DO_TCI_IDX].iptr;
   config.do_CSIRS = *gnb_p[GNB_DO_CSIRS_IDX].iptr;
   const char *srs_type_s = *gnb_p[GNB_DO_SRS_IDX].strptr;
