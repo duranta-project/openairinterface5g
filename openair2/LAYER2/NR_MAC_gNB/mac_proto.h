@@ -322,6 +322,7 @@ NR_UE_info_t *remove_ra_ue(NR_UEs_t *UEs, rnti_t rnti);
 size_t get_num_connected_ue(NR_UEs_t *UEs);
 NR_UE_info_t *find_connected_nr_ue(NR_UEs_t* UEs, rnti_t rntiP);
 bool transition_ra_connected_nr_ue(gNB_MAC_INST *nr_mac, NR_UE_info_t *UE);
+bool nr_mac_complete_cfra(gNB_MAC_INST *mac, nr_cell_sched_t *cell, NR_UE_info_t *UE, frame_t frame);
 bool add_connected_nr_ue(gNB_MAC_INST *nr_mac, NR_UE_info_t *UE);
 NR_UE_info_t *remove_connected_nr_ue(NR_UEs_t *UEs, rnti_t rnti);
 
