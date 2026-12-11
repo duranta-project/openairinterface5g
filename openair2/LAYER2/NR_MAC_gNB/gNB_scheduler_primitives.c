@@ -918,17 +918,19 @@ olla_stats_t olla_init(int est_snrx10)
   return (olla_stats_t) { .snrx10_equiv = est_snrx10, };
 }
 
-#define OLLA_MAX_DIV_SNR 3.f
+#define OLLA_MAX_DIV_SNRx10 30
 void olla_update(olla_stats_t *s, int mcs_table, int Nl)
 {
-  // reset snrx10_equiv when beyond max, so that base SNR would reflect current
-  // channel.
-  bool exceeds_min_max = s->delta_olla >= OLLA_MAX_DIV_SNR || s->delta_olla <= -(OLLA_MAX_DIV_SNR);
-  if (exceeds_min_max) {
-    s->snrx10_equiv = s->snrx10_equiv + s->delta_olla * 10.f;
-    s->snrx10_equiv = min(s->snrx10_equiv, get_snrx10_from_mcs(mcs_table, 28, Nl)); // clamps to allowed MCS
-    s->snrx10_equiv = max(s->snrx10_equiv, get_snrx10_from_mcs(mcs_table, 0, Nl));
-    s->delta_olla = 0.0f;
+  // clamp delta_olla in min/max
+  int snrx10 = olla_get_snrx10(s);
+  if (snrx10 >= 350 + get_snrx10_term_nl(Nl)) {
+    /* limit delta_olla to 3dB above current maximum, considering snrx10_equiv  */
+    int max_snrx10 = get_snrx10_from_mcs(mcs_table, 28, Nl); // clamps to allowed MCS
+    s->delta_olla = (float) (max_snrx10 - s->snrx10_equiv) / 10.0f;
+  }
+  if (snrx10 <= -40 + get_snrx10_term_nl(Nl)) {
+    int min_snrx10 = get_snrx10_from_mcs(mcs_table, 0, Nl);
+    s->delta_olla = (float) (min_snrx10 - s->snrx10_equiv) / 10.0f;
   }
   /* "trim" acks/nacks to have "windowed" BLER/SNR display if channel
    * changes fundamentally, even in long-lived connections */
@@ -949,14 +951,12 @@ void olla_ack(const NR_bler_options_t *o, olla_stats_t *s)
 {
   s->acks++;
   s->delta_olla += o->step_size * (o->target_bler / (1.0f - o->target_bler));
-  s->delta_olla = min(OLLA_MAX_DIV_SNR + 0.001, s->delta_olla);
 }
 
 void olla_nack(const NR_bler_options_t *o, olla_stats_t *s)
 {
   s->nacks++;
   s->delta_olla -= o->step_size;
-  s->delta_olla = max(-(OLLA_MAX_DIV_SNR) - 0.001, s->delta_olla);
 }
 
 int olla_get_snrx10(const olla_stats_t *s)
@@ -970,8 +970,8 @@ void olla_set_snr(const NR_bler_options_t *o, int snrx10, olla_stats_t *s, bool 
   bool good_channel = olla_get_current_bler(s) * 2 < o->target_bler;
   bool bad_channel = olla_get_current_bler(s) > o->target_bler * 2;
   if (force
-      || (snrx10 >= current_snrx10 + OLLA_MAX_DIV_SNR * 10.f && good_channel)
-      || (snrx10 <= current_snrx10 - OLLA_MAX_DIV_SNR * 10.f && bad_channel)) {
+      || (snrx10 >= current_snrx10 + OLLA_MAX_DIV_SNRx10 && good_channel)
+      || (snrx10 <= current_snrx10 - OLLA_MAX_DIV_SNRx10 && bad_channel)) {
     s->snrx10_equiv = snrx10;
     s->delta_olla = 0.0f;
   }
