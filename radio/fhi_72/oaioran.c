@@ -226,67 +226,47 @@ void oai_xran_fh_rx_prach_callback(void *pCallbackTag, xran_status_t status, uin
  * once oai_xran_fh_rx_callback() signalled the slot. */
 void xran_fh_rx_prach_read_slot_ant(const struct xran_ru_config *ru_conf, const struct xran_prach_config *prach_conf, const int kbar, struct xran_buffer_list *prachdstdecomp, c16_t *prach_dst)
 {
-  struct xran_prb_map *pPrbMap = (struct xran_prb_map *)prachdstdecomp->pBuffers->pData;
-  for (uint8_t sym_idx = prach_conf->startSymId; sym_idx <= prach_conf->lastSymId; sym_idx++) {
-    int16_t *dst, *src;
-    int idx = 0;
-    dst = (int16_t *)prach_dst;
-    struct xran_rx_packet_ctl *p_rx_packet_ctl = &pPrbMap->sFrontHaulRxPacketCtrl[sym_idx];
-    uint16_t num_prbu = p_rx_packet_ctl->nRBSize[0]; // or prach_conf->numPrbc
-    uint16_t N_ZC = (num_prbu <= 12) ? 139 : 839;
-    int32_t nRxPkt = p_rx_packet_ctl->nRxPkt;
-    if (nRxPkt == 0) {
-      memset(&dst[sym_idx], 0, N_ZC * 2 * sizeof(*dst));
-      continue;
-    } else {
-      src = (int16_t *)p_rx_packet_ctl->pData[0];
-      if (src == NULL) { // protection
-        LOG_E(HW, "PRACH sym_idx %d src = NULL\n", sym_idx);
-        memset(&dst[sym_idx], 0, N_ZC * 2 * sizeof(*dst));
-        continue;
-      }
-    }
-    /* convert Network order to host order */
-    if (ru_conf->compMeth_PRACH == XRAN_COMPMETHOD_NONE) {
-      if (sym_idx == prach_conf->startSymId) {
-        for (idx = 0; idx < N_ZC * 2; idx++) {
-          dst[idx] = ((int16_t)ntohs(src[idx + kbar]));
-        }
-      } else {
-        for (idx = 0; idx < N_ZC * 2; idx++) {
-          dst[idx] += ((int16_t)ntohs(src[idx + kbar]));
-        }
-      }
-    } else if (ru_conf->compMeth_PRACH == XRAN_COMPMETHOD_BLKFLOAT) {
-      int16_t local_dst[num_prbu * 2 * N_SC_PER_PRB] __attribute__((aligned(64)));
-
+  const struct xran_prb_map *pPrbMap = (struct xran_prb_map *)prachdstdecomp->pBuffers->pData;
+  const uint16_t N_ZC = (prach_conf->numPrbc <= 12) ? 139 : 839;
+  int16_t *dst = (int16_t *)prach_dst;
+  // sum of the PRACH packets received on all PRACH symbols
+  memset(dst, 0, N_ZC * 2 * sizeof(*dst));
+  // xran records the packets of PRACH symbol startSymId + i in sFrontHaulRxPacketCtrl[i]
+  for (int i = 0; i <= prach_conf->lastSymId - prach_conf->startSymId; i++) {
+    const struct xran_rx_packet_ctl *p_rx_packet_ctl = &pPrbMap->sFrontHaulRxPacketCtrl[i];
+    for (int pkt_idx = 0; pkt_idx < p_rx_packet_ctl->nRxPkt; pkt_idx++) {
+      uint8_t *src = p_rx_packet_ctl->pData[pkt_idx];
+      const int num_prbu = p_rx_packet_ctl->nRBSize[pkt_idx];
+      const int len = num_prbu * N_SC_PER_PRB * 2;
+      int16_t iq[len] __attribute__((aligned(64)));
+      if (ru_conf->compMeth_PRACH == XRAN_COMPMETHOD_NONE) {
+        for (int idx = 0; idx < len; idx++)
+          iq[idx] = (int16_t)ntohs(((uint16_t *)src)[idx]);
+      } else if (ru_conf->compMeth_PRACH == XRAN_COMPMETHOD_BLKFLOAT) {
 #if defined(__i386__) || defined(__x86_64__)
-      struct xranlib_decompress_request bfp_decom_req = {};
-      struct xranlib_decompress_response bfp_decom_rsp = {};
-      int payload_len = (3 * ru_conf->iqWidth_PRACH + 1) * num_prbu;
-
-      bfp_decom_req.data_in = (int8_t *)src;
-      bfp_decom_req.numRBs = num_prbu;
-      bfp_decom_req.len = payload_len;
-      bfp_decom_req.compMethod = XRAN_COMPMETHOD_BLKFLOAT;
-      bfp_decom_req.iqWidth = ru_conf->iqWidth_PRACH;
-
-      bfp_decom_rsp.data_out = (int16_t *)local_dst;
-      bfp_decom_rsp.len = 0;
-      xranlib_decompress_avx512(&bfp_decom_req, &bfp_decom_rsp);
+        struct xranlib_decompress_request bfp_decom_req = {
+            .data_in = (int8_t *)src,
+            .numRBs = num_prbu,
+            .len = (3 * ru_conf->iqWidth_PRACH + 1) * num_prbu,
+            .compMethod = XRAN_COMPMETHOD_BLKFLOAT,
+            .iqWidth = ru_conf->iqWidth_PRACH,
+        };
+        struct xranlib_decompress_response bfp_decom_rsp = {.data_out = iq};
+        xranlib_decompress_avx512(&bfp_decom_req, &bfp_decom_rsp);
 #elif defined(__arm__) || defined(__aarch64__)
-      armral_bfp_decompression(ru_conf->iqWidth_PRACH, num_prbu, (int8_t *)src, (int16_t *)local_dst);
+        armral_bfp_decompression(ru_conf->iqWidth_PRACH, num_prbu, (int8_t *)src, iq);
 #else
-      AssertFatal(1 == 0, "BFP decompression not supported on this architecture");
+        AssertFatal(1 == 0, "BFP decompression not supported on this architecture");
 #endif
-      if (sym_idx == prach_conf->startSymId)
-        for (idx = 0; idx < (N_ZC * 2); idx++)
-          dst[idx] = local_dst[idx + kbar];
-      else
-        for (idx = 0; idx < (N_ZC * 2); idx++)
-          dst[idx] += (local_dst[idx + kbar]);
-    } // COMPMETHOD_BLKFLOAT
-  } // sym_idx
+      } else {
+        AssertFatal(false, "PRACH compMeth %d is not supported\n", ru_conf->compMeth_PRACH);
+      }
+      // dst holds N_ZC samples from kbar int16 into the PRACH PRBs, which start at startPrbc
+      const int first = (p_rx_packet_ctl->nRBStart[pkt_idx] - prach_conf->startPrbc) * N_SC_PER_PRB * 2 - kbar;
+      for (int idx = first < 0 ? -first : 0; idx < len && first + idx < N_ZC * 2; idx++)
+        dst[first + idx] += iq[idx];
+    } // pkt_idx
+  } // i
 }
 
 /** @details Read PUSCH data from xran buffers.
