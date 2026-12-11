@@ -864,6 +864,12 @@ static void nr_dl_schedule(gNB_MAC_INST *mac,
       /* override selected MCS to enforce global policy for min/max MCS */
       sched_pdsch.mcs = max(cell->dl_bler.min_mcs, sched_pdsch.mcs);
       sched_pdsch.mcs = min(min(cell->dl_bler.max_mcs, sched_pdsch.mcs), cand->max_mcs);
+      /* An RRC message must get through right after a fast change of the radio conditions, e.g. the handover command
+         sent on the A3 report: a TB carrying SRB data is sent in QPSK, as its HARQ retransmissions cannot lower the
+         modulation order of the first transmission */
+      const bool srb_pending = sched_ctrl->rlc_status[1].bytes_in_buffer > 0 || sched_ctrl->rlc_status[2].bytes_in_buffer > 0;
+      if (srb_pending)
+        sched_pdsch.mcs = min(sched_pdsch.mcs, dl_bwp->mcsTableIdx == 1 ? 4 : 9);
       int mcs = sched_pdsch.mcs;
       uint8_t Qm = nr_get_Qm_dl(mcs, dl_bwp->mcsTableIdx);
       uint16_t R = nr_get_code_rate_dl(mcs, dl_bwp->mcsTableIdx);
@@ -896,7 +902,7 @@ static void nr_dl_schedule(gNB_MAC_INST *mac,
         // if it doesn't fit in a single TB we increase MCS at most by limit_increase_mcs
         int bytes_buffer = sched_ctrl->rlc_status[srb1].bytes_in_buffer + oh;
         int limit_increase_mcs = 3;
-        const int limit_mcs = min(mcs + limit_increase_mcs, cand->max_mcs);
+        const int limit_mcs = srb_pending ? mcs : min(mcs + limit_increase_mcs, cand->max_mcs);
         if (!check_increase_mcs(&sched_pdsch, bytes_buffer, limit_mcs))
           break;
         sched_pdsch.mcs++;
