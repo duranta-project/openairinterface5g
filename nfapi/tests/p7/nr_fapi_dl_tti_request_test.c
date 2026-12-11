@@ -115,6 +115,9 @@ static void fill_dl_tti_request_pdsch_pdu(nfapi_nr_dl_tti_pdsch_pdu_rel15_t *pdu
   }
   pdu->maintenance_parms_v3.ldpcBaseGraph = rand8();
   pdu->maintenance_parms_v3.tbSizeLbrmBytes = rand32();
+  pdu->maintenance_parms_v3.numCSIRSForRM = rand8_range(0, MAX_CSI_RS_RM);
+  for (int i = 0; i < pdu->maintenance_parms_v3.numCSIRSForRM; i++)
+    pdu->maintenance_parms_v3.csiRSForRM[i] = rand16();
   pdu->param_v4.numberCodewords = rand8_range(0, MAX_NUM_CODEWORDS);
   for (int c = 0; c < pdu->param_v4.numberCodewords; c++) {
     pdu->param_v4.spatialStreamsCw[c].numSpatialStreamIndices = get_num_spatial_streams();
@@ -162,6 +165,7 @@ static void fill_dl_tti_request_csi_rs_pdu(nfapi_nr_dl_tti_csi_rs_pdu_rel15_t *p
   pdu->param_v4.numSpatialStreamIndices = get_num_spatial_streams();
   for (int n = 0; n < pdu->param_v4.numSpatialStreamIndices; n++)
     pdu->param_v4.spatialStreamIndices[n] = rand8_range(0, pdu->param_v4.numSpatialStreamIndices - 1);
+  pdu->maintenance_parms_v3.csiRS_pdu_index_v3 = rand16();
 }
 
 static void fill_dl_tti_request_ssb_pdu(nfapi_nr_dl_tti_ssb_pdu_rel15_t *pdu)
