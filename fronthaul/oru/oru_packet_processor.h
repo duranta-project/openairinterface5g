@@ -133,6 +133,7 @@ typedef struct {
   uint64_t cplane_err_sect_ext11; // malformed ext11: bad extLen or doesn't decode
   uint64_t cplane_err_sect_ext_chain; // ef promises an extension but the packet ends
   uint64_t cplane_err_sect_ext_other; // malformed extension of another type: bad extLen
+  uint64_t cplane_err_comp_meth; // UL or PRACH message dropped: unsupported udCompMeth with dynamic compression
   uint64_t uplane_err_late;
   uint64_t uplane_err_early;
   uint64_t uplane_err_dup;
@@ -189,12 +190,17 @@ void *init_packet_processor(int numerology,
                             void *io_controller,
                             size_t mtu,
                             const oru_eaxc_lists_t *eaxc_lists,
-                            fh_comp_method_t dl_comp_method,
+                            fh_comp_method_t comp_method,
                             int prach_kbar);
 void write_ul_iq(void *context, uint32_t *rxdataF, int symbol, const ul_job_t *job);
 void write_prach_iq(void *context, uint32_t **txdataF, int nb_rx, int frame, int slot_in_frame, int symbol);
 void cleanup_packet_processor(void *context);
 void set_num_bf_weights(void *context, int num_bf_weights);
+// Static U-Plane compression, an M-Plane setting: comp_method in both directions at iq_width (PRACH: prach_iq_width,
+// 0 = iq_width), with no udCompHdr in the U-Plane. iq_width 0 keeps the dynamic compression: DL takes the IQ width from
+// the udCompHdr of each U-Plane section, and UL the method and IQ width from the C-Plane udCompHdr. cuBB always sends a
+// C-Plane udCompHdr of 0.
+void set_static_compression(void *context, int iq_width, int prach_iq_width);
 void handle_absolute_symbol_tick(void *context, uint64_t absolute_symbol);
 void handle_uplane_packet(void *context, void *pkt);
 void handle_cplane_packet(void *context, void *pkt);

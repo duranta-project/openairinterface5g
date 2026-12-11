@@ -57,8 +57,11 @@ static void timer_cb(uint64_t s_abs, void *user_data)
 
 void *oru_fh_init(oru_fh_config_t *cfg)
 {
-  AssertFatal(cfg->comp_type < FH_COMP_NUM_METHODS,
-              "comp_type %d out of range [0..%d]\n", cfg->comp_type, FH_COMP_NUM_METHODS - 1);
+  AssertFatal(cfg->comp_method < FH_COMP_NUM_METHODS,
+              "comp_method %d out of range [0..%d]\n",
+              cfg->comp_method,
+              FH_COMP_NUM_METHODS - 1);
+  AssertFatal(cfg->comp_hdr_type == FH_COMP_HDR_DYNAMIC || cfg->iq_width > 0, "comp_hdr_type static needs iq_width\n");
 
   uint16_t port_ids[FH_IO_MAX_PORTS];
   if (fh_eal_init("oru_fh", &cfg->dpdk_conf, cfg->rx_core, port_ids) < 0)
@@ -126,8 +129,10 @@ void *oru_fh_init(oru_fh_config_t *cfg)
                                                &fh->io,
                                                cfg->mtu,
                                                &cfg->eaxc_lists,
-                                               cfg->comp_type,
+                                               cfg->comp_method,
                                                cfg->prach_kbar);
+  if (cfg->comp_hdr_type == FH_COMP_HDR_STATIC)
+    set_static_compression(fh->packet_processor, cfg->iq_width, cfg->iq_width_prach);
 
   return fh;
 }
