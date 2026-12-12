@@ -20,6 +20,7 @@
 \param pusch_vars lower-phy PUSCH info
 \param ul_ch_estimates where to write the channel estimates of this symbol, [layer * nb_rx + rx][re], ofdm_symbol_size REs
 \param bwp_start_subcarrier first allocated subcarrier
+\param rx_scale common gain applied to received DMRS samples on all antennas
 \param pusch_pdu
 \param max_ch maximum value of estimated channel
 \param nvar
@@ -35,6 +36,7 @@ int nr_pusch_channel_estimation(PHY_VARS_gNB *gNB,
                                 c16_t **ul_ch_estimates,
                                 uint16_t ant_port_start,
                                 unsigned short bwp_start_subcarrier,
+                                int rx_scale,
                                 const nfapi_nr_pusch_pdu_t *pusch_pdu,
                                 int *max_ch,
                                 uint32_t *nvar,
