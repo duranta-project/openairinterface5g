@@ -297,6 +297,9 @@ static uint8_t pack_dl_tti_csi_rs_pdu_rel15_value(void *tlv, uint8_t **ppWritePa
                   ppWritePackedMsg,
                   end))
     return 0;
+
+  if (!push16(value->maintenance_parms_v3.csiRS_pdu_index_v3, ppWritePackedMsg, end))
+    return 0;
 #endif
   return 1;
 }
@@ -423,6 +426,15 @@ static uint8_t pack_dl_tti_pdsch_pdu_rel15_value(void *tlv, uint8_t **ppWritePac
 #ifndef ENABLE_AERIAL
   if (!push8(value->maintenance_parms_v3.ldpcBaseGraph, ppWritePackedMsg, end)
       || !push32(value->maintenance_parms_v3.tbSizeLbrmBytes, ppWritePackedMsg, end))
+    return 0;
+
+  // CSI-RS PDUs (csiRS_pdu_index_v3) to rate match PDSCH around
+  if (!push8(value->maintenance_parms_v3.numCSIRSForRM, ppWritePackedMsg, end)
+      || !pusharray16(value->maintenance_parms_v3.csiRSForRM,
+                      MAX_CSI_RS_RM,
+                      value->maintenance_parms_v3.numCSIRSForRM,
+                      ppWritePackedMsg,
+                      end))
     return 0;
 
   // PDSCH parameter in FAPI v4 for MU-MIMO spatial stream indexing
@@ -703,6 +715,17 @@ static uint8_t unpack_dl_tti_pdsch_pdu_rel15_value(void *tlv, uint8_t **ppReadPa
       || !pull32(ppReadPackedMsg, &value->maintenance_parms_v3.tbSizeLbrmBytes, end))
     return 0;
 
+  // CSI-RS PDUs (csiRS_pdu_index_v3) to rate match PDSCH around
+  if (!pull8(ppReadPackedMsg, &value->maintenance_parms_v3.numCSIRSForRM, end))
+    return 0;
+  NR_FAPI_CHECK_COUNT(value->maintenance_parms_v3.numCSIRSForRM, value->maintenance_parms_v3.csiRSForRM);
+  if (!pullarray16(ppReadPackedMsg,
+                   value->maintenance_parms_v3.csiRSForRM,
+                   MAX_CSI_RS_RM,
+                   value->maintenance_parms_v3.numCSIRSForRM,
+                   end))
+    return 0;
+
   // PDSCH parameter in FAPI v4 for MU-MIMO spatial stream indexing
   if (!pull8(ppReadPackedMsg, &value->param_v4.numberCodewords, end))
     return 0;
@@ -743,6 +766,9 @@ static uint8_t unpack_dl_tti_csi_rs_pdu_rel15_value(void *tlv, uint8_t **ppReadP
                   MAX_NUM_SPATIAL_STREAMS,
                   value->param_v4.numSpatialStreamIndices,
                   end))
+    return 0;
+
+  if (!pull16(ppReadPackedMsg, &value->maintenance_parms_v3.csiRS_pdu_index_v3, end))
     return 0;
 #endif
 

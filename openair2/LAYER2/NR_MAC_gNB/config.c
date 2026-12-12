@@ -1166,7 +1166,6 @@ void nr_mac_cell_config_scc(nr_cell_sched_t *cell, NR_ServingCellConfigCommon_t 
   nr_rrc_config_dl_tda(dlcc->initialDownlinkBWP->pdsch_ConfigCommon->choice.setup->pdsch_TimeDomainAllocationList,
                        get_frame_type((int)*dlcc->frequencyInfoDL->frequencyBandList.list.array[0], *scc->ssbSubcarrierSpacing),
                        scc->tdd_UL_DL_ConfigurationCommon,
-                       csi_symbols_in_slot(scc),
                        num_symb_cset);
   nr_rrc_config_ul_tda(scc, rc->min_k2, rc->do_SRS);
   seq_arr_init(&cell->ul_tda, sizeof(NR_tda_info_t));

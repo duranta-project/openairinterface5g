@@ -193,16 +193,16 @@ void nr_srs_ri_computation(const nfapi_nr_srs_normalized_channel_iq_matrix_t *nr
 void nr_schedule_periodic_srs(gNB_MAC_INST *mac, nr_cell_sched_t *cell, frame_t frame, int slot);
 bool nr_schedule_aperiodic_srs(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, NR_UE_info_t *UE, int sched_frame, int sched_slot, int k2, int sched_srs);
 void nr_csirs_scheduling(gNB_MAC_INST *mac, nr_cell_sched_t *cell, frame_t frame, slot_t slot, nfapi_nr_dl_tti_request_t *DL_req);
-uint16_t configure_csi_pdu(nfapi_nr_dl_tti_csi_rs_pdu_rel15_t *csi_pdu,
-                           uint8_t csi_type,
-                           uint16_t csi_index,
-                           long scramblingID,
-                           long powerControlOffset,
-                           long *powerControlOffsetSS,
-                           const NR_CSI_RS_ResourceMapping_t *resourceMapping,
-                           const NR_UE_DL_BWP_t *dl_bwp,
-                           const int stream_index,
-                           const uint16_t fapi_beam);
+void configure_csi_pdu(nfapi_nr_dl_tti_csi_rs_pdu_rel15_t *csi_pdu,
+                       uint8_t csi_type,
+                       uint16_t csi_index,
+                       long scramblingID,
+                       long powerControlOffset,
+                       long *powerControlOffsetSS,
+                       const NR_CSI_RS_ResourceMapping_t *resourceMapping,
+                       const NR_UE_DL_BWP_t *dl_bwp,
+                       const int stream_index,
+                       const uint16_t fapi_beam);
 void nr_csi_meas_reporting(gNB_MAC_INST *mac, nr_cell_sched_t *cell, frame_t frameP, slot_t slotP);
 uint16_t get_fapi_csi_index(nfapi_nr_dl_tti_request_body_t *dl_req, nfapi_nr_dl_tti_pdsch_pdu_rel15_t *pdsch_pdu);
 void nr_measgap_scheduling(gNB_MAC_INST *nr_mac, const nr_cell_sched_t *cell, frame_t frame, sub_frame_t slot);
@@ -407,7 +407,7 @@ uint8_t get_mcs_from_cqi(int mcs_table, int cqi_table, int cqi_idx);
 uint8_t get_dl_nrOfLayers(const NR_UE_sched_ctrl_t *sched_ctrl, const nr_dci_format_t dci_format);
 
 void free_sched_pucch_list(NR_UE_sched_ctrl_t *sched_ctrl);
-int get_dl_tda(const gNB_MAC_INST *nrmac, const nr_cell_sched_t *cell, int slot);
+int get_dl_tda(const nr_cell_sched_t *cell, int slot);
 int get_num_ul_tda(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, int slot, int k2, const NR_tda_info_t **first_idx);
 const NR_tda_info_t *get_best_ul_tda(const nr_cell_sched_t *cell,
                                      int beam,

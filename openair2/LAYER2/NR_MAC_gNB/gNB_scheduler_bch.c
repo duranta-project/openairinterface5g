@@ -549,7 +549,7 @@ static void other_sib_sched_control(nr_cell_sched_t *cell,
 
   NR_COMMON_channels_t *cc = &cell->common_channels;
   NR_PDSCH_ConfigCommon_t *pdsch_ConfigCommon = scc->downlinkConfigCommon->initialDownlinkBWP->pdsch_ConfigCommon->choice.setup;
-  int time_domain_allocation = 1;
+  int time_domain_allocation = get_dl_tda(cell, slot);
   NR_tda_info_t tda_info = set_tda_info_from_list(pdsch_ConfigCommon->pdsch_TimeDomainAllocationList, time_domain_allocation);
   LOG_D(NR_MAC,"tda_info.startSymbolIndex: %d, tda_info.nrOfSymbols: %d\n", tda_info.startSymbolIndex, tda_info.nrOfSymbols);
 

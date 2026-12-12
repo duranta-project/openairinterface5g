@@ -324,7 +324,7 @@ static inline int csi_rm_case(c16_t *output,
   int block_start, block_end;
   while (find_next_rb_block(freq_alloc->bitmap, rel15->BWPSize, &pos, &block_start, &block_end)) {
     for (int rb = block_start; rb <= block_end; rb++) {
-      uint32_t csi_map = (rb % 2 == 0) ? csi_even : csi_odd;
+      uint32_t csi_map = ((rb + rel15->BWPStart) % 2 == 0) ? csi_even : csi_odd;
       int start_sc = get_block_start_sc(rb, rel15->BWPStart, symbol_sz);
       if (csi_map == 0) {
         in += no_ptrs_dmrs_csi_case(output + start_sc, in, amp, NR_NB_SC_PER_RB);
@@ -1440,13 +1440,14 @@ static void determine_unav_resources(const nfapi_nr_dl_tti_pdsch_pdu_rel15_t *re
   if (num_csi == 0)
     return;
 
+  // CSI-RS even/odd PRBs (density 0.5) refer to CRB index (38.211 7.4.1.5.3)
+  // the allocation bitmap is BWP-relative and each word holds 32 RBs,
+  // so the mask selecting even CRBs only depends on the BWP start parity
+  const uint32_t even_crb_mask = (rel15->BWPStart & 1) ? 0xAAAAAAAA : 0x55555555;
   int num_even_rb = 0;
   int num_words = (dlsch->freq_alloc.last_rb / 32) + 1;
-  for (int i = dlsch->freq_alloc.first_rb / 32; i < num_words; i++) {
-    uint32_t w = dlsch->freq_alloc.bitmap[i];
-    uint32_t even_mask = (i % 2 == 0) ? 0x55555555 : 0xAAAAAAAA;
-    num_even_rb += __builtin_popcount(w & even_mask);
-  }
+  for (int i = dlsch->freq_alloc.first_rb / 32; i < num_words; i++)
+    num_even_rb += __builtin_popcount(dlsch->freq_alloc.bitmap[i] & even_crb_mask);
   int num_odd_rb = dlsch->freq_alloc.num_rbs - num_even_rb;
 
   for (int s = rel15->StartSymbolIndex; s < rel15->StartSymbolIndex + rel15->NrOfSymbols; s++) {
