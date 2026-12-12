@@ -271,6 +271,8 @@ typedef struct NR_gNB_PUSCH_s {
   c16_t **rxdataF_comp;
   /// \f$\log_2(\max|H_i|^2)\f$
   int16_t log2_maxh;
+  /// Common gain for the PUSCH pilots and data. Power measurements use the original samples.
+  uint16_t rx_scale;
   /// measured RX power based on DRS
   uint32_t ulsch_power[8];
   /// total signal over antennas
