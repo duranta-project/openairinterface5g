@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <math.h>
 #include <pthread.h>
+#include <errno.h>
 
 /* exe */
 #include <common/utils/nr/nr_common.h>
@@ -44,6 +45,33 @@ static void clear_ul_config_request(NR_UE_MAC_INST_t *mac)
     ul_config->number_pdus = 0;
     verifyMutex(pthread_mutex_unlock(&ul_config->mutex_ul_config));
   }
+}
+
+static bool has_pending_pusch(const NR_UE_MAC_INST_t *mac)
+{
+  if (!mac->ul_config_request)
+    return false;
+
+  // The caller holds if_mutex, which also serializes grant admission. PHY consumes entries under their mutexes.
+  for (int i = 0; i < mac->frame_structure.numb_slots_frame; i++) {
+    fapi_nr_ul_config_request_t *ul_config = mac->ul_config_request + i;
+    // A busy entry may still contain a grant; defer fallback without waiting for PHY.
+    int ret = pthread_mutex_trylock(&ul_config->mutex_ul_config);
+    if (ret == EBUSY)
+      return true;
+    AssertFatal(ret == 0, "Failure in mutex management ret=%d\n", ret);
+    bool pending = false;
+    for (int j = 0; j < ul_config->number_pdus; j++) {
+      if (ul_config->ul_config_list[j].pdu_type == FAPI_NR_UL_CONFIG_TYPE_PUSCH) {
+        pending = true;
+        break;
+      }
+    }
+    verifyMutex(pthread_mutex_unlock(&ul_config->mutex_ul_config));
+    if (pending)
+      return true;
+  }
+  return false;
 }
 
 fapi_nr_ul_config_request_pdu_t *lockGet_ul_config(NR_UE_MAC_INST_t *mac, frame_t frame_tx, int slot_tx, uint8_t pdu_type)
@@ -1545,14 +1573,19 @@ static void nr_update_sr(NR_UE_MAC_INST_t *mac, bool BSRsent)
     LOG_E(NR_MAC, "No SR corresponding to this LCID\n"); // TODO not sure what to do here
   else {
     nr_sr_info_t *sr = &sched_info->sr_info[lc_info->sr_id];
-    if (!sr->pending) {
-      if (check_pucchres_for_pending_SR(pucch_Config, lc_info->sr_id)) {
+    // Timing alignment can expire and release the PUCCH resource while the SR is pending.
+    const bool has_sr_resource = check_pucchres_for_pending_SR(pucch_Config, lc_info->sr_id);
+    if (!sr->pending || !has_sr_resource) {
+      if (has_sr_resource) {
         // trigger SR
         LOG_D(NR_MAC, "Triggering SR for ID %d\n", lc_info->sr_id);
         mac->sr_fallback_ra_triggered = false;
         sr->pending = true;
         sr->counter = 0;
       } else if (!mac->sr_fallback_ra_triggered && !mac->ra.ra_pucch) {
+        // Let admitted PUSCH grants reach PHY before another RA can clear them.
+        if (has_pending_pusch(mac))
+          return;
         // initiate a Random Access procedure on the SpCell and cancel the pending SR
         // if the MAC entity has no valid PUCCH resource configured for the pending SR
         // Wait until any pending Msg4/MsgB HARQ feedback PUCCH has been transmitted
@@ -1566,7 +1599,7 @@ static void nr_update_sr(NR_UE_MAC_INST_t *mac, bool BSRsent)
   }
 }
 
-static void nr_update_rlc_buffers_status(NR_UE_MAC_INST_t *mac, frame_t frameP, slot_t slotP)
+static bool nr_update_rlc_buffers_status(NR_UE_MAC_INST_t *mac, frame_t frameP, slot_t slotP)
 {
   logical_chan_id_t ch[NR_MAX_NUM_LCID] = {0};
   int n = 0;
@@ -1594,12 +1627,15 @@ static void nr_update_rlc_buffers_status(NR_UE_MAC_INST_t *mac, frame_t frameP, 
       best_prio_with_data = prio;
   }
   bool triggered = false;
+  bool ul_data_pending = false;
   for (int i = 0; i < n; ++i) {
     const logical_chan_id_t lcid = ch[i];
     const rlc_buffer_occupancy_t b = ret[i].bytes_in_buffer;
     NR_LC_SCHEDULING_INFO *lc_sched_info = get_scheduling_info_from_lcid(mac, lcid);
-    if (b > 0)
+    if (b > 0) {
+      ul_data_pending = true;
       LOG_D(NR_MAC, "[UE %d] LCID %d has %d bytes to transmit at sfn %d.%d\n", mac->ue_id, lcid, b, frameP, slotP);
+    }
     // ch[] is in priority order, so the first trigger is for the highest priority LC
     if (!triggered && b > 0 && lc_sched_info->LCID_buffer_remain <= 0 && lc_sched_info->LCGID != NR_INVALID_LCGID) {
       nr_lcordered_info_t *lc_info = get_lc_info_from_lcid(mac, lcid);
@@ -1610,6 +1646,7 @@ static void nr_update_rlc_buffers_status(NR_UE_MAC_INST_t *mac, frame_t frameP, 
     }
     lc_sched_info->LCID_buffer_remain = b;
   }
+  return ul_data_pending;
 }
 
 static void nr_update_bsr(NR_UE_MAC_INST_t *mac, uint32_t *LCG_bytes)
@@ -2712,9 +2749,10 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
     nr_ue_prach_scheduler(mac, frame_tx, slot_tx);
 
   bool BSRsent = false;
+  bool ul_data_pending = false;
   if (mac->state == UE_CONNECTED) {
     nr_ue_periodic_srs_scheduling(mac, frame_tx, slot_tx);
-    nr_update_rlc_buffers_status(mac, frame_tx, slot_tx);
+    ul_data_pending = nr_update_rlc_buffers_status(mac, frame_tx, slot_tx);
   }
 
   // Schedule ULSCH only if the current frame and slot match those in ul_config_req
@@ -2758,13 +2796,6 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
         } else {
           if (ulcfg_pdu->pusch_config_pdu.pusch_data.new_data_indicator
               && (mac->state == UE_CONNECTED || (ra->ra_state == nrRA_WAIT_RAR && ra->cfra))) {
-            if (!nr_timer_is_active(&mac->time_alignment_timer) && mac->state == UE_CONNECTED
-                && !get_softmodem_params()->phy_test) {
-              // UL data arrival during RRC_CONNECTED when UL synchronisation status is "non-synchronised"
-              release_ul_config(ulcfg_pdu, false);
-              trigger_MAC_UE_RA(mac, NULL);
-              return;
-            }
             // Getting IP traffic to be transmitted
             int tx_power = pdu->tx_power;
             bool tp_enabled = pdu->transform_precoding == NR_PUSCH_Config__transformPrecoder_enabled;
@@ -2831,8 +2862,16 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
     mac->if_module->scheduled_response(&scheduled_response);
   }
 
-  if(mac->state == UE_CONNECTED)
-    nr_update_sr(mac, BSRsent);
+  if (mac->state == UE_CONNECTED) {
+    if (ul_data_pending && !nr_timer_is_active(&mac->time_alignment_timer) && !get_softmodem_params()->phy_test) {
+      // TS 38.300 clause 9.2.6: UL data pending while unsynchronized triggers random access.
+      // Let any pending Msg4/MsgB feedback reach PHY before resetting the RA state.
+      if (!ra->ra_pucch)
+        trigger_MAC_UE_RA(mac, NULL);
+    } else {
+      nr_update_sr(mac, BSRsent);
+    }
+  }
   // Triggered BSRs stay pending until a BSR is included in a transmitted MAC PDU (TS 38.321 5.4.5)
   if (BSRsent) {
     mac->scheduling_info.BSR_reporting_active = NR_BSR_TRIGGER_NONE;
