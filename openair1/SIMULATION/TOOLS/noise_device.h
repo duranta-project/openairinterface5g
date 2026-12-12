@@ -16,5 +16,7 @@ void free_noise_device(noise_device_t *dev);
 void get_noise_vector(noise_device_t *dev, float *noise_vector, int length);
 /// vector[i] += noise for i < length, without an intermediate copy.
 void add_noise_vector(noise_device_t *dev, float *vector, int length);
+/// Adds noise to the I and Q of each of the length samples, rounded to nearest and saturated to int16.
+void add_noise_vector_c16(noise_device_t *dev, c16_t *vector, int length);
 
 #endif
