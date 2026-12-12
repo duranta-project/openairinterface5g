@@ -58,7 +58,7 @@ static void nr_ulsch_extract_rbs(c16_t *const rxF,
                                  int choffset,
                                  int is_dmrs_symbol,
                                  const nfapi_nr_pusch_pdu_t *pusch_pdu,
-                                 NR_DL_FRAME_PARMS *frame_parms,
+                                 const c16_t *phase,
                                  uint16_t rnti,
                                  bool is_ptrs)
 {
@@ -77,6 +77,9 @@ static void nr_ulsch_extract_rbs(c16_t *const rxF,
   c16_t *rxF_ext = &rxFext[0];
   c16_t *ul_ch0 = &chF[choffset];
   c16_t *ul_ch0_ext = &chFext[0];
+
+  if (phase && phase->r == 16384 && phase->i == 0)
+    phase = NULL;
 
   if (is_ptrs) {
     const uint k_ptrs = pusch_pdu->pusch_ptrs.ptrs_freq_density;
@@ -111,7 +114,8 @@ static void nr_ulsch_extract_rbs(c16_t *const rxF,
     }
   } else if (is_dmrs_symbol == 0) {
     memcpy(rxF_ext, &rxF[start_re], nb_re_pusch * sizeof(c16_t));
-    memcpy(ul_ch0_ext, ul_ch0, nb_re_pusch * sizeof(c16_t));
+    if (!phase)
+      memcpy(ul_ch0_ext, ul_ch0, nb_re_pusch * sizeof(c16_t));
   } else if (pusch_pdu->dmrs_config_type == pusch_dmrs_type1) { // 6 REs / PRB
     AssertFatal(delta == 0 || delta == 1, "Illegal delta %d\n",delta);
     c16_t *rxF32 = &rxF[start_re];
@@ -129,6 +133,9 @@ static void nr_ulsch_extract_rbs(c16_t *const rxF,
       *ul_ch0_ext++ = ul_ch0[idx];
     }
   }
+  // On data-only symbols rotate directly from the shared row. On DMRS symbols the data REs are already packed.
+  if (phase)
+    rotate_cpx_vector(is_dmrs_symbol ? chFext : ul_ch0, *phase, chFext, is_dmrs_symbol ? ul_ch0_ext - chFext : nb_re_pusch, 14);
 }
 
 static int get_nb_re_pusch(NR_DL_FRAME_PARMS *frame_parms,
@@ -150,10 +157,126 @@ static int get_nb_re_pusch(NR_DL_FRAME_PARMS *frame_parms,
   return re_pusch;
 }
 
+// Accumulate conj(a) * b in 64 bits. One full-scale complex product can already reach 2^31.
+static c64_t correlate_pusch_dmrs(c16_t **estimates, int n_ch, int offset, int stride, int n_re)
+{
+  simde__m256i real = simde_mm256_setzero_si256();
+  simde__m256i imag = simde_mm256_setzero_si256();
+  for (int ch = 0; ch < n_ch; ch++) {
+    const c16_t *h = estimates[ch] + offset;
+    for (int k = 0; k < n_re; k += 4) {
+      // mul_epi32 uses the low 32 bits of each lane. Shift the imaginary parts into place.
+      const simde__m256i ar = simde_mm256_cvtepi16_epi32(simde_mm_loadu_si128((const simde__m128i *)(h + k)));
+      const simde__m256i br = simde_mm256_cvtepi16_epi32(simde_mm_loadu_si128((const simde__m128i *)(h + stride + k)));
+      const simde__m256i ai = simde_mm256_srli_epi64(ar, 32);
+      const simde__m256i bi = simde_mm256_srli_epi64(br, 32);
+      real = simde_mm256_add_epi64(real, simde_mm256_add_epi64(simde_mm256_mul_epi32(ar, br), simde_mm256_mul_epi32(ai, bi)));
+      imag = simde_mm256_add_epi64(imag, simde_mm256_sub_epi64(simde_mm256_mul_epi32(ar, bi), simde_mm256_mul_epi32(ai, br)));
+    }
+  }
+  int64_t re[4], im[4];
+  simde_mm256_storeu_si256((simde__m256i *)re, real);
+  simde_mm256_storeu_si256((simde__m256i *)im, imag);
+  c64_t sum = {0};
+  for (int j = 0; j < 4; j++) {
+    sum.r += re[j];
+    sum.i += im[j];
+  }
+  return sum;
+}
+
+// Each UE can have a different residual frequency offset. Combine only its own layers and receive antennas.
+static void average_pusch_dmrs(const NR_DL_FRAME_PARMS *fp,
+                               int slot,
+                               const nfapi_nr_pusch_pdu_t *pdu,
+                               int n_ch,
+                               c16_t **estimates,
+                               c16_t rot[NR_SYMBOLS_PER_SLOT])
+{
+  const int start = pdu->start_symbol_index;
+  const int end = start + pdu->nr_of_symbols;
+  const int n_re = pdu->rb_size * NR_NB_SC_PER_RB;
+  const int stride = fp->ofdm_symbol_size;
+  int dmrs[NR_SYMBOLS_PER_SLOT];
+  int time[NR_SYMBOLS_PER_SLOT];
+  int n = 0;
+  for (int l = start; l < end; l++) {
+    // Symbol end times account for the longer cyclic prefixes.
+    time[l] = get_samples_symbol_timestamp(fp, slot, l + 1);
+    if (IS_BIT_SET(pdu->ul_dmrs_symb_pos, l))
+      dmrs[n++] = l;
+  }
+  DevAssert(n > 1);
+
+  // The closest pair gives the widest unambiguous range. Use it to unwrap the longer intervals.
+  double angle[NR_SYMBOLS_PER_SLOT], weight[NR_SYMBOLS_PER_SLOT];
+  int gap[NR_SYMBOLS_PER_SLOT];
+  double coarse = 0;
+  int shortest = INT_MAX;
+  for (int i = 1; i < n; i++) {
+    const c64_t sum = correlate_pusch_dmrs(estimates, n_ch, (i - 1) * stride, stride, n_re);
+    gap[i] = time[dmrs[i]] - time[dmrs[i - 1]];
+    angle[i] = atan2(sum.i, sum.r);
+    weight[i] = hypot(sum.r, sum.i) * gap[i];
+    if (weight[i] > 0 && gap[i] < shortest) {
+      shortest = gap[i];
+      coarse = angle[i] / gap[i];
+    }
+  }
+
+  double num = 0, den = 0;
+  for (int i = 1; i < n; i++) {
+    const double turns = round((coarse * gap[i] - angle[i]) / (2 * M_PI));
+    num += weight[i] * (angle[i] + 2 * M_PI * turns);
+    den += weight[i] * gap[i];
+  }
+
+  const double slope = den > 0 ? num / den : 0;
+  const int first = dmrs[0];
+  simde__m128i align[NR_SYMBOLS_PER_SLOT];
+  int pilot = 0;
+  for (int l = start; l < end; l++) {
+    const double phase = slope * (time[l] - time[first]);
+    const double c = cos(phase), s = sin(phase);
+    // Q14 represents the identity rotation exactly.
+    rot[l] = (c16_t){lrint(16384 * c), lrint(16384 * s)};
+    if (IS_BIT_SET(pdu->ul_dmrs_symb_pos, l)) {
+      // Split unit gain (Q15) across the pilots before summing. The weights add up to one even for three DMRS.
+      const int gain = 32768 / n + (pilot < 32768 % n);
+      const int16_t re = lrint(gain * c);
+      const int16_t im = lrint(-gain * s);
+      align[pilot++] = simde_mm_setr_epi16(re, -im, im, re, re, -im, im, re);
+    }
+  }
+
+  for (int ch = 0; ch < n_ch; ch++) {
+    c16_t *h = estimates[ch];
+    // Each RB contains 12 complex estimates. Accumulate four at a time and round only once.
+    for (int k = 0; k < n_re; k += 4) {
+      simde__m128i lo = simde_mm_set1_epi32(1 << 14);
+      simde__m128i hi = lo;
+      for (int i = 0; i < n; i++) {
+        const simde__m128i x = simde_mm_loadu_si128((const simde__m128i *)(h + i * stride + k));
+        lo = simde_mm_add_epi32(lo, simde_mm_madd_epi16(simde_mm_unpacklo_epi32(x, x), align[i]));
+        hi = simde_mm_add_epi32(hi, simde_mm_madd_epi16(simde_mm_unpackhi_epi32(x, x), align[i]));
+      }
+      const simde__m128i avg = simde_mm_packs_epi32(simde_mm_srai_epi32(lo, 15), simde_mm_srai_epi32(hi, 15));
+      simde_mm_storeu_si128((simde__m128i *)(h + k), avg);
+    }
+  }
+}
+
+// Both the power measurement and symbol workers use this selection of compact DMRS rows.
+typedef struct {
+  c16_t **estimates;
+  int offset[NR_SYMBOLS_PER_SLOT];
+  const c16_t *phase[NR_MAX_NB_LAYERS];
+} pusch_chest_t;
+
 static void inner_rx(PHY_VARS_gNB *gNB,
                      int slot,
                      NR_DL_FRAME_PARMS *frame_parms,
-                     c16_t **ul_ch_estimates,
+                     const pusch_chest_t *chest,
                      c16_t **rxdataF_comp,
                      int nb_re_pusch,
                      int16_t log2_maxh,
@@ -179,24 +302,17 @@ static void inner_rx(PHY_VARS_gNB *gNB,
 
   memset(rxFext, 0, sizeof(rxFext));
   memset(chFext, 0, sizeof(chFext));
-  int dmrs_symbol;
-  if (gNB->chest_time == 0)
-    dmrs_symbol = dmrs_symbol_flag ? symbol : get_valid_dmrs_idx_for_channel_est(rel15_ul->ul_dmrs_symb_pos, symbol);
-  else { // average of channel estimates stored in first symbol
-    int end_symbol = rel15_ul->start_symbol_index + rel15_ul->nr_of_symbols;
-    dmrs_symbol = get_next_dmrs_symbol_in_slot(rel15_ul->ul_dmrs_symb_pos, rel15_ul->start_symbol_index, end_symbol);
-  }
 
   for (int aarx = 0; aarx < nb_rx_ant; aarx++) {
     for (int aatx = 0; aatx < nb_layer; aatx++) {
       nr_ulsch_extract_rbs(rxF[aarx] + soffset + symbol * frame_parms->ofdm_symbol_size,
-                           ul_ch_estimates[aatx * nb_rx_ant + aarx],
+                           chest->estimates[aatx * nb_rx_ant + aarx],
                            rxFext[aarx],
                            chFext[aatx][aarx],
-                           get_dmrs_row(rel15_ul->ul_dmrs_symb_pos, dmrs_symbol) * frame_parms->ofdm_symbol_size,
+                           chest->offset[symbol],
                            dmrs_symbol_flag,
                            rel15_ul,
-                           frame_parms,
+                           chest->phase[aatx] ? &chest->phase[aatx][symbol] : NULL,
                            rel15_ul->rnti,
                            IS_BIT_SET(ptrs_symb_pos, symbol));
 #if T_TRACER
@@ -504,7 +620,7 @@ typedef struct puschSymbolProc_s {
   NR_DL_FRAME_PARMS *frame_parms;
   const nfapi_nr_pusch_pdu_t *rel15_ul;
   // processing context of the group, local to nr_rx_pusch_group_tp()
-  c16_t **ul_ch_estimates;
+  const pusch_chest_t *chest;
   c16_t **rxdataF_comp;
   const int16_t *ul_valid_re_per_slot;
   const int (*llr_offset)[NR_SYMBOLS_PER_SLOT]; // per UE of the group
@@ -693,7 +809,7 @@ static void nr_pusch_symbol_processing(void *arg)
     inner_rx(gNB,
              slot,
              frame_parms,
-             rdata->ul_ch_estimates,
+             rdata->chest,
              rdata->rxdataF_comp,
              nb_re_pusch,
              rdata->log2_maxh,
@@ -901,9 +1017,12 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   // Create a virtual multi layer pdu by accumulating the layers over UEs in the group and storing dmrs ports for joint processing
   uint32_t combined_dmrs_ports = 0;
   int total_layers = 0;
+  bool phase_aware = gNB->chest_time == 2;
   int layer_offset[group_size];
   for (int u = 0; u < group_size; u++) {
     const nfapi_nr_pusch_pdu_t *p = rel15_ul_group[u];
+    if ((p->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_PTRS) || p->ul_dmrs_symb_pos != rel15_ul_ref->ul_dmrs_symb_pos)
+      phase_aware = false;
     combined_dmrs_ports |= p->dmrs_ports;
     layer_offset[u] = total_layers;
     total_layers += rel15_ul_group[u]->nrOfLayers;
@@ -971,6 +1090,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   int max_ch = 0;
   uint32_t nvar = 0;
   int end_symbol = rel15_ul_ref->start_symbol_index + rel15_ul_ref->nr_of_symbols;
+  pusch_chest_t chest = {.estimates = ul_ch_estimates};
   uint8_t dmrs_symb_idx = 0;
   for (uint8_t symbol = rel15_ul_ref->start_symbol_index; symbol < end_symbol; symbol++) {
     uint8_t dmrs_symbol_flag = (rel15_ul_ref->ul_dmrs_symb_pos >> symbol) & 0x01;
@@ -1005,6 +1125,9 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
       }
       dmrs_symb_idx++;
     }
+    // Before the first DMRS use row zero. Both averaging modes also store their result in row zero.
+    if (gNB->chest_time != 1 && !phase_aware && dmrs_symb_idx > 0)
+      chest.offset[symbol] = (dmrs_symb_idx - 1) * frame_parms->ofdm_symbol_size;
   }
 
   // PTRS processing.
@@ -1044,7 +1167,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
     nvar /= (dmrs_symb_idx * total_layers);
 
   // averaging time domain channel estimates
-  // Change to joint processing
+  c16_t phase[group_size][NR_SYMBOLS_PER_SLOT];
   if (gNB->chest_time == 1) {
     AssertFatal(!is_ptrs, "Time domain averaging of DMRS estimates not allowed with PTRS\n");
     nr_chest_time_domain_avg(frame_parms,
@@ -1055,6 +1178,18 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
                              rel15_ul_ref->rb_size,
                              total_layers,
                              num_sp_streams);
+  } else if (phase_aware && dmrs_symb_idx > 1) {
+    for (int u = 0; u < group_size; u++) {
+      const int layers = rel15_ul_group[u]->nrOfLayers;
+      average_pusch_dmrs(frame_parms,
+                         slot,
+                         rel15_ul_ref,
+                         layers * num_sp_streams,
+                         &ul_ch_estimates[layer_offset[u] * num_sp_streams],
+                         phase[u]);
+      for (int l = 0; l < layers; l++)
+        chest.phase[layer_offset[u] + l] = phase[u];
+    }
   }
 
   // ULSCH signal and noise power measurements
@@ -1141,16 +1276,10 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
               nb_re_pusch,
               meas_symbol);
 
-  // extract the first dmrs for the channel level computation
-  // extract the data in the OFDM frame, to the start of the array
+  // Measure the channel on the first symbol carrying data, using the same estimate as the symbol workers.
   int soffset = (slot % RU_RX_SLOT_DEPTH) * frame_parms->symbols_per_slot * frame_parms->ofdm_symbol_size;
 
   nb_re_pusch = ceil_mod(nb_re_pusch, 16);
-  int dmrs_symbol;
-  if (gNB->chest_time == 0)
-    dmrs_symbol = get_valid_dmrs_idx_for_channel_est(rel15_ul_ref->ul_dmrs_symb_pos, meas_symbol);
-  else // average of channel estimates stored in first symbol
-    dmrs_symbol = get_next_dmrs_symbol_in_slot(rel15_ul_ref->ul_dmrs_symb_pos, rel15_ul_ref->start_symbol_index, end_symbol);
   // extracted channel estimates of meas_symbol only (at most all the REs of the allocation)
   int size_est = ceil_mod(rel15_ul_ref->rb_size * NR_NB_SC_PER_RB, 16);
   __attribute__((aligned(64))) c16_t ul_ch_estimates_ext[total_layers][num_sp_streams][size_est];
@@ -1164,10 +1293,10 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
                            ul_ch_estimates[nl * num_sp_streams + aarx],
                            temp_rxFext[aarx],
                            ul_ch_estimates_ext[nl][aarx],
-                           get_dmrs_row(rel15_ul_ref->ul_dmrs_symb_pos, dmrs_symbol) * frame_parms->ofdm_symbol_size,
+                           chest.offset[meas_symbol],
                            (rel15_ul_ref->ul_dmrs_symb_pos >> meas_symbol) & 0x01,
                            &joint_pdu,
-                           frame_parms,
+                           chest.phase[nl] ? &chest.phase[nl][meas_symbol] : NULL,
                            rel15_ul_ref->rnti,
                            IS_BIT_SET(ptrs_info.ptrs_symbols, meas_symbol));
       stop_meas(&gNB->pusch_extraction_stats);
@@ -1266,7 +1395,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
       rdata->startSymbol = symbol;
       // Last task processes remainder symbols
       rdata->numSymbols = task_index == loop_iter - 1 ? rel15_ul_ref->nr_of_symbols - (loop_iter - 1) * numSymbols : numSymbols;
-      rdata->ul_ch_estimates = ul_ch_estimates;
+      rdata->chest = &chest;
       rdata->rxdataF_comp = rxdataF_comp;
       rdata->ul_valid_re_per_slot = ul_valid_re_per_slot;
       rdata->llr_offset = llr_offset;
