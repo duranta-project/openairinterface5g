@@ -1037,6 +1037,7 @@ void nr_ra_succeeded(NR_UE_MAC_INST_t *mac, const frame_t frame, const int slot)
     asn1cFreeStruc(asn_DEF_NR_RACH_ConfigDedicated, ra->rach_ConfigDedicated);
 
   ra->RA_active = false;
+  ra->pdcch_order.active = false;
   mac->msg3_C_RNTI = false;
   ra->ra_state = nrRA_SUCCEEDED;
   mac->state = UE_CONNECTED;
@@ -1149,6 +1150,7 @@ void reset_ra(NR_UE_MAC_INST_t *nr_mac, bool free_prach)
   RA_config_t *ra = &nr_mac->ra;
   if (ra->rach_ConfigDedicated)
     asn1cFreeStruc(asn_DEF_NR_RACH_ConfigDedicated, ra->rach_ConfigDedicated);
+  free(ra->Msg3_buffer);
   memset(ra, 0, sizeof(RA_config_t));
 
   if (!free_prach)
