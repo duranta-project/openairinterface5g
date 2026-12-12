@@ -611,6 +611,8 @@ static void handle_dl_harq(nr_cell_sched_t *cell, NR_UE_info_t * UE, int8_t harq
   harq->feedback_slot = -1;
   harq->is_waiting = false;
   if (success) {
+    if (UE->pcell == cell)
+      nr_stop_cfra_retry(UE);
     if (harq->sched_pdsch.action)
       harq->sched_pdsch.action(cell, UE);
     finish_nr_dl_harq(sched_ctrl, harq_pid);
@@ -1255,6 +1257,8 @@ void handle_nr_uci_pucch_0_1(gNB_MAC_INST *nrmac,
   if (uci_01->pduBitmap & 0x1) {
     if (uci_01->sr.sr_indication && uci_01->sr.sr_confidence_level == 0 && uci_01->ul_cqi >= 148) {
       // SR detected with SNR >= 10dB
+      if (UE->pcell == cell)
+        nr_stop_cfra_retry(UE);
       nr_mac_sr_received(UE, cell);
       LOG_D(NR_MAC, "SR UE %04x ul_cqi %d\n", uci_01->rnti, uci_01->ul_cqi);
     }

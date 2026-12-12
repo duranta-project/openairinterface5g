@@ -76,6 +76,25 @@ static nr_rapid_check_t check_rapid_for_prach_occasion(nr_cell_sched_t *cell, ui
   return check;
 }
 
+// A 15 kHz subframe or a 60 kHz reference slot can contain two 30 or 120 kHz PRACH slots.
+static int prach_slots_per_reference_slot(const nr_prach_info_t *info, int mu)
+{
+  return (mu == 1 || mu == 3) ? info->N_RA_slot : 1;
+}
+
+static int get_prach_occasion_id(const nr_cell_sched_t *cell, frame_t frame, slot_t slot, int mu, int ref_slot, int td, int fd)
+{
+  const NR_COMMON_channels_t *cc = &cell->common_channels;
+  const nr_prach_info_t *info = &cc->prach_info;
+  const int slots = prach_slots_per_reference_slot(info, mu);
+  const int period = frame / info->x % cc->association_period;
+  if (frame % info->x == info->y2)
+    ref_slot += info->N_RA_sfn;
+  const int prach_slot = ref_slot * slots + (slots > 1 ? slot % 2 : 0);
+  return period * cc->total_prach_occasions_per_config_period
+         + (prach_slot * info->N_t_slot + td) * cell->config.prach_config.num_prach_fd_occasions.value + fd;
+}
+
 static int16_t ssb_index_from_prach(nr_cell_sched_t *cell,
                                     frame_t frameP,
                                     slot_t slotP,
@@ -95,10 +114,7 @@ static int16_t ssb_index_from_prach(nr_cell_sched_t *cell,
     total_RApreambles = *rach_ConfigCommon->totalNumberOfRA_Preambles;
 
   ssb_ro_preambles_t ssb_ro;
-  uint16_t start_symbol_index = 0;
-  uint8_t temp_start_symbol = 0;
   uint16_t RA_sfn_index = -1;
-  uint16_t prach_occasion_id = -1;
   uint8_t num_active_ssb = cc->num_active_ssb;
   NR_MsgA_ConfigCommon_r16_t *msgacc = NULL;
   if (scc->uplinkConfigCommon->initialUplinkBWP->ext1 && scc->uplinkConfigCommon->initialUplinkBWP->ext1->msgA_ConfigCommon_r16)
@@ -108,32 +124,21 @@ static int16_t ssb_index_from_prach(nr_cell_sched_t *cell,
   const int ul_mu = scc->uplinkConfigCommon->frequencyInfoUL->scs_SpecificCarrierList.list.array[0]->subcarrierSpacing;
   const int mu = nr_get_prach_or_ul_mu(msgacc, rach_ConfigCommon, ul_mu);
   frequency_range_t freq_range = get_freq_range_from_arfcn(scc->downlinkConfigCommon->frequencyInfoDL->absoluteFrequencyPointA);
-  get_nr_prach_sched_from_info(cc->prach_info, config_index, frameP, slotP, mu, freq_range, &RA_sfn_index, cc->frame_type);
+  if (!get_nr_prach_sched_from_info(cc->prach_info, config_index, frameP, slotP, mu, freq_range, &RA_sfn_index, cc->frame_type)
+      || freq_index >= fdm || num_active_ssb == 0)
+    return -1;
 
-  uint8_t index = 0, slot_index = 0;
-  for (slot_index = 0; slot_index < cc->prach_info.N_RA_slot; slot_index++) {
-    if (cc->prach_info.N_RA_slot <= 1) { // 1 PRACH slot in a subframe
-       if((mu == 1) || (mu == 3))
-         slot_index = 1; // For scs = 30khz and 120khz
-    }
-    for (int i = 0; i < cc->prach_info.N_t_slot; i++) {
-      temp_start_symbol = (cc->prach_info.start_symbol + i * cc->prach_info.N_dur + 14 * slot_index) % 14;
-      if(symbol == temp_start_symbol) {
-        start_symbol_index = i;
-        break;
-      }
-    }
-  }
-  if (cc->prach_info.N_RA_slot <= 1) { // 1 PRACH slot in a subframe
-    if((mu == 1) || (mu == 3))
-      slot_index = 0; // For scs = 30khz and 120khz
-  }
-  int config_period = cc->prach_info.x;
-  //  prach_occasion_id = subframe_index * N_t_slot * N_RA_slot * fdm + N_RA_slot_index * N_t_slot * fdm + freq_index + fdm * start_symbol_index;
-  prach_occasion_id =
-      (((frameP % (cc->association_period * config_period)) / config_period) * cc->total_prach_occasions_per_config_period)
-      + (RA_sfn_index + slot_index) * cc->prach_info.N_t_slot * fdm + start_symbol_index * fdm + freq_index;
+  unsigned int start_symbol_index = 0;
+  while (start_symbol_index < cc->prach_info.N_t_slot
+         && cc->prach_info.start_symbol + start_symbol_index * cc->prach_info.N_dur != symbol)
+    start_symbol_index++;
+  if (start_symbol_index == cc->prach_info.N_t_slot)
+    return -1;
+  const int prach_occasion_id = get_prach_occasion_id(cell, frameP, slotP, mu, RA_sfn_index, start_symbol_index, freq_index);
+  if (prach_occasion_id >= cc->total_prach_occasions)
+    return -1;
 
+  uint8_t index = 0;
   //one SSB have more than one continuous RO
   if(num_ssb_per_RO <= 1)
     index = (int) (prach_occasion_id / (int)(1 / num_ssb_per_RO)) % num_active_ssb;
@@ -176,7 +181,11 @@ void find_SSB_and_RO_available(nr_cell_sched_t *cell)
   float num_ssb_per_RO = ssb_ro.ssb_per_ro;
   uint8_t fdm = cfg->prach_config.num_prach_fd_occasions.value;
   uint64_t L_ssb = (((uint64_t) cfg->ssb_table.ssb_mask_list[0].ssb_mask.value) << 32) | cfg->ssb_table.ssb_mask_list[1].ssb_mask.value;
-  cc->total_prach_occasions_per_config_period = prach_info.N_RA_sfn * prach_info.N_t_slot * prach_info.N_RA_slot * fdm;
+  const int ul_mu = scc->uplinkConfigCommon->frequencyInfoUL->scs_SpecificCarrierList.list.array[0]->subcarrierSpacing;
+  const int mu = nr_get_prach_or_ul_mu(msgacc, rach_ConfigCommon, ul_mu);
+  const int prach_frames = prach_info.y2 < 0 ? 1 : 2;
+  cc->total_prach_occasions_per_config_period =
+      prach_frames * prach_info.N_RA_sfn * prach_slots_per_reference_slot(&prach_info, mu) * prach_info.N_t_slot * fdm;
 
   for(int i = 0; i < 64; i++) {
     if ((L_ssb >> (63 - i)) & 0x01) { // only if the bit of L_ssb at current ssb index is 1
@@ -392,8 +401,6 @@ void schedule_nr_prach(gNB_MAC_INST *gNB, nr_cell_sched_t *cell, frame_t frameP,
     uint8_t config_index = 0;
     ssb_ro_preambles_t ssb_ro;
     float num_ssb_per_RO = 0;
-    int slot_index = 0;
-    uint16_t prach_occasion_id = -1;
     get_config_index_and_ssb_ro(msgacc, rach_ConfigCommon, &config_index, &ssb_ro);
     num_ssb_per_RO = ssb_ro.ssb_per_ro;
 
@@ -410,15 +417,6 @@ void schedule_nr_prach(gNB_MAC_INST *gNB, nr_cell_sched_t *cell, frame_t frameP,
     if (get_nr_prach_sched_from_info(cc->prach_info, config_index, frameP, slotP, mu, freq_range, &RA_sfn_index, cc->frame_type)) {
       uint16_t format0 = cc->prach_info.format & 0xff; // first column of format from table
       uint16_t format1 = (cc->prach_info.format >> 8) & 0xff; // second column of format from table
-
-      if (cc->prach_info.N_RA_slot > 1) { // more than 1 PRACH slot in a subframe
-        if (slotP % 2 == 1)
-          slot_index = 1;
-        else
-          slot_index = 0;
-      } else if (cc->prach_info.N_RA_slot <= 1) { // 1 PRACH slot in a subframe
-        slot_index = 0;
-      }
 
       UL_tti_req->SFN = frameP;
       UL_tti_req->Slot = slotP;
@@ -437,9 +435,7 @@ void schedule_nr_prach(gNB_MAC_INST *gNB, nr_cell_sched_t *cell, frame_t frameP,
         int num_td_occ = 0;
         nfapi_nr_prach_pdu_t *prach_pdu = &newpdu->prach_pdu;
         for (int td_index = 0; td_index < N_t_slot; td_index++) {
-          uint32_t config_period = cc->prach_info.x;
-          prach_occasion_id = (((frameP % (cc->association_period * config_period))/config_period) * cc->total_prach_occasions_per_config_period) +
-                              (RA_sfn_index + slot_index) * N_t_slot * fdm + td_index * fdm + fdm_index;
+          const int prach_occasion_id = get_prach_occasion_id(cell, frameP, slotP, mu, RA_sfn_index, td_index, fdm_index);
 
           if (prach_occasion_id >= cc->total_prach_occasions) // to be confirmed: unused occasion?
             continue;
@@ -557,13 +553,12 @@ void schedule_nr_prach(gNB_MAC_INST *gNB, nr_cell_sched_t *cell, frame_t frameP,
           prach_pdu->beamforming.prgs_list[0].dig_bf_interface_list[beam.idx].beam_idx = fapi_beam;
 
           LOG_D(NR_MAC,
-                "Frame %d, Slot %d: Prach Occasion id = %u  fdm index = %u start symbol = %u slot index = %u subframe index = %u \n",
+                "Frame %d, Slot %d: Prach Occasion id = %d fdm index = %u start symbol = %u subframe index = %u\n",
                 frameP,
                 slotP,
                 prach_occasion_id,
                 prach_pdu->num_ra,
                 prach_pdu->prach_start_symbol,
-                slot_index,
                 RA_sfn_index);
         }
         if (num_td_occ == 0) // no TD PRACH occasion -> no PRACH PDU
@@ -678,12 +673,117 @@ static NR_UE_info_t *get_existing_ra(gNB_MAC_INST *nr_mac, const nr_cell_sched_t
       continue;
     }
     NR_RA_t *ra = UE->ra;
-    for (int i = 0; i < ra->preambles.num_preambles; ++i) {
+    // Dedicated preambles are stored by active SSB index. Unassigned entries are zero.
+    const int ssb_count = ra->cfra && preamble_index != 0 ? cell->common_channels.num_active_ssb : ra->preambles.num_preambles;
+    for (int i = 0; i < ssb_count; ++i) {
       if (ra->preambles.preamble_list[i] == preamble_index)
         return UE;
     }
   }
   return NULL;
+}
+
+static int slots_since(const nr_cell_sched_t *cell, frame_t start_frame, slot_t start_slot, frame_t frame, slot_t slot)
+{
+  const int slots_per_frame = cell->frame_structure.numb_slots_frame;
+  const int cycle = MAX_FRAME_NUMBER * slots_per_frame;
+  return ((frame - start_frame) * slots_per_frame + slot - start_slot + cycle) % cycle;
+}
+
+static int cfra_elapsed(const nr_cell_sched_t *cell, const NR_RA_t *ra, frame_t frame, slot_t slot)
+{
+  return slots_since(cell, ra->cfra_first_preamble_frame, ra->cfra_first_preamble_slot, frame, slot);
+}
+
+static bool ra_has_preamble(const NR_RA_t *ra, int ssb, uint16_t preamble_index)
+{
+  // Dedicated preambles are stored by active SSB index.
+  return ra->cfra && ra->preambles.preamble_list[ssb] == preamble_index;
+}
+
+/** @brief find the UE with a dedicated preamble for an active SSB, among UEs
+ * doing RA and connected UEs repeating CFRA.
+ *
+ * @return NULL if no UE or more than one UE owns it. */
+static NR_UE_info_t *get_dedicated_preamble_ue(gNB_MAC_INST *nr_mac,
+                                               const nr_cell_sched_t *cell,
+                                               frame_t frame,
+                                               slot_t slot,
+                                               int ssb,
+                                               uint16_t preamble_index)
+{
+  NR_UE_info_t *found = NULL;
+  int count = 0;
+  FOR_EACH_RA_UE (&nr_mac->UE_info, UE) {
+    if (UE->pcell == cell && ra_has_preamble(UE->ra, ssb, preamble_index)) {
+      found = UE;
+      count++;
+    }
+  }
+  if (cell->has_cfra_retries) {
+    FOR_EACH_CONNECTED_UE (&nr_mac->UE_info, UE) {
+      const NR_RA_t *ra = UE->cfra_retry;
+      if (UE->pcell != cell || !ra || UE->UE_sched_ctrl.release_timer
+          || cfra_elapsed(cell, ra, frame, slot) >= ra->cfra_retry_slots)
+        continue;
+      if (ra_has_preamble(ra, ssb, preamble_index)) {
+        found = UE;
+        count++;
+      }
+    }
+  }
+  if (count > 1)
+    LOG_W(NR_MAC, "RAPID %u is assigned to %d UEs for active SSB %d, ignoring it\n", preamble_index, count, ssb);
+  return count == 1 ? found : NULL;
+}
+
+static NR_ra_sched_config_t get_ra_sched_config(const NR_UE_info_t *UE)
+{
+  return (NR_ra_sched_config_t){.dl_bwp = UE->current_DL_BWP,
+                                .ul_bwp = UE->current_UL_BWP,
+                                .sc_info = UE->sc_info,
+                                .search_space = UE->UE_sched_ctrl.search_space,
+                                .coreset = UE->UE_sched_ctrl.coreset,
+                                .sched_pdcch = UE->UE_sched_ctrl.sched_pdcch};
+}
+
+void nr_prepare_cfra_retry(nr_cell_sched_t *cell, NR_UE_info_t *UE, frame_t frame, slot_t slot)
+{
+  NR_RA_t *ra = UE->ra;
+  if (!ra->cfra_first_preamble_seen || UE->UE_sched_ctrl.release_timer)
+    return;
+
+  const nr_rapid_check_t rapid = check_rapid_for_prach_occasion(cell, ra->preamble_index);
+  if (!rapid.checked || rapid.valid)
+    return;
+
+  const NR_SpCellConfig_t *sp_cell = UE->CellGroup ? UE->CellGroup->spCellConfig : NULL;
+  const NR_ReconfigurationWithSync_t *sync = sp_cell ? sp_cell->reconfigurationWithSync : NULL;
+  // ReconfigurationWithSync.t304 values in ASN.1 enumeration order (TS 38.331).
+  static const int t304_ms[] = {50, 100, 150, 200, 500, 1000, 2000, 10000};
+  if (!sync || (unsigned long)sync->t304 >= sizeofArray(t304_ms))
+    return;
+
+  // The target first observes PRACH after the UE has started T304.
+  const int retry_slots = t304_ms[sync->t304] * cell->frame_structure.numb_slots_frame / 10;
+  if (cfra_elapsed(cell, ra, frame, slot) >= retry_slots)
+    return;
+
+  // The common search space and BWP borrow storage from the active cell group.
+  ra->cfra_ra_config = get_ra_sched_config(UE);
+  ra->cfra_retry_slots = retry_slots;
+  ra->cfra_window_id = ++cell->cfra_retry_pusch_handle;
+}
+
+void nr_stop_cfra_retry(NR_UE_info_t *UE)
+{
+  NR_RA_t *ra = UE->cfra_retry;
+  if (!ra)
+    return;
+  ra->cfra_retry_slots = 0;
+  // A grant already sent still reserves its PUSCH reception occasion.
+  if (ra->ra_state == nrRA_Msg2)
+    ra->ra_state = nrRA_gNB_IDLE;
 }
 
 static bool find_rnti(const void *search, const void *current)
@@ -773,8 +873,24 @@ void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
                          int16_t timing_offset,
                          uint32_t preamble_power)
 {
-  /* check if preamble exists (NSA, HO cases) */
-  NR_UE_info_t *UE = get_existing_ra(nr_mac, cell, preamble_index);
+  const nr_rapid_check_t rapid_check = check_rapid_for_prach_occasion(cell, preamble_index);
+  NR_UE_info_t *UE = NULL;
+  int ssb = -1;
+  if (rapid_check.valid || !IS_SA_MODE(get_softmodem_params())) {
+    UE = get_existing_ra(nr_mac, cell, preamble_index);
+  } else if (cell->has_cfra_retries || seq_arr_size(&nr_mac->UE_info.access_ue_list) > 0) {
+    // Outside the contention-based range, a dedicated preamble belongs to its receiving SSB.
+    ssb = ssb_index_from_prach(cell, frame, slot, preamble_index, freq_index, symbol);
+    if (ssb < 0)
+      return;
+    UE = get_dedicated_preamble_ue(nr_mac, cell, frame, slot, ssb, preamble_index);
+  }
+  if (UE && UE->cfra_retry) {
+    const NR_RA_t *ra = UE->cfra_retry;
+    if (ra->ra_state == nrRA_WAIT_Msg3
+        || cfra_elapsed(cell, ra, frame, slot) <= cfra_elapsed(cell, ra, ra->preamble_frame, ra->preamble_slot))
+      return;
+  }
   if ((get_softmodem_params()->nsa || get_softmodem_params()->do_ra) && !UE) {
     /* we are in NSA, but no UE has been configured => we ignore it */
     LOG_W(NR_MAC, "random access with preamble %d: no pre-configured RA process found\n", preamble_index);
@@ -786,7 +902,6 @@ void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
    * contention-based preamble set before allocating a TC-RNTI.
    */
   if (!UE) {
-    nr_rapid_check_t rapid_check = check_rapid_for_prach_occasion(cell, preamble_index);
     if (!rapid_check.checked) {
       LOG_D(NR_MAC,
             "[RAPROC] %d.%d RAPID %u symbol %u freq-index %u not checked: %s\n",
@@ -805,7 +920,6 @@ void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
             symbol,
             freq_index,
             rapid_check.num_valid_rapids);
-      NR_SCHED_UNLOCK(&nr_mac->sched_lock);
       return;
     } else {
       LOG_D(NR_MAC,
@@ -819,6 +933,11 @@ void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
     }
   }
 
+  if (ssb < 0) {
+    ssb = ssb_index_from_prach(cell, frame, slot, preamble_index, freq_index, symbol);
+    if (ssb < 0)
+      return;
+  }
   if (!UE) {
     /* in CBRA: we don't know this UE yet. There might be CFRA (e.g., HO IN SA)
      * where we know the UE */
@@ -837,7 +956,7 @@ void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
     }
   }
 
-  NR_RA_t *ra = UE->ra;
+  NR_RA_t *ra = UE->ra ? UE->ra : UE->cfra_retry;
   ra->preamble_frame = frame;
   ra->preamble_slot = slot;
   ra->preamble_index = preamble_index;
@@ -862,6 +981,11 @@ void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
   } else {
     ra->ra_type = RA_4_STEP;
     ra->ra_state = nrRA_Msg2;
+    if (ra->cfra && !ra->cfra_first_preamble_seen && IS_SA_MODE(get_softmodem_params()) && !UE->nrdc_mode) {
+      ra->cfra_first_preamble_seen = true;
+      ra->cfra_first_preamble_frame = frame;
+      ra->cfra_first_preamble_slot = slot;
+    }
   }
 
   LOG_A(NR_MAC,
@@ -873,9 +997,14 @@ void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
         preamble_index,
         timing_offset);
 
-  // return current SSB order in the list of tranmitted SSBs
-  int n_ssb = ssb_index_from_prach(cell, frame, slot, preamble_index, freq_index, symbol);
-  UE->UE_beam_index = get_beam_from_ssbidx(cell, cc->ssb_index[n_ssb]);
+  const int beam = get_beam_from_ssbidx(cell, cc->ssb_index[ssb]);
+  if (ra == UE->cfra_retry) {
+    ra->cfra_retry_beam = beam;
+    ra->cfra_retry_ssb = ssb;
+    nr_mac_reset_link_failure(&UE->UE_sched_ctrl);
+    return;
+  }
+  UE->UE_beam_index = beam;
   LOG_I(NR_MAC, "UE %04x: Sync beam index %d\n", UE->rnti, UE->UE_beam_index);
 
   // Configure RA BWP
@@ -1030,7 +1159,8 @@ static void nr_generate_Msg3_retransmission(nr_cell_sched_t *cell,
                                                       0,
                                                       ra->msg3_round,
                                                       ul_bwp->pusch_Config && ul_bwp->pusch_Config->frequencyHopping,
-                                                      UE->rnti,
+                                                      ul_bwp,
+                                                      &UE->sc_info,
                                                       &cell->beam_info);
   future_ul_tti_req->n_pdus += 1;
 
@@ -1194,9 +1324,14 @@ static bool get_feasible_msg3_tda(const NR_ServingCellConfigCommon_t *scc,
 // - sending only 1 RAR subPDU
 // - UL Grant: hardcoded CSI, TPC, time alloc
 // - padding
+static NR_RA_t *msg2_ra(const NR_UE_info_t *UE)
+{
+  return UE->ra ? UE->ra : UE->cfra_retry;
+}
+
 static void nr_fill_rar(NR_UE_info_t *UE, uint8_t *dlsch_buffer, nfapi_nr_pusch_pdu_t *pusch_pdu)
 {
-  NR_RA_t *ra = UE->ra;
+  NR_RA_t *ra = msg2_ra(UE);
   LOG_D(NR_MAC,
         "[gNB] Generate RAR MAC PDU frame %d slot %d preamble index %u TA command %d \n",
         ra->Msg2_frame,
@@ -1288,15 +1423,19 @@ static void nr_fill_rar(NR_UE_info_t *UE, uint8_t *dlsch_buffer, nfapi_nr_pusch_
   ra->msg3_TPC = 1;
 }
 
-static bool nr_get_Msg3alloc(nr_cell_sched_t *cell, int current_slot, frame_t current_frame, NR_UE_info_t *UE)
+static bool nr_get_Msg3alloc(nr_cell_sched_t *cell,
+                             int current_slot,
+                             frame_t current_frame,
+                             NR_UE_info_t *UE,
+                             NR_ra_sched_config_t *cfg)
 {
-  NR_RA_t *ra = UE->ra;
+  NR_RA_t *ra = msg2_ra(UE);
   DevAssert(ra->Msg3_tda_id >= 0 && ra->Msg3_tda_id < 16);
 
   uint16_t msg3_nb_rb = max(8, cell->min_grant_prb); // sdu has 6 or 8 bytes
 
-  NR_UE_UL_BWP_t *ul_bwp = &UE->current_UL_BWP;
-  NR_UE_ServingCell_Info_t *sc_info = &UE->sc_info;
+  NR_UE_UL_BWP_t *ul_bwp = &cfg->ul_bwp;
+  NR_UE_ServingCell_Info_t *sc_info = &cfg->sc_info;
 
   const NR_PUSCH_TimeDomainResourceAllocationList_t *pusch_TimeDomainAllocationList = ul_bwp->tdaList_Common;
 
@@ -1342,14 +1481,19 @@ static bool nr_get_Msg3alloc(nr_cell_sched_t *cell, int current_slot, frame_t cu
   return true;
 }
 
-static void
-nr_add_msg3(nr_cell_sched_t *cell, frame_t frameP, slot_t slotP, NR_UE_info_t *UE, uint8_t *RAR_pdu, int beam_number)
+static void nr_add_msg3(nr_cell_sched_t *cell,
+                        frame_t frameP,
+                        slot_t slotP,
+                        NR_UE_info_t *UE,
+                        uint8_t *RAR_pdu,
+                        int beam_number,
+                        NR_ra_sched_config_t *cfg)
 {
   NR_COMMON_channels_t *cc = &cell->common_channels;
   NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
-  NR_UE_UL_BWP_t *ul_bwp = &UE->current_UL_BWP;
-  NR_UE_ServingCell_Info_t *sc_info = &UE->sc_info;
-  NR_RA_t *ra = UE->ra;
+  NR_UE_UL_BWP_t *ul_bwp = &cfg->ul_bwp;
+  NR_UE_ServingCell_Info_t *sc_info = &cfg->sc_info;
+  NR_RA_t *ra = msg2_ra(UE);
   if (ra->ra_state == nrRA_gNB_IDLE) {
     LOG_W(NR_MAC,"RA is not active for RA %X. skipping msg3 scheduling\n", UE->rnti);
     return;
@@ -1435,8 +1579,16 @@ nr_add_msg3(nr_cell_sched_t *cell, frame_t frameP, slot_t slotP, NR_UE_info_t *U
                                                       0,
                                                       0,
                                                       ul_bwp->pusch_Config && ul_bwp->pusch_Config->frequencyHopping,
-                                                      UE->rnti,
+                                                      ul_bwp,
+                                                      sc_info,
                                                       &cell->beam_info);
+  if (ra == UE->cfra_retry) {
+    pusch_pdu->handle = CFRA_RETRY_PUSCH_HANDLE_BIT | ++cell->cfra_retry_pusch_handle;
+    DevAssert(ra->num_cfra_grants < ra->cfra_grant_capacity);
+    *nr_cfra_grant_at(ra, ra->num_cfra_grants) =
+        (NR_cfra_grant_t){.handle = pusch_pdu->handle, .frame = ra->Msg3_frame, .slot = ra->Msg3_slot};
+    ra->num_cfra_grants++;
+  }
   future_ul_tti_req->n_pdus += 1;
 
   // calling function to fill rar message
@@ -1518,6 +1670,7 @@ static bool msg2_in_response_window(int rach_frame,
 
 static void prepare_dl_pdus(nr_cell_sched_t *cell,
                             NR_UE_info_t *UE,
+                            NR_ra_sched_config_t *cfg,
                             NR_sched_pdsch_t *sched_pdsch,
                             nfapi_nr_dl_tti_request_body_t *dl_req,
                             NR_sched_pucch_t *pucch,
@@ -1532,8 +1685,7 @@ static void prepare_dl_pdus(nr_cell_sched_t *cell,
 {
   // look up the PDCCH PDU for this CC, BWP, and CORESET. If it does not exist, create it. This is especially
   // important if we have multiple RAs, and the DLSCH has to reuse them, so we need to mark them
-  NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
-  NR_ControlResourceSet_t *coreset = sched_ctrl->coreset;
+  NR_ControlResourceSet_t *coreset = cfg->coreset;
   const int coresetid = coreset->controlResourceSetId;
   nfapi_nr_dl_tti_pdcch_pdu_rel15_t *pdcch_pdu_rel15 = cell->pdcch_pdu_idx[coresetid];
   if (!pdcch_pdu_rel15) {
@@ -1543,7 +1695,7 @@ static void prepare_dl_pdus(nr_cell_sched_t *cell,
     dl_tti_pdcch_pdu->PDUSize = (uint8_t)(2 + sizeof(nfapi_nr_dl_tti_pdcch_pdu));
     dl_req->nPDUs += 1;
     pdcch_pdu_rel15 = &dl_tti_pdcch_pdu->pdcch_pdu.pdcch_pdu_rel15;
-    nr_configure_pdcch(pdcch_pdu_rel15, coreset, &sched_ctrl->sched_pdcch);
+    nr_configure_pdcch(pdcch_pdu_rel15, coreset, &cfg->sched_pdcch);
     cell->pdcch_pdu_idx[coresetid] = pdcch_pdu_rel15;
   }
   AssertFatal(
@@ -1559,11 +1711,12 @@ static void prepare_dl_pdus(nr_cell_sched_t *cell,
 
   NR_COMMON_channels_t *cc = &cell->common_channels;
   NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
-  NR_UE_DL_BWP_t *dl_bwp = &UE->current_DL_BWP;
+  NR_UE_DL_BWP_t *dl_bwp = &cfg->dl_bwp;
   const uint16_t fapi_beam = convert_to_fapi_beam(UE->UE_beam_index, &cell->beam_info);
   nfapi_nr_dl_tti_pdsch_pdu_rel15_t *pdsch_pdu_rel15 = prepare_pdsch_pdu(dl_tti_pdsch_pdu,
                                                                          cell,
-                                                                         UE,
+                                                                         dl_bwp,
+                                                                         &cfg->sc_info,
                                                                          sched_pdsch,
                                                                          dl_bwp->pdsch_Config,
                                                                          false,
@@ -1576,7 +1729,7 @@ static void prepare_dl_pdus(nr_cell_sched_t *cell,
   /* Fill PDCCH DL DCI PDU */
   nfapi_nr_dl_dci_pdu_t *dci_pdu = prepare_dci_pdu(pdcch_pdu_rel15,
                                                    scc,
-                                                   sched_ctrl->search_space,
+                                                   cfg->search_space,
                                                    coreset,
                                                    sched_pdsch->ant_port_idx.spatialStreamIndices,
                                                    aggregation_level,
@@ -1586,10 +1739,12 @@ static void prepare_dl_pdus(nr_cell_sched_t *cell,
   pdcch_pdu_rel15->numDlDci++;
 
   int tpc = 1; // 0dB change, don't know how to determine this.
+  // Only the DCI 1_0 of an RA UE depends on its DL BWP. That of a connected UE repeating
+  // CFRA (SA) is sized by CORESET#0, as for common DCIs.
   dci_pdu_rel15_t dci_payload = prepare_dci_dl_payload(cell,
-                                                       UE,
+                                                       UE->ra ? UE : NULL,
                                                        rnti_type,
-                                                       sched_ctrl->search_space->searchSpaceType->present,
+                                                       cfg->search_space->searchSpaceType->present,
                                                        pdsch_pdu_rel15,
                                                        sched_pdsch,
                                                        pucch,
@@ -1622,15 +1777,15 @@ static void prepare_dl_pdus(nr_cell_sched_t *cell,
         pdcch_pdu_rel15->DurationSymbols,
         pdsch_pdu_rel15->BWPSize);
 
-  fill_dci_pdu_rel15(&UE->sc_info,
+  fill_dci_pdu_rel15(&cfg->sc_info,
                      dl_bwp,
-                     &UE->current_UL_BWP,
+                     &cfg->ul_bwp,
                      dci_pdu,
                      &dci_payload,
                      NR_DL_DCI_FORMAT_1_0,
                      rnti_type,
                      0,
-                     sched_ctrl->search_space,
+                     cfg->search_space,
                      coreset,
                      0, // parameter not needed for DCI 1_0
                      cell->cset0_bwp_size);
@@ -1652,7 +1807,26 @@ static void prepare_dl_pdus(nr_cell_sched_t *cell,
   LOG_D(NR_MAC, "numDlDci: %i\n", pdcch_pdu_rel15->numDlDci);
 }
 
-// returns true if the UE must be released by the caller
+static bool cfra_retry_can_schedule_pusch(const nr_cell_sched_t *cell, const NR_UE_info_t *UE, const NR_RA_t *ra)
+{
+  // The RAR PUSCH uses PHY HARQ process 0. Keep pending connected retransmissions intact.
+  const NR_UE_ul_harq_t *harq = &UE->UE_sched_ctrl.ul_harq_processes[0];
+  if (harq->is_waiting || harq->round)
+    return false;
+
+  const int index =
+      ul_buffer_index(ra->Msg3_frame, ra->Msg3_slot, cell->frame_structure.numb_slots_frame, cell->UL_tti_req_ahead_size);
+  const nfapi_nr_ul_tti_request_t *req = &cell->UL_tti_req_ahead[index];
+  if (req->SFN != ra->Msg3_frame || req->Slot != ra->Msg3_slot || req->n_pdus >= sizeofArray(req->pdus_list))
+    return false;
+  for (int i = 0; i < req->n_pdus; i++) {
+    if (req->pdus_list[i].pdu_type == NFAPI_NR_UL_CONFIG_PUSCH_PDU_TYPE && req->pdus_list[i].pusch_pdu.rnti == UE->rnti)
+      return false;
+  }
+  return true;
+}
+
+// returns true when the response window expires
 static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
                              nr_cell_sched_t *cell,
                              frame_t frameP,
@@ -1667,9 +1841,8 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
   }
 
   NR_COMMON_channels_t *cc = &cell->common_channels;
-  NR_UE_DL_BWP_t *dl_bwp = &UE->current_DL_BWP;
   NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
-  NR_RA_t *ra = UE->ra;
+  NR_RA_t *ra = msg2_ra(UE);
   long rrc_ra_ResponseWindow =
       scc->uplinkConfigCommon->initialUplinkBWP->rach_ConfigCommon->choice.setup->rach_ConfigGeneric.ra_ResponseWindow;
   const int n_slots_frame = cell->frame_structure.numb_slots_frame;
@@ -1683,43 +1856,47 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
     return true;
   }
 
-  NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
-  NR_SearchSpace_t *ss = sched_ctrl->search_space;
+  // Initial access uses the UE's current common settings. A repeat uses the settings saved before promotion.
+  if (UE->ra)
+    ra->cfra_ra_config = get_ra_sched_config(UE);
+  NR_ra_sched_config_t *cfg = &ra->cfra_ra_config;
+  NR_UE_DL_BWP_t *dl_bwp = &cfg->dl_bwp;
+  const uint16_t beam_index = UE->ra ? UE->UE_beam_index : ra->cfra_retry_beam;
+  NR_SearchSpace_t *ss = cfg->search_space;
   if (!check_msg2_monitoring(ss, n_slots_frame, frameP, slotP)) {
     LOG_E(NR_MAC, "UE RA-RNTI %04x TC-RNTI %04x: Msg2 not monitored by UE\n", ra->RA_rnti, UE->rnti);
     return false;
   }
-  NR_beam_alloc_t beam = beam_allocation_procedure(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame);
+  NR_beam_alloc_t beam = beam_allocation_procedure(&cell->beam_info, frameP, slotP, beam_index, n_slots_frame);
   if (beam.idx < 0)
     return false;
 
-  const NR_UE_UL_BWP_t *ul_bwp = &UE->current_UL_BWP;
+  const NR_UE_UL_BWP_t *ul_bwp = &cfg->ul_bwp;
   // check the feasibility of Msg3, the actual Msg3 allocation
   // is further below. In the case of CFRA, we don't need Msg3, but 38.321
   // §5.1.4 does not clearly exclude Msg3, and UL TA might still be useful.
   // Before the change in this commit, we used CFRA but required Msg3, which
   // COTS UE would often (but not always) send.
-  bool ret = get_feasible_msg3_tda(scc,
-                                   get_delta_for_k2(ul_bwp->scs),
-                                   ul_bwp->tdaList_Common,
-                                   frameP,
-                                   slotP,
-                                   ra,
-                                   &cell->beam_info,
-                                   UE->UE_beam_index,
-                                   &cell->frame_structure);
-  if (!ret || ra->Msg3_tda_id > 15) {
+  const bool msg3_beam_reserved = get_feasible_msg3_tda(scc,
+                                                        get_delta_for_k2(ul_bwp->scs),
+                                                        ul_bwp->tdaList_Common,
+                                                        frameP,
+                                                        slotP,
+                                                        ra,
+                                                        &cell->beam_info,
+                                                        beam_index,
+                                                        &cell->frame_structure);
+  if (!msg3_beam_reserved || ra->Msg3_tda_id > 15) {
     LOG_D(NR_MAC, "UE RNTI %04x %d.%d: infeasible Msg3 TDA\n", UE->rnti, frameP, slotP);
-    reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
-    return false;
+    goto release_beams;
   }
 
-  NR_ControlResourceSet_t *coreset = sched_ctrl->coreset;
+  NR_ControlResourceSet_t *coreset = cfg->coreset;
   AssertFatal(coreset, "Coreset cannot be null for RA-Msg2\n");
   const int coresetid = coreset->controlResourceSetId;
   // Calculate number of symbols
   int time_domain_assignment = get_dl_tda(nr_mac, cell, slotP);
-  int ssb_index = get_ssbidx_from_beam(cell, UE->UE_beam_index);
+  int ssb_index = get_ssbidx_from_beam(cell, beam_index);
   NR_Type0_PDCCH_CSS_config_t *type0_PDCCH_CSS_config = &cell->type0_PDCCH_CSS_config[ssb_index];
   int mux_pattern = type0_PDCCH_CSS_config ? type0_PDCCH_CSS_config->type0_pdcch_ss_mux_pattern : 1;
   NR_tda_info_t tda_info = get_dl_tda_info(dl_bwp,
@@ -1730,48 +1907,45 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
                                            TYPE_RA_RNTI_,
                                            coresetid,
                                            false);
-  if (!tda_info.valid_tda)
-    return false;
+  if (!tda_info.valid_tda) {
+    goto release_beams;
+  }
 
   int rbStart = 0;
   int rbSize = 0;
   uint16_t msg2_nb_rb = max(8, cell->min_grant_prb); // RAR TBS is 9 bytes
   const uint16_t msg2_mask = SL_to_bitmap(tda_info.startSymbolIndex, tda_info.nrOfSymbols);
-  bwp_info_t bwp_info = get_pdsch_bwp_start_size(cell, UE);
+  bwp_info_t bwp_info = get_pdsch_bwp_info(cell, dl_bwp, &cfg->sc_info, ss, coreset, &cfg->sched_pdcch);
   uint16_t *vrb_map = cc->vrb_map[beam.idx];
   if (!get_rb_alloc(msg2_nb_rb, msg2_nb_rb, bwp_info.bwpStart, bwp_info.bwpSize, vrb_map, msg2_mask, &rbStart, &rbSize)) {
     LOG_W(NR_MAC, "Cannot find free vrb_map for RA RNTI %04x!\n", ra->RA_rnti);
-    reset_beam_status(&cell->beam_info, ra->Msg3_frame, ra->Msg3_slot, UE->UE_beam_index, n_slots_frame, ra->Msg3_beam.new_beam);
-    reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
-    return false;
+    goto release_beams;
   }
 
   // Checking if the DCI allocation is feasible in current subframe
   nfapi_nr_dl_tti_request_body_t *dl_req = &DL_req->dl_tti_request_body;
   if (dl_req->nPDUs > NFAPI_NR_MAX_DL_TTI_PDUS - 2) {
     LOG_W(NR_MAC, "UE %04x: %d.%d FAPI DL structure is full\n", UE->rnti, frameP, slotP);
-    reset_beam_status(&cell->beam_info, ra->Msg3_frame, ra->Msg3_slot, UE->UE_beam_index, n_slots_frame, ra->Msg3_beam.new_beam);
-    reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
-    return false;
+    goto release_beams;
   }
 
   int aggregation_level;
-  int CCEIndex = get_cce_index(cell, slotP, 0, &aggregation_level, beam.idx, ss, coreset, &sched_ctrl->sched_pdcch, 0);
+  int CCEIndex = get_cce_index(cell, slotP, 0, &aggregation_level, beam.idx, ss, coreset, &cfg->sched_pdcch, 0);
 
   if (CCEIndex < 0) {
     LOG_W(NR_MAC, "UE %04x: %d.%d cannot find free CCE for Msg2!\n", UE->rnti, frameP, slotP);
-    reset_beam_status(&cell->beam_info, ra->Msg3_frame, ra->Msg3_slot, UE->UE_beam_index, n_slots_frame, ra->Msg3_beam.new_beam);
-    reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
-    return false;
+    goto release_beams;
   }
 
-  // get an actual Msg3 allocation in CBRA
-  bool msg3_ret = nr_get_Msg3alloc(cell, slotP, frameP, UE);
+  // A connected UE may already have a C-RNTI grant for this occasion.
+  const bool pusch_available = ra != UE->cfra_retry || cfra_retry_can_schedule_pusch(cell, UE, ra);
+  bool msg3_ret = pusch_available && nr_get_Msg3alloc(cell, slotP, frameP, UE, cfg);
   if (!msg3_ret) {
-    reset_beam_status(&cell->beam_info, ra->Msg3_frame, ra->Msg3_slot, UE->UE_beam_index, n_slots_frame, ra->Msg3_beam.new_beam);
-    reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
-    return false;
+    goto release_beams;
   }
+  // A UE receiving this RAR follows the SSB of its last preamble: so do the grant and connected scheduling.
+  if (ra == UE->cfra_retry)
+    UE->UE_beam_index = beam_index;
 
   LOG_D(NR_MAC, "Msg2 startSymbolIndex.nrOfSymbols %d.%d\n", tda_info.startSymbolIndex, tda_info.nrOfSymbols);
 
@@ -1842,6 +2016,7 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
 
   prepare_dl_pdus(cell,
                   UE,
+                  cfg,
                   &sched_pdsch,
                   dl_req,
                   NULL,
@@ -1862,7 +2037,9 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
   // but required Msg3. Also, "if RAR includes a MAC subPDU with RAPID: [...]
   // indicate the reception of an acknowledgement for SI request to upper
   // layers." which is not the case here.
-  nr_add_msg3(cell, frameP, slotP, UE, (uint8_t *)&tx_req->TLVs[0].value.direct[0], beam.idx);
+  ra->Msg2_frame = frameP;
+  ra->Msg2_slot = slotP;
+  nr_add_msg3(cell, frameP, slotP, UE, (uint8_t *)&tx_req->TLVs[0].value.direct[0], ra->Msg3_beam.idx, cfg);
 
   if (!ra->cfra) {
     LOG_D(NR_MAC,
@@ -1902,13 +2079,18 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
     T_BUFFER(&tx_req->TLVs[0].value.direct[0], tx_req->TLVs[0].length));
 
   // Mark the corresponding symbols RBs as used
-  fill_pdcch_vrb_map(cell, &sched_ctrl->sched_pdcch, CCEIndex, aggregation_level, beam.idx);
+  fill_pdcch_vrb_map(cell, &cfg->sched_pdcch, CCEIndex, aggregation_level, beam.idx);
   for (int rb = 0; rb < rbSize; rb++) {
     vrb_map[bwp_info.bwpStart + rb + rbStart] |= msg2_mask;
   }
 
-  // In CFRA: in Msg3 handling, will unconditionally mark succeeded
   ra->ra_state = nrRA_WAIT_Msg3;
+  return false;
+
+release_beams:
+  if (msg3_beam_reserved)
+    reset_beam_status(&cell->beam_info, ra->Msg3_frame, ra->Msg3_slot, beam_index, n_slots_frame, ra->Msg3_beam.new_beam);
+  reset_beam_status(&cell->beam_info, frameP, slotP, beam_index, n_slots_frame, beam.new_beam);
   return false;
 }
 
@@ -2137,8 +2319,10 @@ static void nr_generate_Msg4_MsgB(gNB_MAC_INST *nr_mac,
                          .spatialStreamIndices[0] = cell->radio_config.spatial_stream_index[beam.idx * num_log_ports]}};
 
     const int pduindex = cell->pdu_index++;
+    NR_ra_sched_config_t cfg = get_ra_sched_config(UE);
     prepare_dl_pdus(cell,
                     UE,
+                    &cfg,
                     &sched_pdsch,
                     dl_req,
                     pucch,
@@ -2244,6 +2428,45 @@ bool nr_check_Msg4_MsgB_Ack(gNB_MAC_INST *nr_mac, nr_cell_sched_t *cell, frame_t
   return false;
 }
 
+static void schedule_cfra_retry(gNB_MAC_INST *mac,
+                                nr_cell_sched_t *cell,
+                                NR_UE_info_t *UE,
+                                frame_t frame,
+                                slot_t slot,
+                                nfapi_nr_dl_tti_request_t *dl_req,
+                                nfapi_nr_tx_data_request_t *tx_req)
+{
+  NR_RA_t *ra = UE->cfra_retry;
+  if (ra->cfra_retry_slots && (UE->UE_sched_ctrl.release_timer || cfra_elapsed(cell, ra, frame, slot) >= ra->cfra_retry_slots))
+    nr_stop_cfra_retry(UE);
+
+  if (ra->ra_state == nrRA_WAIT_Msg3
+      && slots_since(cell, ra->Msg2_frame, ra->Msg2_slot, frame, slot)
+             > slots_since(cell, ra->Msg2_frame, ra->Msg2_slot, ra->Msg3_frame, ra->Msg3_slot))
+    ra->ra_state = nrRA_gNB_IDLE;
+
+  // All but the last grant are already on air. Reuse an entry after both indications or two frames.
+  while (ra->num_cfra_grants) {
+    const NR_cfra_grant_t *grant = &ra->cfra_grants[ra->first_cfra_grant];
+    if (!(grant->crc_seen && grant->rx_seen)
+        && ((ra->num_cfra_grants == 1 && ra->ra_state == nrRA_WAIT_Msg3)
+            || slots_since(cell, grant->frame, grant->slot, frame, slot) < 2 * cell->frame_structure.numb_slots_frame))
+      break;
+    ra->first_cfra_grant = (ra->first_cfra_grant + 1) % ra->cfra_grant_capacity;
+    ra->num_cfra_grants--;
+  }
+  if (ra->ra_state != nrRA_Msg2)
+    return;
+  // The preamble may have been assigned to another UE since: answer it only if this UE is still its only owner.
+  if (get_dedicated_preamble_ue(mac, cell, frame, slot, ra->cfra_retry_ssb, ra->preamble_index) != UE) {
+    ra->ra_state = nrRA_gNB_IDLE;
+    return;
+  }
+
+  if (nr_generate_Msg2(mac, cell, frame, slot, UE, dl_req, tx_req))
+    ra->ra_state = nrRA_gNB_IDLE;
+}
+
 void nr_schedule_RA(gNB_MAC_INST *mac,
                     nr_cell_sched_t *cell,
                     frame_t frameP,
@@ -2297,6 +2520,16 @@ void nr_schedule_RA(gNB_MAC_INST *mac,
     NR_UE_info_t *UE = remove_ra_ue(&mac->UE_info, to_release[i]);
     DevAssert(UE); // must exist, otherwise would not be handled here
     release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
+  }
+  if (cell->has_cfra_retries) {
+    bool pending = false;
+    FOR_EACH_CONNECTED_UE (&mac->UE_info, UE) {
+      if (UE->pcell != cell || !UE->cfra_retry)
+        continue;
+      schedule_cfra_retry(mac, cell, UE, frameP, slotP, DL_req, TX_req);
+      pending |= UE->cfra_retry->cfra_retry_slots || UE->cfra_retry->num_cfra_grants;
+    }
+    cell->has_cfra_retries = pending;
   }
   stop_meas(&cell->schedule_ra);
 }

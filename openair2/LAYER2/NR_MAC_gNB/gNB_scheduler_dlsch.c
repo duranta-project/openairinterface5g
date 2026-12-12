@@ -358,16 +358,14 @@ void abort_nr_dl_harq(NR_UE_info_t* UE, int8_t harq_pid)
   UE->mac_stats.dl.errors++;
 }
 
-bwp_info_t get_pdsch_bwp_start_size(nr_cell_sched_t *cell, NR_UE_info_t *UE)
+bwp_info_t get_pdsch_bwp_info(const nr_cell_sched_t *cell,
+                              const NR_UE_DL_BWP_t *dl_bwp,
+                              const NR_UE_ServingCell_Info_t *sc_info,
+                              const NR_SearchSpace_t *ss,
+                              const NR_ControlResourceSet_t *coreset,
+                              const NR_sched_pdcch_t *sched_pdcch)
 {
   bwp_info_t bwp_info;
-  if (!UE) {
-    bwp_info.bwpStart = cell->cset0_bwp_start;
-    bwp_info.bwpSize = cell->cset0_bwp_size;
-    return bwp_info;
-  }
-  NR_UE_DL_BWP_t *dl_bwp = &UE->current_DL_BWP;
-  NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
   // 3GPP TS 38.214 Section 5.1.2.2 Resource allocation in frequency domain
   // For a PDSCH scheduled with a DCI format 1_0 in any type of PDCCH common search space, regardless of which bandwidth part is the
   // active bandwidth part, RB numbering starts from the lowest RB of the CORESET in which the DCI was received; otherwise RB
@@ -379,19 +377,18 @@ bwp_info_t get_pdsch_bwp_start_size(nr_cell_sched_t *cell, NR_UE_info_t *UE)
   // except for the case when DCI format 1_0 is decoded in any common search space in which case the size of CORESET 0 shall be
   // used if CORESET 0 is configured for the cell and the size of initial DL bandwidth part shall be used if CORESET 0 is not
   // configured for the cell.
-  if (dl_bwp->dci_format == NR_DL_DCI_FORMAT_1_0
-      && sched_ctrl->search_space->searchSpaceType
-      && sched_ctrl->search_space->searchSpaceType->present == NR_SearchSpace__searchSpaceType_PR_common) {
-    if (sched_ctrl->coreset->controlResourceSetId == 0) {
+  if (dl_bwp->dci_format == NR_DL_DCI_FORMAT_1_0 && ss->searchSpaceType
+      && ss->searchSpaceType->present == NR_SearchSpace__searchSpaceType_PR_common) {
+    if (coreset->controlResourceSetId == 0) {
       bwp_info.bwpStart = cell->cset0_bwp_start;
     } else {
       int additional_offset = (dl_bwp->BWPStart + 5) / 6 * 6 - dl_bwp->BWPStart;
-      bwp_info.bwpStart = dl_bwp->BWPStart + sched_ctrl->sched_pdcch.rb_start + additional_offset;
+      bwp_info.bwpStart = dl_bwp->BWPStart + sched_pdcch->rb_start + additional_offset;
     }
     if (cell->cset0_bwp_size > 0) {
       bwp_info.bwpSize = min(dl_bwp->BWPSize, cell->cset0_bwp_size);
     } else {
-      bwp_info.bwpSize = min(dl_bwp->BWPSize, UE->sc_info.initial_dl_BWPSize);
+      bwp_info.bwpSize = min(dl_bwp->BWPSize, sc_info->initial_dl_BWPSize);
     }
   } else {
     bwp_info.bwpSize = dl_bwp->BWPSize;
@@ -400,12 +397,28 @@ bwp_info_t get_pdsch_bwp_start_size(nr_cell_sched_t *cell, NR_UE_info_t *UE)
   return bwp_info;
 }
 
+bwp_info_t get_pdsch_bwp_start_size(nr_cell_sched_t *cell, NR_UE_info_t *UE)
+{
+  if (!UE) {
+    bwp_info_t bwp_info = {.bwpStart = cell->cset0_bwp_start, .bwpSize = cell->cset0_bwp_size};
+    return bwp_info;
+  }
+  const NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
+  return get_pdsch_bwp_info(cell,
+                            &UE->current_DL_BWP,
+                            &UE->sc_info,
+                            sched_ctrl->search_space,
+                            sched_ctrl->coreset,
+                            &sched_ctrl->sched_pdcch);
+}
+
 static void ack_reconfig(nr_cell_sched_t *cell, NR_UE_info_t *UE)
 {
   if (!UE->reconfigCellGroup) {
     LOG_W(NR_MAC, "Received ACK for RRCReconfiguration, but nothing to apply!\n");
     return;
   }
+  nr_stop_cfra_retry(UE);
   ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, UE->CellGroup);
   UE->CellGroup = UE->reconfigCellGroup;
   UE->reconfigCellGroup = NULL;
@@ -913,7 +926,8 @@ void nr_dlsch_preprocessor(gNB_MAC_INST *mac, nr_cell_sched_t *cell, post_proces
 
 nfapi_nr_dl_tti_pdsch_pdu_rel15_t *prepare_pdsch_pdu(nfapi_nr_dl_tti_request_pdu_t *dl_tti_pdsch_pdu,
                                                      const nr_cell_sched_t *cell,
-                                                     const NR_UE_info_t *UE,
+                                                     const NR_UE_DL_BWP_t *dl_bwp,
+                                                     const NR_UE_ServingCell_Info_t *sc_info,
                                                      const NR_sched_pdsch_t *sched_pdsch,
                                                      const NR_PDSCH_Config_t *pdsch_Config,
                                                      bool is_sib1,
@@ -923,7 +937,6 @@ nfapi_nr_dl_tti_pdsch_pdu_rel15_t *prepare_pdsch_pdu(nfapi_nr_dl_tti_request_pdu
                                                      int nl_tbslbrm,
                                                      int pdu_index)
 {
-  const NR_UE_DL_BWP_t *dl_bwp = UE ? &UE->current_DL_BWP : NULL;
   const NR_ServingCellConfigCommon_t *scc = cell->common_channels.ServingCellConfigCommon;
   nfapi_nr_dl_tti_pdsch_pdu_rel15_t *pdsch_pdu = &dl_tti_pdsch_pdu->pdsch_pdu.pdsch_pdu_rel15;
   pdsch_pdu->pduBitmap = 0;
@@ -981,7 +994,7 @@ nfapi_nr_dl_tti_pdsch_pdu_rel15_t *prepare_pdsch_pdu(nfapi_nr_dl_tti_request_pdu
     if (valid_ptrs_setup)
       pdsch_pdu->pduBitmap |= 0x1; // Bit 0: pdschPtrs - Indicates PTRS included (FR2)
   }
-  int dl_bw_tbslbrm = UE ? UE->sc_info.dl_bw_tbslbrm : sched_pdsch->bwp_info.bwpSize;
+  int dl_bw_tbslbrm = sc_info ? sc_info->dl_bw_tbslbrm : sched_pdsch->bwp_info.bwpSize;
   pdsch_pdu->maintenance_parms_v3.tbSizeLbrmBytes = nr_compute_tbslbrm(pdsch_pdu->mcsTable[0], dl_bw_tbslbrm, nl_tbslbrm);
   pdsch_pdu->maintenance_parms_v3.ldpcBaseGraph = get_BG(sched_pdsch->tb_size << 3, sched_pdsch->R);
   // MU-MIMO port mapping info
@@ -1357,7 +1370,8 @@ void post_process_dlsch(gNB_MAC_INST *nr_mac,
   NR_PDSCH_Config_t *pdsch_Config = current_BWP->pdsch_Config;
   nfapi_nr_dl_tti_pdsch_pdu_rel15_t *pdsch_pdu = prepare_pdsch_pdu(dl_tti_pdsch_pdu,
                                                                    cell,
-                                                                   UE,
+                                                                   current_BWP,
+                                                                   &UE->sc_info,
                                                                    sched_pdsch,
                                                                    pdsch_Config,
                                                                    false,
