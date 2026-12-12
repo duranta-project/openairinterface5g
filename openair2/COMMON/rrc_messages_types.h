@@ -450,7 +450,8 @@ typedef struct {
   int frame;
 } nr_mac_rrc_config_cg_t;
 typedef struct {
-  NR_BCCH_BCH_Message_t *bcch;
+  NR_BCCH_BCH_Message_t *bcch; // NULL if RRC could not obtain a MIB for the initial search.
+  bool initial_sync;
   bool access_barred;
 } nr_mac_rrc_config_mib_t;
 typedef struct {
