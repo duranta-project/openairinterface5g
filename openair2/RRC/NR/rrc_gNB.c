@@ -2118,6 +2118,8 @@ void rrc_gNB_handle_initial_pdu_sess_forward_nas(gNB_RRC_INST *rrc, gNB_RRC_UE_t
 
 static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const NR_UECapabilityInformation_t *ue_cap_info)
 {
+  /* TODO what if no AS security? */
+
   int xid = ue_cap_info->rrc_TransactionIdentifier;
   rrc_action_t a = UE->xids[xid];
   UE->xids[xid] = RRC_ACTION_NONE;
