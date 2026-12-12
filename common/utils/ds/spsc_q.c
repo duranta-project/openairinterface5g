@@ -27,18 +27,27 @@ void spsc_q_free(spsc_q_t *rb)
   memset(rb, 0, sizeof(*rb));
 }
 
-bool spsc_q_put(spsc_q_t *rb, const void *src, size_t elsiz)
+void *spsc_q_reserve(spsc_q_t *rb, size_t elsiz)
 {
   assert(elsiz == rb->elsiz);
   size_t w = atomic_load_explicit(&rb->write_idx, memory_order_relaxed);
   size_t r = atomic_load_explicit(&rb->read_idx, memory_order_acquire);
-  if ((w + 1) % rb->cnt == r) {
-    return false;
-  }
+  return (w + 1) % rb->cnt == r ? NULL : &rb->buf[w * rb->elsiz];
+}
 
-  uint8_t *bufpos = &rb->buf[w * rb->elsiz];
-  memcpy(bufpos, src, elsiz);
+void spsc_q_publish(spsc_q_t *rb)
+{
+  size_t w = atomic_load_explicit(&rb->write_idx, memory_order_relaxed);
   atomic_store_explicit(&rb->write_idx, (w + 1) % rb->cnt, memory_order_release);
+}
+
+bool spsc_q_put(spsc_q_t *rb, const void *src, size_t elsiz)
+{
+  void *slot = spsc_q_reserve(rb, elsiz);
+  if (!slot)
+    return false;
+  memcpy(slot, src, elsiz);
+  spsc_q_publish(rb);
   return true;
 }
 

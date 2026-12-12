@@ -25,11 +25,7 @@ void L1_nr_prach_procedures(PHY_VARS_gNB *gNB, prach_item_t *prach_id, nfapi_nr_
 {
   const frame_t frame = prach_id->frame;
   const slot_t slot = prach_id->slot;
-  rach_ind->sfn = frame;
-  rach_ind->slot = slot;
   nfapi_nr_prach_pdu_t *prach_pdu = &prach_id->pdu;
-  // in the L1 RX thread, before phy_procedures_gNB_uespec_RX() reads it for the noise measurement
-  nr_prach_rb_mask_update(gNB, prach_id);
   LOG_D(NR_PHY_RACH, "%d.%d, prachstart slot %d prach entry occas %d\n", frame, slot, prach_id->slot, prach_pdu->num_prach_ocas);
   int N_dur = get_nr_prach_duration(prach_pdu->prach_format);
 
@@ -41,7 +37,7 @@ void L1_nr_prach_procedures(PHY_VARS_gNB *gNB, prach_item_t *prach_id, nfapi_nr_
     rx_prach_out_t res = rx_nr_prach(prach_id, prach_oc);
     const bool prach_noise_ready = gNB->prach_energy_counter == NUM_PRACH_RX_FOR_NOISE_ESTIMATE;
     const bool prach_above_threshold = res.max_preamble_energy > gNB->measurements.prach_I0 + gNB->prach_thres;
-    const bool prach_ind_has_space = rach_ind->number_of_pdus < MAX_NUM_NR_RX_RACH_PDUS;
+    const bool prach_ind_has_space = rach_ind->number_of_pdus < NFAPI_NR_RACH_IND_MAX_PDU;
     const bool prach_accepted = prach_noise_ready && prach_above_threshold && prach_ind_has_space;
     LOG_D(NR_PHY,
           "[RAPROC] %d.%d occasion %d symbol %u format %u sequence-length %d N_ZC %d PRACH-SCS %d UL-mu %d NCS %u "
@@ -117,7 +113,5 @@ void L1_nr_prach_procedures(PHY_VARS_gNB *gNB, prach_item_t *prach_id, nfapi_nr_
       LOG_I(PHY, "prach_I0 = %.1f dB\n", gNB->measurements.prach_I0 / 10.0);
     if (gNB->prach_energy_counter < NUM_PRACH_RX_FOR_NOISE_ESTIMATE)
       gNB->prach_energy_counter++;
-  } // if prach_id>0
-  LOG_D(NR_PHY_RACH, "Freeing PRACH entry\n");
-  free_nr_prach_entry(prach_id);
+  }
 }
