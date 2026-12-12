@@ -286,8 +286,8 @@ static void sl_ue_free(PHY_VARS_NR_UE *UE)
   UE->max_nb_slsch = 0;
 
   if (UE->pssch_vars) {
-    for (int actor = 0; actor < UE->pssch_num_actors; actor++) {
-      NR_gNB_PUSCH *pssch = &UE->pssch_vars[actor];
+    for (int s = 0; s < UE->pssch_num_scratch; s++) {
+      NR_gNB_PUSCH *pssch = &UE->pssch_vars[s];
       for (int i = 0; i < 2 * sl_fp->nb_antennas_rx; i++) {
         free_and_zero(pssch->ul_ch_estimates[i]);
         free_and_zero(pssch->rxdataF_comp[i]);
@@ -299,7 +299,7 @@ static void sl_ue_free(PHY_VARS_NR_UE *UE)
     }
     free_and_zero(UE->pssch_vars);
   }
-  UE->pssch_num_actors = 0;
+  UE->pssch_num_scratch = 0;
 
   if (UE->SL_UE_PHY_PARAMS.init_params.sl_pss_for_correlation) {
     free_and_zero(UE->SL_UE_PHY_PARAMS.init_params.sl_pss_for_correlation[0]);
@@ -403,9 +403,9 @@ void free_nr_ue_ul_harq(NR_UL_UE_HARQ_t harq_list[NR_MAX_HARQ_PROCESSES], int nu
   }
 }
 
-void free_nr_ue_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors)
+void free_nr_ue_pdsch_buffers(pdsch_scratch_t *buffers, int num_scratch)
 {
-  for (int i = 0; i < num_actors; i++) {
+  for (int i = 0; i < num_scratch; i++) {
     free_and_zero(buffers[i].rxdataF_comp);
     free_and_zero(buffers[i].dl_ch_mag);
     free_and_zero(buffers[i].dl_ch_magb);
@@ -418,7 +418,9 @@ void free_nr_ue_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors)
       gpuFreeHost(buffers[i].llr[c]);
 #else
       free_and_zero(buffers[i].llr[c]);
+      free_and_zero(buffers[i].dec[c].c);
 #endif
+      free_and_zero(buffers[i].dec[c].b);
     }
   }
 }
@@ -429,7 +431,7 @@ void term_nr_ue_transport(PHY_VARS_NR_UE *ue)
   const int N_RB_UL = ue->frame_parms.N_RB_UL;
   free_nr_ue_dl_harq(ue->dl_harq_processes, NR_MAX_HARQ_PROCESSES, N_RB_DL);
   free_nr_ue_ul_harq(ue->ul_harq_processes, NR_MAX_HARQ_PROCESSES, N_RB_UL, ue->frame_parms.nb_antennas_tx);
-  free_nr_ue_pdsch_buffers(ue->pdsch_scratch, ue->pdsch_num_actors);
+  free_nr_ue_pdsch_buffers(ue->pdsch_scratch, ue->pdsch_num_scratch);
   free_and_zero(ue->pdsch_scratch);
 }
 
@@ -455,17 +457,22 @@ static int nr_max_ldpc_segments(int num_rb, int layers)
   return (n_info + 24 + 8423) / 8424;
 }
 
+/// Number of segments of the largest DLSCH TB the decoder accepts
+static int nr_ue_max_dlsch_segments(int num_rb, int max_layers)
+{
+  // UL-only simulators have no RX antennas, but CUDA still needs a nonempty mapped buffer.
+  if (max_layers <= 0)
+    return 1;
+  // Keep the existing decoder limit; larger TBs are rejected by nr_dlsch_decoding().
+  return min(nr_max_ldpc_segments(num_rb, max_layers), MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers);
+}
+
 void nr_init_dl_harq_processes(NR_DL_UE_HARQ_t harq_list[2][NR_MAX_HARQ_PROCESSES],
                                int number_of_processes,
                                int num_rb,
                                int max_layers)
 {
-  // UL-only simulators have no RX antennas, but CUDA still needs a nonempty mapped buffer.
-  int a_segments = 1;
-  if (max_layers > 0) {
-    // Keep the existing decoder limit; larger TBs are rejected by nr_dlsch_decoding().
-    a_segments = min(nr_max_ldpc_segments(num_rb, max_layers), MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers);
-  }
+  const int a_segments = nr_ue_max_dlsch_segments(num_rb, max_layers);
   // the second codeword only exists above 4 layers (TS 38.211 Table 7.3.1.3-1)
   const int num_cw = NR_MAX_NB_LAYERS > 4 ? 2 : 1;
 
@@ -533,13 +540,13 @@ void nr_init_ul_harq_processes(NR_UL_UE_HARQ_t harq_list[NR_MAX_HARQ_PROCESSES],
   }
 }
 
-void nr_init_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors, const NR_DL_FRAME_PARMS *fp)
+void nr_init_pdsch_buffers(pdsch_scratch_t *buffers, int num_scratch, const NR_DL_FRAME_PARMS *fp)
 {
   const uint32_t pdsch_buf_size_max = (fp->N_RB_DL * NR_NB_SC_PER_RB + 15) & ~15;
   const uint32_t pdsch_est_size = fp->symbols_per_slot * fp->ofdm_symbol_size;
 
   /* Cap layer dimension at nb_antennas_rx instead of NR_MAX_NB_LAYERS to
-   * right-size all per-actor scratch buffers, reducing the PDSCH working
+   * right-size all per-slot scratch buffers, reducing the PDSCH working
    * set and easing L2 cache pressure. */
   const int max_layers = min(fp->nb_antennas_rx, NR_MAX_NB_LAYERS);
   const uint32_t llr_buf_max = nr_max_coded_bits(fp->N_RB_DL, NR_SYMBOLS_PER_SLOT, max_layers);
@@ -552,8 +559,10 @@ void nr_init_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors, const NR_DL
   /* rho_dl (the nl x nl Gram H^H H) feeds the ML LLR kernels and the Gram-based linear MMSE, so it
    * is needed for any multi-layer reception; skip it only when a single layer is possible. */
   const size_t rho_elems = max_layers > 1 ? (size_t)max_layers * max_layers * pdsch_buf_size_max : 0;
+  // decoded segments and TB with CRC: at most 1056 bytes per segment
+  const size_t tb_bytes = (size_t)nr_ue_max_dlsch_segments(fp->N_RB_DL, max_layers) * 1056;
 
-  for (int i = 0; i < num_actors; i++) {
+  for (int i = 0; i < num_scratch; i++) {
     buffers[i].pdsch_buf_size_max           = pdsch_buf_size_max;
     buffers[i].pdsch_est_size        = pdsch_est_size;
     buffers[i].llr_buf_max           = llr_buf_max;
@@ -571,7 +580,9 @@ void nr_init_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors, const NR_DL
       buffers[i].llr_dev[c] = gpuHostGetDevicePointer_or_fail(buffers[i].llr[c]);
 #else
       buffers[i].llr[c] = malloc16(llr_buf_max * sizeof(int16_t));
+      buffers[i].dec[c].c = malloc16(tb_bytes);
 #endif
+      buffers[i].dec[c].b = malloc16(tb_bytes);
     }
     buffers[i].llr[1] = NULL;
   }
@@ -584,10 +595,17 @@ void init_nr_ue_transport(PHY_VARS_NR_UE *ue)
                             ue->frame_parms.N_RB_DL,
                             min(ue->frame_parms.nb_antennas_rx, NR_MAX_NB_LAYERS));
   nr_init_ul_harq_processes(ue->ul_harq_processes, NR_MAX_HARQ_PROCESSES, ue->frame_parms.N_RB_UL, ue->frame_parms.nb_antennas_tx);
-  const int num_actors = get_nrUE_params()->num_dl_actors > 0 ? get_nrUE_params()->num_dl_actors : 1;
-  ue->pdsch_num_actors = num_actors;
-  ue->pdsch_scratch = calloc_or_fail(num_actors, sizeof(*ue->pdsch_scratch));
-  nr_init_pdsch_buffers(ue->pdsch_scratch, num_actors, &ue->frame_parms);
+  ue->pdsch_num_scratch = max(get_nrUE_params()->num_dl_actors, 1);
+  ue->pdsch_scratch = calloc_or_fail(ue->pdsch_num_scratch, sizeof(*ue->pdsch_scratch));
+  nr_init_pdsch_buffers(ue->pdsch_scratch, ue->pdsch_num_scratch, &ue->frame_parms);
+}
+
+void nr_ue_dl_jobs_init(PHY_VARS_NR_UE *ue, tpool_t *tpool)
+{
+  void *scratch[ue->pdsch_num_scratch];
+  for (int i = 0; i < ue->pdsch_num_scratch; i++)
+    scratch[i] = &ue->pdsch_scratch[i];
+  job_runner_init(&ue->dl_jobs, tpool, ue->pdsch_num_scratch, scratch);
 }
 
 void init_phy_nr_measurements(PHY_VARS_NR_UE *ue)
@@ -695,10 +713,11 @@ void sl_ue_phy_init(PHY_VARS_NR_UE *UE)
   int nb_re_pusch = N_RB_UL * NR_NB_SC_PER_RB;
   int nb_re_pusch2 = nb_re_pusch + (nb_re_pusch & 7);
   UE->pssch_thres = 10;
-  UE->pssch_num_actors = get_nrUE_params()->num_dl_actors > 0 ? get_nrUE_params()->num_dl_actors : 1;
-  UE->pssch_vars = (NR_gNB_PUSCH *)malloc16_clear(UE->pssch_num_actors * sizeof(NR_gNB_PUSCH));
-  for (int actor = 0; actor < UE->pssch_num_actors; actor++) {
-    NR_gNB_PUSCH *pssch = &UE->pssch_vars[actor];
+  // one per DL slot in flight
+  UE->pssch_num_scratch = max(get_nrUE_params()->num_dl_actors, 1);
+  UE->pssch_vars = (NR_gNB_PUSCH *)malloc16_clear(UE->pssch_num_scratch * sizeof(NR_gNB_PUSCH));
+  for (int s = 0; s < UE->pssch_num_scratch; s++) {
+    NR_gNB_PUSCH *pssch = &UE->pssch_vars[s];
     pssch->ul_ch_estimates = malloc16(n_buf * sizeof(int32_t *));
     pssch->rxdataF_comp = malloc16(n_buf * sizeof(int32_t *));
     for (int i = 0; i < n_buf; i++) {
