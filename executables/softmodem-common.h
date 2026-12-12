@@ -46,7 +46,9 @@ extern "C"
 #define CONFIG_HLP_DLMCS         "Set the maximum downlink MCS\n"
 #define CONFIG_HLP_STMON         "Enable processing timing measurement of lte softmodem on per subframe basis \n"
 #define CONFIG_HLP_CHESTFREQ     "Set channel estimation type in frequency domain. 0-Linear interpolation (default). 1-PRB based averaging of channel estimates in frequency. \n"
-#define CONFIG_HLP_CHESTTIME     "Set channel estimation type in time domain. 0-Symbols take estimates of the last preceding DMRS symbol (default). 1-Symbol based averaging of channel estimates in time. \n"
+#define CONFIG_HLP_CHESTTIME                                                                                              \
+  "Time-domain channel estimation. 0-Use the last DMRS (default). 1-Average DMRS estimates. 2-Align their phases before " \
+  "averaging (gNB PUSCH only, uses mode 0 with PTRS).\n"
 #define CONFIG_HLP_IMSCOPE       "Enable phy scope based on imgui and implot"
 #define CONFIG_HLP_IMSCOPE_RECORD "Enable recording scope data to filesystem"
 

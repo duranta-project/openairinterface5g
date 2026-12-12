@@ -150,6 +150,103 @@ static int get_nb_re_pusch(NR_DL_FRAME_PARMS *frame_parms,
   return re_pusch;
 }
 
+// Each UE can have a different residual frequency offset. Combine only its own layers and receive antennas.
+static void average_pusch_dmrs(const NR_DL_FRAME_PARMS *fp,
+                               int slot,
+                               const nfapi_nr_pusch_pdu_t *pdu,
+                               int n_ch,
+                               int32_t **estimates)
+{
+  const int start = pdu->start_symbol_index;
+  const int end = start + pdu->nr_of_symbols;
+  const int n_re = pdu->rb_size * NR_NB_SC_PER_RB;
+  const int stride = fp->ofdm_symbol_size;
+  int dmrs[NR_SYMBOLS_PER_SLOT];
+  int time[NR_SYMBOLS_PER_SLOT];
+  int n = 0;
+  for (int l = start; l < end; l++) {
+    // Symbol end times account for the longer cyclic prefixes.
+    time[l] = get_samples_symbol_timestamp(fp, slot, l + 1);
+    if (IS_BIT_SET(pdu->ul_dmrs_symb_pos, l))
+      dmrs[n++] = l;
+  }
+  DevAssert(n > 1);
+
+  // The closest pair gives the widest unambiguous range. Use it to unwrap the longer intervals.
+  double angle[NR_SYMBOLS_PER_SLOT], weight[NR_SYMBOLS_PER_SLOT];
+  int gap[NR_SYMBOLS_PER_SLOT];
+  double coarse = 0;
+  int shortest = INT_MAX;
+  for (int i = 1; i < n; i++) {
+    c64_t sum = {0};
+    for (int ch = 0; ch < n_ch; ch++) {
+      const c16_t *h = (const c16_t *)estimates[ch];
+      for (int k = 0; k < n_re; k++)
+        sum = c64x16maddConjShift(h[dmrs[i - 1] * stride + k], h[dmrs[i] * stride + k], sum, 0);
+    }
+    gap[i] = time[dmrs[i]] - time[dmrs[i - 1]];
+    angle[i] = atan2(sum.i, sum.r);
+    weight[i] = hypot(sum.r, sum.i) * gap[i];
+    if (weight[i] > 0 && gap[i] < shortest) {
+      shortest = gap[i];
+      coarse = angle[i] / gap[i];
+    }
+  }
+
+  double num = 0, den = 0;
+  for (int i = 1; i < n; i++) {
+    const double turns = round((coarse * gap[i] - angle[i]) / (2 * M_PI));
+    num += weight[i] * (angle[i] + 2 * M_PI * turns);
+    den += weight[i] * gap[i];
+  }
+
+  const double slope = den > 0 ? num / den : 0;
+  const int first = dmrs[0];
+  c16_t rot[NR_SYMBOLS_PER_SLOT], align[NR_SYMBOLS_PER_SLOT];
+  int pilot = 0;
+  for (int l = start; l < end; l++) {
+    const double phase = slope * (time[l] - time[first]);
+    const double c = cos(phase), s = sin(phase);
+    // Q14 represents the identity rotation exactly.
+    rot[l] = (c16_t){lrint(16384 * c), lrint(16384 * s)};
+    if (IS_BIT_SET(pdu->ul_dmrs_symb_pos, l)) {
+      // Split unit gain (Q15) across the pilots before summing. The weights add up to one even for three DMRS.
+      const int gain = 32768 / n + (pilot < 32768 % n);
+      align[pilot++] = (c16_t){lrint(gain * c), lrint(-gain * s)};
+    }
+  }
+
+  for (int ch = 0; ch < n_ch; ch++) {
+    c16_t *h = (c16_t *)estimates[ch];
+    c16_t *avg = h + first * stride;
+    for (int rb = 0; rb < n_re; rb += NR_NB_SC_PER_RB) {
+      c32_t sum[NR_NB_SC_PER_RB] = {0};
+      for (int i = 0; i < n; i++)
+        for (int k = 0; k < NR_NB_SC_PER_RB; k++)
+          sum[k] = c32x16maddShift(h[dmrs[i] * stride + rb + k], align[i], sum[k], 0);
+      for (int k = 0; k < NR_NB_SC_PER_RB; k++) {
+        avg[rb + k].r = saturate_int16((sum[k].r + (1 << 14)) >> 15);
+        avg[rb + k].i = saturate_int16((sum[k].i + (1 << 14)) >> 15);
+      }
+    }
+    for (int l = start; l < end; l++)
+      if (l != first)
+        rotate_cpx_vector(avg, rot[l], h + l * stride, n_re, 14);
+  }
+}
+
+static int pusch_channel_symbol(const nfapi_nr_pusch_pdu_t *pdu, int chest_time, int symbol)
+{
+  if (chest_time == 1)
+    return get_next_dmrs_symbol_in_slot(pdu->ul_dmrs_symb_pos,
+                                        pdu->start_symbol_index,
+                                        pdu->start_symbol_index + pdu->nr_of_symbols);
+  if (chest_time == 2 && !(pdu->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_PTRS)
+      && count_bits64_with_mask(pdu->ul_dmrs_symb_pos, pdu->start_symbol_index, pdu->nr_of_symbols) > 1)
+    return symbol;
+  return get_valid_dmrs_idx_for_channel_est(pdu->ul_dmrs_symb_pos, symbol);
+}
+
 static void inner_rx(PHY_VARS_gNB *gNB,
                      int slot,
                      NR_DL_FRAME_PARMS *frame_parms,
@@ -175,13 +272,7 @@ static void inner_rx(PHY_VARS_gNB *gNB,
 
   memset(rxFext, 0, sizeof(rxFext));
   memset(chFext, 0, sizeof(chFext));
-  int dmrs_symbol;
-  if (gNB->chest_time == 0)
-    dmrs_symbol = dmrs_symbol_flag ? symbol : get_valid_dmrs_idx_for_channel_est(rel15_ul->ul_dmrs_symb_pos, symbol);
-  else { // average of channel estimates stored in first symbol
-    int end_symbol = rel15_ul->start_symbol_index + rel15_ul->nr_of_symbols;
-    dmrs_symbol = get_next_dmrs_symbol_in_slot(rel15_ul->ul_dmrs_symb_pos, rel15_ul->start_symbol_index, end_symbol);
-  }
+  const int dmrs_symbol = pusch_channel_symbol(rel15_ul, gNB->chest_time, symbol);
 
   for (int aarx = 0; aarx < nb_rx_ant; aarx++) {
     for (int aatx = 0; aatx < nb_layer; aatx++) {
@@ -959,6 +1050,13 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
                              rel15_ul_ref->rb_size,
                              total_layers,
                              num_sp_streams);
+  } else if (gNB->chest_time == 2 && !is_ptrs && dmrs_symb_idx > 1) {
+    for (int u = 0; u < group_size; u++)
+      average_pusch_dmrs(frame_parms,
+                         slot,
+                         rel15_ul_ref,
+                         rel15_ul_group[u]->nrOfLayers * num_sp_streams,
+                         joint_pv->ul_ch_estimates + layer_offset[u] * num_sp_streams);
   }
 
   // ULSCH signal and noise power measurements
@@ -1058,16 +1156,11 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
               nb_re_pusch,
               meas_symbol);
 
-  // extract the first dmrs for the channel level computation
-  // extract the data in the OFDM frame, to the start of the array
+  // Use the same estimate for the channel level and for demodulation.
   int soffset = (slot % RU_RX_SLOT_DEPTH) * frame_parms->symbols_per_slot * frame_parms->ofdm_symbol_size;
 
   nb_re_pusch = ceil_mod(nb_re_pusch, 16);
-  int dmrs_symbol;
-  if (gNB->chest_time == 0)
-    dmrs_symbol = get_valid_dmrs_idx_for_channel_est(rel15_ul_ref->ul_dmrs_symb_pos, meas_symbol);
-  else // average of channel estimates stored in first symbol
-    dmrs_symbol = get_next_dmrs_symbol_in_slot(rel15_ul_ref->ul_dmrs_symb_pos, rel15_ul_ref->start_symbol_index, end_symbol);
+  const int dmrs_symbol = pusch_channel_symbol(rel15_ul_ref, gNB->chest_time, meas_symbol);
   int size_est = ceil_mod(nb_re_pusch * frame_parms->symbols_per_slot, 16);
   __attribute__((aligned(64))) c16_t ul_ch_estimates_ext[total_layers][num_sp_streams][size_est];
   memset(ul_ch_estimates_ext, 0, sizeof(ul_ch_estimates_ext));
