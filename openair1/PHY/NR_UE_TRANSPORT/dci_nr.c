@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 
 #include "executables/softmodem-common.h"
@@ -51,114 +52,160 @@
 // after removing the 3 DMRS RE, the RB contains 9 RE with PDCCH
 #define RE_PER_RB_OUT_DMRS 9
 
+/// REG bundles of a PDCCH candidate, in ascending order
+typedef struct {
+  int nb; ///< number of REG bundles
+  int idx[NR_MAX_PDCCH_AGG_LEVEL * NR_NB_REG_PER_CCE]; ///< REG bundle indices in the CORESET
+} nr_pdcch_cand_bundles_t;
+
+/** @brief REG bundles of a PDCCH candidate (TS 38.211 7.3.2.2)
+ * @param reg_bundle_size_L_in REG bundle size L for an interleaved CORESET, 0 if not interleaved
+ * @param bundles output: indices of the REG bundles of the candidate in the CORESET, in ascending order
+ * @param B_rb output: number of RBs of a REG bundle in each CORESET symbol
+ * @return number of REG bundles of the candidate */
+static int nr_pdcch_candidate_bundles(int coreset_nbr_rb,
+                                      int coreset_time_dur,
+                                      int reg_bundle_size_L_in,
+                                      int coreset_interleaver_size_R,
+                                      int n_shift,
+                                      int cce,
+                                      int L,
+                                      int bundles[],
+                                      int *B_rb)
+{
+  const int N_regs = coreset_nbr_rb * coreset_time_dur;
+  /* interleaving will be done only if reg_bundle_size_L != 0 */
+  const bool interleaved = reg_bundle_size_L_in != 0;
+  const int reg_bundle_size_L = interleaved ? reg_bundle_size_L_in : 6;
+  const int coreset_C = interleaved ? N_regs / (coreset_interleaver_size_R * reg_bundle_size_L) : 0;
+  const int num_bundles_per_cce = NR_NB_REG_PER_CCE / reg_bundle_size_L;
+  *B_rb = reg_bundle_size_L / coreset_time_dur;
+  const int nb_bundles = L * num_bundles_per_cce;
+  for (int b = 0; b < nb_bundles; b++) {
+    // f(j) for the bundle j = 6 n_CCE / L + b, with j = c R + r
+    const int j = cce * num_bundles_per_cce + b;
+    int f = j;
+    if (interleaved)
+      f = ((j % coreset_interleaver_size_R) * coreset_C + j / coreset_interleaver_size_R + n_shift) % (N_regs / reg_bundle_size_L);
+    // insertion in ascending order
+    int pos = b;
+    while (pos > 0 && bundles[pos - 1] > f) {
+      bundles[pos] = bundles[pos - 1];
+      pos--;
+    }
+    bundles[pos] = f;
+  }
+  return nb_bundles;
+}
+
+/// PDCCH DMRS statistics of a candidate, summed from the per-RB statistics (see nr_pdcch_dmrs_rb_stats_t)
+typedef struct {
+  bool valid; ///< false if no statistics (PSCCH, wideband DMRS)
+  float coh; ///< DMRS coherence: |sum of lag-1 correlations| / sum of pair energies, in [0, 1]
+  float z; ///< coh * sqrt(number of pairs): ~Rayleigh with E[z^2] = 1 if the expected DMRS is absent
+  float min_bundle_z; ///< smallest z over the REG bundles of the candidate
+  float e_re; ///< mean DMRS energy per RE and RX antenna
+  int n_pairs; ///< number of correlated DMRS pairs (over RBs, symbols and RX antennas)
+} nr_pdcch_cand_dmrs_t;
+
+/** @brief DMRS statistics of a PDCCH candidate
+ *
+ * The lag-1 correlations are summed coherently over the REG bundles, symbols and RX antennas. If the candidate
+ * carries the DMRS expected by the UE, coh ~ SNR / (1 + SNR). If not (empty REGs, or PDCCH of another UE with a
+ * different pdcch-DMRS-ScramblingID), the estimates have random phases: coh ~ 1 / sqrt(pairs), and
+ * z = coh * sqrt(pairs) is ~Rayleigh with P(z > t) = exp(-t^2).
+ *
+ * @param dmrs_stats statistics of the CORESET RBs, one row of dmrs_stats_stride_per_symbol RBs per CORESET symbol
+ * @param bundles REG bundles of the candidate, from nr_pdcch_candidate_bundles()
+ * @param B_rb number of RBs of a REG bundle in each CORESET symbol */
+static nr_pdcch_cand_dmrs_t nr_pdcch_candidate_dmrs(const nr_pdcch_dmrs_rb_stats_t *dmrs_stats,
+                                                    int dmrs_stats_stride_per_symbol,
+                                                    int coreset_time_dur,
+                                                    int nb_antennas_rx,
+                                                    const int *bundles,
+                                                    int nb_bundles,
+                                                    int B_rb)
+{
+  // a REG bundle spans B_rb RBs in all CORESET symbols, with 2 correlated pairs per RB and RX antenna
+  const int pairs_per_bundle = 2 * B_rb * coreset_time_dur * nb_antennas_rx;
+  float c_re = 0, c_im = 0, ep = 0, e = 0;
+  float min_bundle_z = INFINITY;
+  for (int b = 0; b < nb_bundles; b++) {
+    float b_re = 0, b_im = 0, b_ep = 0;
+    for (int symbol_idx = 0; symbol_idx < coreset_time_dur; symbol_idx++) {
+      const nr_pdcch_dmrs_rb_stats_t *st = dmrs_stats + symbol_idx * dmrs_stats_stride_per_symbol + bundles[b] * B_rb;
+      for (int rb = 0; rb < B_rb; rb++) {
+        b_re += st[rb].c_re;
+        b_im += st[rb].c_im;
+        b_ep += st[rb].ep;
+        e += st[rb].e;
+      }
+    }
+    const float b_z = b_ep > 0 ? sqrtf(b_re * b_re + b_im * b_im) / b_ep * sqrtf(pairs_per_bundle) : 0;
+    min_bundle_z = min(min_bundle_z, b_z);
+    c_re += b_re;
+    c_im += b_im;
+    ep += b_ep;
+  }
+  const int n_pairs = pairs_per_bundle * nb_bundles;
+  const float coh = ep > 0 ? sqrtf(c_re * c_re + c_im * c_im) / ep : 0;
+  return (nr_pdcch_cand_dmrs_t){
+      .valid = true,
+      .coh = coh,
+      .z = coh * sqrtf(n_pairs),
+      .min_bundle_z = min_bundle_z,
+      .e_re = e / (3 * B_rb * coreset_time_dur * nb_bundles * nb_antennas_rx),
+      .n_pairs = n_pairs,
+  };
+}
+
+/** @return true if the DMRS statistics of the PDCCH candidates of this search space are computed
+ * The DMRS must be sent only in the REG bundles of the PDCCH (precoderGranularity sameAsREG-bundle, value 0). */
+static bool nr_pdcch_dmrs_stats_enabled(const fapi_nr_dl_config_dci_dl_pdu_rel15_t *rel15, int pscch_processing)
+{
+  return !pscch_processing && rel15->coreset.precoder_granularity == 0;
+}
+
+/** @param cand_bundles REG bundles of each candidate (from nr_pdcch_candidate_bundles()), unused for PSCCH
+ *  @param B_rb number of RBs of a REG bundle in each CORESET symbol */
 static void nr_pdcch_demapping_deinterleaving(uint32_t coreset_nbr_rb,
                                               c16_t *llr,
                                               c16_t *e_rx,
                                               uint8_t coreset_time_dur,
-                                              uint8_t reg_bundle_size_L_in,
-                                              uint8_t coreset_interleaver_size_R,
-                                              uint16_t n_shift,
                                               uint8_t number_of_candidates,
-                                              uint16_t *CCE,
-                                              uint8_t *L,
+                                              const nr_pdcch_cand_bundles_t *cand_bundles,
+                                              int B_rb,
                                               int llr_stride_per_symbol,
-					      int pscch_processing)
+                                              int pscch_processing)
 {
   /*
-   * This function will do demapping and deinterleaving from llr containing demodulated symbols
-   * Demapping will regroup in REG and bundles
-   * Deinterleaving will order the bundles
+   * Demapping of the PDCCH candidates from the LLRs of the CORESET (TS 38.211 7.3.2.2, 7.3.2.5)
    *
-   * In the following example we can see the process. The llr contains the demodulated IQs, but they are not ordered from
-   REG 0,1,2,..
-   * In e_rx (z) we will order the REG ids and group them into bundles.
-   * Then we will put the bundles in the correct order as indicated in subclause 7.3.2.2
+   * llr holds, for each CORESET symbol (stride llr_stride_per_symbol), the LLRs of the CORESET RBs in
+   * frequency order, 9 per RB (DMRS REs removed). REGs are numbered time first: REG n is RB n / D in
+   * symbol n % D, with D the CORESET duration. A REG bundle spans B_rb = L / D consecutive RBs in all
+   * D symbols (L: REG bundle size); the bundles of a candidate are given by nr_pdcch_candidate_bundles().
    *
-   llr --------------------------> e_rx (z) ----> e_rx (z)
-   |   ...
-   |   ...
-   |   REG 26
-   symbol 2    |   ...
-   |   ...
-   |   REG 5
-   |   REG 2
-
-   |   ...
-   |   ...
-   |   REG 25
-   symbol 1    |   ...
-   |   ...
-   |   REG 4
-   |   REG 1
-
-   |   ...
-   |   ...                           ...              ...
-   |   REG 24 (bundle 7)             ...              ...
-   symbol 0    |   ...                           bundle 3         bundle 6
-   |   ...                           bundle 2         bundle 1
-   |   REG 3                         bundle 1         bundle 7
-   |   REG 0  (bundle 0)             bundle 0         bundle 0
-
-  */
-  const int N_regs = coreset_nbr_rb * coreset_time_dur;
-  /* interleaving will be done only if reg_bundle_size_L != 0 */
-  const int coreset_C = (reg_bundle_size_L_in != 0) ? (uint32_t)(N_regs / (coreset_interleaver_size_R * reg_bundle_size_L_in)) : 0;
-  const int coreset_interleaved = (reg_bundle_size_L_in != 0) ? 1 : 0;
-  const int reg_bundle_size_L = (reg_bundle_size_L_in != 0) ? reg_bundle_size_L_in : 6;
-
-  int B_rb = reg_bundle_size_L / coreset_time_dur; // nb of RBs occupied by each REG bundle
-  int num_bundles_per_cce = 6 / reg_bundle_size_L;
-  int n_cce = N_regs / 6;
-  int max_bundles = n_cce * num_bundles_per_cce;
-  int f_bundle_j_list[max_bundles];
-  // for each bundle
-  int c = 0, r = 0, f_bundle_j = 0;
-  for (int nb = 0; nb < max_bundles && pscch_processing == 0; nb++) {
-    if (coreset_interleaved == 0)
-      f_bundle_j = nb;
-    else {
-      if (r == coreset_interleaver_size_R) {
-        r = 0;
-        c++;
-      }
-      f_bundle_j = ((r * coreset_C) + c + n_shift) % (N_regs / reg_bundle_size_L);
-      r++;
-    }
-    f_bundle_j_list[nb] = f_bundle_j;
-  }
-
-  // Get cce_list indices by bundle index in ascending order
-  int f_bundle_j_list_ord[number_of_candidates][max_bundles];
-  for (int c_id = 0; c_id < number_of_candidates && pscch_processing == 0; c_id++) {
-    int start_bund_cand = CCE[c_id] * num_bundles_per_cce;
-    int max_bund_per_cand = L[c_id] * num_bundles_per_cce;
-    int f_bundle_j_list_id = 0;
-    for (int nb = 0; nb < max_bundles; nb++) {
-      for (int bund_cand = start_bund_cand; bund_cand < start_bund_cand + max_bund_per_cand; bund_cand++) {
-        if (f_bundle_j_list[bund_cand] == nb) {
-          f_bundle_j_list_ord[c_id][f_bundle_j_list_id] = nb;
-          f_bundle_j_list_id++;
-        }
-      }
-    }
-  }
-
+   * e_rx receives, for each candidate, its LLRs in the order of the PDCCH mapping (frequency first, then
+   * time): for symbol 0, the RBs of the candidate's bundles in ascending bundle order, then symbol 1, ...
+   *
+   * Example: D = 2, L = 6 (B_rb = 3), candidate with bundles 1 and 4
+   *   e_rx = [sym 0: RBs 3-5, RBs 12-14][sym 1: RBs 3-5, RBs 12-14]
+   */
   int rb_count = 0;
   for (int c_id = 0; c_id < number_of_candidates; c_id++) {
     for (int symbol_idx = 0; symbol_idx < coreset_time_dur; symbol_idx++) {
       if (pscch_processing == 0) {
-        for (int cce_count = 0; cce_count < L[c_id]; cce_count++) {
-          for (int k = 0; k < NR_NB_REG_PER_CCE / reg_bundle_size_L; k++) { // loop over REG bundles
-            int f = f_bundle_j_list_ord[c_id][k + NR_NB_REG_PER_CCE * cce_count / reg_bundle_size_L];
-            c16_t *in = llr + f * B_rb * RE_PER_RB_OUT_DMRS + symbol_idx * llr_stride_per_symbol;
-            // loop over the RBs of the bundle
-            memcpy(e_rx + RE_PER_RB_OUT_DMRS * rb_count, in, B_rb * RE_PER_RB_OUT_DMRS * sizeof(*e_rx));
-            rb_count += B_rb;
-          }
-	}
-      } // pscch_processing == 0
-      else { //this will need to be changed a bit when we scan for multiple SCI
-        memcpy(e_rx,llr,coreset_nbr_rb*coreset_time_dur*RE_PER_RB_OUT_DMRS*sizeof(uint32_t)); // DIAG: was llr+9*nrb (skipped sym0, read OOB)
+        const nr_pdcch_cand_bundles_t *cb = &cand_bundles[c_id];
+        for (int b = 0; b < cb->nb; b++) { // loop over REG bundles
+          c16_t *in = llr + cb->idx[b] * B_rb * RE_PER_RB_OUT_DMRS + symbol_idx * llr_stride_per_symbol;
+          // loop over the RBs of the bundle
+          memcpy(e_rx + RE_PER_RB_OUT_DMRS * rb_count, in, B_rb * RE_PER_RB_OUT_DMRS * sizeof(*e_rx));
+          rb_count += B_rb;
+        }
+      } else { //this will need to be changed a bit when we scan for multiple SCI
+        // DIAG: was llr+9*nrb (skipped sym0, read OOB)
+        memcpy(e_rx, llr, coreset_nbr_rb * coreset_time_dur * RE_PER_RB_OUT_DMRS * sizeof(uint32_t));
       }
     }
   }
@@ -284,7 +331,8 @@ static void nr_rx_pdcch_symbol(PHY_VARS_NR_UE *ue,
                                int llr_size_symbol,
                                c16_t rxdataF[ue->frame_parms.nb_antennas_rx][ue->frame_parms.ofdm_symbol_size],
                                c16_t llr[llr_size_symbol],
-			       int pscch_processing)
+                               int pscch_processing,
+                               nr_pdcch_dmrs_rb_stats_t *dmrs_stats)
 {
   // PSCCH lives on the SL carrier, so chest + RE extraction must use the SL frame params.
   NR_DL_FRAME_PARMS *fp = pscch_processing ? &ue->SL_UE_PHY_PARAMS.sl_frame_params : &ue->frame_parms;
@@ -318,7 +366,8 @@ static void nr_rx_pdcch_symbol(PHY_VARS_NR_UE *ue,
                               pdcch_est_size,
                               pdcch_dl_ch_estimates,
                               rxdataF,
-                              pilot);
+                              pilot,
+                              dmrs_stats);
 
   const int32_t rx_size = ceil_mod(fp->N_RB_DL * 12, 32);
   __attribute__((aligned(32))) c16_t rxdataF_ext[fp->nb_antennas_rx][rx_size];
@@ -418,8 +467,10 @@ void nr_pdcch_generate_llr(PHY_VARS_NR_UE *ue,
                            int max_symb,
                            c16_t rxdataF[ue->frame_parms.nb_antennas_rx][ue->frame_parms.ofdm_symbol_size],
                            c16_t pdcch_llr[phy_data->phy_pdcch_config.nb_search_space][num_monitoring_occ][max_symb * llr_size_symbol],
-	                   int pscch_processing)
+	                   int pscch_processing,
+                           nr_pdcch_dmrs_rb_stats_t *dmrs_stats)
 {
+  const int max_rb = llr_size_symbol / RE_PER_RB_OUT_DMRS;
   const NR_UE_PDCCH_CONFIG *phy_pdcch_config = &phy_data->phy_pdcch_config;
 
   // Loop over search spaces
@@ -435,6 +486,9 @@ void nr_pdcch_generate_llr(PHY_VARS_NR_UE *ue,
       // Decode PDCCH and generate LLR for each ss in this OFDM symbol
       if ((symbol >= first_symb) && (symbol < last_symb)) {
         const int rel_symb_monOcc = symbol - first_symb;
+        nr_pdcch_dmrs_rb_stats_t *st = NULL;
+        if (dmrs_stats && nr_pdcch_dmrs_stats_enabled(&phy_pdcch_config->pdcch_config[ss_idx], pscch_processing))
+          st = dmrs_stats + ((ss_idx * num_monitoring_occ + occ) * max_symb + rel_symb_monOcc) * max_rb;
         nr_rx_pdcch_symbol(ue,
                            proc,
                            symbol,
@@ -443,7 +497,8 @@ void nr_pdcch_generate_llr(PHY_VARS_NR_UE *ue,
                            llr_size_symbol,
                            rxdataF,
                            &pdcch_llr[ss_idx][occ][rel_symb_monOcc * llr_size_symbol],
-			   pscch_processing);
+			   pscch_processing,
+                           st);
       }
     }
   }
@@ -471,6 +526,7 @@ void nr_pdcch_unscrambling(c16_t *e_rx,
 /** @brief Unscramble and polar-decode one PDCCH/PSCCH candidate
  * @param e_size rate matching output length E: L*108 for PDCCH, L*18 for PSCCH
  * @param polar_msg_type NR_POLAR_DCI_MESSAGE_TYPE or NR_POLAR_SCI_MESSAGE_TYPE
+ * @param rel if not NULL, agreement of the decoded codeword with the LLRs on CRC match (see polar_decoder_int16_rel())
  * @return the decoded CRC, to be compared against the expected RNTI */
 static uint32_t nr_pdcch_decode_candidate(c16_t *e_rx,
                                           fapi_nr_dl_config_dci_dl_pdu_rel15_t *rel15,
@@ -478,16 +534,121 @@ static uint32_t nr_pdcch_decode_candidate(c16_t *e_rx,
                                           int payload_size,
                                           int e_size,
                                           int8_t polar_msg_type,
-                                          uint64_t payload[2])
+                                          uint64_t payload[2],
+                                          polar_decoder_rel_t *rel)
 {
   int16_t tmp_e[16 * 108];
   nr_pdcch_unscrambling(e_rx, rel15->coreset.scrambling_rnti, e_size, rel15->coreset.pdcch_dmrs_scrambling_id, tmp_e);
-  return polar_decoder_int16(tmp_e, payload, 1, polar_msg_type, payload_size, L);
+  return polar_decoder_int16_rel(tmp_e, payload, 1, polar_msg_type, payload_size, L, rel);
+}
+
+/* Candidates with mostly zero LLRs are not decoded
+ *
+ * The PDCCH LLRs are (y h*) >> log2_maxh, with a shift sized for the REs carrying signal. In an empty RE, y and the
+ * channel estimate h are both noise: their product is ~1/SNR of a signal-level LLR and rounds to 0 at high SNR
+ * (~50% zeros in an empty AL4 candidate at 20 dB in dlsim, all zeros without noise). The decoder is free to choose
+ * the bits of zero LLRs, so a word decoded from mostly zero LLRs passes the CRC by chance as often as one decoded from
+ * noise (~2^-24), but fits the other LLRs like a genuine one. A genuine PDCCH has few zero LLRs (dlsim AL4: median 2%,
+ * max 7% near the decoding limit, none at 20 dB); up to ~20% zeros, words decoded from noise fit the LLRs no better. */
+#define PDCCH_MAX_ZERO_LLR_PERCENT 20
+
+/// @return number of zero LLRs among the n_re REs (2 LLRs each) of a candidate
+static int nr_pdcch_zero_llrs(const c16_t *e_rx, int n_re)
+{
+  int zeros = 0;
+  for (int i = 0; i < n_re; i++)
+    zeros += (e_rx[i].r == 0) + (e_rx[i].i == 0);
+  return zeros;
+}
+
+/* Decoder check: DCIs decoded from noise are rejected
+ *
+ * A candidate not carrying the expected codeword decodes to the codeword closest to noise, which passes the 24-bit
+ * CRC with probability ~2^-24 per decoding and RNTI. Its agreement with the LLRs, rho = num / den from
+ * polar_decoder_int16_rel(), is lower than for a genuine DCI, and depends on the code rate K / n (K = A + 24,
+ * n = min(E, N)). Threshold (1.55 - 0.55 K/n) sqrt(K/n), measured offline with OAI's polar decoder (A = 24, 40, 60 bits,
+ * AL2 to AL16, LLRs with up to 20% zeros):
+ * - words decoded from noise (Gaussian, or saturated with random signs as another UE's PDCCH) above it: 4e-4 overall,
+ *   3e-3 in the worst case (A = 24, AL2)
+ * - genuine DCIs below it, AWGN and Rayleigh fading per CCE, where the DCI BLER is 0.5% to 5%: <= 0.06%
+ * AL1 is not checked: with E = 108 < N = 128, words decoded from noise reach rho 0.89 to 0.99 for A = 12 to 30. */
+/// @return true if the DCI is rejected, thr: threshold used (0: not checked)
+static bool nr_pdcch_dci_from_noise(const polar_decoder_rel_t *rel, int L, int payload_size, float *thr)
+{
+  *thr = 0;
+  if (!rel->valid || L < 2 || rel->n == 0)
+    return false;
+  const float Rn = (float)(payload_size + 24) / rel->n;
+  *thr = (1.55f - 0.55f * Rn) * sqrtf(Rn);
+  return rel->num < *thr * rel->den;
+}
+
+/* DMRS presence check: candidates without the expected DMRS are not decoded
+ *
+ * A candidate is classified as without DMRS if its z (see nr_pdcch_candidate_dmrs()) is below a threshold t,
+ * the smaller of:
+ * - a fraction of the z expected for a genuine PDCCH, from a moving average of the coherence of the candidates
+ *   carrying accepted DCIs (scale free: no dependency on gain, received power or CORESET occupancy)
+ * - a fraction of the z of a genuine PDCCH at the lowest SNR where a DCI with this aggregation level can still be
+ *   decoded, so that a DCI received in a fade but still decodable is not skipped
+ * No decision is taken without history, or if t < PDCCH_DMRS_ABSENT_TMIN (too few empty candidates rejected:
+ * 1 - exp(-0.81) = 56% at t = 0.9). With 1 RX antenna this leaves out only AL16.
+ * The DMRS is 1/4 of the PDCCH REs and has no coding gain, so it cannot separate a genuine PDCCH near the
+ * decoding limit from noise: in practice decisions are taken for low aggregation levels at good SNR.
+ * Simulated (Rayleigh fading per slot and per RB, 1-2 RX antennas): ~75% of empty candidates rejected, decodable
+ * DCIs rejected <= 0.13% at 5 dB average SNR, <= 0.01% at 20 dB.
+ *
+ * One candidate in PDCCH_DMRS_AUDIT_PERIOD classified without DMRS is decoded anyway to monitor the
+ * classification: a DCI found there is counted (audited_with_dci) and logged. */
+#define PDCCH_DMRS_HIST_MIN 8 // accepted DCIs before using the history
+#define PDCCH_DMRS_HIST_ALPHA (1.0f / 16) // moving average weight
+#define PDCCH_DMRS_ABSENT_FRACTION 0.3f // threshold as a fraction of the z expected from the history
+#define PDCCH_DMRS_ABSENT_LIMIT_FRACTION 0.5f // threshold as a fraction of the z at the decoding limit
+#define PDCCH_DMRS_ABSENT_TMIN 0.9f // below, too few empty candidates rejected: no decision
+#define PDCCH_DMRS_AUDIT_PERIOD 64 // one candidate classified without DMRS out of this number is decoded anyway
+// SNR per RE (dB, 1 RX antenna, AWGN) at which the polar decoder reaches ~1% BLER, for AL 1, 2, 4, 8, 16
+static const float pdcch_snr_limit_db[5] = {3.0f, 0.0f, -3.0f, -6.0f, -9.0f};
+
+/// @return true if the candidate is classified as not carrying the expected DMRS, thr: threshold used (0: no decision)
+static bool nr_pdcch_dmrs_absent(const nr_ue_pdcch_dmrs_check_t *chk, const nr_pdcch_cand_dmrs_t *cd, int L, int nb_antennas_rx, float *thr)
+{
+  *thr = 0;
+  if (!cd->valid || chk->n_coh < PDCCH_DMRS_HIST_MIN)
+    return false;
+  const float sqrt_pairs = sqrtf(cd->n_pairs);
+  const float z_hist = chk->coh * sqrt_pairs;
+  // coherence at the decoding limit: SNR / (1 + SNR) per RX antenna (MRC gain lowers the SNR needed per antenna)
+  const int al_idx = L >= 16 ? 4 : L >= 8 ? 3 : L >= 4 ? 2 : L >= 2 ? 1 : 0;
+  const float snr_lim = powf(10.0f, pdcch_snr_limit_db[al_idx] / 10) / nb_antennas_rx;
+  const float z_lim = snr_lim / (1 + snr_lim) * sqrt_pairs;
+  const float t = min(PDCCH_DMRS_ABSENT_FRACTION * z_hist, PDCCH_DMRS_ABSENT_LIMIT_FRACTION * z_lim);
+  if (t < PDCCH_DMRS_ABSENT_TMIN)
+    return false;
+  *thr = t;
+  return cd->z < t;
+}
+
+/// Updates the moving average of the DMRS coherence with a candidate carrying an accepted DCI
+static void nr_pdcch_dmrs_hist_update(nr_ue_pdcch_dmrs_check_t *chk, const nr_pdcch_cand_dmrs_t *cd)
+{
+  if (!cd->valid)
+    return;
+  // plain average until the moving average window is filled
+  const float a = chk->n_coh < 1.0f / PDCCH_DMRS_HIST_ALPHA ? 1.0f / (chk->n_coh + 1) : PDCCH_DMRS_HIST_ALPHA;
+  chk->coh += a * (cd->coh - chk->coh);
+  if (chk->n_coh < UINT32_MAX)
+    chk->n_coh++;
 }
 
 static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
                                       c16_t *pdcch_e_rx,
                                       fapi_nr_dl_config_dci_dl_pdu_rel15_t *rel15,
+                                      const nr_pdcch_cand_bundles_t *cand_bundles,
+                                      int B_rb,
+                                      const nr_pdcch_dmrs_rb_stats_t *dmrs_stats,
+                                      int dmrs_stats_stride_per_symbol,
+                                      int nb_antennas_rx,
+                                      nr_ue_pdcch_dmrs_check_t *chk,
                                       fapi_nr_dci_indication_t *dci_ind)
 {
   int e_rx_cand_idx = 0;
@@ -498,6 +659,60 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
   for (int j = 0; j < rel15->number_of_candidates; j++) {
     int CCEind = rel15->CCE[j];
     int L = rel15->L[j];
+
+    nr_pdcch_cand_dmrs_t cand_dmrs = {.valid = false};
+    float dmrs_thr = 0;
+    bool dmrs_absent = false, audit = false;
+    if (dmrs_stats) {
+      cand_dmrs = nr_pdcch_candidate_dmrs(dmrs_stats,
+                                          dmrs_stats_stride_per_symbol,
+                                          rel15->coreset.duration,
+                                          nb_antennas_rx,
+                                          cand_bundles[j].idx,
+                                          cand_bundles[j].nb,
+                                          B_rb);
+      dmrs_absent = nr_pdcch_dmrs_absent(chk, &cand_dmrs, L, nb_antennas_rx, &dmrs_thr);
+      chk->scored++;
+      if (dmrs_absent) {
+        audit = chk->absent % PDCCH_DMRS_AUDIT_PERIOD == 0;
+        chk->absent++;
+        if (audit)
+          chk->audited++;
+      }
+      LOG_D(NR_PHY_DCI,
+            "%4i.%2i PDCCH DMRS candidate %d CCE %d L %d: coh %.3f z %.2f (min bundle %.2f, pairs %d) E/RE %.0f, thr %.2f%s\n",
+            proc->frame_rx,
+            proc->nr_slot_rx,
+            j,
+            CCEind,
+            L,
+            cand_dmrs.coh,
+            cand_dmrs.z,
+            cand_dmrs.min_bundle_z,
+            cand_dmrs.n_pairs,
+            cand_dmrs.e_re,
+            dmrs_thr,
+            dmrs_absent ? (audit ? " -> no DMRS, audit" : " -> no DMRS, skipped") : "");
+    }
+    if (dmrs_absent && !audit) {
+      e_rx_cand_idx += RE_PER_RB_OUT_DMRS * L * 6;
+      continue;
+    }
+    const int n_llr = L * 108;
+    const int zero_llrs = nr_pdcch_zero_llrs(&pdcch_e_rx[e_rx_cand_idx], n_llr / 2);
+    if (100 * zero_llrs > PDCCH_MAX_ZERO_LLR_PERCENT * n_llr) {
+      LOG_D(NR_PHY_DCI,
+            "%4i.%2i PDCCH candidate %d CCE %d L %d not decoded: %d zero LLRs out of %d\n",
+            proc->frame_rx,
+            proc->nr_slot_rx,
+            j,
+            CCEind,
+            L,
+            zero_llrs,
+            n_llr);
+      e_rx_cand_idx += RE_PER_RB_OUT_DMRS * L * 6;
+      continue;
+    }
 
     // Loop over possible DCI lengths
     
@@ -526,25 +741,60 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
             dci_length,
             rel15->dci_format_options[k]);
 
+      rnti_t n_rnti = rel15->rnti;
+      polar_decoder_rel_t rel = {.crc_ref = n_rnti};
       const uint32_t crc = nr_pdcch_decode_candidate(&pdcch_e_rx[e_rx_cand_idx],
                                                      rel15,
                                                      L,
                                                      dci_length,
                                                      L * 108,
                                                      NR_POLAR_DCI_MESSAGE_TYPE,
-                                                     dci_estimation);
+                                                     dci_estimation,
+                                                     &rel);
 
-      rnti_t n_rnti = rel15->rnti;
+      float rho_thr = 0;
+      bool from_noise = false;
       if (crc == n_rnti) {
+        from_noise = nr_pdcch_dci_from_noise(&rel, L, dci_length, &rho_thr);
+        if (rho_thr > 0)
+          chk->dci_checked++;
+      }
+      if (from_noise) {
+        chk->dci_rejected++;
         LOG_D(NR_PHY_DCI,
-              "(%i.%i) Received DCI indication (rnti %x,dci format %d,n_CCE %d,payloadSize %d,payload %llx)\n",
+              "%4i.%2i Rejecting DCI (rnti %x format %d) decoded in candidate CCE %d L %d: decoder rho %.3f < %.3f (K/n %.2f), "
+              "DMRS coh %.3f z %.2f, zero LLRs %d/%d\n",
               proc->frame_rx,
               proc->nr_slot_rx,
               n_rnti,
               rel15->dci_format_options[k],
               CCEind,
+              L,
+              rel.den ? (float)rel.num / rel.den : 0.f,
+              rho_thr,
+              (float)(dci_length + 24) / rel.n,
+              cand_dmrs.coh,
+              cand_dmrs.z,
+              zero_llrs,
+              n_llr);
+      } else if (crc == n_rnti) {
+        LOG_D(NR_PHY_DCI,
+              "(%i.%i) Received DCI indication (rnti %x,dci format %d,n_CCE %d,L %d,payloadSize %d,payload %llx), DMRS coh %.3f "
+              "z %.2f, zero LLRs %d/%d, decoder rho %.3f (K/n %.2f)\n",
+              proc->frame_rx,
+              proc->nr_slot_rx,
+              n_rnti,
+              rel15->dci_format_options[k],
+              CCEind,
+              L,
               dci_length,
-              *(unsigned long long *)dci_estimation);
+              *(unsigned long long *)dci_estimation,
+              cand_dmrs.coh,
+              cand_dmrs.z,
+              zero_llrs,
+              n_llr,
+              rel.den ? (float)rel.num / rel.den : 0.f,
+              (float)(dci_length + 24) / rel.n);
         AssertFatal(dci_ind->number_of_dcis < sizeofArray(dci_ind->dci_list), "Fix allocation\n");
         fapi_nr_dci_indication_pdu_t *dci = dci_ind->dci_list + dci_ind->number_of_dcis;
         int n_rb, cset_start;
@@ -564,6 +814,23 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
         dci->payloadSize = dci_length;
         memcpy(dci->payloadBits, dci_estimation, (dci_length + 7) / 8);
         dci_ind->number_of_dcis++;
+        if (dmrs_absent) {
+          // audited candidate: this DCI would have been missed
+          chk->audited_with_dci++;
+          LOG_D(NR_PHY_DCI,
+                "%4i.%2i DCI (rnti %x format %d) decoded in candidate CCE %d L %d classified without DMRS: coh %.3f z %.2f thr %.2f\n",
+                proc->frame_rx,
+                proc->nr_slot_rx,
+                n_rnti,
+                rel15->dci_format_options[k],
+                CCEind,
+                L,
+                cand_dmrs.coh,
+                cand_dmrs.z,
+                dmrs_thr);
+        } else {
+          nr_pdcch_dmrs_hist_update(chk, &cand_dmrs);
+        }
         break;    // If DCI is found, no need to check for remaining DCI lengths
       } else {
         LOG_D(NR_PHY_DCI,
@@ -613,7 +880,8 @@ static void nr_sci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
                                                      dci_length,
                                                      L * 18,
                                                      NR_POLAR_SCI_MESSAGE_TYPE,
-                                                     dci_estimation);
+                                                     dci_estimation,
+                                                     NULL);
 
       rnti_t n_rnti = rel15->rnti;
       if (crc == n_rnti) {
@@ -658,8 +926,11 @@ void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
                              PHY_VARS_NR_UE *ue,
                              nr_phy_data_t *phy_data,
                              c16_t llr[phy_data->phy_pdcch_config.nb_search_space][max_monOcc][llr_size],
-                             int sci_indication)
+                             int sci_indication,
+                             int max_symb,
+                             const nr_pdcch_dmrs_rb_stats_t *dmrs_stats)
 {
+  const int max_rb = llr_size / max_symb / RE_PER_RB_OUT_DMRS;
   NR_UE_PDCCH_CONFIG *phy_pdcch_config = &phy_data->phy_pdcch_config;
 
   fapi_nr_dci_indication_t dci_ind = {.SFN = proc->frame_rx, .slot = proc->nr_slot_rx};
@@ -678,6 +949,19 @@ void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
       cset_start = rel15->coreset.frequency_domain_resource[0]; // DIAG: was swapped (n_rb<-[0])
       n_rb = rel15->coreset.frequency_domain_resource[1];
     }
+    // REG bundles of the candidates, the same in all monitoring occasions
+    nr_pdcch_cand_bundles_t cand_bundles[rel15->number_of_candidates + 1];
+    int B_rb = 0;
+    for (int c = 0; c < rel15->number_of_candidates && !sci_indication; c++)
+      cand_bundles[c].nb = nr_pdcch_candidate_bundles(n_rb,
+                                                      rel15->coreset.duration,
+                                                      rel15->coreset.RegBundleSize,
+                                                      rel15->coreset.InterleaverSize,
+                                                      rel15->coreset.ShiftIndex,
+                                                      rel15->CCE[c],
+                                                      rel15->L[c],
+                                                      cand_bundles[c].idx,
+                                                      &B_rb);
     for (int m = 0; m < num_monitoring_occ; m++) {
       /// PDCCH/DCI e-sequence (input to rate matching).
       c16_t pdcch_e_rx[NR_MAX_PDCCH_SIZE];
@@ -686,19 +970,29 @@ void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
                                         llr[ss_idx][m],
                                         pdcch_e_rx,
                                         rel15->coreset.duration,
-                                        rel15->coreset.RegBundleSize,
-                                        rel15->coreset.InterleaverSize,
-                                        rel15->coreset.ShiftIndex,
                                         rel15->number_of_candidates,
-                                        rel15->CCE,
-                                        rel15->L,
+                                        cand_bundles,
+                                        B_rb,
                                         llr_stride,
                                         sci_indication);
 
-      if (sci_indication)
+      if (sci_indication) {
         nr_sci_decoding_procedure(proc, pdcch_e_rx, rel15, &sci_ind, ss_idx);
-      else
-        nr_dci_decoding_procedure(proc, pdcch_e_rx, rel15, &dci_ind);
+      } else {
+        const nr_pdcch_dmrs_rb_stats_t *st = NULL;
+        if (dmrs_stats && nr_pdcch_dmrs_stats_enabled(rel15, sci_indication))
+          st = dmrs_stats + (ss_idx * max_monOcc + m) * max_symb * max_rb;
+        nr_dci_decoding_procedure(proc,
+                                  pdcch_e_rx,
+                                  rel15,
+                                  cand_bundles,
+                                  B_rb,
+                                  st,
+                                  max_rb,
+                                  ue->frame_parms.nb_antennas_rx,
+                                  &ue->pdcch_dmrs_check,
+                                  &dci_ind);
+      }
     }
   }
 
@@ -714,6 +1008,21 @@ void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
           sci_indication ? sci_ind.sci_pdu[i].Nid : dci_ind.dci_list[i].rnti,
           sci_indication ? sci_ind.sci_pdu[i].sci_format_type : dci_ind.dci_list[i].dci_format);
   }
+
+  const nr_ue_pdcch_dmrs_check_t *chk = &ue->pdcch_dmrs_check;
+  if (!sci_indication && proc->frame_rx % 256 == 0 && proc->nr_slot_rx == 0)
+    LOG_D(NR_PHY_DCI,
+          "PDCCH DMRS check: %lu candidates scored, %lu without DMRS (not decoded), %lu audited, %lu audited with a DCI, genuine coh %.3f\n",
+          (unsigned long)chk->scored,
+          (unsigned long)chk->absent,
+          (unsigned long)chk->audited,
+          (unsigned long)chk->audited_with_dci,
+          chk->coh);
+  if (!sci_indication && proc->frame_rx % 256 == 0 && proc->nr_slot_rx == 0)
+    LOG_D(NR_PHY_DCI,
+          "PDCCH decoder check: %lu DCIs checked, %lu rejected\n",
+          (unsigned long)chk->dci_checked,
+          (unsigned long)chk->dci_rejected);
 
   /* Send to MAC */
   if (sci_indication) {
