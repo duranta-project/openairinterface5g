@@ -402,6 +402,7 @@ static void nr_rrc_configure_default_SI(NR_UE_RRC_SI_INFO *SI_info,
 {
   for (int i = 0; i < MAX_SI_GROUPS; i++)
     SI_info->default_otherSI_map[i] = 0;
+  SI_info->broadcast_sib19_group = -1;
   int nb_groups = 0;
   if (si_SchedulingInfo) {
     nb_groups = si_SchedulingInfo->schedulingInfoList.list.count;
@@ -424,7 +425,11 @@ static void nr_rrc_configure_default_SI(NR_UE_RRC_SI_INFO *SI_info,
       for (int j = 0; j < schedulingInfo2->sib_MappingInfo_r17.list.count; j++) {
         NR_SIB_TypeInfo_v1700_t *sib_TypeInfo_v1700 = schedulingInfo2->sib_MappingInfo_r17.list.array[j];
         if (sib_TypeInfo_v1700->sibType_r17.present == NR_SIB_TypeInfo_v1700__sibType_r17_PR_type1_r17) {
-          SI_info->default_otherSI_map[start_idx + i] |= 1 << (sib_TypeInfo_v1700->sibType_r17.choice.type1_r17 + 13);
+          const long type = sib_TypeInfo_v1700->sibType_r17.choice.type1_r17;
+          SI_info->default_otherSI_map[start_idx + i] |= 1 << (type + 13);
+          if (type == NR_SIB_TypeInfo_v1700__sibType_r17__type1_r17_sibType19
+              && schedulingInfo2->si_BroadcastStatus_r17 == NR_SchedulingInfo2_r17__si_BroadcastStatus_r17_broadcasting)
+            SI_info->broadcast_sib19_group = start_idx + i;
         }
       }
     }
@@ -2118,11 +2123,15 @@ bool check_si_validity_r17(NR_UE_RRC_SI_INFO_r17 *SI_info, int si_type)
   return true;
 }
 
-static int check_si_status(NR_UE_RRC_SI_INFO *SI_info)
+static int check_si_status(const NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *SI_info)
 {
   // schedule reception of SIB1 if RRC doesn't have it
   if (!SI_info->sib1_validity)
     return 1;
+  // Initial NTN access needs SIB19 before MAC can start random access.
+  if (rrc->is_NTN_UE && rrc->nrRrcState == RRC_STATE_IDLE_NR && rrc->ra_trigger == RRC_CONNECTION_SETUP
+      && !SI_info->SInfo_r17.sib19_validity && SI_info->broadcast_sib19_group >= 0)
+    return 2 + SI_info->broadcast_sib19_group;
   else {
     for (int j = 0; j < MAX_SI_GROUPS; j++) {
       if (!SI_info->default_otherSI_map[j])
@@ -2208,7 +2217,7 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
       && !barred
       && rrc->nrRrcState != RRC_STATE_DETACH_NR) {
     // to schedule MAC to get SI if required
-    get_sib = check_si_status(SI_info);
+    get_sib = check_si_status(rrc, SI_info);
   }
   if (bcch_message->message.present == NR_BCCH_BCH_MessageType_PR_mib) {
     nr_mac_rrc_message_t rrc_msg = {0};
