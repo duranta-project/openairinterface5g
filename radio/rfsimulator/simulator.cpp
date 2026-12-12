@@ -15,6 +15,7 @@
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -370,6 +371,13 @@ static buffer_t *allocCirBuf(rfsimulator_state_t *bridge, int sock)
   int sendbuff = SEND_BUFF_SIZE;
   if (setsockopt(sock, SOL_SOCKET, SO_SNDBUF, &sendbuff, sizeof(sendbuff)) != 0) {
     LOG_E(HW, "setsockopt(SO_SNDBUF) failed\n");
+    return NULL;
+  }
+  /* a block of silence is a header only: without TCP_NODELAY, Nagle holds it until the previous segment is acknowledged,
+     and the peer waits for these samples */
+  int nodelay = 1;
+  if (setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay)) != 0) {
+    LOG_E(HW, "setsockopt(TCP_NODELAY) failed\n");
     return NULL;
   }
   struct epoll_event ev = {0};
