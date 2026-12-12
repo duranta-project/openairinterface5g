@@ -269,7 +269,10 @@ void ngap_gNB_handle_sctp_association_resp(instance_t instance, sctp_new_associa
               sctp_new_association_resp->sctp_state,
               instance,
               sctp_new_association_resp->ulp_cnx_id);
-    ngap_handle_ng_setup_message(ngap_amf_data_p, sctp_new_association_resp->sctp_state == SCTP_STATE_SHUTDOWN);
+    /* SCTP reports a reset or timeout of an established association as
+     * UNREACHABLE, like a failed setup: use the AMF state to tell them apart */
+    bool lost = sctp_new_association_resp->sctp_state == SCTP_STATE_SHUTDOWN || ngap_amf_is_connected(ngap_amf_data_p->state);
+    ngap_handle_ng_setup_message(ngap_amf_data_p, lost);
     return;
   }
 
