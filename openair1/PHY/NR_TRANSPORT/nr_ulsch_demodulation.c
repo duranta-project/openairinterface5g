@@ -162,7 +162,7 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                      int output_shift,
                      uint32_t nvar,
                      uint16_t ptrs_symb_pos,
-                     c16_t cpe,
+                     const c16_t *cpe,
                      c16_t *rxFext_slot,
                      c16_t *chFext_slot)
 {
@@ -183,6 +183,7 @@ static void inner_rx(PHY_VARS_gNB *gNB,
     dmrs_symbol = get_next_dmrs_symbol_in_slot(rel15_ul->ul_dmrs_symb_pos, rel15_ul->start_symbol_index, end_symbol);
   }
 
+  const int rx_scale = pusch_vars->rx_scale;
   for (int aarx = 0; aarx < nb_rx_ant; aarx++) {
     for (int aatx = 0; aatx < nb_layer; aatx++) {
       nr_ulsch_extract_rbs(rxF[aarx] + soffset + symbol * frame_parms->ofdm_symbol_size,
@@ -195,21 +196,21 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                            frame_parms,
                            rel15_ul->rnti,
                            IS_BIT_SET(ptrs_symb_pos, symbol));
-#if T_TRACER
-      // Data Recording application supports only 1 layer and 1 Tx antenna, so only record the first layer and first Tx antenna
-      if (aatx == 0 && aarx == 0) {
-        int nb_re_pusch = NR_NB_SC_PER_RB * rel15_ul->rb_size;
-        // Assume assume Tx and Rx = 1
-        if (T_ACTIVE(T_GNB_PHY_UL_FD_PUSCH_IQ)) {
-          copy_c16_data_to_slot_memory(rxFext[aarx], rxFext_slot, nb_re_pusch, symbol);
-        }
-        if (T_ACTIVE(T_GNB_PHY_UL_FD_CHAN_EST_DMRS_INTERPL)) {
-          copy_c16_data_to_slot_memory(chFext[aatx][aarx], chFext_slot, nb_re_pusch, symbol);
-        }
-      }
-#endif
+    }
+    if (rx_scale > 1) {
+      int16_t *iq = (int16_t *)rxFext[aarx];
+      for (int k = 0; k < 2 * buffer_length; k++)
+        iq[k] *= rx_scale;
     }
   }
+#if T_TRACER
+  // Record the first antenna and layer at the same scale used for channel compensation.
+  const int nb_re_pusch = NR_NB_SC_PER_RB * rel15_ul->rb_size;
+  if (T_ACTIVE(T_GNB_PHY_UL_FD_PUSCH_IQ))
+    copy_c16_data_to_slot_memory(rxFext[0], rxFext_slot, nb_re_pusch, symbol);
+  if (T_ACTIVE(T_GNB_PHY_UL_FD_CHAN_EST_DMRS_INTERPL))
+    copy_c16_data_to_slot_memory(chFext[0][0], chFext_slot, nb_re_pusch, symbol);
+#endif
   c16_t rho[nb_layer][nb_layer][buffer_length] __attribute__((aligned(64)));
   c16_t rxF_ch_maga[nb_layer][buffer_length] __attribute__((aligned(64)));
   c16_t rxF_ch_magb[nb_layer][buffer_length] __attribute__((aligned(64)));
@@ -219,21 +220,21 @@ static void inner_rx(PHY_VARS_gNB *gNB,
   for (int i = 0; i < nb_layer; i++)
     memset(&pusch_vars->rxdataF_comp[i][symbol * buffer_length], 0, sizeof(int32_t) * buffer_length);
 
-  nr_channel_compensation(buffer_length,
-                          buffer_length,
-                          nb_rx_ant,
-                          nb_layer,
-                          rxFext,
-                          chFext,
-                          rxF_ch_maga,
-                          rxF_ch_magb,
-                          rxF_ch_magc,
-                          pusch_vars->rxdataF_comp,
-                          (nb_layer > 1) ? rho : NULL,
-                          cpe,
-                          rel15_ul->qam_mod_order,
-                          symbol,
-                          output_shift);
+  nr_channel_compensation_optional_cpe(buffer_length,
+                                       buffer_length,
+                                       nb_rx_ant,
+                                       nb_layer,
+                                       rxFext,
+                                       chFext,
+                                       rxF_ch_maga,
+                                       rxF_ch_magb,
+                                       rxF_ch_magc,
+                                       pusch_vars->rxdataF_comp,
+                                       (nb_layer > 1) ? rho : NULL,
+                                       cpe,
+                                       rel15_ul->qam_mod_order,
+                                       symbol,
+                                       output_shift);
 
   if (nb_layer == 1 && rel15_ul->transform_precoding == transformPrecoder_enabled && rel15_ul->qam_mod_order <= 6) {
     if (rel15_ul->qam_mod_order > 2)
@@ -497,7 +498,7 @@ typedef struct puschSymbolProc_s {
   int numSymbols;
   uint32_t nvar;
   uint16_t ptrs_symb_pos;
-  c16_t *ptrs_cpe;
+  const c16_t *ptrs_cpe;
   int beam_nb;
   // TODO: Remove assumption of contiguous ports after DAS is properly handled in beamforming
   uint16_t ant_port_start;
@@ -652,7 +653,7 @@ static void nr_pusch_symbol_processing(void *arg)
              pusch_vars->log2_maxh + rdata->layers_attenuation,
              rdata->nvar,
              rdata->ptrs_symb_pos,
-             rdata->ptrs_cpe[symbol],
+             rdata->ptrs_cpe ? &rdata->ptrs_cpe[symbol] : NULL,
              rdata->rxFext_slot_mem,
              rdata->pusch_ch_est_dmrs_interpl_slot_mem);
 
@@ -769,6 +770,32 @@ static rate_match_info_uci_t get_uci_on_pusch_info(const nfapi_nr_pusch_pdu_t *p
   return uci_info;
 }
 
+// Use one scale for the entire allocation so all layers and receive antennas keep their relative amplitudes.
+// For weak signals, bring the largest component into [512, 1023] before fixed-point channel estimation.
+static int pusch_rx_scale(const PHY_VARS_gNB *gNB, int slot, const nfapi_nr_pusch_pdu_t *pdu, int ant_port_start)
+{
+  const NR_DL_FRAME_PARMS *fp = &gNB->frame_parms;
+  const int first = (slot % RU_RX_SLOT_DEPTH) * fp->symbols_per_slot + pdu->start_symbol_index;
+  const int start_sc = (pdu->bwp_start + pdu->rb_start) * NR_NB_SC_PER_RB;
+  const int min_peak = 1 << 9;
+  int peak = 0;
+  for (int aa = 0; aa < pdu->param_v4.numSpatialStreamIndices; aa++) {
+    for (int l = 0; l < pdu->nr_of_symbols; l++) {
+      const int offset = (first + l) * fp->ofdm_symbol_size + start_sc;
+      const int16_t *iq = (const int16_t *)&gNB->common_vars.rxdataF[ant_port_start + aa][offset];
+      for (int k = 0; k < 2 * pdu->rb_size * NR_NB_SC_PER_RB; k++)
+        peak = max(peak, abs(iq[k]));
+      if (peak >= min_peak)
+        return 1;
+    }
+  }
+
+  int scale = 1;
+  while (peak && peak * scale < min_peak)
+    scale *= 2;
+  return scale;
+}
+
 int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
                          NR_gNB_PUSCH **pusch_vars_group,
                          const nfapi_nr_pusch_pdu_t **rel15_ul_group,
@@ -876,6 +903,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   //------------------- Channel estimation -------------------
   //----------------------------------------------------------
   start_meas(&gNB->ulsch_channel_estimation_stats);
+  joint_pv->rx_scale = pusch_rx_scale(gNB, slot, rel15_ul_ref, ant_port_start);
   int max_ch = 0;
   uint32_t nvar = 0;
   int end_symbol = rel15_ul_ref->start_symbol_index + rel15_ul_ref->nr_of_symbols;
@@ -913,10 +941,10 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   // PTRS processing.
   const bool is_ptrs = rel15_ul_ref->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_PTRS;
   c16_t cpe[NR_SYMBOLS_PER_SLOT];
-  for (uint s = 0; s < NR_SYMBOLS_PER_SLOT; s++)
-    cpe[s] = (c16_t){.r = INT16_MAX}; // zero phase error.
   nr_ptrs_info_t ptrs_info = {0};
   if (is_ptrs) {
+    for (uint s = 0; s < NR_SYMBOLS_PER_SLOT; s++)
+      cpe[s] = (c16_t){.r = INT16_MAX}; // zero phase error.
     if (rel15_ul_ref->pusch_ptrs.num_ptrs_ports != 1)
       LOG_W(NR_PHY, "Multi-port PTRS not supported, skipping PTRS processing\n");
     else {
@@ -1168,7 +1196,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
       rdata->numSymbols = task_index == loop_iter - 1 ? rel15_ul_ref->nr_of_symbols - (loop_iter - 1) * numSymbols : numSymbols;
       rdata->pusch_vars = joint_pv;
       rdata->ptrs_symb_pos = ptrs_info.ptrs_symbols;
-      rdata->ptrs_cpe = cpe;
+      rdata->ptrs_cpe = is_ptrs ? cpe : NULL;
       rdata->nvar = nvar;
       rdata->ant_port_start = ant_port_start;
       rdata->rxFext_slot_mem = rxFext_slot_mem;

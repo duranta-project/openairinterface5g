@@ -26,6 +26,42 @@ void nr_channel_compensation(uint32_t buffer_length,
                              uint32_t symbol,
                              uint32_t output_shift)
 {
+  nr_channel_compensation_optional_cpe(buffer_length,
+                                       pdsch_buf_size_max,
+                                       nb_rx_ant,
+                                       nb_layers,
+                                       rxFext,
+                                       chFext,
+                                       ch_maga,
+                                       ch_magb,
+                                       ch_magc,
+                                       rxComp,
+                                       rho,
+                                       &cpe,
+                                       mod_order,
+                                       symbol,
+                                       output_shift);
+}
+
+void nr_channel_compensation_optional_cpe(uint32_t buffer_length,
+                                          uint32_t pdsch_buf_size_max,
+                                          int nb_rx_ant,
+                                          int nb_layers,
+                                          c16_t rxFext[nb_rx_ant][buffer_length],
+                                          c16_t chFext[nb_layers][nb_rx_ant][buffer_length],
+                                          c16_t ch_maga[nb_layers][pdsch_buf_size_max],
+                                          c16_t ch_magb[nb_layers][pdsch_buf_size_max],
+                                          c16_t ch_magc[nb_layers][pdsch_buf_size_max],
+                                          c16_t **rxComp,
+                                          c16_t (*rho)[nb_layers][pdsch_buf_size_max],
+                                          const c16_t *ptrs_cpe,
+                                          int mod_order,
+                                          uint32_t symbol,
+                                          uint32_t output_shift)
+{
+  // Without PTRS, multiplying by Q15 unity (32767/32768) loses one count on positive components.
+  // Clamp only the matched-filter input because -INT16_MIN does not fit in 16 bits.
+  const c16_t cpe = ptrs_cpe ? *ptrs_cpe : (c16_t){0};
 #ifndef USE_128BIT
   simde__m256i QAM_ampa_256 = simde_mm256_setzero_si256();
   simde__m256i QAM_ampb_256 = simde_mm256_setzero_si256();
@@ -70,7 +106,8 @@ void nr_channel_compensation(uint32_t buffer_length,
       simde__m256i *chF_256 = (simde__m256i *)chFext[aatx][0];
 
       for (uint32_t i = 0; i < buffer_length >> 3; i++) {
-        const simde__m256i chF_cpe256 = oai_mm256_cpx_mult(chF_256[i], cpe256, 15);
+        const simde__m256i chF_cpe256 = ptrs_cpe ? oai_mm256_cpx_mult(chF_256[i], cpe256, 15)
+                                                 : simde_mm256_max_epi16(chF_256[i], simde_mm256_set1_epi16(-INT16_MAX));
         rxComp_256[i] = oai_mm256_cpx_mult_conj(chF_cpe256, rxF_256[i], output_shift);
 
         if (mod_order > 2) {
@@ -103,7 +140,8 @@ void nr_channel_compensation(uint32_t buffer_length,
       simde__m256i *chF_256 = (simde__m256i *)chFext[aatx][aarx];
 
       for (uint32_t i = 0; i < buffer_length >> 3; i++) {
-        const simde__m256i chF_cpe256 = oai_mm256_cpx_mult(chF_256[i], cpe256, 15);
+        const simde__m256i chF_cpe256 = ptrs_cpe ? oai_mm256_cpx_mult(chF_256[i], cpe256, 15)
+                                                 : simde_mm256_max_epi16(chF_256[i], simde_mm256_set1_epi16(-INT16_MAX));
         const simde__m256i comp = oai_mm256_cpx_mult_conj(chF_cpe256, rxF_256[i], output_shift);
         rxComp_256[i] = simde_mm256_add_epi16(rxComp_256[i], comp);
 
@@ -160,7 +198,8 @@ void nr_channel_compensation(uint32_t buffer_length,
       simde__m128i *chF_128 = (simde__m128i *)chFext[aatx][0];
 
       for (uint32_t i = 0; i < buffer_length >> 2; i++) {
-        const simde__m128i chF_cpe128 = oai_mm_cpx_mult(chF_128[i], cpe128, 15);
+        const simde__m128i chF_cpe128 =
+            ptrs_cpe ? oai_mm_cpx_mult(chF_128[i], cpe128, 15) : simde_mm_max_epi16(chF_128[i], simde_mm_set1_epi16(-INT16_MAX));
         rxComp_128[i] = oai_mm_cpx_mult_conj(chF_cpe128, rxF_128[i], output_shift);
 
         if (mod_order > 2) {
@@ -193,7 +232,8 @@ void nr_channel_compensation(uint32_t buffer_length,
       simde__m128i *chF_128 = (simde__m128i *)chFext[aatx][aarx];
 
       for (uint32_t i = 0; i < buffer_length >> 2; i++) {
-        const simde__m128i chF_cpe128 = oai_mm_cpx_mult(chF_128[i], cpe128, 15);
+        const simde__m128i chF_cpe128 =
+            ptrs_cpe ? oai_mm_cpx_mult(chF_128[i], cpe128, 15) : simde_mm_max_epi16(chF_128[i], simde_mm_set1_epi16(-INT16_MAX));
         simde__m128i comp = oai_mm_cpx_mult_conj(chF_cpe128, rxF_128[i], output_shift);
         rxComp_128[i] = simde_mm_add_epi16(rxComp_128[i], comp);
 
