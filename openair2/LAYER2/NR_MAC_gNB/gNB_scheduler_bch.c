@@ -420,7 +420,6 @@ void schedule_nr_sib1(nr_cell_sched_t *cell,
       int beam_index = get_beam_from_ssbidx(cell, i);
       NR_beam_alloc_t beam = beam_allocation_procedure(&cell->beam_info, frameP, slotP, beam_index, n_slots_frame);
       AssertFatal(beam.idx >= 0, "Cannot allocate SIB1 corresponding to SSB %d in any available beam\n", i);
-      LOG_D(NR_MAC,"(%d.%d) SIB1 transmission: ssb_index %d\n", frameP, slotP, type0_PDCCH_CSS_config->ssb_index);
       NR_sched_pdcch_t sched_pdcch = set_pdcch_structure(cell,
                                                          &cell->sched_ctrlSIB1->search_space[i],
                                                          &cell->sched_ctrlSIB1->coreset,
@@ -445,7 +444,18 @@ void schedule_nr_sib1(nr_cell_sched_t *cell,
                                            &sched_pdcch,
                                            &cell->sched_ctrlSIB1->coreset,
                                            0);
+      if (cce_index < 0) {
+        LOG_D(NR_MAC, "(%d.%d) No free CCE for SIB1 on SSB %d\n", frameP, slotP, i);
+        if (beam.new_beam) {
+          // Another row can hold the same beam. Release only the row reserved here.
+          NR_beam_info_t *info = &cell->beam_info;
+          const int period = ((frameP * n_slots_frame + slotP) / info->config.beam_duration) % info->beam_allocation_size;
+          info->beam_allocation[beam.idx][period] = -1;
+        }
+        continue;
+      }
 
+      LOG_D(NR_MAC, "(%d.%d) SIB1 transmission: ssb_index %d\n", frameP, slotP, i);
       bool res = false;
       if (cell->sib1_pdsch[i].time_domain_allocation < 0) {
         for (int t = 0; t < 16; t++) {
