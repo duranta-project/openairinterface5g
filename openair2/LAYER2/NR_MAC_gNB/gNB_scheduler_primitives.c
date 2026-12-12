@@ -3594,6 +3594,24 @@ void nr_mac_update_timers(gNB_MAC_INST *mac, nr_cell_sched_t *cell)
       beam_switching_procedure(mac, cell, UE, sched_ctrl->UE_mac_ce_ctrl.tci_state_ind.tciStateId);
     }
     nr_timer_tick(&UE->sched_srs.aperiodic_sched.aperiodic_srs_timer);
+    if (nr_timer_tick(&sched_ctrl->rrcsetup_applied)) {
+      nr_timer_stop(&sched_ctrl->rrcsetup_applied);
+      const NR_SearchSpace_t *ss = sched_ctrl->search_space;
+      /* not with more than 16 HARQ processes (NTN): the next reconfiguration goes back to the common search space,
+         limited to 16, and the HARQ lists cannot shrink */
+      if (!UE->reconfigCellGroup && ss && ss->searchSpaceType
+          && ss->searchSpaceType->present == NR_SearchSpace__searchSpaceType_PR_common
+          && get_nrofHARQ_ProcessesForPDSCH(&UE->sc_info) <= 16 && get_nrofHARQ_ProcessesForPUSCH(&UE->sc_info) <= 16) {
+        LOG_I(NR_MAC, "UE %04x: RRCSetup applied, using the UE specific search space\n", UE->rnti);
+        configure_UE_BWP(cell,
+                         cell->common_channels.ServingCellConfigCommon,
+                         UE,
+                         false,
+                         NR_SearchSpace__searchSpaceType_PR_ue_Specific,
+                         -1,
+                         -1);
+      }
+    }
   }
 
   // Pending access contexts can also receive a release command or exhaust Msg4 retries.
@@ -3990,6 +4008,7 @@ void nr_mac_reset_link_failure(NR_UE_sched_ctrl_t *sched_ctrl)
   sched_ctrl->link_failure_timer = 0;
   sched_ctrl->pusch_consecutive_dtx_cnt = 0;
   sched_ctrl->rlc_max_retx_cnt = 0;
+  sched_ctrl->pucch_consecutive_dtx_cnt = 0;
 }
 
 /* \brief trigger a release request towards the CU.
@@ -4133,6 +4152,7 @@ void nr_mac_trigger_reconfiguration(const gNB_MAC_INST *nrmac, nr_cell_sched_t *
     remove_csi_release_lists(cellGroup_for_UE);
   ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, UE->reconfigCellGroup);
   UE->reconfigCellGroup = cellGroup_for_UE;
+  UE->reconfig_partly_sent = false;
   f1ap_du_to_cu_rrc_info_t du2cu = {
     .cell_group_config = {.buf = buf, .len = (enc_rval.encoded + 7) >> 3},
   };

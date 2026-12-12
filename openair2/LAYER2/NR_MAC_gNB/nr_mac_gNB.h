@@ -332,6 +332,8 @@ typedef struct {
   nr_ra_type_t ra_type;
   /// CFRA flag
   bool cfra;
+  /// Msg4 carries RRCSetup (SRB0)
+  bool msg4_rrcsetup;
 } NR_RA_t;
 
 /*! \brief gNB common channels */
@@ -751,6 +753,7 @@ typedef struct {
   int16_t ta_update;
   bool ta_apply;
   int pusch_consecutive_dtx_cnt;
+  /// consecutive PUCCH occasions with HARQ feedback expected and nothing detected
   int pucch_consecutive_dtx_cnt;
   bool link_failure;
   int link_failure_timer;
@@ -785,6 +788,10 @@ typedef struct {
   /// Timer for timeout before UE is set to link failure (e.g.,
   /// "TransmissionActionIndicator" handling
   NR_timer_t transm_timeout;
+
+  /// RRCSetup procedure delay (TS 38.331 Table 12.1-1): when it expires, the UE has applied the
+  /// masterCellGroup of RRCSetup and monitors its UE specific search space
+  NR_timer_t rrcsetup_applied;
 
   /// sri, ul_ri and tpmi based on SRS
   nr_srs_feedback_t srs_feedback;
@@ -883,6 +890,9 @@ typedef struct NR_UE_info {
   NR_CellGroupConfig_t *CellGroup;
   /// in case of reconfiguration, new CellConfig to apply
   NR_CellGroupConfig_t *reconfigCellGroup;
+  /// a first part of the SRB1 data carrying the RRCReconfiguration of reconfigCellGroup was sent (reset with each new
+  /// reconfigCellGroup)
+  bool reconfig_partly_sent;
   NR_UE_NR_Capability_t *capability;
   NR_feature_set_ids_t uecap_fs_ids;
   measgap_config_t measgap_config;

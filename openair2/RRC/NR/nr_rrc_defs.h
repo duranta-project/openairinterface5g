@@ -267,6 +267,9 @@ typedef struct gNB_RRC_UE_s {
   bool ongoing_reconfiguration;
   bool an_release; // flag if core requested UE release
   bool xn_released; // flag if the Xn handover target released the UE (UE Context Release)
+  /* PDCP time (ms) of the RRCSetup while the RRCSetupComplete is awaited, 0 otherwise: see
+   * rrc_gNB_check_setup_complete() */
+  uint64_t setup_sent_ms;
 
   /* NGUEContextSetup might come with PDU sessions, but setup needs to be
    * delayed after security (and capability); PDU sessions are stored here */
