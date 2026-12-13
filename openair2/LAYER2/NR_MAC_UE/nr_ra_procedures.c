@@ -1149,6 +1149,8 @@ void reset_ra(NR_UE_MAC_INST_t *nr_mac, bool free_prach)
   RA_config_t *ra = &nr_mac->ra;
   if (ra->rach_ConfigDedicated)
     asn1cFreeStruc(asn_DEF_NR_RACH_ConfigDedicated, ra->rach_ConfigDedicated);
+  free_and_zero(ra->Msg3_buffer);
+  free_and_zero(ra->ra_pucch);
   memset(ra, 0, sizeof(RA_config_t));
 
   if (!free_prach)

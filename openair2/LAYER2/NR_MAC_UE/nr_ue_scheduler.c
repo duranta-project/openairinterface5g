@@ -156,10 +156,16 @@ void handle_ulsync_loss(NR_UE_MAC_INST_t *mac)
   if (mac->ul_config_request)
     clear_ul_config_request(mac);
 
-  // Need to receive SIB19 again after loosing UL SYNC
+  // Keep the Msg3 choice if RA is already pending, in particular during RRC re-establishment.
+  if (mac->state == UE_CONNECTED)
+    mac->msg3_C_RNTI = true;
+
   mac->state = UE_RECEIVING_SIB;
-  // gNB needs to send PDCCH ORDER triggering RA after detecting ULSYNC LOSS
-  LOG_W(NR_MAC, "Wait for PDCCH ORDER, RACH needs to performed to obtain ULSYNC.\n");
+  // UL sync is regained by a new RA once SIB19 is re-acquired: nr_rrc_mac_config_other_sib() moves the
+  // MAC to UE_PERFORMING_RA, and nr_ue_ul_scheduler() starts RA only from nrRA_UE_IDLE. Without this reset
+  // ra_state stays nrRA_SUCCEEDED from the initial access and UL never recovers (issue #1232).
+  reset_ra(mac, false);
+  LOG_W(NR_MAC, "UL sync lost: RA to regain UL sync will start once SIB19 is re-acquired\n");
 }
 
 void update_mac_dl_timers(NR_UE_MAC_INST_t *mac)
