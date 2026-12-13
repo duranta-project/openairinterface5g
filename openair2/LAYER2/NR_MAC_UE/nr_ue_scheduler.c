@@ -1298,7 +1298,6 @@ static void nr_schedule_csi_for_im(NR_UE_MAC_INST_t *mac, int frame, int slot)
 
   fapi_nr_dl_config_request_t *dl_config = get_dl_config_request(mac, slot);
   NR_CSI_IM_Resource_t *imcsi;
-  int period, offset;
 
   NR_UE_DL_BWP_t *current_DL_BWP = mac->current_DL_BWP;
   int mu = current_DL_BWP->scs;
@@ -1307,10 +1306,11 @@ static void nr_schedule_csi_for_im(NR_UE_MAC_INST_t *mac, int frame, int slot)
 
   for (int id = 0; id < csi_measconfig->csi_IM_ResourceToAddModList->list.count; id++){
     imcsi = csi_measconfig->csi_IM_ResourceToAddModList->list.array[id];
-    if (!imcsi || !imcsi->periodicityAndOffset)
+    if (!imcsi || !imcsi->freqBand)
       continue;
-    int period = 0, offset = 0;
-    csi_period_offset(NULL, imcsi->periodicityAndOffset, &period, &offset);
+    int period, offset;
+    if (!csi_period_offset(NULL, imcsi->periodicityAndOffset, &period, &offset))
+      continue;
     if (!is_periodic_occasion(frame, slot, mac->frame_structure.numb_slots_frame, period, offset))
       continue;
     if (dl_config->number_pdus >= FAPI_NR_DL_CONFIG_LIST_NUM) {
@@ -1321,14 +1321,8 @@ static void nr_schedule_csi_for_im(NR_UE_MAC_INST_t *mac, int frame, int slot)
     csiim_config_pdu->bwp_size = bwp_size;
     csiim_config_pdu->bwp_start = bwp_start;
     csiim_config_pdu->subcarrier_spacing = mu;
-    /* TS 38.331 §6.3.2: When freqBand is absent, CSI-IM frequency band is DL BWP */
-    if (imcsi->freqBand) {
-      csiim_config_pdu->start_rb = imcsi->freqBand->startingRB;
-      csiim_config_pdu->nr_of_rbs = imcsi->freqBand->nrofRBs;
-    } else {
-      csiim_config_pdu->start_rb = 0;
-      csiim_config_pdu->nr_of_rbs = bwp_size;
-    }
+    csiim_config_pdu->start_rb = imcsi->freqBand->startingRB;
+    csiim_config_pdu->nr_of_rbs = imcsi->freqBand->nrofRBs;
     if (!imcsi->csi_IM_ResourceElementPattern) {
       LOG_E(NR_MAC, "CSI-IM resource pattern is NULL\n");
       continue;
