@@ -287,8 +287,8 @@ static int nr_csi_rs_channel_covariance(const NR_DL_FRAME_PARMS *fp,
   return num_rb;
 }
 
-// Rank, PMI and codeword SINR: with PMI, Type I single-panel codebook of 2, 4, 8 or 12 ports (TS 38.214 Tables
-// 5.2.2.2.1-1, -5 and -6); without, the ports of TS 38.214 Section 5.2.1.4.2
+// Rank, PMI and codeword SINR: with PMI, Type I single-panel codebook of 2 to 32 ports (TS 38.214 Tables 5.2.2.2.1-1,
+// -5 and -6); without, the ports of TS 38.214 Section 5.2.1.4.2
 static bool nr_csi_rs_ri_pmi_sinr(const NR_DL_FRAME_PARMS *fp,
                                   const fapi_nr_dl_config_csirs_pdu_rel15_t *cfg,
                                   const nr_csi_rs_seq_t *csi_rs,
