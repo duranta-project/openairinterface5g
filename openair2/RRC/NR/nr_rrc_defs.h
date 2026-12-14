@@ -213,7 +213,7 @@ typedef struct gNB_RRC_UE_s {
   byte_array_t mcg;
   NR_RadioBearerConfig_t             *rb_config;
 
-  /* KgNB as derived from KASME received from EPC */
+  /* active KgNB: from Initial Context Setup, or KgNB* after HO/re-establishment */
   uint8_t kgnb[32];
   uint8_t nh[32];
   int8_t  nh_ncc;

@@ -61,6 +61,7 @@
 #include "rrc_gNB_du.h"
 #include "rrc_cell_management.h"
 #include "rrc_gNB_mobility.h"
+#include "rrc_gNB_security.h"
 #include "rrc_gNB_radio_bearers.h"
 #include "rrc_cell_management.h"
 #include "rrc_messages_types.h"
@@ -1265,12 +1266,8 @@ static void rrc_gNB_generate_RRCReestablishment(rrc_gNB_ue_context_t *ue_context
   uint32_t ssb_arfcn = get_ssb_arfcn(pcell);
   LOG_I(NR_RRC, "Reestablishment update key pci=%d, earfcn_dl=%u\n", pcell->info.pci, ssb_arfcn);
 
-  /* TS 33.501 §6.11: KgNB* from an unused {NH, NCC} pair (vertical), otherwise from the current KgNB
-   * (horizontal). The UE derives the same from the NCC in RRCReestablishment */
-  const bool vertical = ue_p->nh_ncc != ue_p->kgnb_ncc;
-  LOG_I(NR_RRC, "UE %u: KgNB* from %s, NCC %d -> %d\n", ue_p->rrc_ue_id, vertical ? "NH" : "KgNB", ue_p->kgnb_ncc, ue_p->nh_ncc);
-  nr_derive_key_ng_ran_star(pcell->info.pci, ssb_arfcn, vertical ? ue_p->nh : ue_p->kgnb, ue_p->kgnb);
-  ue_p->kgnb_ncc = ue_p->nh_ncc;
+  /* TS 33.501 §6.11: the UE derives the same KgNB* from the NCC in RRCReestablishment */
+  rrc_gNB_update_kgnb(ue_p, pcell->info.pci, ssb_arfcn);
   int size = do_RRCReestablishment(ue_p->nh_ncc, buffer, NR_RRC_BUF_SIZE, xid);
 
   LOG_A(NR_RRC, "Send RRCReestablishment [%d bytes] to RNTI %04x\n", size, ue_p->rnti);
@@ -2849,7 +2846,9 @@ static void rrc_CU_process_ue_context_setup_response(MessageDef *msg_p, instance
   }
 
   /* full config is used to reset PDCP COUNT, in which case we must
-   * derive a new K_gNB from the current one
+   * derive a new K_gNB (TS 33.501 §6.9.2.3.1), vertically if an unused
+   * {NH, NCC} is available (e.g. after a Path Switch Acknowledge).
+   * The HO command carries nh_ncc, from which the UE derives the same.
    * Note: in the future, if 'do_full_config' is to be used for another
    * procedure, the logic here needs to be adapted.
    */
@@ -2857,8 +2856,7 @@ static void rrc_CU_process_ue_context_setup_response(MessageDef *msg_p, instance
     nr_rrc_cell_container_t *ue_cell = rrc_get_pcell_for_ue(rrc, UE);
     AssertFatal(ue_cell != NULL, "cannot get source cell for UE %u\n", UE->rrc_ue_id);
     uint32_t ssb_arfcn = get_ssb_arfcn(ue_cell);
-    const uint8_t *base_key = UE->kgnb;
-    nr_derive_key_ng_ran_star(ue_cell->info.pci, ssb_arfcn, base_key, UE->kgnb);
+    rrc_gNB_update_kgnb(UE, ue_cell->info.pci, ssb_arfcn);
   }
 
   if (resp->drbs_len > 0) {
