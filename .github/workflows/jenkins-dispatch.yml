@@ -100,7 +100,8 @@ jobs:
         run: |
           echo "Checking PR history for assets"
 
-          ASSET_REGEX='\.(pdf|png|jpe?g|gif|bmp|tiff?|webp|svg|ico|avif)"?$'
+          set -o pipefail
+          shopt -s inherit_errexit
 
           git init -q pr && cd pr
           git fetch -q --no-tags --filter=blob:none --depth=$((COMMITS + 1)) \
@@ -110,8 +111,9 @@ jobs:
             --jq '.[].sha')
 
           ASSETS=$(for SHA in $SHAS; do
-            git diff-tree -r --name-only --diff-filter=AM --no-commit-id "$SHA" \
-              | grep -iE "$ASSET_REGEX" | sed "s|.*|- ${SHA:0:7}: \`&\`|"
+            git diff-tree -r --numstat --diff-filter=AM --no-commit-id "$SHA" \
+              | awk -F'\t' '$1 == "-" || tolower($3) ~ /\.svg"?$/ { print $3 }' \
+              | sed "s|.*|- ${SHA:0:7}: \`&\`|"
           done)
 
           if [ -n "$ASSETS" ]; then
