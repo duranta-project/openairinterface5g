@@ -40,12 +40,16 @@ documentation.
 
 During normal operation, `split7_thread()` reads PUSCH and PRACH through
 `process_ul_data()`, and OAI calls into the driver through `fhi72_transport_t`:
-`oran_dl_up()` for PDSCH
-and `oran_cp()` for CP UL/DL.
+`oran_dl_up()` for PDSCH, and `oran_ul_cp()`/`oran_dl_cp()`/`oran_prach_cp()` for
+CP UL/DL/PRACH.
+
+The C-plane functions rebuild the PRB maps of each eAxC every slot with
+`xran_build_cp_eaxc()`, from the sections of each symbol: the full band (or the
+PRACH PRBs) with the beam L1 set on the symbol.
 
 For PDSCH, `oran_dl_up()` calls `xran_fh_tx_send_slot_ant()` for each xran port
-and antenna, which optionally compresses IQ data, then writes it into IQ
-buffers of xran.
+and antenna, which optionally compresses IQ data, then writes it into IQ buffers
+of xran.
 
 Each PRB map element is sent as one U-plane packet per symbol: `nRBStart`/
 `nRBSize` are the PRBs of its C-plane section, and `UP_nRBStart`/`UP_nRBSize`

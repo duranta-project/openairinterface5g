@@ -346,26 +346,73 @@ void xran_fh_rx_read_slot_ant(const struct xran_ru_config *ru_conf,
   } // sym_idx
 }
 
-// Send CP DL/UL packets
-int xran_send_cp_slot(const int tti, const int slot, const int xran_port, const uint8_t nb_ant, uint16_t **beams, struct xran_buffer_list buf[XRAN_MAX_ANTENNA_NR][XRAN_N_FE_BUF_LEN])
+/* Appends the PRB map elements of one C-plane section, elm, to map after its nPrbElm elements: one per U-plane packet of
+ * at most max_prb PRBs (xran_get_max_prb_per_pkt()), each with its PRBs in UP_nRBStart/UP_nRBSize, and all with the
+ * section's PRBs in nRBStart/nRBSize and sectionId sect_id; the last one has generateCpPkt, so xran sends one C-plane
+ * section for all of them. Writes nothing and returns false if they do not fit in cap elements. */
+static bool oran_prb_map_add_section(struct xran_prb_map *map,
+                                     uint32_t cap,
+                                     const struct xran_prb_elm *elm,
+                                     uint16_t sect_id,
+                                     int max_prb)
 {
-  for (uint8_t ant_id = 0; ant_id < nb_ant; ant_id++) {
-    struct xran_prb_map *pPrbMap = (struct xran_prb_map *)buf[ant_id][tti % XRAN_N_FE_BUF_LEN].pBuffers->pData;
-    // nPrbElm is the number of fragments
-    LOG_D(HW, "pPrbMap->nPrbElm %d\n", pPrbMap->nPrbElm);
-    for (uint32_t idxElm = 0; idxElm < pPrbMap->nPrbElm; idxElm++) {
-      struct xran_prb_elm *pRbElm = &pPrbMap->prbMap[idxElm];
-      int numRB = pRbElm->UP_nRBSize;
-      int startRB = pRbElm->UP_nRBStart;
-      LOG_D(HW, "pPrbMap[%d] : PRBstart %d nPRBs %d\n", idxElm, startRB, numRB);
+  const uint32_t num = (elm->nRBSize + max_prb - 1) / max_prb;
+  if (map->nPrbElm + num > cap)
+    return false;
+  for (uint32_t f = 0; f < num; f++) {
+    struct xran_prb_elm *e = &map->prbMap[map->nPrbElm++];
+    *e = *elm;
+    e->UP_nRBStart = elm->nRBStart + f * max_prb;
+    e->UP_nRBSize = f + 1 < num ? max_prb : elm->nRBSize - f * max_prb;
+    e->startSectId = sect_id;
+    e->generateCpPkt = f + 1 == num;
+  }
+  return true;
+}
 
-      for (int32_t sym_idx = pRbElm->nStartSymb; sym_idx < pRbElm->nStartSymb + pRbElm->numSymb; sym_idx++) {
-        LOG_D(HW, "ant_id %d sym_idx %d pPrbMap[%d] (startRB %d numRB %d)\n", ant_id, sym_idx, idxElm, startRB, numRB);
-        pRbElm->nBeamIndex = beams[slot * XRAN_NUM_OF_SYMBOL_PER_SLOT + sym_idx][ant_id + (xran_port * nb_ant)];
-      }
+static bool same_sections(const cp_section_list_t *a, const cp_section_list_t *b)
+{
+  return a->num_secs == b->num_secs && !memcmp(a->sec, b->sec, a->num_secs * sizeof(*a->sec));
+}
+
+void xran_build_cp_eaxc(const uint8_t dir,
+                        const cp_section_list_t secs[XRAN_NUM_OF_SYMBOL_PER_SLOT],
+                        const struct xran_fh_config *fh_cfg,
+                        const uint32_t mtu,
+                        struct xran_buffer_list *buf)
+{
+  const uint8_t mu = fh_cfg->mu_number[0];
+  const uint16_t nRB = dir == XRAN_DIR_DL ? fh_cfg->perMu[mu].nDLRBs : fh_cfg->perMu[mu].nULRBs;
+  const int max_prb = xran_get_max_prb_per_pkt(mtu, fh_cfg->ru_conf.iqWidth, fh_cfg->ru_conf.compMeth);
+
+  // the header holds xran state: only the elements are written
+  struct xran_prb_map *map = (struct xran_prb_map *)buf->pBuffers->pData;
+  const uint32_t cap = (buf->pBuffers->nElementLenInBytes - sizeof(struct xran_prb_map)) / sizeof(struct xran_prb_elm) + 1;
+  map->nPrbElm = 0;
+  int n = 0; // C-plane sections
+  for (int start = 0, end; start < XRAN_NUM_OF_SYMBOL_PER_SLOT; start = end) {
+    const cp_section_list_t *s = &secs[start];
+    end = start + 1;
+    while (end < XRAN_NUM_OF_SYMBOL_PER_SLOT && same_sections(&secs[end], s))
+      end++;
+    // a symbol without sections gives none: nothing is sent on it
+    for (int i = 0; i < s->num_secs; i++) {
+      const cp_section_t *sec = &s->sec[i];
+      DevAssert(sec->start_prb + sec->num_prb <= nRB);
+      const struct xran_prb_elm elm = {.nStartSymb = start,
+                                       .numSymb = end - start,
+                                       .nRBStart = sec->start_prb,
+                                       .nRBSize = sec->num_prb,
+                                       .nBeamIndex = sec->beam,
+                                       .compMethod = fh_cfg->ru_conf.compMeth,
+                                       .iqWidth = fh_cfg->ru_conf.iqWidth};
+      AssertFatal(oran_prb_map_add_section(map, cap, &elm, n, max_prb),
+                  "C-plane sections of a slot on an eAxC, in packets of %d PRBs, exceed %d PRB map elements\n",
+                  max_prb,
+                  cap);
+      n++;
     }
   }
-  return (0);
 }
 
 /** @brief Compress (if needed) one PRB-element's IQ payload for one symbol into `dst` and
