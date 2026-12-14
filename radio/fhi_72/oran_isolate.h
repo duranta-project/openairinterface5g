@@ -19,7 +19,10 @@
 void print_fhi_counters(struct xran_fh_init fh_init, struct xran_fh_config *fh_config);
 
 /** @brief Reads PUSCH data of one antenna from its slot buffer dstcp into rxdataF_ant (the slot's position in rxdataF). */
-void xran_fh_rx_read_slot_ant(const int fft_size, struct xran_buffer_list *dstcp, int32_t *rxdataF_ant);
+void xran_fh_rx_read_slot_ant(const struct xran_ru_config *ru_conf,
+                              const int fft_size,
+                              struct xran_buffer_list *dstcp,
+                              int32_t *rxdataF_ant);
 /** @brief Reads PRACH data of one antenna from its slot buffer prachdstdecomp into prach_dst, skipping kbar int16 of the PRACH PRBs. */
 void xran_fh_rx_prach_read_slot_ant(const struct xran_ru_config *ru_conf, const struct xran_prach_config *prach_conf, const int kbar, struct xran_buffer_list *prachdstdecomp, c16_t *prach_dst);
 /** @brief Writes CP DL/UL data for given slot. */

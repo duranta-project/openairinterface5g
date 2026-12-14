@@ -323,7 +323,7 @@ typedef struct {
 static void ul_up_task(void *arg)
 {
   ul_up_job_t *j = arg;
-  xran_fh_rx_read_slot_ant(j->fft_size, j->dstcp, j->rxdataF_ant);
+  xran_fh_rx_read_slot_ant(j->ru_conf, j->fft_size, j->dstcp, j->rxdataF_ant);
   // hardcoded to use only the first PRACH occasion
   for (int i = 0; i < j->num_prach; i++) {
     const prach_item_t *p = j->prach[i];
