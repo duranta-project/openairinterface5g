@@ -279,6 +279,24 @@ short tuntap_set_up(const char *ifname, int sock_fd)
   return flags;
 }
 
+static bool set_ipv4_address(int sock_fd, const char *ifname, const char *ipv4, const char *netmask)
+{
+  return setInterfaceParameter(sock_fd, ifname, AF_INET, ipv4, SIOCSIFADDR)
+         && setInterfaceParameter(sock_fd, ifname, AF_INET, netmask, SIOCSIFNETMASK);
+}
+
+bool tun_update_ipv4(const char *ifname, const char *ipv4, const char *netmask)
+{
+  int sock_fd = socket(AF_INET, SOCK_DGRAM, 0);
+  if (sock_fd < 0) {
+    LOG_E(UTIL, "Failed creating socket for interface management: %d, %s\n", errno, strerror(errno));
+    return false;
+  }
+  bool success = set_ipv4_address(sock_fd, ifname, ipv4, netmask);
+  close(sock_fd);
+  return success;
+}
+
 bool tun_config(const char *ifname, const char *ipv4, const char *ipv6)
 {
   return tun_config_netmask(ifname, ipv4, "255.255.255.0", ipv6);
@@ -294,12 +312,7 @@ bool tun_config_netmask(const char *ifname, const char *ipv4, const char *ipv4_n
     return false;
   }
 
-  bool success = true;
-  if (ipv4 != NULL)
-    success = setInterfaceParameter(sock_fd, ifname, AF_INET, ipv4, SIOCSIFADDR);
-  // set the machine network mask for IPv4
-  if (success && ipv4 != NULL)
-    success = setInterfaceParameter(sock_fd, ifname, AF_INET, ipv4_netmask, SIOCSIFNETMASK);
+  bool success = !ipv4 || set_ipv4_address(sock_fd, ifname, ipv4, ipv4_netmask);
 
   if (ipv6 != NULL) {
     // for setting the IPv6 address, we need an IPv6 socket. For setting IPv4,

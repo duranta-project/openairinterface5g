@@ -15,11 +15,16 @@ void nr_ue_tun_store_qfi(nas_ue_pdu_tun_t *t, uint8_t qfi)
 void nr_ue_tun_create_ip_if(nas_ue_pdu_tun_t *t, const char *ipv4, const char *ipv4_netmask, const char *ipv6)
 {
   DevAssert(t != NULL);
-  if (t->sock >= 0)
-    return;
-
-  t->sock = tuntap_alloc(IFF_TUN, t->ifname);
-  tun_config_netmask(t->ifname, ipv4, ipv4_netmask, ipv6);
+  if (t->sock < 0) {
+    t->sock = tuntap_alloc(IFF_TUN, t->ifname);
+    if (t->sock < 0)
+      return;
+    tun_config_netmask(t->ifname, ipv4, ipv4_netmask, ipv6);
+  } else {
+    // The same PDU session ID can receive a different IPv4 address after recovery.
+    if (!ipv4 || !tun_update_ipv4(t->ifname, ipv4, ipv4_netmask))
+      return;
+  }
   if (ipv4)
     setup_ue_ipv4_route(t->ifname, ipv4);
 }
