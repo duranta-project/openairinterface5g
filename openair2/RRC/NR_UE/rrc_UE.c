@@ -1150,9 +1150,6 @@ static rcfg_ret_t nr_rrc_cellgroup_configuration(NR_UE_RRC_INST_t *rrc,
                                                  bool *reconf_with_sync_scc)
 {
   if (!check_cellgroup_config(cgConfig)) {
-    // if we received a configuration not supported or with some wrong combination
-    // we call the function for RLF (re-establishment if security is activated, going to IDLE otherwise)
-    handle_rlf_detection(rrc);
     RET_RECONFIG_FAILURE("cellgroup config validity failed");
   }
 
@@ -1228,10 +1225,6 @@ static rcfg_ret_t nr_rrc_ue_process_masterCellGroup(NR_UE_RRC_INST_t *rrc,
                                         (uint8_t *)masterCellGroup->buf,
                                         masterCellGroup->size, 0, 0);
   if ((dec_rval.code != RC_OK) && (dec_rval.consumed == 0)) {
-    RRCLOG_E("CellGroupConfig decode error\n");
-    // if the ASN1 decoding fails for the received CellGroup configuration
-    // we call the function for RLF (re-establishment if security is activated, going to IDLE otherwise)
-    handle_rlf_detection(rrc);
     RET_RECONFIG_FAILURE("CellGroupConfig decode error");
   }
   if (LOG_DEBUGFLAG(DEBUG_ASN1)) {
@@ -1872,9 +1865,7 @@ static rcfg_ret_t nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, in
           RRCLOG_E("NR_CellGroupConfig decode error, size: %ld\n", ie->secondaryCellGroup->size);
           // free the memory
           SEQUENCE_free(&asn_DEF_NR_CellGroupConfig, (void *)cellGroupConfig, 1);
-          // if the ASN1 decoding fails for the received CellGroup configuration
-          // we call the function for RLF (re-establishment if security is activated, going to IDLE otherwise)
-          handle_rlf_detection(rrc);
+          RET_RECONFIG_FAILURE("NR_CellGroupConfig decode error");
         } else {
           if (LOG_DEBUGFLAG(DEBUG_ASN1))
             xer_fprint(stdout, &asn_DEF_NR_CellGroupConfig, (const void *) cellGroupConfig);
@@ -2632,7 +2623,9 @@ static int8_t nr_rrc_ue_decode_ccch(NR_UE_RRC_INST_t *rrc, const NRRrcMacCcchDat
        case NR_DL_CCCH_MessageType__c1_PR_rrcSetup: {
          RRCLOG_I("[RAPROC] Logical Channel DL-CCCH (SRB0), Received NR_RRCSetup\n");
          rcfg_ret_t ret = nr_rrc_process_rrcsetup(rrc, dl_ccch_msg->message.choice.c1->choice.rrcSetup);
-         if (ret.res != RECONFIG_OK)
+         if (ret.res == RECONFIG_FAIL)
+           handle_rlf_detection(rrc);
+         else if (ret.res != RECONFIG_OK)
            RRCLOG_E("RRC Setup failed");
          rval = 0;
          } break;
@@ -3038,7 +3031,9 @@ static int nr_rrc_ue_decode_dcch(NR_UE_RRC_INST_t *rrc,
             rrc->reconfig_after_reestab = false;
           }
           rcfg_ret_t ret = nr_rrc_ue_process_rrcReconfiguration(rrc, gNB_indexP, c1->choice.rrcReconfiguration);
-          if (ret.res == RECONFIG_OK)
+          if (ret.res == RECONFIG_FAIL)
+            handle_rlf_detection(rrc);
+          else if (ret.res == RECONFIG_OK)
             nr_rrc_ue_generate_RRCReconfigurationComplete(rrc, Srb_id, c1->choice.rrcReconfiguration->rrc_TransactionIdentifier);
           else
             RRCLOG_E("rrcReconfiguration failed\n");
