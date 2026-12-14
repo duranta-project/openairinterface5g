@@ -47,6 +47,11 @@ For PDSCH, `oran_dl_up()` calls `xran_fh_tx_send_slot_ant()` for each xran port
 and antenna, which optionally compresses IQ data, then writes it into IQ
 buffers of xran.
 
+Each PRB map element is sent as one U-plane packet per symbol: `nRBStart`/
+`nRBSize` are the PRBs of its C-plane section, and `UP_nRBStart`/`UP_nRBSize`
+those of the packet, absolute and within the section. `txdataF` holds the carrier
+from PRB 0, so `xran_fh_tx_send_slot_ant()` reads each packet at `UP_nRBStart`.
+
 If `num_tp_cores`/`tp_cores` are set in the `RUs` section, an RU thread pool is
 created on these cores and passed to the library in `split7_config_t`;
 otherwise U-plane compression and decompression run inline.

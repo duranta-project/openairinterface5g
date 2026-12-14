@@ -32,19 +32,17 @@ static struct xran_fh_init g_fh_init = {0};
 static struct xran_fh_config g_fh_config[XRAN_PORTS_NUM] = {0};
 static nr_prach_info_t g_prach_info[XRAN_PORTS_NUM] = {0};
 
-static uint32_t get_nSW_ToFpga_FTH_TxBufferLen(int mu, int sections)
+/* DL U-plane buffer of one symbol (xran_fh_tx_send_slot_ant()) */
+static uint32_t dl_uplane_buf_len(const struct xran_fh_config *fh_config)
 {
-  uint32_t xran_max_sections_per_slot = RTE_MAX(sections, XRAN_MIN_SECTIONS_PER_SLOT);
-  uint32_t overhead = xran_max_sections_per_slot
-                      * (RTE_PKTMBUF_HEADROOM + sizeof(struct rte_ether_hdr) + sizeof(struct xran_ecpri_hdr)
-                         + sizeof(struct radio_app_common_hdr) + sizeof(struct data_section_hdr));
-  if (mu <= 1) {
-    return 13168 + overhead; /* 273*12*4 + 64* + ETH AND ORAN HDRs */
-  } else if (mu == 3) {
-    return 3328 + overhead;
-  } else {
-    assert(false && "numerology not supported\n");
-  }
+  const int nRB = fh_config->perMu[fh_config->mu_number[0]].nDLRBs;
+  const int iqWidth = fh_config->ru_conf.iqWidth ? fh_config->ru_conf.iqWidth : 16;
+  const int compMeth = fh_config->ru_conf.compMeth;
+  const uint32_t hdr = RTE_PKTMBUF_HEADROOM + sizeof(struct xran_ecpri_hdr) + sizeof(struct radio_app_common_hdr)
+                       + sizeof(struct data_section_hdr) + sizeof(struct data_section_compression_hdr) + 63;
+  // as xran_compress_iq_section(): 16-bit IQ, or block floating point with one exponent byte per PRB
+  const uint32_t iq = compMeth == XRAN_COMPMETHOD_NONE ? nRB * 12 * 4 : nRB * (3 * iqWidth + 1);
+  return iq + XRAN_MAX_SECTIONS_PER_SLOT * hdr;
 }
 
 static uint32_t get_nFpgaToSW_FTH_RxBufferLen(int mu)
@@ -319,7 +317,7 @@ static void oran_allocate_buffers(void *handle,
   uint32_t size_of_prb_map_prach  = sizeof(struct xran_prb_map) + sizeof(struct xran_prb_elm) * (numPrbElmPrach);
 
   // PDSCH
-  const uint32_t txBufSize = get_nSW_ToFpga_FTH_TxBufferLen(fh_config->nNumerology[0], fh_config->max_sections_per_slot);
+  const uint32_t txBufSize = dl_uplane_buf_len(fh_config);
   oran_allocate_uplane_buffers(pi->instanceHandle, bl->src, bl->bufs.tx, xran_max_antenna_nr, txBufSize);
   oran_allocate_cplane_buffers(pi->instanceHandle,
                                bl->srccp,

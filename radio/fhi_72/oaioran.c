@@ -369,7 +369,7 @@ int xran_send_cp_slot(const int tti, const int slot, const int xran_port, const 
 }
 
 /** @brief Compress (if needed) one PRB-element's IQ payload for one symbol into `dst` and
- * return the payload length. Shared by both PRB-map layouts of xran_fh_tx_send_slot_ant(). */
+ * return the payload length. */
 static int16_t xran_compress_iq_section(int32_t *pos_start, uint8_t *dst, int numRB, uint8_t compMethod, uint8_t iqWidth)
 {
   int16_t payload_len = 0;
@@ -389,8 +389,7 @@ static int16_t xran_compress_iq_section(int32_t *pos_start, uint8_t *dst, int nu
     */
     uint32_t src_compr[numRB * N_SC_PER_PRB] __attribute__((aligned(64)));
 
-    /* Copy from txdataF with current symbol's PRB start (nRBStart) +
-    current section's PRB start (UP_nPRBStart) */
+    /* Copy from txdataF */
     memcpy(src_compr, pos_start, (numRB * N_SC_PER_PRB) * sizeof(*pos_start));
 
 #if defined(__i386__) || defined(__x86_64__)
@@ -424,8 +423,7 @@ static int16_t xran_compress_iq_section(int32_t *pos_start, uint8_t *dst, int nu
 /** @details Write PDSCH IQ-data of one antenna from the L1 txdataF buffer to xran buffers.
  * If I/Q compression (bitwidth < 16 bits) is configured, compresses the data before writing.
  * srccp/src are the antenna's C-plane PRB map and U-plane buffers of the slot, so antennas are
- * independent. nPrbElm is the number of frequency fragments; dst_cursor is carried across
- * elements per symbol, and each element covers its own nStartSymb/numSymb. */
+ * independent. Each element covers its own nStartSymb/numSymb and is one U-plane packet per symbol. */
 void xran_fh_tx_send_slot_ant(const int fft_size, c16_t *txdataF_ant, struct xran_buffer_list *srccp, struct xran_buffer_list *src)
 {
   struct xran_prb_map *pPrbMap = (struct xran_prb_map *)srccp->pBuffers->pData;
@@ -433,7 +431,6 @@ void xran_fh_tx_send_slot_ant(const int fft_size, c16_t *txdataF_ant, struct xra
 
   for (uint32_t idxElm = 0; idxElm < pPrbMap->nPrbElm; idxElm++) {
     struct xran_prb_elm *p_prbMapElm = &pPrbMap->prbMap[idxElm];
-    int16_t start_totalRB = p_prbMapElm->nRBStart;
     int16_t startRB = p_prbMapElm->UP_nRBStart;
     int16_t numRB = p_prbMapElm->UP_nRBSize;
 
@@ -445,16 +442,17 @@ void xran_fh_tx_send_slot_ant(const int fft_size, c16_t *txdataF_ant, struct xra
         dst_cursor[sym_idx] = base;
 
       int32_t *pos = (int32_t *)&txdataF_ant[sym_idx * fft_size];
-      // Start of this section
-      int32_t *pos_start = pos + (start_totalRB + startRB) * N_SC_PER_PRB;
+      // first PRB of this element: UP_nRBStart is absolute, nRBStart is the C-plane section's
+      int32_t *pos_start = pos + startRB * N_SC_PER_PRB;
 
       uint8_t *dst = xran_add_hdr_offset(dst_cursor[sym_idx], p_prbMapElm->compMethod);
       int16_t payload_len = xran_compress_iq_section(pos_start, dst, numRB, p_prbMapElm->compMethod, p_prbMapElm->iqWidth);
+      DevAssert(dst + payload_len <= base + src->pBuffers[sym_idx].nElementLenInBytes);
 
       p_sec_desc->iq_buffer_offset = RTE_PTR_DIFF(dst, base);
       p_sec_desc->iq_buffer_len = payload_len;
 
-      dst_cursor[sym_idx] = xran_add_hdr_offset(dst + payload_len, p_prbMapElm->compMethod);
+      dst_cursor[sym_idx] = dst + payload_len;
     } // sym_idx
   } // idxElm
 }
