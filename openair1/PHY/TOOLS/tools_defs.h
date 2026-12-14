@@ -1221,8 +1221,34 @@ static inline void rotate_add_cpx_vector(const c16_t *const x, const c16_t alpha
 #endif
 #endif // defined(__x86_64__) || defined(__i386__)
 
+#if defined(__aarch64__)
+  // Native NEON for the Q15 shift every caller uses (other shifts fall through to the 128-bit tier), 8 samples
+  // per iteration: ld2/st2 de-interleave re/im, so each product is computed once and the accumulate needs no
+  // re-interleave. Bit-exact with the 128-bit tier below: alpha.i is negated in int16 like alpha_128 (-32768
+  // stays -32768), vmull+vmlal wrap at 32 bits like madd_epi16, vqshrn truncates and saturates like
+  // srai_epi32+packs_epi32, and vqadd saturates like adds_epi16.
+  if (output_shift == 15) {
+    const int16x8_t ar = vdupq_n_s16(alpha.r);
+    const int16x8_t ai = vdupq_n_s16(alpha.i);
+    const int16x8_t nai = vdupq_n_s16((int16_t)-alpha.i);
+    for (; i < (N & ~7u); i += 8) {
+      const int16x8x2_t xv = vld2q_s16((const int16_t *)(x + i));
+      int16x8x2_t yv = vld2q_s16((const int16_t *)(y + i));
+      const int16x4_t xr_lo = vget_low_s16(xv.val[0]);
+      const int16x4_t xi_lo = vget_low_s16(xv.val[1]);
+      const int32x4_t re_lo = vmlal_s16(vmull_s16(xr_lo, vget_low_s16(ar)), xi_lo, vget_low_s16(nai));
+      const int32x4_t re_hi = vmlal_high_s16(vmull_high_s16(xv.val[0], ar), xv.val[1], nai);
+      const int32x4_t im_lo = vmlal_s16(vmull_s16(xr_lo, vget_low_s16(ai)), xi_lo, vget_low_s16(ar));
+      const int32x4_t im_hi = vmlal_high_s16(vmull_high_s16(xv.val[0], ai), xv.val[1], ar);
+      yv.val[0] = vqaddq_s16(yv.val[0], vqshrn_high_n_s32(vqshrn_n_s32(re_lo, 15), re_hi, 15));
+      yv.val[1] = vqaddq_s16(yv.val[1], vqshrn_high_n_s32(vqshrn_n_s32(im_lo, 15), im_hi, 15));
+      vst2q_s16((int16_t *)(y + i), yv);
+    }
+  }
+#endif
+
   // portable 128-bit tier: SSE2 on x86 (remainder handler for the AVX512/AVX2 tiers above),
-  // transparently portable elsewhere (including aarch64) via SIMDe.
+  // transparently portable elsewhere via SIMDe (remainder handler and non-Q15 path for the NEON tier on aarch64).
   {
     const int32_t *xd = (const int32_t *)x;
     const simde__m128i shift = simde_mm_cvtsi32_si128(output_shift);
