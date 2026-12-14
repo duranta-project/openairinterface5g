@@ -148,15 +148,9 @@ bool rrc_gNB_send_XNAP_HANDOVER_REQUEST(gNB_RRC_INST *rrc,
     }
   }
 
-  /* Derive NG-RAN* key: use NH when unused (nh_ncc != kgnb_ncc), otherwise fall back to KgNB (TS 33.501 §6.9.2.3.2).
-   * kgnb_ncc is not changed: the source keeps using the current KgNB until the UE has moved */
-  const bool vertical = UE->nh_ncc != UE->kgnb_ncc;
+  /* TS 33.501 §6.9.2.3.2. kgnb_ncc is not changed: the source keeps using the current KgNB until the UE has moved */
   uint8_t as_key_ranstar[32];
-  nr_derive_key_ng_ran_star(neighbour->physicalCellId,
-                            neighbour->absoluteFrequencySSB,
-                            vertical ? UE->nh : UE->kgnb,
-                            as_key_ranstar);
-  LOG_I(NR_RRC, "UE %u: KgNB* from %s, NCC %d -> %d\n", UE->rrc_ue_id, vertical ? "NH" : "KgNB", UE->kgnb_ncc, UE->nh_ncc);
+  rrc_gNB_derive_kgnb_star(UE, neighbour->physicalCellId, neighbour->absoluteFrequencySSB, as_key_ranstar);
 
   /* UE context information */
   xnap_ue_context_info_t ue_context = {
