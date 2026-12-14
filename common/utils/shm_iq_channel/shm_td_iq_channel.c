@@ -278,6 +278,19 @@ void shm_td_iq_channel_produce_samples(ShmTDIQChannel *channel, size_t num_sampl
   shm_futex_wake(&data->wake_seq);
 }
 
+void shm_td_iq_channel_produce_until(ShmTDIQChannel *channel, uint64_t timestamp)
+{
+  ShmTDIQChannelData *data = channel->data;
+  uint64_t current = atomic_load_explicit(&data->timestamp, memory_order_relaxed);
+  while (timestamp > current) {
+    if (atomic_compare_exchange_weak_explicit(&data->timestamp, &current, timestamp, memory_order_relaxed, memory_order_relaxed)) {
+      atomic_fetch_add_explicit(&data->wake_seq, 1, memory_order_release);
+      shm_futex_wake(&data->wake_seq);
+      return;
+    }
+  }
+}
+
 int shm_td_iq_channel_wait(ShmTDIQChannel *channel, uint64_t timestamp, uint64_t timeout_uS)
 {
   ShmTDIQChannelData *data = channel->data;
