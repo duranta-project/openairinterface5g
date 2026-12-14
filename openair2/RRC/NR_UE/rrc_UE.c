@@ -51,7 +51,7 @@
 #include "openair2/SDAP/nr_sdap/nr_sdap.h"
 #include "openair2/SDAP/nr_sdap/nr_sdap_entity.h"
 
-typedef enum { RECONFIG_OK, RECONFIG_FAIL, RECONFIG_IDLE } reconfig_result_t;
+typedef enum { RECONFIG_OK, RECONFIG_FAIL, RECONFIG_IDLE, RECONFIG_UNSUPPORTED } reconfig_result_t;
 typedef struct {
   reconfig_result_t res;
   union {
@@ -60,6 +60,9 @@ typedef struct {
     struct {
       NR_Release_Cause_t cause;
     } idle;
+    struct {
+      const char *reason;
+    } unsupported;
   };
 } rcfg_ret_t;
 
@@ -82,6 +85,14 @@ typedef struct {
         .res = RECONFIG_IDLE,         \
         .idle.cause = cAuSe,          \
     };                                \
+  } while (0)
+
+#define RET_RECONFIG_UNSUPPORTED_FEATURE(reason) \
+  do {                                           \
+    return (rcfg_ret_t){                         \
+        .res = RECONFIG_UNSUPPERTED,             \
+        .unsupported.reason = reason,            \
+    };                                           \
   } while (0)
 
 static NR_UE_RRC_INST_t *NR_UE_rrc_inst[MAX_NUM_NR_UE_INST] = {0};
@@ -2640,7 +2651,10 @@ static int8_t nr_rrc_ue_decode_ccch(NR_UE_RRC_INST_t *rrc, const NRRrcMacCcchDat
            handle_rlf_detection(rrc);
          else if (ret.res == RECONFIG_IDLE)
            nr_rrc_going_to_IDLE(rrc, ret.idle.cause, NULL);
-         else if (ret.res != RECONFIG_OK)
+         else if (ret.res == RECONFIG_UNSUPPORTED) {
+           RRCLOG_W("could not apply reconfig, unsupported: %s\n", ret.unsupported.reason);
+           nr_rrc_going_to_IDLE(rrc, OTHER, NULL);
+         } else if (ret.res != RECONFIG_OK)
            RRCLOG_E("RRC Setup failed");
          rval = 0;
          } break;
@@ -3050,7 +3064,10 @@ static int nr_rrc_ue_decode_dcch(NR_UE_RRC_INST_t *rrc,
             handle_rlf_detection(rrc);
           else if (ret.res == RECONFIG_IDLE)
             nr_rrc_going_to_IDLE(rrc, ret.idle.cause, NULL);
-          else if (ret.res == RECONFIG_OK)
+          else if (ret.res == RECONFIG_UNSUPPORTED) {
+            RRCLOG_W("could not apply reconfig, unsupported: %s\n", ret.unsupported.reason);
+            nr_rrc_going_to_IDLE(rrc, OTHER, NULL);
+          } else if (ret.res == RECONFIG_OK)
             nr_rrc_ue_generate_RRCReconfigurationComplete(rrc, Srb_id, c1->choice.rrcReconfiguration->rrc_TransactionIdentifier);
           else
             RRCLOG_E("rrcReconfiguration failed\n");
