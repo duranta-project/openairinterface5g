@@ -645,12 +645,19 @@ static int udpServerSocket(openAddr_s addr)
 
   int sendbuff = 1000 * 1000 * 10;
   AssertFatal(0 == setsockopt(sockfd, SOL_SOCKET, SO_SNDBUF, &sendbuff, sizeof(sendbuff)), "%s", strerror(errno));
-  LOG_D(GTPU,
-        "[%d] Created listener for paquets to: %s:%s, send buffer size: %d\n",
+  // the default receive buffer (rmem_default, ~200 kB) holds a few ms of N3 traffic: any delay of the GTP-U RX thread
+  // drops DL packets in the kernel. The kernel caps the request at net.core.rmem_max.
+  int recvbuff = 1000 * 1000 * 10;
+  AssertFatal(0 == setsockopt(sockfd, SOL_SOCKET, SO_RCVBUF, &recvbuff, sizeof(recvbuff)), "%s", strerror(errno));
+  socklen_t len = sizeof(recvbuff);
+  getsockopt(sockfd, SOL_SOCKET, SO_RCVBUF, &recvbuff, &len);
+  LOG_I(GTPU,
+        "[%d] Created listener for paquets to: %s:%s, send buffer size: %d, receive buffer size: %d\n",
         sockfd,
         addr.originHost,
         addr.originService,
-        sendbuff);
+        sendbuff,
+        recvbuff);
   return sockfd;
 }
 
