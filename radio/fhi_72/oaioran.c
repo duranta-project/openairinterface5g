@@ -379,6 +379,7 @@ void xran_build_cp_eaxc(const uint8_t dir,
                         const cp_section_list_t secs[XRAN_NUM_OF_SYMBOL_PER_SLOT],
                         const struct xran_fh_config *fh_cfg,
                         const uint32_t mtu,
+                        const bool one_symbol,
                         struct xran_buffer_list *buf)
 {
   const uint8_t mu = fh_cfg->mu_number[0];
@@ -393,7 +394,7 @@ void xran_build_cp_eaxc(const uint8_t dir,
   for (int start = 0, end; start < XRAN_NUM_OF_SYMBOL_PER_SLOT; start = end) {
     const cp_section_list_t *s = &secs[start];
     end = start + 1;
-    while (end < XRAN_NUM_OF_SYMBOL_PER_SLOT && same_sections(&secs[end], s))
+    while (!one_symbol && end < XRAN_NUM_OF_SYMBOL_PER_SLOT && same_sections(&secs[end], s))
       end++;
     // a symbol without sections gives none: nothing is sent on it
     for (int i = 0; i < s->num_secs; i++) {

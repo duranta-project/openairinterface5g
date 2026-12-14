@@ -178,7 +178,7 @@ static void beam_sections(uint16_t syms,
 }
 
 /* rebuilds the C-plane PRB maps of direction dir of a slot: per eAxC, the full band of its symbols syms */
-static void oran_cp(uint8_t dir, uint16_t syms, uint16_t **beam_id, int slot, int tti)
+static void oran_cp(uint8_t dir, uint16_t syms, uint16_t **beam_id, int slot, int tti, bool one_symbol)
 {
   const struct xran_fh_init *fh_init = get_xran_fh_init();
   // OAI does not support multiple CC yet
@@ -193,7 +193,7 @@ static void oran_cp(uint8_t dir, uint16_t syms, uint16_t **beam_id, int slot, in
       beam_sections(syms, 0, num_prb, beam_id, slot, xran_port * num_ant + ant_id, secs);
       struct xran_buffer_list *buf = dir == XRAN_DIR_DL ? &bufs->srccp[ant_id][tti % XRAN_N_FE_BUF_LEN]
                                                         : &bufs->dstcp[ant_id][tti % XRAN_N_FE_BUF_LEN];
-      xran_build_cp_eaxc(dir, secs, fh_cfg, fh_init->mtu, buf);
+      xran_build_cp_eaxc(dir, secs, fh_cfg, fh_init->mtu, one_symbol, buf);
     }
   }
 }
@@ -205,7 +205,7 @@ static void oran_ul_cp(split7_config_t *s7cfg, uint16_t **beam_id, int frame, in
   if (!ul_syms)
     return;
   START_MEAS_FULL_SLOT(&s7cfg->ul_cp, s7cfg->slot_dir[slot], NR_UPLINK_SLOT);
-  oran_cp(XRAN_DIR_UL, ul_syms, beam_id, slot, s7cfg->slots_per_frame * frame + slot);
+  oran_cp(XRAN_DIR_UL, ul_syms, beam_id, slot, s7cfg->slots_per_frame * frame + slot, s7cfg->symInc_one_symbol);
   STOP_MEAS_FULL_SLOT(&s7cfg->ul_cp, s7cfg->slot_dir[slot], NR_UPLINK_SLOT);
 }
 
@@ -226,7 +226,7 @@ static void oran_prach_cp(split7_config_t *s7cfg, uint16_t **beam_id, int frame,
       const int port = xran_port * fh_cfg->neAxcUl + ant_id;
       beam_sections(syms, pc->startPrbc, pc->numPrbc, beam_id, slot, port, secs);
       struct xran_buffer_list *buf = &bufs->prachdstdecomp[ant_id][tti % XRAN_N_FE_BUF_LEN];
-      xran_build_cp_eaxc(XRAN_DIR_UL, secs, fh_cfg, fh_init->mtu, buf);
+      xran_build_cp_eaxc(XRAN_DIR_UL, secs, fh_cfg, fh_init->mtu, s7cfg->symInc_one_symbol, buf);
     }
   }
 }
@@ -238,7 +238,7 @@ static void oran_dl_cp(split7_config_t *s7cfg, uint16_t **beam_id, int frame, in
   if (!dl_syms)
     return;
   START_MEAS_FULL_SLOT(&s7cfg->dl_cp, s7cfg->slot_dir[slot], NR_DOWNLINK_SLOT);
-  oran_cp(XRAN_DIR_DL, dl_syms, beam_id, slot, s7cfg->slots_per_frame * frame + slot);
+  oran_cp(XRAN_DIR_DL, dl_syms, beam_id, slot, s7cfg->slots_per_frame * frame + slot, s7cfg->symInc_one_symbol);
   STOP_MEAS_FULL_SLOT(&s7cfg->dl_cp, s7cfg->slot_dir[slot], NR_DOWNLINK_SLOT);
 }
 

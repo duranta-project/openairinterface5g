@@ -1708,6 +1708,9 @@ Edit the sample OAI gNB configuration file and check following parameters:
     * `RunSlotPrbMapBySymbol`: send the C-plane sections of a slot and eAxC in one message, as the symbol increments
       allow per specification; set to 0 for an RU that does not accept C-plane messages with several sections; default
       value is 1
+    * `symInc_one_symbol`: set to 1 for an RU that takes the C-plane symInc as an increment of one symbol instead of
+       moving after its last symbol as per specification: all DL/UL C-plane sections then span one symbol. Needed for
+       the LiteON FR2 RU; default value is 0
     *  DU delay profile (`T1a` and `Ta4`): pairs of numbers `(x, y)` specifying minimum and maximum delays
     * `ru_config`: RU-specific configuration:
       * `comp_hdr_type`: compression header type; `dynamic` or `static` (default)
