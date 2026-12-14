@@ -7,6 +7,9 @@
 #include <limits.h>
 #include <string.h>
 #include <simde/x86/avx2.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 /* ---- bit-stream helpers ---- */
 
@@ -246,9 +249,49 @@ __attribute__((always_inline)) static inline void bfp_compress_prb_pair(const in
   simde_mm_storeu_si128((simde__m128i *)(out1 + 1 + 2 * W), simde_mm256_extracti128_si256(packed2, 1));
 }
 
+#if defined(__aarch64__) && !defined(FH_COMPRESSION_NO_NEON)
+// Native NEON BFP for W = 9 (BFP9), the width the O-RU uses. SIMDe turns the AVX2 kernels into slow
+// sequences on aarch64 (madd, minpos, 64-bit variable shifts, cross-lane permutes), so W = 9 gets its
+// own kernels. A 9-bit value spans at most two bytes: in an 8-value group of 9 bytes, byte k < 8 is the
+// low k bits of value k - 1 followed by the top 8 - k bits of value k, and byte 8 is the low 8 bits of
+// value 7. Bit-exact with the generic code above.
+__attribute__((always_inline)) static inline void bfp9_pack_group_neon(uint8_t *out, int16x8_t x, int16x8_t neg_exponent)
+{
+  static const int16_t cur_shift[8] = {-1, -2, -3, -4, -5, -6, -7, -8};
+  static const int16_t prev_shift[8] = {8, 7, 6, 5, 4, 3, 2, 1};
+  const uint16x8_t v = vandq_u16(vreinterpretq_u16_s16(vshlq_s16(x, neg_exponent)), vdupq_n_u16(0x1FF));
+  const uint16x8_t prev = vextq_u16(vdupq_n_u16(0), v, 7);
+  const uint16x8_t bytes = vorrq_u16(vshlq_u16(v, vld1q_s16(cur_shift)), vshlq_u16(prev, vld1q_s16(prev_shift)));
+  vst1_u8(out, vmovn_u16(bytes));
+  out[8] = (uint8_t)vgetq_lane_u16(v, 7);
+}
+
+static void bfp9_compress_prbs_neon(int n_prb, const int16_t *src, int8_t *dst)
+{
+  for (int p = 0; p < n_prb; p++, src += FH_VALS_PER_PRB, dst += FH_COMP_PRB_BYTES(9)) {
+    const int16x8_t x0 = vld1q_s16(src);
+    const int16x8_t x1 = vld1q_s16(src + 8);
+    const int16x8_t x2 = vld1q_s16(src + 16);
+    // vqabsq_s16 saturates INT16_MIN to INT16_MAX, like saturating_abs16()
+    const int16x8_t m = vmaxq_s16(vmaxq_s16(vqabsq_s16(x0), vqabsq_s16(x1)), vqabsq_s16(x2));
+    const int exponent = bfp_exponent((uint16_t)vmaxvq_s16(m), 9);
+    dst[0] = (int8_t)exponent;
+    const int16x8_t neg_exponent = vdupq_n_s16((int16_t)-exponent);
+    uint8_t *out = (uint8_t *)(dst + 1);
+    bfp9_pack_group_neon(out, x0, neg_exponent);
+    bfp9_pack_group_neon(out + 9, x1, neg_exponent);
+    bfp9_pack_group_neon(out + 18, x2, neg_exponent);
+  }
+}
+#endif
+
 template <int W>
 static void bfp_compress_prbs(int n_prb, const int16_t *src, int8_t *dst)
 {
+#if defined(__aarch64__) && !defined(FH_COMPRESSION_NO_NEON)
+  if constexpr (W == 9)
+    return bfp9_compress_prbs_neon(n_prb, src, dst);
+#endif
   int p = 0;
   if constexpr (W >= 9 && W <= 14) {
     const simde__m256i order = bfp_pack_order<W>();
@@ -404,9 +447,44 @@ __attribute__((always_inline)) static inline void bfp_decompress_prb_pair(const 
                            bfp_unpack16_groups<W>(in1 + W, in1 + 2 * W, simde_mm256_set_m128i(scale1, scale1), ctl));
 }
 
+#if defined(__aarch64__) && !defined(FH_COMPRESSION_NO_NEON)
+// The PRB's 27 packed bytes are loaded as bytes 0..15 and 11..26, so nothing past the PRB is read.
+// For value k of group g, the table lookup puts bytes 9g + k and 9g + k + 1 big-endian in 16-bit lane k
+// (index i < 16: first load, else byte i - 16 + 11 of the second one).
+static void bfp9_decompress_prbs_neon(int n_prb, const int8_t *src, int16_t *dst)
+{
+  static const uint8_t gather[3][16] = {
+      {1, 0, 2, 1, 3, 2, 4, 3, 5, 4, 6, 5, 7, 6, 8, 7},
+      {10, 9, 11, 10, 12, 11, 13, 12, 14, 13, 15, 14, 21, 15, 22, 21},
+      {8, 7, 9, 8, 10, 9, 11, 10, 12, 11, 13, 12, 14, 13, 15, 14},
+  };
+  static const int16_t align[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+  const uint8x16_t g0 = vld1q_u8(gather[0]);
+  const uint8x16_t g1 = vld1q_u8(gather[1]);
+  const uint8x16_t g2 = vld1q_u8(gather[2]);
+  const int16x8_t first_bit_to_msb = vld1q_s16(align);
+  for (int p = 0; p < n_prb; p++, src += FH_COMP_PRB_BYTES(9), dst += FH_VALS_PER_PRB) {
+    // Shifting by 16 or more gives 0, as bfp_scale16().
+    const int exponent = (uint8_t)src[0];
+    const int16x8_t scale = vdupq_n_s16((int16_t)(exponent < 16 ? exponent : 16));
+    const uint8x16x2_t in = {{vld1q_u8((const uint8_t *)src + 1), vld1q_u8((const uint8_t *)src + 12)}};
+    const int16x8_t w0 = vreinterpretq_s16_u8(vqtbl1q_u8(in.val[0], g0));
+    const int16x8_t w1 = vreinterpretq_s16_u8(vqtbl2q_u8(in, g1));
+    const int16x8_t w2 = vreinterpretq_s16_u8(vqtbl1q_u8(in.val[1], g2));
+    vst1q_s16(dst, vshlq_s16(vshrq_n_s16(vshlq_s16(w0, first_bit_to_msb), 7), scale));
+    vst1q_s16(dst + 8, vshlq_s16(vshrq_n_s16(vshlq_s16(w1, first_bit_to_msb), 7), scale));
+    vst1q_s16(dst + 16, vshlq_s16(vshrq_n_s16(vshlq_s16(w2, first_bit_to_msb), 7), scale));
+  }
+}
+#endif
+
 template <int W>
 static void bfp_decompress_prbs(int n_prb, const int8_t *src, int16_t *dst)
 {
+#if defined(__aarch64__) && !defined(FH_COMPRESSION_NO_NEON)
+  if constexpr (W == 9)
+    return bfp9_decompress_prbs_neon(n_prb, src, dst);
+#endif
   int p = 0;
   if constexpr (W >= 4 && W <= 9) {
     const bfp_unpack16_ctl_t ctl = bfp_unpack16_ctl<W>();
