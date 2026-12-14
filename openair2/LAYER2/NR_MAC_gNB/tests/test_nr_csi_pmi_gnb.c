@@ -98,6 +98,46 @@ static BIT_STRING_t *n1_n2_restriction(
         NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_six_one_TypeI_SinglePanel_Restriction;
     return &c->choice.six_one_TypeI_SinglePanel_Restriction;
   }
+  if (n1 == 4 && n2 == 2) {
+    c->present =
+        NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_four_two_TypeI_SinglePanel_Restriction;
+    return &c->choice.four_two_TypeI_SinglePanel_Restriction;
+  }
+  if (n1 == 8 && n2 == 1) {
+    c->present =
+        NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_eight_one_TypeI_SinglePanel_Restriction;
+    return &c->choice.eight_one_TypeI_SinglePanel_Restriction;
+  }
+  if (n1 == 4 && n2 == 3) {
+    c->present =
+        NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_four_three_TypeI_SinglePanel_Restriction;
+    return &c->choice.four_three_TypeI_SinglePanel_Restriction;
+  }
+  if (n1 == 6 && n2 == 2) {
+    c->present =
+        NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_six_two_TypeI_SinglePanel_Restriction;
+    return &c->choice.six_two_TypeI_SinglePanel_Restriction;
+  }
+  if (n1 == 12 && n2 == 1) {
+    c->present =
+        NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_twelve_one_TypeI_SinglePanel_Restriction;
+    return &c->choice.twelve_one_TypeI_SinglePanel_Restriction;
+  }
+  if (n1 == 4 && n2 == 4) {
+    c->present =
+        NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_four_four_TypeI_SinglePanel_Restriction;
+    return &c->choice.four_four_TypeI_SinglePanel_Restriction;
+  }
+  if (n1 == 8 && n2 == 2) {
+    c->present =
+        NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_eight_two_TypeI_SinglePanel_Restriction;
+    return &c->choice.eight_two_TypeI_SinglePanel_Restriction;
+  }
+  if (n1 == 16 && n2 == 1) {
+    c->present =
+        NR_CodebookConfig__codebookType__type1__subType__typeI_SinglePanel__nrOfAntennaPorts__moreThanTwo__n1_n2_PR_sixteen_one_TypeI_SinglePanel_Restriction;
+    return &c->choice.sixteen_one_TypeI_SinglePanel_Restriction;
+  }
   AssertFatal(false, "(N1 %d, N2 %d) not in the test\n", n1, n2);
   return NULL;
 }
@@ -189,35 +229,36 @@ static int check_csi_report_template(const nr_csi_report_t *csi_report, int n1, 
     }
   }
   const int num_bits = n1 * 4 * n2 * (n2 > 1 ? 4 : 1);
-  uint64_t want_subset[2] = {0};
+  uint64_t want_subset[4] = {0};
   for (int k = 0; k < num_bits; k++)
     want_subset[k / 64] |= (uint64_t)subset_bit(k) << (k % 64);
-  if (csi_report->codebook_subset[0] != want_subset[0] || csi_report->codebook_subset[1] != want_subset[1]) {
-    fprintf(stderr,
-            "(N1 %d, N2 %d): codebook subset %016lx%016lx, expected %016lx%016lx\n",
-            n1,
-            n2,
-            csi_report->codebook_subset[1],
-            csi_report->codebook_subset[0],
-            want_subset[1],
-            want_subset[0]);
-    failures++;
+  for (int w = 0; w < 4; w++) {
+    if (csi_report->codebook_subset[w] != want_subset[w]) {
+      fprintf(stderr,
+              "(N1 %d, N2 %d): codebook subset word %d %016lx, expected %016lx\n",
+              n1,
+              n2,
+              w,
+              csi_report->codebook_subset[w],
+              want_subset[w]);
+      failures++;
+    }
   }
   return failures;
 }
 
-// Rank 2 only, reconfigured from ranks 1 and 2: no PMI widths left for rank 1, no RI field, and the RI decodes to
-// rank 2
+// Ranks 1 and 2, then rank 2 only: no PMI widths left for rank 1, no RI field, and the RI decodes to rank 2
 int test_csi_bitlen_ri_restriction(int n1, int n2)
 {
   nr_csi_report_t csi_report_template[MAX_CSI_REPORTCONFIG] = {0};
+  const nr_csi_report_t *csi_report = &csi_report_template[0];
   NR_CSI_MeasConfig_t *meas = csi_meas_config(n1, n2, 0b11);
   compute_csi_bitlen(meas, csi_report_template);
+  int failures = check_csi_report_template(csi_report, n1, n2, 0b11);
   ASN_STRUCT_FREE(asn_DEF_NR_CSI_MeasConfig, meas);
   meas = csi_meas_config(n1, n2, 0b10);
   compute_csi_bitlen(meas, csi_report_template);
-  const nr_csi_report_t *csi_report = &csi_report_template[0];
-  int failures = check_csi_report_template(csi_report, n1, n2, 0b10);
+  failures += check_csi_report_template(csi_report, n1, n2, 0b10);
   const uint8_t ri_restriction = csi_report->csi_meas_bitlen.ri_restriction;
   const int ri_index = nr_ri_index(ri_restriction, 1);
   if (csi_report->csi_meas_bitlen.ri_bitlen != 0 || ri_index != 0 || nr_ri_from_index(ri_restriction, ri_index) != 1) {

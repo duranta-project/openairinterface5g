@@ -25,8 +25,8 @@ typedef struct {
 #define NR_CSI_PMI_MAX_PORTS 12
 /// Largest rank supported by nr_csi_pmi_type1_single_panel()
 #define NR_CSI_PMI_MAX_RANK 2
-/// 64-bit words of the codebook subset restriction: up to N1 O1 N2 O2 = 96 bits (12 ports, (N1, N2) = (3, 2))
-#define NR_CSI_SUBSET_WORDS 2
+/// 64-bit words of the codebook subset restriction: up to N1 O1 N2 O2 = 256 bits ((N1, N2) = (4, 4) and (8, 2))
+#define NR_CSI_SUBSET_WORDS 4
 
 /**
  * @brief Rank to report under typeI-SinglePanel-ri-Restriction (TS 38.214 Section 5.2.2.2.1).

@@ -115,8 +115,8 @@ class CsiPmi : public ::testing::TestWithParam<Config> {
   }
 };
 
-static const uint64_t all_allowed[NR_CSI_SUBSET_WORDS] = {UINT64_MAX, UINT64_MAX};
-static const uint64_t none_allowed[NR_CSI_SUBSET_WORDS] = {0, 0};
+static const uint64_t all_allowed[NR_CSI_SUBSET_WORDS] = {UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX};
+static const uint64_t none_allowed[NR_CSI_SUBSET_WORDS] = {0};
 
 // A channel matched to a codeword (H = W^H) must select exactly that codeword.
 TEST_P(CsiPmi, Rank1MatchedChannel)

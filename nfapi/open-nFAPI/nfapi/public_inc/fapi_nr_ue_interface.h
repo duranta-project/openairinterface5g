@@ -458,7 +458,7 @@ typedef struct {
   uint8_t codebook_n1;              // N1 of the Type I single-panel codebook used for PMI [3GPP TS 38.214 table 5.2.2.2.1-2], 1 for 2 ports
   uint8_t codebook_n2;              // N2 of the Type I single-panel codebook used for PMI [3GPP TS 38.214 table 5.2.2.2.1-2], 1 for 2 ports
   uint8_t ri_restriction; // bit r: rank r + 1 allowed [3GPP TS 38.214 sec 5.2.2.2.1]
-  uint64_t codebook_subset[2]; // codebook subset restriction, a_k = bit k % 64 of word k / 64 [3GPP TS 38.214 sec 5.2.2.2.1]
+  uint64_t codebook_subset[4]; // codebook subset restriction (256 bits), a_k = bit k % 64 of word k / 64 [3GPP TS 38.214 5.2.2.2.1]
   uint8_t last_trs_slot;            // indicates to PHY if the slot is end of TRS burst
 } fapi_nr_dl_config_csirs_pdu_rel15_t;
 

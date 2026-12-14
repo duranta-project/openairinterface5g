@@ -55,6 +55,14 @@ TEST(CsiPmiGnbRiRestriction, Rank2Only)
   EXPECT_EQ(test_csi_bitlen_ri_restriction(6, 1), 0);
 }
 
+// Report template of 16 to 32 ports, for the UE: the gNB codebook stops below 16 ports
+TEST(CsiPmiGnbRiRestriction, Rank2OnlyMoreThan12Ports)
+{
+  static const int n1_n2[][2] = {{4, 2}, {8, 1}, {4, 3}, {6, 2}, {12, 1}, {4, 4}, {8, 2}, {16, 1}};
+  for (auto &c : n1_n2)
+    EXPECT_EQ(test_csi_bitlen_ri_restriction(c[0], c[1]), 0) << "N1 " << c[0] << " N2 " << c[1];
+}
+
 TEST(CsiPmiGnbRiRestriction, RiIndexRoundTrip)
 {
   EXPECT_EQ(test_ri_index_round_trip(), 0);
