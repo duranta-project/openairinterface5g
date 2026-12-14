@@ -51,9 +51,16 @@
 #include "openair2/SDAP/nr_sdap/nr_sdap.h"
 #include "openair2/SDAP/nr_sdap/nr_sdap_entity.h"
 
-typedef enum { RECONFIG_OK, RECONFIG_FAIL } reconfig_result_t;
+typedef enum { RECONFIG_OK, RECONFIG_FAIL, RECONFIG_IDLE } reconfig_result_t;
 typedef struct {
   reconfig_result_t res;
+  union {
+    // OK has no struct
+    // RLF has no struct
+    struct {
+      NR_Release_Cause_t cause;
+    } idle;
+  };
 } rcfg_ret_t;
 
 // reconfiguration applied cleanly
@@ -67,6 +74,14 @@ typedef struct {
     rcfg_ret_t R = eXpR; \
     if (R.res != RECONFIG_OK) \
       return R; \
+  } while (0)
+
+#define RET_RECONFIG_GOTO_IDLE(cAuSe) \
+  do {                                \
+    return (rcfg_ret_t){              \
+        .res = RECONFIG_IDLE,         \
+        .idle.cause = cAuSe,          \
+    };                                \
   } while (0)
 
 static NR_UE_RRC_INST_t *NR_UE_rrc_inst[MAX_NUM_NR_UE_INST] = {0};
@@ -1054,9 +1069,7 @@ static rcfg_ret_t nr_rrc_process_reconfigurationWithSync(NR_UE_RRC_INST_t *rrc,
   if (!rrc->as_security_activated && !(get_softmodem_params()->phy_test || get_softmodem_params()->do_ra)) {
     // if the AS security is not activated, perform the actions upon going to RRC_IDLE as specified in 5.3.11
     // with the release cause 'other' upon which the procedure ends
-    NR_Release_Cause_t release_cause = OTHER;
-    nr_rrc_going_to_IDLE(rrc, release_cause, NULL);
-    RET_RECONFIG_OK;
+    RET_RECONFIG_GOTO_IDLE(OTHER);
   }
 
   // Clear neighbor cell lists from measurement objects during handover
@@ -2625,6 +2638,8 @@ static int8_t nr_rrc_ue_decode_ccch(NR_UE_RRC_INST_t *rrc, const NRRrcMacCcchDat
          rcfg_ret_t ret = nr_rrc_process_rrcsetup(rrc, dl_ccch_msg->message.choice.c1->choice.rrcSetup);
          if (ret.res == RECONFIG_FAIL)
            handle_rlf_detection(rrc);
+         else if (ret.res == RECONFIG_IDLE)
+           nr_rrc_going_to_IDLE(rrc, ret.idle.cause, NULL);
          else if (ret.res != RECONFIG_OK)
            RRCLOG_E("RRC Setup failed");
          rval = 0;
@@ -3033,6 +3048,8 @@ static int nr_rrc_ue_decode_dcch(NR_UE_RRC_INST_t *rrc,
           rcfg_ret_t ret = nr_rrc_ue_process_rrcReconfiguration(rrc, gNB_indexP, c1->choice.rrcReconfiguration);
           if (ret.res == RECONFIG_FAIL)
             handle_rlf_detection(rrc);
+          else if (ret.res == RECONFIG_IDLE)
+            nr_rrc_going_to_IDLE(rrc, ret.idle.cause, NULL);
           else if (ret.res == RECONFIG_OK)
             nr_rrc_ue_generate_RRCReconfigurationComplete(rrc, Srb_id, c1->choice.rrcReconfiguration->rrc_TransactionIdentifier);
           else
