@@ -1441,10 +1441,7 @@ int x2ap_eNB_handle_ENDC_x2_setup_request(instance_t instance, sctp_assoc_t asso
 	      }
 
 	      else if (ie_GNB_ENDC->id == X2AP_ProtocolIE_ID_id_Globalen_gNB_ID) {
-	        if (ie_GNB_ENDC->value.choice.GlobalGNB_ID.gNB_ID.choice.gNB_ID.size!= 28) {
-	          //TODO: handle case were size != 28 -> notify ? reject ?
-	        }
-	        OCTET_STRING_TO_INT32(&ie_GNB_ENDC->value.choice.GlobalGNB_ID.gNB_ID.choice.gNB_ID,gNB_id);
+	        MACRO_BIT_STRING_TO_GNB_ID(&ie_GNB_ENDC->value.choice.GlobalGNB_ID.gNB_ID.choice.gNB_ID, gNB_id);
 	        X2AP_DEBUG("gNB id: %07x\n", gNB_id);
 
 	        X2AP_DEBUG("Adding gNB to the list of associated gNBs\n");

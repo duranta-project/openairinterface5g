@@ -1224,7 +1224,7 @@ int x2ap_gNB_generate_ENDC_x2_setup_request(
   ie_GNB_ENDC->criticality = X2AP_Criticality_reject;
   ie_GNB_ENDC->value.present = X2AP_En_gNB_ENDCX2SetupReqIEs__value_PR_GlobalGNB_ID;
   ie_GNB_ENDC->value.choice.GlobalGNB_ID.gNB_ID.present = X2AP_GNB_ID_PR_gNB_ID;
-  INT32_TO_OCTET_STRING(instance_p->eNB_id,
+  MACRO_GNB_ID_TO_BIT_STRING(instance_p->eNB_id,
                                &ie_GNB_ENDC->value.choice.GlobalGNB_ID.gNB_ID.choice.gNB_ID);
 
 X2AP_INFO("%d -> %02x%02x%02x\n", instance_p->eNB_id,
