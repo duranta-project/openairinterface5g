@@ -1074,8 +1074,11 @@ static void _nr_rx_sdu_crc(gNB_MAC_INST *gNB_mac,
     UE->mac_stats.NPRB = UE_scheduling_control->ul_harq_processes[crc->harq_id].sched_pusch.rbSize;
 
     int pusch_snrx10 = crc->ul_cqi * 5 - 640 - txpower_calc * 10; // TODO don't log T?
-    if (crc->ul_cqi != 0xff)
+    if (crc->ul_cqi != 0xff) {
       nr_mac_pc_snr(&UE_scheduling_control->pusch_pc, pusch_snrx10, crc->rssi);
+      const float band_snr = pusch_snrx10 / 10.0f + 10 * log10f(UE->mac_stats.NPRB);
+      UE_scheduling_control->pusch_band_snr = 0.9f * UE_scheduling_control->pusch_band_snr + 0.1f * band_snr;
+    }
 
     if (crc->timing_advance != 0xffff)
       UE_scheduling_control->ta_update = crc->timing_advance;
@@ -3152,13 +3155,20 @@ bool nr_ul_check_phr(const nr_ul_sched_params_t *params,
   /* PHR violated, compute two suggestions. Without deltaMCS the MCS does not enter the PUSCH power
      (TS 38.213 §7.1.1): lowering it frees no headroom. */
 
-  /* Suggestion 1: max_mcs_min_rb, reduce RBs first (down to min_rb), then MCS */
+  /* A UE short of headroom sends at P_CMAX whatever the allocation, so its per-PRB SNR falls as 1/rbSize. Shrinking
+     the allocation down to the power target trades bandwidth for SNR, a loss as long as the per-PRB SNR stays decodable:
+     keep the widest allocation whose per-PRB SNR, from the measured SNR over the band, stays above a floor. */
+  const int ul_snr_floor_db = 10; // margin above the default PUSCH DTX threshold (5 dB)
+  const float band_snr = cand->UE->UE_sched_ctrl.pusch_band_snr;
+  const int snr_rb = min(pot.rbSize, (int)powf(10, (band_snr - ul_snr_floor_db) / 10));
+
+  /* Suggestion 1: max_mcs_min_rb, reduce RBs first (down to min_rb or snr_rb), then MCS */
   {
     nr_ul_phr_suggestion_t *s = &advice->max_mcs_min_rb;
     NR_sched_pusch_t p1 = pot;
     int tp = tx_power;
 
-    while (cand->ph < tp && p1.rbSize > params->min_rb
+    while (cand->ph < tp && p1.rbSize > max(params->min_rb, snr_rb)
            && check_sc_fdma_rbsize(current_BWP->transform_precoding, p1.rbSize - 1) >= params->min_rb) {
       p1.rbSize = check_sc_fdma_rbsize(current_BWP->transform_precoding, --p1.rbSize);
       p1.tb_size = nr_compute_tbs(p1.Qm, p1.R, p1.rbSize, p1.tda_info.nrOfSymbols, n_dmrs, 0, 0, p1.nrOfLayers) >> 3;
