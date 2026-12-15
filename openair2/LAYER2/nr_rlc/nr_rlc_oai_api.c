@@ -187,6 +187,21 @@ void nr_mac_rlc_data_ind(const module_id_t  module_idP,
   nr_rlc_defer_free_end();
 }
 
+/* the PDU carries the last byte of an SDU: TS 38.322 6.2.2.3 (UMD) and 6.2.2.4 (AMD), second bit of SI is 0; a TMD PDU is
+ * a whole SDU; an AM STATUS PDU (D/C 0) carries no SDU */
+static bool pdu_ends_sdu(const nr_rlc_entity_t *rb, const uint8_t *pdu)
+{
+  switch (rb->stats.mode) {
+    case NR_RLC_TM:
+      return true;
+    case NR_RLC_UM:
+      return (pdu[0] & 0x40) == 0;
+    case NR_RLC_AM:
+      return (pdu[0] & 0x80) && (pdu[0] & 0x10) == 0;
+  }
+  return false;
+}
+
 int nr_mac_rlc_multi_data_req(const module_id_t module_idP,
                               const uint16_t ue_id,
                               const bool gnb_flagP,
@@ -194,6 +209,7 @@ int nr_mac_rlc_multi_data_req(const module_id_t module_idP,
                               tb_size_t tb_sizeP,
                               char *buffer_pP,
                               tb_size_t *pdu_siz,
+                              bool *ends_sdu,
                               int pdu_siz_len)
 {
   int ret = 0;
@@ -209,6 +225,8 @@ int nr_mac_rlc_multi_data_req(const module_id_t module_idP,
       pdu_siz[0] = rb->generate_pdu(rb, buffer_pP + 3, tb_sizeP - 3);
       if (pdu_siz[0] == 0)
         break;
+      if (ends_sdu)
+        *ends_sdu++ = pdu_ends_sdu(rb, (const uint8_t *)buffer_pP + 3);
       LOG_D(RLC, "MAC PDU created: instance %d channel_idP %d len %d\n", module_idP, channel_idP, pdu_siz[0]);
       // reserve header
       tb_sizeP -= 3 + pdu_siz[0];
