@@ -990,47 +990,24 @@ void nr_pdcp_count_reset(ue_id_t ue_id, rb_id_t rb_id)
   nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
 }
 
-bool pdcp_srb_process_pdu(uint32_t ue_id, int rb_id, uint8_t *buffer, int size, uint32_t *rcvd_count_ret)
+/** @brief Process one SRB PDCP PDU under a single PDCP lock.
+ *
+ * Deciphers and integrity-checks the PDU (in place in @p buffer), stores it,
+ * and returns the SDUs that became deliverable in COUNT order (possibly more
+ * than one if this PDU filled a gap). The caller owns the returned list and
+ * must release each element with nr_pdcp_free_sdu().
+ * @return list of SDUs, or NULL if none is deliverable (error, duplicate or gap) */
+nr_pdcp_sdu_t *nr_pdcp_srb_recv_pdu(ue_id_t ue_id, int srb_id, uint8_t *buffer, int size)
 {
+  nr_pdcp_sdu_t *sdus = NULL;
   nr_pdcp_manager_lock(nr_pdcp_ue_manager);
   nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
-  nr_pdcp_entity_t *rb = nr_pdcp_get_rb(ue, rb_id, 1);
-  if (rb == NULL) {
-    LOG_E(PDCP, "srb %d not found for ue %d\n", rb_id, ue_id);
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
-    return false;
-  }
-  bool ret = nr_pdcp_entity_process_pdu_decode(rb, buffer, size, rcvd_count_ret);
+  nr_pdcp_entity_t *rb = nr_pdcp_get_rb(ue, srb_id, true);
+  uint32_t rcvd_count;
+  if (rb == NULL)
+    LOG_E(PDCP, "SRB %d not found for UE %ld\n", srb_id, ue_id);
+  else if (nr_pdcp_entity_process_pdu_decode(rb, buffer, size, &rcvd_count))
+    sdus = nr_pdcp_entity_srb_detach_in_order(rb, rcvd_count);
   nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
-  return ret;
-}
-
-bool pdcp_srb_retrieve_sdu(uint32_t ue_id, int rb_id, uint8_t *out_buffer, int *out_size, nr_pdcp_integrity_data_t *out_msg_integrity, uint32_t *rcvd_count)
-{
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
-  nr_pdcp_entity_t *rb = nr_pdcp_get_rb(ue, rb_id, 1);
-  if (rb == NULL) {
-    LOG_E(PDCP, "srb %d not found for ue %d\n", rb_id, ue_id);
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
-    return false;
-  }
-  bool ret = nr_pdcp_entity_process_pdu_retrieve(rb, out_buffer, out_size, out_msg_integrity, rcvd_count);
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
-  return ret;
-}
-
-void pdcp_srb_finalize(uint32_t ue_id, int rb_id)
-{
-  nr_pdcp_manager_lock(nr_pdcp_ue_manager);
-  nr_pdcp_ue_t *ue = nr_pdcp_manager_get_ue(nr_pdcp_ue_manager, ue_id);
-  nr_pdcp_entity_t *rb = nr_pdcp_get_rb(ue, rb_id, 1);
-  if (rb == NULL) {
-    LOG_E(PDCP, "srb %d not found for ue %d\n", rb_id, ue_id);
-    nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
-    return;
-  }
-  nr_pdcp_entity_process_pdu_finalize(rb);
-  nr_pdcp_manager_unlock(nr_pdcp_ue_manager);
-  return;
+  return sdus;
 }

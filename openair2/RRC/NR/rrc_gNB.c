@@ -3834,27 +3834,20 @@ static void rrc_gNB_process_raw_pdcp(gNB_RRC_INST *rrc, const f1ap_ul_rrc_messag
   if (!validate_gnb_cu_du_ue_id(msg->gNB_CU_ue_id, msg->gNB_DU_ue_id))
     return;
 
-  uint8_t pdcp_processed[9000];
-  nr_pdcp_integrity_data_t integrity;
-  uint32_t rcvd_count = 0;
-  bool ret = pdcp_srb_process_pdu(msg->gNB_CU_ue_id, msg->srb_id, msg->rrc_container, msg->rrc_container_length, &rcvd_count);
-  if (!ret)
-    return;
-  while (ret) {
-    int out_size = 9000;
-    ret = pdcp_srb_retrieve_sdu(msg->gNB_CU_ue_id, msg->srb_id, pdcp_processed, &out_size, &integrity, &rcvd_count);
-    if (ret && out_size != 0) {
-      f1ap_ul_rrc_message_t tmp = {
-        .gNB_CU_ue_id = msg->gNB_CU_ue_id,
-        .gNB_DU_ue_id = msg->gNB_DU_ue_id,
-        .srb_id = msg->srb_id,
-        .rrc_container = pdcp_processed,
-        .rrc_container_length = out_size
-      };
-      (void)rrc_gNB_decode_dcch(rrc, &tmp);
-    }
+  nr_pdcp_sdu_t *sdu = nr_pdcp_srb_recv_pdu(msg->gNB_CU_ue_id, msg->srb_id, msg->rrc_container, msg->rrc_container_length);
+  while (sdu != NULL) {
+    nr_pdcp_sdu_t *next = sdu->next;
+    f1ap_ul_rrc_message_t tmp = {
+      .gNB_CU_ue_id = msg->gNB_CU_ue_id,
+      .gNB_DU_ue_id = msg->gNB_DU_ue_id,
+      .srb_id = msg->srb_id,
+      .rrc_container = (uint8_t *)sdu->buffer,
+      .rrc_container_length = sdu->size
+    };
+    (void)rrc_gNB_decode_dcch(rrc, &tmp);
+    nr_pdcp_free_sdu(sdu);
+    sdu = next;
   }
-  pdcp_srb_finalize(msg->gNB_CU_ue_id, msg->srb_id);
 }
 
 static void print_meas_result_quantity(FILE *f, const NR_MeasQuantityResults_t *mqr)

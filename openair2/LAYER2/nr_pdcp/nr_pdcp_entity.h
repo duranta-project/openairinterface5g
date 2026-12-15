@@ -221,10 +221,6 @@ void nr_pdcp_deliver_all_sdus(nr_pdcp_entity_t *entity);
 bool nr_pdcp_entity_process_pdu_decode(nr_pdcp_entity_t *entity,
                                        uint8_t *buffer, int size,
                                        uint32_t *rcvd_count_ret);
-bool nr_pdcp_entity_process_pdu_retrieve(nr_pdcp_entity_t *entity,
-                                         uint8_t *out_buffer, int *out_size,
-                                         nr_pdcp_integrity_data_t *out_msg_integrity,
-                                         uint32_t *rcvd_count);
-void nr_pdcp_entity_process_pdu_finalize(nr_pdcp_entity_t *entity);
+nr_pdcp_sdu_t *nr_pdcp_entity_srb_detach_in_order(nr_pdcp_entity_t *entity, uint32_t rcvd_count);
 
 #endif /* _NR_PDCP_ENTITY_H_ */

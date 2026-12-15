@@ -53,9 +53,8 @@ static void rx_list_add(nr_pdcp_entity_t *entity, nr_pdcp_sdu_t *sdu)
   }
 }
 
-/* special path for SRBs: the three functions nr_pdcp_entity_process_pdu_decode,
- * nr_pdcp_entity_process_pdu_retrieve and nr_pdcp_entity_process_pdu_finalize
- * replace the function nr_pdcp_entity_recv_pdu.
+/* special path for SRBs: nr_pdcp_entity_process_pdu_decode and
+ * nr_pdcp_entity_srb_detach_in_order replace the function nr_pdcp_entity_recv_pdu.
  * This is to ensure full processing of an RRC message before starting
  * the next message.
  * Note: this code is incompatible with t-reordering not set to "infinity"
@@ -205,56 +204,32 @@ bool nr_pdcp_entity_process_pdu_decode(nr_pdcp_entity_t *entity,
   return true;
 }
 
-/* same as second part of recv_pdu, retrieves the head of PDCP RX list if possible
- * has to be called repeatedly as long as it returns true
- * returns false if no data was retrieved
- * out_size is input/output
- *     in input it tells the maximum size that can go into out_buffer
- *     in output it tells the actual size that was put (may be 0 if output buffer
- *     is too small and then nothing is put in output buffer)
- * since rcvd_count is updated in the loop of nr_pdcp_entity_recv_pdu(), it is
- * passed as input/output to mimic the same functionality
- */
-bool nr_pdcp_entity_process_pdu_retrieve(nr_pdcp_entity_t *entity,
-                                         uint8_t *out_buffer, int *out_size,
-                                         nr_pdcp_integrity_data_t *out_msg_integrity,
-                                         uint32_t *rcvd_count)
+/* Second part of recv_pdu for SRBs: if rcvd_count == RX_DELIV, detach the
+ * consecutive run of SDUs starting at RX_DELIV from rx_list and advance RX_DELIV
+ * past it (TS 38.323 §5.2.2.1), then update t-Reordering. Instead of calling
+ * deliver_sdu(), the run is returned in COUNT order; the caller owns it and
+ * frees each element with nr_pdcp_free_sdu(). Returns NULL if nothing can be
+ * delivered. */
+nr_pdcp_sdu_t *nr_pdcp_entity_srb_detach_in_order(nr_pdcp_entity_t *entity, uint32_t rcvd_count)
 {
-  bool data_was_retrieved = false;
+  nr_pdcp_sdu_t *head = NULL;
 
-  if (*rcvd_count == entity->rx_deliv) {
+  if (rcvd_count == entity->rx_deliv && entity->rx_list != NULL && entity->rx_list->count == rcvd_count) {
+    head = entity->rx_list;
+    nr_pdcp_sdu_t *last = NULL;
     uint32_t count = entity->rx_deliv;
-    if (entity->rx_list != NULL && count == entity->rx_list->count) {
-      nr_pdcp_sdu_t *cur = entity->rx_list;
-      if (cur->size > *out_size) {
-        LOG_E(PDCP, "ignore oversized PDCP data\n");
-        *out_size = 0;
-      } else {
-        memcpy(out_buffer, cur->buffer, cur->size);
-        *out_size = cur->size;
-        memcpy(out_msg_integrity, &cur->msg_integrity, sizeof(nr_pdcp_integrity_data_t));
-      }
-      entity->rx_list = cur->next;
+    for (nr_pdcp_sdu_t *cur = head; cur != NULL && cur->count == count; cur = cur->next) {
       entity->rx_size -= cur->size;
       entity->stats.txsdu_pkts++;
       entity->stats.txsdu_bytes += cur->size;
-
-      nr_pdcp_free_sdu(cur);
+      last = cur;
       count++;
-      data_was_retrieved = true;
-      *rcvd_count = count;
     }
+    entity->rx_list = last->next;
+    last->next = NULL;
     entity->rx_deliv = count;
   }
 
-  return data_was_retrieved;
-}
-
-/* same as third part of recv_pdu, update t-reordering
- * not really necessary, t-reordering has to be "infinity" for this to work properly
- */
-void nr_pdcp_entity_process_pdu_finalize(nr_pdcp_entity_t *entity)
-{
   if (entity->t_reordering_start != 0 && entity->rx_deliv >= entity->rx_reord) {
     /* stop and reset t-Reordering */
     entity->t_reordering_start = 0;
@@ -264,6 +239,8 @@ void nr_pdcp_entity_process_pdu_finalize(nr_pdcp_entity_t *entity)
     entity->rx_reord = entity->rx_next;
     entity->t_reordering_start = entity->t_current;
   }
+
+  return head;
 }
 
 static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,

@@ -3428,20 +3428,13 @@ static void nr_rrc_handle_meas_indication(NR_UE_RRC_INST_t *rrc, NRRrcMacMeasDat
 
 static void nr_rrc_ue_process_raw_pdcp(NR_UE_RRC_INST_t *rrc, NRRrcRawPdcp *msg)
 {
-  uint8_t pdcp_processed[9000];
-  nr_pdcp_integrity_data_t integrity;
-  uint32_t rcvd_count = 0;
-  bool ret = pdcp_srb_process_pdu(msg->ue_id, msg->rb_id, msg->buffer, msg->buffer_size, &rcvd_count);
-  if (!ret)
-    return;
-  while (ret) {
-    int out_size = 9000;
-    ret = pdcp_srb_retrieve_sdu(msg->ue_id, msg->rb_id, pdcp_processed, &out_size, &integrity, &rcvd_count);
-    if (ret && out_size != 0) {
-      nr_rrc_ue_decode_dcch(rrc, msg->rb_id, pdcp_processed, out_size, 0 /* unused */, &integrity);
-    }
+  nr_pdcp_sdu_t *sdu = nr_pdcp_srb_recv_pdu(msg->ue_id, msg->rb_id, msg->buffer, msg->buffer_size);
+  while (sdu != NULL) {
+    nr_pdcp_sdu_t *next = sdu->next;
+    nr_rrc_ue_decode_dcch(rrc, msg->rb_id, (uint8_t *)sdu->buffer, sdu->size, 0 /* unused */, &sdu->msg_integrity);
+    nr_pdcp_free_sdu(sdu);
+    sdu = next;
   }
-  pdcp_srb_finalize(msg->ue_id, msg->rb_id);
 }
 
 void *rrc_nrue_task(void *args_p)
