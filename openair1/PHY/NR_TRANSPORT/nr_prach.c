@@ -275,8 +275,10 @@ void nr_prach_rb_mask_update(PHY_VARS_gNB *gNB, const prach_item_t *prach)
   const int nb_prb = (L_RA * df_ra + 12 * df_pusch - 1) / (12 * df_pusch);
   uint16_t symb_mask = (1 << NR_SYMBOLS_PER_SLOT) - 1; // long formats span whole slots
   if (fmt >= 4) {
-    // the preambles are only in the num_prach_ocas time occasions, whatever the number of beams
-    int end = prach_pdu->prach_start_symbol + n_symb * prach_pdu->num_prach_ocas;
+    /* the preambles are only in the num_prach_ocas time occasions, whatever the number of beams. An occasion spans
+       exactly n_symb OFDM symbols at the UE (TS 38.211 §5.3.2), but a preamble is sent without timing advance: it
+       reaches the gNB late by the round trip time, into the symbol after the occasions */
+    int end = prach_pdu->prach_start_symbol + n_symb * prach_pdu->num_prach_ocas + 1;
     if (end > NR_SYMBOLS_PER_SLOT)
       end = NR_SYMBOLS_PER_SLOT;
     symb_mask = SL_to_bitmap(prach_pdu->prach_start_symbol, end - prach_pdu->prach_start_symbol);
