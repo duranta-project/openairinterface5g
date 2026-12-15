@@ -364,6 +364,7 @@ typedef struct
   nfapi_nr_ue_ul_beamforming_t beamforming;
   //OAI specific
   int16_t tx_power;
+  int power_headroom; // TS 38.213 §7.7.1: P_CMAX minus the PUSCH power before the P_CMAX limit, negative when limited
   fapi_nr_tx_request_body_t tx_request_body;
 } nfapi_nr_ue_pusch_pdu_t;
 

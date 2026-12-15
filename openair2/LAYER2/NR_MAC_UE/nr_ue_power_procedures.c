@@ -445,7 +445,8 @@ int get_pusch_tx_power_ue(NR_UE_MAC_INST_t *mac,
                           uint32_t sum_bits_in_codeblocks,
                           int delta_pusch,
                           bool is_rar_tx_retx,
-                          bool transform_precoding)
+                          bool transform_precoding,
+                          int *headroom)
 {
   LOG_D(NR_MAC,
         "PUSCH tx power determination num_rb=%d start_prb=%d nb_symb_sch=%u nb_dmrs_prb=%u nb_ptrs_prb=%u Qm=%u R= %u "
@@ -577,7 +578,10 @@ int get_pusch_tx_power_ue(NR_UE_MAC_INST_t *mac,
         alpha * pathloss,
         DELTA_TF,
         f_b_f_c);
-  return min(P_CMAX, P_O_PUSCH + M_pusch_component + alpha * pathloss + DELTA_TF + f_b_f_c);
+  const int power = P_O_PUSCH + M_pusch_component + alpha * pathloss + DELTA_TF + f_b_f_c;
+  // a PHY sending at a fixed amplitude is never power limited: a negative headroom would only shrink the UL allocation
+  *headroom = mac->phy_applies_ul_power ? P_CMAX - power : max(0, P_CMAX - power);
+  return min(P_CMAX, power);
 }
 
 int get_srs_tx_power_ue(NR_UE_MAC_INST_t *mac,
