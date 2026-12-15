@@ -1133,7 +1133,8 @@ static void generate_dl_mac_pdu(gNB_MAC_INST *mac,
           continue;
 
         tb_size_t pdu_siz[MAX_NUM_DATA_REQ];
-        int num = nr_mac_rlc_multi_data_req(module_id, rnti, true, lcid, bufEnd - buf, (char *)buf, pdu_siz, sizeofArray(pdu_siz));
+        int num =
+            nr_mac_rlc_multi_data_req(module_id, rnti, true, lcid, bufEnd - buf, (char *)buf, pdu_siz, NULL, sizeofArray(pdu_siz));
         DevAssert(num <= sizeofArray(pdu_siz));
 
         sdus += num;
