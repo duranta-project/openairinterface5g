@@ -830,6 +830,14 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
   NR_ServingCellConfigCommon_t *scc = cell->common_channels.ServingCellConfigCommon;
   NR_RA_t *ra = UE->ra;
 
+  // CFRA: a UE that missed the RAR does not transmit on its grant and selects its dedicated preamble
+  // again (TS 38.321 §5.1.4, §5.1.2), so on PUSCH DTX keep the RA process for the repeated preamble
+  if (ra->cfra && (rx->pdu == NULL || rx->pdu_length == 0) && rx->rssi == 0) {
+    LOG_W(NR_MAC, "UE %04x: PUSCH DTX on CFRA RAR grant, waiting for the dedicated preamble again\n", UE->rnti);
+    ra->ra_state = nrRA_gNB_IDLE;
+    return;
+  }
+
   // CFRA: we scheduled Msg3 (which does not exist in CFRA, see also
   // nr_generate_Msg2()). We did not mark RA as complete right away, as the
   // DLSCH scheduler might schedule in the same slot as Msg2 if RLC has data
@@ -926,6 +934,15 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
   if (crnti != 0) { // 3GPP TS 38.321 Table 7.1-1: RNTI values, RNTI 0x0000: N/A
     // Replace the current UE by the UE identified by C-RNTI
     NR_UE_info_t *old_UE = find_connected_nr_ue(&mac->UE_info, crnti);
+    // a CFRA UE completed RA on the RAR even if its PUSCH on the RAR grant was not received (TS 38.321 §5.1.4)
+    NR_UE_info_t *cfra_UE = old_UE ? NULL : find_ra_ue(&mac->UE_info, crnti);
+    if (cfra_UE && cfra_UE->ra->cfra) {
+      nr_mac_clean_cellgroup(cfra_UE->CellGroup);
+      if (transition_ra_connected_nr_ue(mac, cfra_UE))
+        old_UE = cfra_UE;
+      else
+        release_nr_ue_inst(&mac->UE_info.uid_allocator, cfra_UE);
+    }
     if (!old_UE) {
       // The UE identified by C-RNTI no longer exists at the gNB
       // Let's abort the current RA, so the UE will trigger a new RA later but using RRCSetupRequest instead. A better
