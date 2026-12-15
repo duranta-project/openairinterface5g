@@ -352,9 +352,10 @@ uint32_t pullarray16(uint8_t **in, uint16_t out[], uint32_t max_len, uint32_t le
 
   if ((end - (*in)) >= sizeof(uint16_t) * len) {
 #if FAPI_BYTES_NEEDS_BSWAP
-    const uint16_t *src = (const uint16_t *)(*in);
     for (uint32_t idx = 0; idx < len; ++idx) {
-      out[idx] = __builtin_bswap16(src[idx]);
+      uint16_t tmp;
+      memcpy(&tmp, *in + idx * sizeof(uint16_t), sizeof(uint16_t));
+      out[idx] = __builtin_bswap16(tmp);
     }
 #else
     memcpy(out, *in, len * sizeof(uint16_t));
@@ -381,9 +382,10 @@ uint32_t pullarrays16(uint8_t **in, int16_t out[], uint32_t max_len, uint32_t le
 
   if ((end - (*in)) >= sizeof(uint16_t) * len) {
 #if FAPI_BYTES_NEEDS_BSWAP
-    const int16_t *src = (const int16_t *)(*in);
     for (uint32_t idx = 0; idx < len; ++idx) {
-      out[idx] = (int16_t)__builtin_bswap16(src[idx]);
+      uint16_t tmp;
+      memcpy(&tmp, *in + idx * sizeof(uint16_t), sizeof(uint16_t));
+      out[idx] = (int16_t)__builtin_bswap16(tmp);
     }
 #else
     memcpy(out, *in, len * sizeof(int16_t));
@@ -409,9 +411,9 @@ uint32_t pusharray16(const uint16_t in[], uint32_t max_len, uint32_t len, uint8_
 
   if ((end - (*out)) >= sizeof(uint16_t) * len) {
 #if FAPI_BYTES_NEEDS_BSWAP
-    uint16_t *dst = (uint16_t *)(*out);
     for (uint32_t idx = 0; idx < len; ++idx) {
-      dst[idx] = __builtin_bswap16(in[idx]);
+      uint16_t swapped = __builtin_bswap16(in[idx]);
+      memcpy(*out + idx * sizeof(uint16_t), &swapped, sizeof(uint16_t));
     }
 #else
     memcpy(*out, in, len * sizeof(uint16_t));
@@ -437,9 +439,9 @@ uint32_t pusharrays16(int16_t in[], uint32_t max_len, uint32_t len, uint8_t **ou
 
   if ((end - (*out)) >= sizeof(uint16_t) * len) {
 #if FAPI_BYTES_NEEDS_BSWAP
-    int16_t *dst = (int16_t *)(*out);
     for (uint32_t idx = 0; idx < len; ++idx) {
-      dst[idx] = (int16_t)__builtin_bswap16(in[idx]);
+      uint16_t swapped = __builtin_bswap16((uint16_t)in[idx]);
+      memcpy(*out + idx * sizeof(int16_t), &swapped, sizeof(int16_t));
     }
 #else
     memcpy(*out, in, len * sizeof(int16_t));
@@ -470,9 +472,10 @@ uint32_t pullarray32(uint8_t **values_to_pull,
 
   if ((out_end - (*values_to_pull)) >= sizeof(uint32_t) * num_values_to_pull) {
 #if FAPI_BYTES_NEEDS_BSWAP
-    const uint32_t *src = (const uint32_t *)(*values_to_pull);
     for (uint32_t idx = 0; idx < num_values_to_pull; ++idx) {
-      out[idx] = __builtin_bswap32(src[idx]);
+      uint32_t tmp;
+      memcpy(&tmp, *values_to_pull + idx * sizeof(uint32_t), sizeof(uint32_t));
+      out[idx] = __builtin_bswap32(tmp);
     }
 #else
     memcpy(out, *values_to_pull, num_values_to_pull * sizeof(uint32_t));
@@ -499,9 +502,10 @@ uint32_t pullarrays32(uint8_t **in, int32_t out[], uint32_t max_len, uint32_t le
 
   if ((end - (*in)) >= sizeof(uint32_t) * len) {
 #if FAPI_BYTES_NEEDS_BSWAP
-    const int32_t *src = (const int32_t *)(*in);
     for (uint32_t idx = 0; idx < len; ++idx) {
-      out[idx] = (int32_t)__builtin_bswap32(src[idx]);
+      uint32_t tmp;
+      memcpy(&tmp, *in + idx * sizeof(int32_t), sizeof(int32_t));
+      out[idx] = (int32_t)__builtin_bswap32(tmp);
     }
 #else
     memcpy(out, *in, len * sizeof(int32_t));
@@ -531,9 +535,9 @@ uint32_t pusharray32(const uint32_t *values_to_push,
 
   if ((out_end - (*out)) >= sizeof(uint32_t) * num_values_to_push) {
 #if FAPI_BYTES_NEEDS_BSWAP
-    uint32_t *dst = (uint32_t *)(*out);
     for (uint32_t idx = 0; idx < num_values_to_push; ++idx) {
-      dst[idx] = __builtin_bswap32(values_to_push[idx]);
+      uint32_t swapped = __builtin_bswap32(values_to_push[idx]);
+      memcpy(*out + idx * sizeof(uint32_t), &swapped, sizeof(uint32_t));
     }
 #else
     memcpy(*out, values_to_push, num_values_to_push * sizeof(uint32_t));
@@ -559,9 +563,9 @@ uint32_t pusharrays32(int32_t in[], uint32_t max_len, uint32_t len, uint8_t **ou
 
   if ((end - (*out)) >= sizeof(uint32_t) * len) {
 #if FAPI_BYTES_NEEDS_BSWAP
-    int32_t *dst = (int32_t *)(*out);
     for (uint32_t idx = 0; idx < len; ++idx) {
-      dst[idx] = (int32_t)__builtin_bswap32(in[idx]);
+      uint32_t swapped = __builtin_bswap32((uint32_t)in[idx]);
+      memcpy(*out + idx * sizeof(int32_t), &swapped, sizeof(int32_t));
     }
 #else
     memcpy(*out, in, len * sizeof(int32_t));
