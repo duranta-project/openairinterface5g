@@ -873,6 +873,8 @@ typedef struct {
   float pdcch_cl_adjust;
 
   nr_power_control_t pusch_pc;
+  /// average of PUSCH SNR + 10log10(rbSize), in dB: does not depend on the allocation of a UE at P_CMAX
+  float pusch_band_snr;
   nr_power_control_t pucch_pc;
 
   /// aperiodic CSI: report requested in the DCI 0_1 of the PUSCH of frame.slot, and slot (frame * slots + slot) of the
