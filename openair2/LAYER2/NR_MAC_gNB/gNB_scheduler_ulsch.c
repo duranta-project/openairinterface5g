@@ -3149,7 +3149,8 @@ bool nr_ul_check_phr(const nr_ul_sched_params_t *params,
   if (cand->ph >= tx_power)
     return true; /* allocation respects PHR */
 
-  /* PHR violated, compute two suggestions */
+  /* PHR violated, compute two suggestions. Without deltaMCS the MCS does not enter the PUSCH power
+     (TS 38.213 §7.1.1): lowering it frees no headroom. */
 
   /* Suggestion 1: max_mcs_min_rb, reduce RBs first (down to min_rb), then MCS */
   {
@@ -3163,7 +3164,7 @@ bool nr_ul_check_phr(const nr_ul_sched_params_t *params,
       p1.tb_size = nr_compute_tbs(p1.Qm, p1.R, p1.rbSize, p1.tda_info.nrOfSymbols, n_dmrs, 0, 0, p1.nrOfLayers) >> 3;
       tp = compute_ph_rb_factor(current_BWP->scs, p1.rbSize) + (hasDeltaMCS ? compute_ph_mcs_factor(&p1) : 0);
     }
-    while (cand->ph < tp && p1.mcs > 0) {
+    while (hasDeltaMCS && cand->ph < tp && p1.mcs > 0) {
       p1.mcs--;
       update_ul_ue_R_Qm(p1.mcs, current_BWP->mcs_table, current_BWP->pusch_Config, &p1.R, &p1.Qm);
       p1.tb_size = nr_compute_tbs(p1.Qm, p1.R, p1.rbSize, p1.tda_info.nrOfSymbols, n_dmrs, 0, 0, p1.nrOfLayers) >> 3;
@@ -3180,7 +3181,7 @@ bool nr_ul_check_phr(const nr_ul_sched_params_t *params,
     NR_sched_pusch_t p2 = pot;
     int tp = tx_power;
 
-    while (cand->ph < tp && p2.mcs > 0) {
+    while (hasDeltaMCS && cand->ph < tp && p2.mcs > 0) {
       p2.mcs--;
       update_ul_ue_R_Qm(p2.mcs, current_BWP->mcs_table, current_BWP->pusch_Config, &p2.R, &p2.Qm);
       p2.tb_size = nr_compute_tbs(p2.Qm, p2.R, p2.rbSize, p2.tda_info.nrOfSymbols, n_dmrs, 0, 0, p2.nrOfLayers) >> 3;
