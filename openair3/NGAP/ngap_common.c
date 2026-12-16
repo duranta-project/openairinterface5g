@@ -181,9 +181,9 @@ ngap_ambr_t decode_ngap_UEAggregateMaximumBitRate(const NGAP_UEAggregateMaximumB
 nssai_t decode_ngap_nssai(const NGAP_S_NSSAI_t *in)
 {
   nssai_t nssai = {0};
-  OCTET_STRING_TO_INT8(&in->sST, nssai.sst);
+  UNPACK_OCTET_STRING(&in->sST, nssai.sst, 1);
   if (in->sD != NULL) {
-    BUFFER_TO_INT24(in->sD->buf, nssai.sd);
+    UNPACK_OCTET_STRING(in->sD, nssai.sd, 3);
   } else {
     nssai.sd = 0xffffff;
   }
@@ -321,7 +321,7 @@ static gtpu_tunnel_t decode_TNLInformation(const NGAP_GTPTunnel_t *gTPTunnel_p)
   memcpy(out.addr.buffer, gTPTunnel_p->transportLayerAddress.buf, gTPTunnel_p->transportLayerAddress.size);
   out.addr.length = gTPTunnel_p->transportLayerAddress.size - gTPTunnel_p->transportLayerAddress.bits_unused;
   // GTP tunnel endpoint ID
-  OCTET_STRING_TO_INT32(&gTPTunnel_p->gTP_TEID, out.teid);
+  UNPACK_OCTET_STRING(&gTPTunnel_p->gTP_TEID, out.teid, 4);
   return out;
 }
 

@@ -10,7 +10,7 @@
 #include "common/utils/assertions.h" // AssertFatal, DevAssert
 #include "common/utils/utils.h" // malloc_or_fail, calloc_or_fail
 #include "common/utils/ds/byte_array.h" // create_byte_array
-#include "conversions.h" // TBCD_TO_MCC_MNC, OCTET_STRING_TO_INT*
+#include "conversions.h" // TBCD_TO_MCC_MNC, UNPACK_OCTET_STRING
 #include "ngap_common.h" // NGAP_ERROR, NGAP_DEBUG, ngap_messages_types.h
 #include "ngap_interface_management.h" // encode/decode/eq Error Indication
 #include "ngap_gNB_paging.h" // encode_ng_paging, decode_ng_paging, free_ng_paging

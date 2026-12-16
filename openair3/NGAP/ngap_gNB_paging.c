@@ -151,7 +151,7 @@ int decode_ng_paging(ngap_paging_ind_t *out, const NGAP_NGAP_PDU_t *pdu)
     const struct NGAP_FiveG_S_TMSI *fiveG_S_TMSI = ie->value.choice.UEPagingIdentity.choice.fiveG_S_TMSI;
     s_tmsi->amf_set_id = BIT_STRING_to_uint16(&fiveG_S_TMSI->aMFSetID);
     s_tmsi->amf_pointer = BIT_STRING_to_uint8(&fiveG_S_TMSI->aMFPointer);
-    OCTET_STRING_TO_INT32(&fiveG_S_TMSI->fiveG_TMSI, s_tmsi->m_tmsi);
+    UNPACK_OCTET_STRING(&fiveG_S_TMSI->fiveG_TMSI, s_tmsi->m_tmsi, 4);
   } else {
     NGAP_ERROR("Unsupported UE Paging Identity type\n");
     return -1;
@@ -174,7 +174,7 @@ int decode_ng_paging(ngap_paging_ind_t *out, const NGAP_NGAP_PDU_t *pdu)
     const NGAP_TAI_t *tai = &item_p->tAI;
     nr_tai_t *tai_out = &out->tai_list[i];
     TBCD_TO_MCC_MNC(&tai->pLMNIdentity, tai_out->plmn.mcc, tai_out->plmn.mnc, tai_out->plmn.mnc_digit_length);
-    OCTET_STRING_TO_INT24(&tai->tAC, tai_out->tac);
+    UNPACK_OCTET_STRING(&tai->tAC, tai_out->tac, 3);
     NGAP_DEBUG("TAI[%d] for paging: MCC=%03d, MNC=%0*d, TAC=%d\n",
                i,
                tai_out->plmn.mcc,

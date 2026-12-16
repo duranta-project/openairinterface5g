@@ -268,7 +268,7 @@ static int ngap_gNB_handle_ng_setup_response(sctp_assoc_t assoc_id, uint16_t str
       NGAP_SliceSupportItem_t *slice_support_item_p = plmn_support_item_p->sliceSupportList.list.array[j];
       uint8_t sst;
       uint8_t sd[3] = {0};
-      OCTET_STRING_TO_INT8(&slice_support_item_p->s_NSSAI.sST, sst);
+      UNPACK_OCTET_STRING(&slice_support_item_p->s_NSSAI.sST, sst, 1);
 
       if (slice_support_item_p->s_NSSAI.sD != NULL) {
         memcpy(sd, slice_support_item_p->s_NSSAI.sD->buf, sizeof(sd));

@@ -114,9 +114,9 @@ nssai_t decode_nssai(const F1AP_SNSSAI_t *nssai)
 {
   // see 23.003 sec. 28.4.2: 0xffffff means "no SD"
   nssai_t dec = { .sd = 0xffffff, };
-  OCTET_STRING_TO_INT8(&nssai->sST, dec.sst);
+  UNPACK_OCTET_STRING(&nssai->sST, dec.sst, 1);
   if (nssai->sD != NULL)
-    OCTET_STRING_TO_INT24(nssai->sD, dec.sd);
+    UNPACK_OCTET_STRING(nssai->sD, dec.sd, 3);
   return dec;
 }
 

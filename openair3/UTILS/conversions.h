@@ -21,47 +21,27 @@ static inline void pack_be(uint64_t x, uint8_t *buf, size_t n)
     buf[i] = (x >> (8 * (n - 1 - i))) & 0xff;
 }
 
-# define ntoh_int32_buf(bUF)        \
-    ((uint32_t)(*((uint8_t*)bUF)) << 24) | ((*((uint8_t*)bUF + 1)) << 16) | ((*((uint8_t*)bUF + 2)) << 8)   \
-  | (*((uint8_t*)bUF + 3))
-
-#define ntoh_int24_buf(bUF) \
-  ((*(uint8_t*)bUF << 16) | ((*((uint8_t*)bUF + 1)) << 8) | (*((uint8_t*)bUF + 2)))
-
-#define BUFFER_TO_INT8(buf, x) (x = ((buf)[0]))
-
-/* Convert an array of char containing vALUE to x */
-#define BUFFER_TO_INT16(buf, x) \
-do {                            \
-    x = ((buf)[0] << 8)  |      \
-        ((buf)[1]);             \
-} while(0)
-
-/* Convert an array of char containing vALUE to x */
-#define BUFFER_TO_INT24(buf, x) \
-do {                            \
-    x = ((buf)[0] << 16)  |     \
-        ((buf)[1] << 8  )   |   \
-        ((buf)[2]);             \
-} while(0)
-
-/* Convert an array of char containing vALUE to x */
-#define BUFFER_TO_INT32(buf, x) \
-do {                            \
-    x = (((uint32_t)(buf)[0]) << 24) |      \
-        (((uint32_t)(buf)[1]) << 16) |      \
-        (((uint32_t)(buf)[2]) << 8)  |      \
-        (((uint32_t)(buf)[3]));             \
-} while(0)
-
-/* Convert an array of char containing vALUE to x */
-#define BUFFER_TO_UINT32(buf, x)    \
-  do {                              \
- x =   (((uint32_t)((buf)[0])) << 24) |              \
-       (((uint32_t)((buf)[1])) << 16) |      \
-       (((uint32_t)((buf)[2])) << 8)  |      \
-       (((uint32_t)((buf)[3])));        \
-  } while (0)
+/* Read the low n octets of buf[] most-significant first into a uint64_t (n in [1..8]) */
+static inline uint64_t unpack_be(const uint8_t *buf, size_t n)
+{
+  DevAssert(n >= 1 && n <= 8);
+  if (n == 4) {
+    /* Load 4 BE octets via memcpy so unaligned buf is safe. */
+    uint32_t x;
+    memcpy(&x, buf, sizeof(x));
+#if !defined(__BYTE_ORDER__) || !defined(__ORDER_LITTLE_ENDIAN__) || !defined(__ORDER_BIG_ENDIAN__)
+#error "Compiler byte order definitions are required"
+#elif __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    return __builtin_bswap32(x);
+#elif __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    return x;
+#endif
+  }
+  uint64_t x = 0;
+  for (size_t i = 0; i < n; i++)
+    x = (x << 8) | buf[i];
+  return x;
+}
 
 /* Pack an integer into asn1c OCTET STRING fields as n big-endian octets (n in [1..8]). */
 static inline void pack_octet_string(uint64_t x, uint8_t **buf, size_t *size, size_t n)
@@ -74,8 +54,22 @@ static inline void pack_octet_string(uint64_t x, uint8_t **buf, size_t *size, si
   *size = n;
 }
 
-/* Pack an integer into an asn1c OCTET STRING as n big-endian octets (n in [1..8]) */
+/* Unpack an asn1c OCTET STRING of exactly n big-endian octets (n in [1..8]). */
+static inline uint64_t unpack_octet_string(const uint8_t *buf, size_t size, size_t n)
+{
+  DevAssert(buf != NULL);
+  DevAssert(n >= 1 && n <= 8);
+  DevCheck(size == n, size, n, 0);
+  return unpack_be(buf, n);
+}
+
+/* Pack / unpack an asn1c OCTET STRING as n big-endian octets (n in [1..8]) */
 #define PACK_OCTET_STRING(x, aSN, n) pack_octet_string((x), &(aSN)->buf, &(aSN)->size, (n))
+#define UNPACK_OCTET_STRING(aSN, x, n)                       \
+  do {                                                       \
+    DevCheck((size_t)(n) <= sizeof(x), (n), sizeof(x), 0);   \
+    (x) = unpack_octet_string((aSN)->buf, (aSN)->size, (n)); \
+  } while (0)
 
 /* Pack into asn1c BIT STRING (buf/size/bits_unused), MSB-aligned.
  * Allocates ceil(bits / 8) octets: low `bits` of x shifted to the MSB side.
@@ -91,6 +85,17 @@ static inline void pack_bit_string(uint64_t x, uint8_t **buf, size_t *size, int 
   *bits_unused = u;
 }
 
+/* Unpack asn1c BIT STRING fields: BE octets, drop trailing unused bits. bits in [1..63]. */
+static inline uint64_t unpack_bit_string(const uint8_t *buf, size_t size, int bits_unused, unsigned bits)
+{
+  DevAssert(buf != NULL);
+  DevAssert(bits >= 1 && bits <= 63);
+  const int expected_unused = (8 - (bits & 7)) & 7;
+  DevCheck(size == (((bits) + 7) / 8), size, bits, 0);
+  DevCheck(bits_unused == expected_unused, bits_unused, bits, 0);
+  return unpack_be(buf, size) >> bits_unused;
+}
+
 /* Pack an integer into an asn1c BIT STRING as n full octets (bits_unused = 0).
  * n in [1..7]. Non-multiple-of-8 widths: PACK_BIT_STRING_BITS(..., bits). */
 #define PACK_BIT_STRING(x, aSN, n) \
@@ -100,42 +105,28 @@ static inline void pack_bit_string(uint64_t x, uint8_t **buf, size_t *size, int 
 #define PACK_BIT_STRING_BITS(x, aSN, bits) \
   pack_bit_string((x), &(aSN)->buf, &(aSN)->size, &(aSN)->bits_unused, (bits))
 
+/* Unpack an asn1c BIT STRING as n full octets (bits_unused = 0). n in [1..7]. */
+#define UNPACK_BIT_STRING(aSN, x, n)                                     \
+  do {                                                                   \
+    DevCheck((size_t)(n) <= sizeof(x), (n), sizeof(x), 0);               \
+    (x) = unpack_bit_string((aSN)->buf, (aSN)->size, (aSN)->bits_unused, \
+                            8u * (n));                                   \
+  } while (0)
+
+/* Unpack an asn1c BIT STRING with an explicit bit width (bits in [1..63]). */
+#define UNPACK_BIT_STRING_BITS(aSN, x, bits)                               \
+  do {                                                                     \
+    DevCheck((bits) <= 8u * sizeof(x), (bits), sizeof(x), 0);              \
+    (x) = unpack_bit_string((aSN)->buf, (aSN)->size, (aSN)->bits_unused,   \
+                            (bits));                                       \
+  } while (0)
+
 #define AS_KEY_STAR_TO_BIT_STRING(askeystar, bitstring)        \
   do {                                                         \
     (bitstring)->size = 32;                                    \
     (bitstring)->bits_unused = 0;                              \
     (bitstring)->buf = calloc_or_fail(32, sizeof(uint8_t));    \
     memcpy((bitstring)->buf, askeystar, 32 * sizeof(uint8_t)); \
-  } while (0)
-
-#define OCTET_STRING_TO_INT8(aSN, x)    \
-do {                                    \
-    DevCheck((aSN)->size == 1, (aSN)->size, 0, 0);           \
-    BUFFER_TO_INT8((aSN)->buf, x);    \
-} while(0)
-
-#define OCTET_STRING_TO_INT16(aSN, x)   \
-do {                                    \
-    DevCheck((aSN)->size == 2 || (aSN)->size == 3, (aSN)->size, 0, 0);           \
-    BUFFER_TO_INT16((aSN)->buf, x);    \
-} while(0)
-
-#define OCTET_STRING_TO_INT24(aSN, x)   \
-do {                                    \
-    DevCheck((aSN)->size == 2 || (aSN)->size == 3, (aSN)->size, 0, 0);           \
-    BUFFER_TO_INT24((aSN)->buf, x);    \
-} while(0)
-
-#define OCTET_STRING_TO_INT32(aSN, x)   \
-do {                                    \
-    DevCheck((aSN)->size == 4, (aSN)->size, 0, 0);           \
-    BUFFER_TO_INT32((aSN)->buf, x);    \
-} while(0)
-
-#define OCTET_STRING_TO_UINT32(aSN, x)             \
-  do {                                             \
-    DevCheck((aSN)->size == 4, (aSN)->size, 0, 0); \
-    BUFFER_TO_UINT32((aSN)->buf, x);               \
   } while (0)
 
 #define MCC_HUNDREDS(vALUE) \
@@ -227,11 +218,9 @@ do {                                                                    \
  */
 #define NR_CELL_ID_TO_BIT_STRING(mACRO, bITsTRING) PACK_BIT_STRING_BITS((mACRO), bITsTRING, 36)
 
-#define BIT_STRING_TO_NR_CELL_IDENTITY(aSN, vALUE)                                                                \
-  do {                                                                                                            \
-    DevCheck((aSN)->bits_unused == 4, (aSN)->bits_unused, 4, 0);                                                  \
-    (vALUE) = ((uint64_t)(aSN)->buf[0] << 28) | ((uint64_t)(aSN)->buf[1] << 20) | ((uint64_t)(aSN)->buf[2] << 12) \
-              | ((uint64_t)(aSN)->buf[3] << 4) | ((uint64_t)(aSN)->buf[4] >> 4);                                  \
+#define BIT_STRING_TO_NR_CELL_IDENTITY(bITsTRING, oUT) \
+  do {                                                 \
+    UNPACK_BIT_STRING_BITS(bITsTRING, oUT, 36);        \
   } while (0)
 
 /* TS 36.413 v10.9.0 section 9.2.1.37:
@@ -244,15 +233,10 @@ do {                                                                    \
 #define MACRO_ENB_ID_TO_BIT_STRING(mACRO, bITsTRING) PACK_BIT_STRING_BITS((mACRO), bITsTRING, 20)
 #define MACRO_GNB_ID_TO_BIT_STRING(mACRO, bITsTRING) PACK_BIT_STRING_BITS((mACRO), bITsTRING, 28)
 
-#define MACRO_BIT_STRING_TO_GNB_ID(bITsTRING, oUT)          \
-do {                                                        \
-    uint8_t *_buf = (bITsTRING)->buf;                       \
-    (oUT) =                                                 \
-        ((uint32_t)_buf[0] << 20) |                         \
-        ((uint32_t)_buf[1] << 12) |                         \
-        ((uint32_t)_buf[2] << 4)  |                         \
-        (((uint32_t)_buf[3] & 0xF0) >> 4);                  \
-} while (0)
+#define MACRO_BIT_STRING_TO_GNB_ID(bITsTRING, oUT) \
+  do {                                            \
+    UNPACK_BIT_STRING_BITS(bITsTRING, oUT, 28);   \
+  } while (0)
 
 /* TS 36.413 v10.9.0 section 9.2.1.38:
  * E-UTRAN CGI/Cell Identity

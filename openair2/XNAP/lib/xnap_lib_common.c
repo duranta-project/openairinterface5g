@@ -137,9 +137,9 @@ bool decode_xnap_snssai(const XNAP_S_NSSAI_t *in, nssai_t *out)
   DevAssert(out != NULL);
 
   memset(out, 0, sizeof(*out));
-  OCTET_STRING_TO_INT8(&in->sst, out->sst);
+  UNPACK_OCTET_STRING(&in->sst, out->sst, 1);
   if (in->sd)
-    OCTET_STRING_TO_INT24(in->sd, out->sd);
+    UNPACK_OCTET_STRING(in->sd, out->sd, 3);
 
   return true;
 }

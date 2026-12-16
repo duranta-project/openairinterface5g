@@ -509,7 +509,7 @@ static bool decode_served_cell_info(const F1AP_Served_Cell_Information_t *in, f1
   // 5GS TAC (O)
   if (in->fiveGS_TAC) {
     info->tac = malloc_or_fail(sizeof(*info->tac));
-    OCTET_STRING_TO_INT24(in->fiveGS_TAC, *info->tac);
+    UNPACK_OCTET_STRING(in->fiveGS_TAC, *info->tac, 3);
   }
   // NR CGI (M)
   PLMNID_TO_MCC_MNC(&(in->nRCGI.pLMN_Identity), info->plmn.mcc, info->plmn.mnc, info->plmn.mnc_digit_length);

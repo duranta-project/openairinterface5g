@@ -74,7 +74,7 @@ static bool decode_xnap_ul_ngu_tnl_info(const XNAP_UPTransportLayerInformation_t
   BIT_STRING_TO_TRANSPORT_LAYER_ADDRESS_IPv4(&gtp->tnl_address, addr);
   memcpy(out->addr.buffer, &addr, sizeof(addr));
   out->addr.length = 4;
-  OCTET_STRING_TO_INT32(&gtp->gtp_teid, out->teid);
+  UNPACK_OCTET_STRING(&gtp->gtp_teid, out->teid, 4);
 
   return true;
 }
@@ -1676,7 +1676,7 @@ bool decode_xnap_ran_paging(xnap_ran_paging_t *out, const XNAP_XnAP_PDU_t *pdu)
             for (int j = 0; j < ran_area_list->list.count; j++) {
               const XNAP_RANAreaID_t *ran_area = ran_area_list->list.array[j];
               xnap_ran_area_id_t *dst = &out->ran_paging_area.ran_area_ids[j];
-              OCTET_STRING_TO_INT24(&ran_area->tAC, dst->tac);
+              UNPACK_OCTET_STRING(&ran_area->tAC, dst->tac, 3);
               if (ran_area->rANAC) {
                 dst->ranac_present = true;
                 dst->ranac = *ran_area->rANAC;

@@ -79,8 +79,8 @@ static bool decode_sn_ranges(nrup_pdu_reader_t *r, uint8_t max_n_ranges, uint8_t
   r->pos += NRUP_DDDS_RANGE_COUNT_LEN;
 
   for (uint8_t i = 0; i < n_ranges; i++) {
-    ranges[i].start = ntoh_int24_buf(&r->pdu[r->pos]);
-    ranges[i].end = ntoh_int24_buf(&r->pdu[r->pos + 3]);
+    ranges[i].start = unpack_be(&r->pdu[r->pos], 3);
+    ranges[i].end = unpack_be(&r->pdu[r->pos + 3], 3);
     r->pos += NRUP_DDDS_SN_RANGE_LEN;
   }
 
@@ -208,7 +208,7 @@ bool decode_nrup_dl_data_delivery_status(const uint8_t *pdu, int pdu_len, nrup_d
   }
 
   out->final_frame_ind = hdr.final_frame_ind;
-  out->desired_buffer_size = ntoh_int32_buf(&pdu[2]);
+  out->desired_buffer_size = unpack_be(&pdu[2], 4);
 
   nrup_pdu_reader_t r = {
       .pdu = pdu,
@@ -226,7 +226,7 @@ bool decode_nrup_dl_data_delivery_status(const uint8_t *pdu, int pdu_len, nrup_d
       return false;
     }
     out->desired_data_rate_present = true;
-    out->desired_data_rate = ntoh_int32_buf(&r.pdu[r.pos]);
+    out->desired_data_rate = unpack_be(&r.pdu[r.pos], 4);
     r.pos += NRUP_DDDS_DATA_RATE_LEN;
   }
 
@@ -245,7 +245,7 @@ bool decode_nrup_dl_data_delivery_status(const uint8_t *pdu, int pdu_len, nrup_d
       return false;
     }
     out->highest_delivered_nr_pdcp_sn_present = true;
-    out->highest_delivered_nr_pdcp_sn = ntoh_int24_buf(&r.pdu[r.pos]);
+    out->highest_delivered_nr_pdcp_sn = unpack_be(&r.pdu[r.pos], 3);
     r.pos += NRUP_DDDS_PDCP_SN_LEN;
   }
 
@@ -258,7 +258,7 @@ bool decode_nrup_dl_data_delivery_status(const uint8_t *pdu, int pdu_len, nrup_d
       return false;
     }
     out->highest_transmitted_nr_pdcp_sn_present = true;
-    out->highest_transmitted_nr_pdcp_sn = ntoh_int24_buf(&r.pdu[r.pos]);
+    out->highest_transmitted_nr_pdcp_sn = unpack_be(&r.pdu[r.pos], 3);
     r.pos += NRUP_DDDS_PDCP_SN_LEN;
   }
 
@@ -284,7 +284,7 @@ bool decode_nrup_dl_data_delivery_status(const uint8_t *pdu, int pdu_len, nrup_d
       return false;
     }
     out->delivered_retransmitted_nr_pdcp_sn_present = true;
-    out->delivered_retransmitted_nr_pdcp_sn = ntoh_int24_buf(&r.pdu[r.pos]);
+    out->delivered_retransmitted_nr_pdcp_sn = unpack_be(&r.pdu[r.pos], 3);
     r.pos += NRUP_DDDS_PDCP_SN_LEN;
   }
 
@@ -297,7 +297,7 @@ bool decode_nrup_dl_data_delivery_status(const uint8_t *pdu, int pdu_len, nrup_d
       return false;
     }
     out->retransmitted_nr_pdcp_sn_present = true;
-    out->retransmitted_nr_pdcp_sn = ntoh_int24_buf(&r.pdu[r.pos]);
+    out->retransmitted_nr_pdcp_sn = unpack_be(&r.pdu[r.pos], 3);
     r.pos += NRUP_DDDS_PDCP_SN_LEN;
   }
 

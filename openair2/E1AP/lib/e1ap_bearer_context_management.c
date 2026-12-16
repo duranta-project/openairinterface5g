@@ -117,7 +117,7 @@ static bool e1_decode_up_tnl_info(const E1AP_UP_TNL_Information_t *in, UP_TL_inf
   _EQ_CHECK_INT(in->present, E1AP_UP_TNL_Information_PR_gTPTunnel);
   BIT_STRING_TO_TRANSPORT_LAYER_ADDRESS_IPv4(&gTPTunnel->transportLayerAddress, out->tlAddress);
   // GTP-TEID
-  OCTET_STRING_TO_UINT32(&gTPTunnel->gTP_TEID, out->teId);
+  UNPACK_OCTET_STRING(&gTPTunnel->gTP_TEID, out->teId, 4);
   return true;
 }
 

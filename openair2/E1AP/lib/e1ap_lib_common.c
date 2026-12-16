@@ -82,10 +82,10 @@ E1AP_SNSSAI_t e1_encode_snssai(const nssai_t *in)
 bool e1_decode_snssai(const E1AP_SNSSAI_t *in, e1ap_nssai_t *out)
 {
   // SST (M)
-  OCTET_STRING_TO_INT8(&in->sST, out->sst);
+  UNPACK_OCTET_STRING(&in->sST, out->sst, 1);
   out->sd = 0xffffff;
   // SD (O)
   if (in->sD != NULL)
-    OCTET_STRING_TO_INT24(in->sD, out->sd);
+    UNPACK_OCTET_STRING(in->sD, out->sd, 3);
   return true;
 }
