@@ -16,47 +16,31 @@ void nr_polar_generate_u(uint64_t *u,
                          uint16_t N,
                          uint8_t n_pc)
 {
-  int N_array = N >> 6;
+  // u_n is bit 63 - n % 64 of word N / 64 - 1 - n / 64; below 64 bits, bit N - 1 - n of word 0
+  const int N_array = max(N >> 6, 1);
+  const int top = min(N, 64) - 1;
   int k = 0;
+  uint64_t y0 = 0, y1 = 0, y2 = 0, y3 = 0, y4 = 0;
 
-  if (n_pc > 0) {
-    uint64_t y0 = 0, y1 = 0, y2 = 0, y3 = 0, y4 = 0;
-
-    for (int n = 0; n < N; n++) {
+  for (int n = 0; n < N; n++) {
+    if (n_pc > 0) {
       uint64_t yt = y0;
       y0 = y1;
       y1 = y2;
       y2 = y3;
       y3 = y4;
       y4 = yt;
-
-      if (information_bit_pattern[n] == 1) {
-        int n1 = n >> 6;
-        int n2 = n - (n1 << 6);
-        if (parity_check_bit_pattern[n] == 1) {
-          u[N_array - 1 - n1] |= y0 << (63 - n2);
-        } else {
-          int k1 = k >> 6;
-          int k2 = k - (k1 << 6);
-          uint64_t bit = (Cprime[k1] >> k2) & 1;
-          u[N_array - 1 - n1] |= bit << (63 - n2);
-          k++;
-          y0 = y0 ^ (int)bit;
-        }
-      }
     }
-
-  } else {
-    for (int n = 0; n < N; n++) {
-      if (information_bit_pattern[n] == 1) {
-        int n1 = n >> 6;
-        int n2 = n - (n1 << 6);
-        int k1 = k >> 6;
-        int k2 = k - (k1 << 6);
-        uint64_t bit = (Cprime[k1] >> k2) & 1;
-        u[N_array - 1 - n1] |= bit << (63 - n2);
+    if (information_bit_pattern[n] == 1) {
+      uint64_t bit;
+      if (n_pc > 0 && parity_check_bit_pattern[n] == 1) {
+        bit = y0;
+      } else {
+        bit = (Cprime[k >> 6] >> (k & 63)) & 1;
         k++;
+        y0 ^= bit;
       }
+      u[N_array - 1 - (n >> 6)] |= bit << (top - (n & 63));
     }
   }
 }
@@ -140,7 +124,7 @@ uint32_t nr_polar_output_length(uint16_t K, uint16_t E, uint8_t n_max)
   int n_1, n_2, n_min = 5;
   double R_min = 1.0 / 8;
 
-  if ((E <= (9.0 / 8) * pow(2, ceil_log2_u32(E) - 1)) && (K / E < 9.0 / 16)) {
+  if ((E <= (9.0 / 8) * pow(2, ceil_log2_u32(E) - 1)) && ((double)K / E < 9.0 / 16)) {
     n_1 = ceil_log2_u32(E) - 1;
   } else {
     n_1 = ceil_log2_u32(E);
