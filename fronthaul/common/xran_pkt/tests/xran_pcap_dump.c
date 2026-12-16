@@ -42,14 +42,7 @@ const char *fft_size_to_string(enum xran_cp_fftsize fft_size)
 }
 
 /* Global config for tests - same as in test_xran_pkt.c */
-struct xran_eaxcid_config g_eaxcid_config = {.mask_cuPortId = 0xF000,
-                                             .mask_bandSectorId = 0x0F00,
-                                             .mask_ccId = 0x00F0,
-                                             .mask_ruPortId = 0x000F,
-                                             .bit_cuPortId = 12,
-                                             .bit_bandSectorId = 8,
-                                             .bit_ccId = 4,
-                                             .bit_ruPortId = 0};
+struct xran_eaxcid_config g_eaxcid_config = XRAN_EAXCID_CONFIG_OAI;
 
 struct dump_ctx {
   struct rte_mempool *mp;
