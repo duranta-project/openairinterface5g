@@ -139,8 +139,12 @@ typedef struct {
   char *interface_name;
   uplane_info_t tx_endpoints;
   uplane_info_t rx_endpoints;
+  // all carriers RU allows
   uplane_info_t tx_carriers;
   uplane_info_t rx_carriers;
+  // configured carriers by NETCONF client
+  size_t num_tx_carriers;
+  size_t num_rx_carriers;
 
 } ru_mplane_config_t;
 

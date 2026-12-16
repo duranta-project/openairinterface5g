@@ -219,12 +219,20 @@ bool manage_ru(ru_session_t *ru_session, const split7_config_t *s7cfg, const siz
       success = edit_val_commmit_rpc(ru_session, content, NC_RPC_EDIT_DFLTOP_MERGE);
       AssertError(success, return false, "[MPLANE] Unable to continue.\n");
       free(content);
+
+      ru_mplane_config_t *ru_config = &ru_session->ru_mplane_config;
+      ru_config->num_tx_carriers = num_array_carriers(&ru_config->tx_carriers, s7cfg->num_tx_bb / num_rus);
+      ru_config->num_rx_carriers = num_array_carriers(&ru_config->rx_carriers, s7cfg->num_rx_bb / num_rus);
       break;
     }
   }
 
   free(operational_ds);
   free(watchdog_answer);
+
+  // O-RAN.WG4.MP.0 §15.3.2 Fig 15.3.2-0a
+  success = set_carriers_active(ru_session, "ACTIVE");
+  AssertError(success, return false, "[MPLANE] Unable to activate array carriers of RU \"%s\".\n", ru_session->ru_ip_add);
 
   return true;
 }
@@ -237,6 +245,19 @@ bool pm_conf(ru_session_t *ru_session, const char *active)
   AssertError(success, return false, "[MPLANE] Cannot continue.\n");
 
   free(content);
+
+  return true;
+}
+
+bool set_carriers_active(ru_session_t *ru_session, const char *active)
+{
+  char *content = get_carriers_content(ru_session, active);
+  AssertError(content != NULL, return false, "[MPLANE] Cannot create array carriers content.\n");
+
+  MP_LOG_I("Setting array carriers of RU \"%s\" to %s.\n", ru_session->ru_ip_add, active);
+  bool success = edit_val_commmit_rpc(ru_session, content, NC_RPC_EDIT_DFLTOP_MERGE);
+  free(content);
+  AssertError(success, return false, "[MPLANE] Cannot set array carriers of RU \"%s\" to %s.\n", ru_session->ru_ip_add, active);
 
   return true;
 }

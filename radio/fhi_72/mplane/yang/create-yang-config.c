@@ -8,6 +8,11 @@
 #define VERIFY_SUCCESS(var, message, args...) AssertError(var, return false, message, ##args)
 const char *scs_name[] = {"KHZ_15", "KHZ_30", "KHZ_60", "KHZ_120", "KHZ_240", NULL};
 
+size_t num_array_carriers(const uplane_info_t *carriers, const size_t num_ch)
+{
+  return (carriers->num == 1) ? 1 : num_ch;
+}
+
 #ifdef MPLANE_V2
 static bool create_cu_interface_v2(const ru_session_t *ru_session, const size_t idx, const char *int_name, struct lyd_node **root)
 {
@@ -228,7 +233,7 @@ static bool create_uplane_conf_v2(const ru_session_t *ru_session, const split7_c
   const size_t num_rx_ch = s7cfg->num_rx_bb / num_rus;
 
   // RX carriers
-  const size_t num_rx_carriers = (ru_session->ru_mplane_config.rx_carriers.num == 1) ? 1 : num_rx_ch;
+  const size_t num_rx_carriers = num_array_carriers(&ru_session->ru_mplane_config.rx_carriers, num_rx_ch);
   for (size_t i = 0; i < num_rx_carriers; i++) {
     struct lyd_node *rx_carrier_node = NULL;
     ret = lyd_new_list(*root, NULL, "rx-array-carriers", 0, &rx_carrier_node, ru_session->ru_mplane_config.rx_carriers.name[i]);
@@ -262,15 +267,12 @@ static bool create_uplane_conf_v2(const ru_session_t *ru_session, const split7_c
 
     ret = lyd_new_term(rx_carrier_node, NULL, "n-ta-offset", "0", 0, NULL);
     VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"n-ta-offset\" node.\n");
-
-    ret = lyd_new_term(rx_carrier_node, NULL, "active", "ACTIVE", 0, NULL);
-    VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"active\" node.\n");
   }
 
   const size_t num_tx_ch = s7cfg->num_tx_bb / num_rus;
 
   // TX carriers
-  const size_t num_tx_carriers = (ru_session->ru_mplane_config.tx_carriers.num == 1) ? 1 : num_tx_ch;
+  const size_t num_tx_carriers = num_array_carriers(&ru_session->ru_mplane_config.tx_carriers, num_tx_ch);
   for (size_t i = 0; i < num_tx_carriers; i++) {
     struct lyd_node *tx_carrier_node = NULL;
     ret = lyd_new_list(*root, NULL, "tx-array-carriers", 0, &tx_carrier_node, ru_session->ru_mplane_config.tx_carriers.name[i]);
@@ -304,9 +306,6 @@ static bool create_uplane_conf_v2(const ru_session_t *ru_session, const split7_c
 
     ret = lyd_new_term(tx_carrier_node, NULL, "downlink-sfn-offset", "0", 0, NULL);
     VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"downlink-sfn-offset\" node.\n");
-
-    ret = lyd_new_term(tx_carrier_node, NULL, "active", "ACTIVE", 0, NULL);
-    VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"active\" node.\n");
   }
 
   const int i_rx = ru_session->xran_mplane.rx_endpoint_step;
@@ -448,6 +447,36 @@ bool create_pm_conf_v2(const ru_session_t *ru_session, const char *active, struc
 
   return true;
 }
+
+/* Only "active" is set: merged into the carriers created by configure_ru_from_yang(), whose other leaves stay untouched. */
+static bool create_carriers_active_v2(const ru_session_t *ru_session, const char *active, struct lyd_node **root)
+{
+  LY_ERR ret = LY_SUCCESS;
+  const ru_mplane_config_t *ru_config = &ru_session->ru_mplane_config;
+
+  ret = lyd_new_path(NULL, (struct ly_ctx *)ru_session->ctx, "/o-ran-uplane-conf:user-plane-configuration", NULL, 0, root);
+  VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create root \"user-plane-configuration\" node.\n");
+
+  for (size_t i = 0; i < ru_config->num_rx_carriers; i++) {
+    struct lyd_node *rx_carrier_node = NULL;
+    ret = lyd_new_list(*root, NULL, "rx-array-carriers", 0, &rx_carrier_node, ru_config->rx_carriers.name[i]);
+    VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"rx-array-carriers\" node.\n");
+
+    ret = lyd_new_term(rx_carrier_node, NULL, "active", active, 0, NULL);
+    VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"active\" node.\n");
+  }
+
+  for (size_t i = 0; i < ru_config->num_tx_carriers; i++) {
+    struct lyd_node *tx_carrier_node = NULL;
+    ret = lyd_new_list(*root, NULL, "tx-array-carriers", 0, &tx_carrier_node, ru_config->tx_carriers.name[i]);
+    VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"tx-array-carriers\" node.\n");
+
+    ret = lyd_new_term(tx_carrier_node, NULL, "active", active, 0, NULL);
+    VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"active\" node.\n");
+  }
+
+  return true;
+}
 #endif
 
 bool configure_ru_from_yang(const ru_session_t *ru_session, const split7_config_t *s7cfg, const size_t num_rus, char **result)
@@ -533,6 +562,23 @@ char *get_pm_content(const ru_session_t *ru_session, const char *active)
   AssertError(success, return false, "[MPLANE] Cannot create PM configuration.\n");
   lyd_print_mem(&content, pm_conf, LYD_XML, LYD_PRINT_WITHSIBLINGS);
   lyd_free_siblings(pm_conf);
+#endif
+
+  return content;
+}
+
+char *get_carriers_content(const ru_session_t *ru_session, const char *active)
+{
+  char *content = NULL;
+
+#ifdef MPLANE_V1
+  AssertError(false, return NULL, "[MPLANE] To be implemented and tested.\n");
+#elif defined MPLANE_V2
+  struct lyd_node *carriers = NULL;
+  bool success = create_carriers_active_v2(ru_session, active, &carriers);
+  if (success)
+    lyd_print_mem(&content, carriers, LYD_XML, LYD_PRINT_WITHSIBLINGS);
+  lyd_free_siblings(carriers);
 #endif
 
   return content;

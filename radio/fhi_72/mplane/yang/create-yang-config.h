@@ -14,4 +14,8 @@ bool configure_ru_from_yang(const ru_session_t *ru_session, const split7_config_
 
 char *get_pm_content(const ru_session_t *ru_session, const char *active);
 
+char *get_carriers_content(const ru_session_t *ru_session, const char *active);
+
+size_t num_array_carriers(const uplane_info_t *carriers, const size_t num_ch);
+
 #endif /* CREATE_MPLANE_YANG_CONFIG_H */
