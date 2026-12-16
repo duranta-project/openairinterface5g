@@ -76,6 +76,7 @@ bool is_csi_rs_in_symbol(const fapi_nr_dl_config_csirs_pdu_rel15_t csirs_config_
   return ret;
 }
 
+// RSRP and noise of the CSI-RS resource; returns the number of REs the noise is measured on
 static int nr_get_csi_rs_signal(const PHY_VARS_NR_UE *ue,
                                 const UE_nr_rxtx_proc_t *proc,
                                 const fapi_nr_dl_config_csirs_pdu_rel15_t *csirs_config_pdu,
@@ -165,15 +166,17 @@ static int nr_get_csi_rs_signal(const PHY_VARS_NR_UE *ue,
               - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
               - dB_fixed(fp->ofdm_symbol_size);
 
-  *noise_power =
-    sum_nr2 / n_count - (sum_nr / n_count) * (sum_nr / n_count) + sum_ni2 / n_count - (sum_ni / n_count) * (sum_ni / n_count);
+  // no sample when the CSI-RS leaves no subcarrier free between its REs (row 9 fills the RB)
+  *noise_power = n_count ? sum_nr2 / n_count - (sum_nr / n_count) * (sum_nr / n_count) + sum_ni2 / n_count
+                               - (sum_ni / n_count) * (sum_ni / n_count)
+                         : 0;
 
 #ifdef NR_CSIRS_DEBUG
   LOG_I(NR_PHY, "RSRP = %i (%i dBm)\n", *rsrp, *rsrp_dBm);
   LOG_I(NR_PHY, "Noise power estimation based on CSI-RS: %i\n", *noise_power);
 #endif
 
-  return 0;
+  return n_count;
 }
 
 // Channel of the 1-port tracking CSI-RS (TRS) at each of its subcarriers, then interpolated over the RB
@@ -564,17 +567,17 @@ void nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
   uint32_t rsrp = 0;
   int rsrp_dBm = 0;
   uint32_t noise_power = 0;
-  nr_get_csi_rs_signal(ue,
-                       proc,
-                       csirs_config_pdu,
-                       csi_info,
-                       &mapping_parms,
-                       CDM_group_size,
-                       csi_rs_received_signal,
-                       &rsrp,
-                       &rsrp_dBm,
-                       &noise_power,
-                       rxdataF);
+  const int noise_samples = nr_get_csi_rs_signal(ue,
+                                                 proc,
+                                                 csirs_config_pdu,
+                                                 csi_info,
+                                                 &mapping_parms,
+                                                 CDM_group_size,
+                                                 csi_rs_received_signal,
+                                                 &rsrp,
+                                                 &rsrp_dBm,
+                                                 &noise_power,
+                                                 rxdataF);
 
   int trs_cfo = 0;
   const bool do_trs_est = (csirs_config_pdu->csi_type == 0) && (res_idx == 1);
@@ -606,7 +609,12 @@ void nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
     }
   }
 
-  const uint32_t noise = csi_info->csi_im_meas_computed ? csi_info->interference_plus_noise_power : noise_power;
+  // noise per RE and RX antenna: CSI-IM, else between the CSI-RS REs, else at the SSB (summed over the RX antennas)
+  uint32_t noise = noise_power;
+  if (csi_info->csi_im_meas_computed)
+    noise = csi_info->interference_plus_noise_power;
+  else if (noise_samples == 0)
+    noise = ue->measurements.n0_power_avg / frame_parms->nb_antennas_rx;
   uint8_t rank_indicator = 0;
   nr_csi_pmi_t pmi = {0};
   int32_t precoded_sinr_dB = 0;
