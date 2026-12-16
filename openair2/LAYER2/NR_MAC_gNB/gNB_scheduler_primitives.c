@@ -868,6 +868,23 @@ NR_pusch_dmrs_t get_ul_dmrs_params(const NR_ServingCellConfigCommon_t *scc,
 
 #define BLER_UPDATE_FRAME 10
 #define BLER_FILTER 0.9f
+/* [la-cap] runtime DL MCS ceiling.  Configured through gNBs.[0].k3_tuning.dl_max_mcs
+ * (see doc/RISCV_K3_PORTING.md); OAI_DL_MAX_MCS overrides it. */
+int g_la_dl_max_mcs = -1;
+/* [k3] value read from the configuration file by the gNB application; -1 = not set. */
+int k3_dl_max_mcs_conf = -1;
+
+static void la_tune_refresh(void)
+{
+  /* [k3] DL MCS ceiling: OAI_DL_MAX_MCS (env/command line) > k3_tuning.dl_max_mcs >
+   * -1 (no cap). */
+  const char *e = getenv("OAI_DL_MAX_MCS");
+  if (e && *e)
+    g_la_dl_max_mcs = atoi(e);
+  else
+    g_la_dl_max_mcs = k3_dl_max_mcs_conf;
+}
+
 int nr_adapt_mcs_from_bler(int current_mcs, int min_mcs, int max_mcs, float bler, float bler_lower, float bler_upper, int num_sched)
 {
   int mcs = current_mcs;
@@ -894,7 +911,12 @@ bool update_bler_stats(const NR_bler_options_t *bler_options,
   const int num_dl_retx = (int)(stats->rounds[1] - bler_stats->rounds[1]);
   const float bler_window = num_dl_sched > 0 ? (float)num_dl_retx / num_dl_sched : bler_stats->bler;
   bler_stats->bler = BLER_FILTER * bler_stats->bler + (1 - BLER_FILTER) * bler_window;
+  bler_stats->wnd = bler_window; /* [olla4] instantaneous window BLER */
+  la_tune_refresh();
 
+  if (NULL)
+    printf("[bler-dbg] frame=%d sched=%d retx=%d wnd=%.4f avg=%.4f\n",
+           frame, num_dl_sched, num_dl_retx, bler_window, bler_stats->bler);
   bler_stats->last_frame = frame;
   bler_stats->last_num_sched = num_dl_sched;
   memcpy(bler_stats->rounds, stats->rounds, sizeof(stats->rounds));
@@ -3805,12 +3827,59 @@ void beam_switching_procedure(gNB_MAC_INST *mac, NR_UE_info_t *UE, int new_beam_
   nr_mac_trigger_reconfiguration(mac, UE, -1, true);
 }
 
+/* [rlf] gNB-side radio link failure.
+ *
+ * When the RLC of a UE reaches the maximum number of retransmissions it reports
+ * "max RETX reached" to the RLF handler registered for that UE.  Only the UE side
+ * used to register one, so on the gNB the indication was dropped and a UE that
+ * vanished without an RRC release (radio link failure, UE switched off, ...) kept
+ * its MAC and PHY context for ever: the gNB went on scheduling a UE that was not
+ * there any more (PDCCH/PUCCH resources wasted, CCE failures) and L1 went on
+ * reporting measurements for it.
+ *
+ * The RLC callback runs in the UL processing path, without the MAC scheduler lock,
+ * so it only records the RNTI here; nr_mac_update_timers() then raises the UL
+ * failure for it under the lock, which asks the CU to release the UE with cause
+ * "radio link failure - RLC" and drops the UE when the CU does not answer. */
+#define NR_RLF_PENDING_SIZE 16
+static rnti_t nr_rlf_pending[NR_RLF_PENDING_SIZE];
+static unsigned int nr_rlf_pending_wr;
+static unsigned int nr_rlf_pending_rd;
+
+void nr_mac_rlc_rlf_handler(int rnti)
+{
+  const unsigned int wr = __atomic_load_n(&nr_rlf_pending_wr, __ATOMIC_RELAXED);
+  const unsigned int rd = __atomic_load_n(&nr_rlf_pending_rd, __ATOMIC_ACQUIRE);
+  if (wr - rd >= NR_RLF_PENDING_SIZE)
+    return; /* the RLC reports this on every retransmission, dropping one is fine */
+  __atomic_store_n(&nr_rlf_pending[wr % NR_RLF_PENDING_SIZE], (rnti_t)rnti, __ATOMIC_RELAXED);
+  __atomic_store_n(&nr_rlf_pending_wr, wr + 1, __ATOMIC_RELEASE);
+}
+
+static void nr_mac_handle_rlc_rlf(gNB_MAC_INST *mac)
+{
+  const unsigned int wr = __atomic_load_n(&nr_rlf_pending_wr, __ATOMIC_ACQUIRE);
+  while (nr_rlf_pending_rd != wr) {
+    const rnti_t rnti =
+        __atomic_load_n(&nr_rlf_pending[nr_rlf_pending_rd % NR_RLF_PENDING_SIZE], __ATOMIC_RELAXED);
+    nr_rlf_pending_rd++;
+    NR_UE_info_t *UE = find_nr_UE(&mac->UE_info, rnti);
+    if (UE == NULL || UE->UE_sched_ctrl.ul_failure)
+      continue;
+    LOG_W(NR_MAC, "UE %04x: RLC reached the max number of retransmissions, UL failure\n", rnti);
+    nr_mac_trigger_ul_failure(&UE->UE_sched_ctrl, UE->current_DL_BWP.scs);
+  }
+}
+
 void nr_mac_update_timers(module_id_t module_id)
 {
   gNB_MAC_INST *mac = RC.nrmac[module_id];
 
   /* already mutex protected: held in gNB_dlsch_ulsch_scheduler() */
   NR_SCHED_ENSURE_LOCKED(&mac->sched_lock);
+
+  /* [rlf] handle the UEs whose RLC hit the max number of retransmissions */
+  nr_mac_handle_rlc_rlf(mac);
 
   NR_UEs_t *UE_info = &mac->UE_info;
   UE_iterator(UE_info->connected_ue_list, UE) {
@@ -4116,6 +4185,7 @@ bool prepare_initial_ul_rrc_message(gNB_MAC_INST *mac, NR_UE_info_t *UE)
   const NR_RLC_BearerConfig_t *bearer = cellGroupConfig->rlc_BearerToAddModList->list.array[0];
   DevAssert(bearer->servedRadioBearer->choice.srb_Identity == srb_id);
   nr_rlc_add_srb(UE->rnti, bearer->servedRadioBearer->choice.srb_Identity, bearer);
+  nr_rlc_set_rlf_handler(UE->rnti, nr_mac_rlc_rlf_handler); /* [rlf] */
   int priority = bearer->mac_LogicalChannelConfig->ul_SpecificParameters->priority;
   nr_lc_config_t c = {.lcid = bearer->logicalChannelIdentity, .priority = priority};
   nr_mac_add_lcid(&UE->UE_sched_ctrl, &c);

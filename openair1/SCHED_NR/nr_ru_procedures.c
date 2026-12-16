@@ -1,3 +1,4 @@
+
 /*
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  */
@@ -6,10 +7,43 @@
  * \brief Implementation of RU procedures
  */
 
+#if defined(__riscv) && !defined(NO_TPOOL_TX_RX_SPLIT)
+/* [ru-tpool-split] RISC-V only (x86/arm keep the single pool). */
+#include "common/utils/threadPool/thread-pool.h"
+/* [tpool-widx] direction split inside the single RU pool: the DL FEP (feptx) tasks are
+ * pushed on the workers of the tp_cores_tx list and the UL FEP (fep) tasks on the workers
+ * of the tp_cores_rx list of ru_config; nr-ru.c sets the indices below when it creates
+ * the pool.  Without this split a heavily loaded DL fills every worker and the UL FEP
+ * waits behind it, so the uplink collapses.  The counts are clamped to the pool size by
+ * pushTpool_worker_grp(). */
+int nr_ru_widx_tx = 0;    /* first worker of the feptx group */
+int nr_ru_widx_tx_n = 1;  /* how many workers feptx may use */
+int nr_ru_widx_rx = 1;    /* first worker of the fep group */
+int nr_ru_widx_rx_n = 2;  /* how many workers fep may use */
+
+#define NR_RU_PUSH_TX(ru, t) \
+  pushTpool_worker_grp((ru)->threadPool, (t), "fep-tx", nr_ru_widx_tx, nr_ru_widx_tx_n)
+#define NR_RU_PUSH_RX(ru, t) \
+  pushTpool_worker_grp((ru)->threadPool, (t), "fep-rx", nr_ru_widx_rx, nr_ru_widx_rx_n)
+/* [fep-tasks] number of FEP tasks of one slot, per direction: one task per worker of the
+ * direction group (ru_config tp_cores_tx / tp_cores_rx) plus one for the caller, which
+ * runs the last task inline (see the [fep-inline] call sites below).  Splitting a slot in
+ * more tasks than there are workers only queues the surplus on a busy worker; splitting it
+ * in fewer leaves the caller's share serialised behind the workers. */
+#define NR_RU_FEP_TASKS_TX() ((nr_ru_widx_tx_n > 0 ? nr_ru_widx_tx_n : 1) + 1)
+#define NR_RU_FEP_TASKS_RX() ((nr_ru_widx_rx_n > 0 ? nr_ru_widx_rx_n : 1) + 1)
+#else
+#define NR_RU_PUSH_TX(ru, t) pushTpool((ru)->threadPool, (t))
+#define NR_RU_PUSH_RX(ru, t) pushTpool((ru)->threadPool, (t))
+#define NR_RU_FEP_TASKS_TX() ((ru)->num_tpcores)
+#define NR_RU_FEP_TASKS_RX() ((ru)->num_tpcores)
+#endif
 #include "PHY/defs_gNB.h"
 #include "common/platform_types.h"
 #include "sched_nr.h"
 #include "PHY/MODULATION/modulation_common.h"
+#include <stdio.h>
+#include <stdlib.h>
 #include "PHY/MODULATION/nr_modulation.h"
 #include "openair1/PHY/defs_nr_common.h"
 #include "common/utils/LOG/log.h"
@@ -223,11 +257,13 @@ void nr_feptx_tp(RU_t *ru, int frame_tx, int slot)
 
   const NR_DL_FRAME_PARMS *fp = ru->nr_frame_parms;
   int nt = fp->nb_antennas_tx;
-  size_t const sz = nt + (ru->half_slot_parallelization > 0) * nt;
+  //size_t const sz = nt + (ru->half_slot_parallelization > 0) * nt;
+  int tasks_per_slot = (ru->half_slot_parallelization > 0) ? NR_RU_FEP_TASKS_TX() : 1;
+  size_t const sz = nt * tasks_per_slot;
   feptx_cmd_t arr[sz];
   task_ans_t ans;
   init_task_ans(&ans, sz);
-
+  const int symbols_per_task = (fp->symbols_per_slot + tasks_per_slot - 1) / tasks_per_slot; /* ceil */
   // Copy beam IDs
   if (ru->gNB_list[0]->common_vars.analog_bf) {
     for (uint_fast16_t i = 0; i < fp->symbols_per_slot; i++)
@@ -238,30 +274,29 @@ void nr_feptx_tp(RU_t *ru, int frame_tx, int slot)
 
   int nbfeptx = 0;
   for (int aid = 0; aid < nt; aid++) {
+    for (int task_idx = 0; task_idx < tasks_per_slot; task_idx++) {
     feptx_cmd_t *feptx_cmd = &arr[nbfeptx];
     feptx_cmd->ans = &ans;
     feptx_cmd->aid = aid;
     feptx_cmd->ru = ru;
     feptx_cmd->slot = slot;
-    feptx_cmd->startSymbol = 0;
-    feptx_cmd->numSymbols =
-        (ru->half_slot_parallelization > 0) ? ru->nr_frame_parms->symbols_per_slot >> 1 : ru->nr_frame_parms->symbols_per_slot;
-
+    //feptx_cmd->startSymbol = 0;
+    //feptx_cmd->numSymbols =
+     //   (ru->half_slot_parallelization > 0) ? ru->nr_frame_parms->symbols_per_slot >> 1 : ru->nr_frame_parms->symbols_per_slot;
+    const int start = task_idx * symbols_per_task;
+    int nsym = symbols_per_task;
+    if (task_idx == tasks_per_slot - 1)
+      nsym = fp->symbols_per_slot - start;      /* the last task absorbs the remainder (14/3 -> 5,5,4) */
+    feptx_cmd->startSymbol = start;
+    feptx_cmd->numSymbols = (nsym > 0) ? nsym : 0;
     task_t t = {.func = nr_feptx, .args = feptx_cmd};
-    pushTpool(ru->threadPool, t);
-    nbfeptx++;
-    if (ru->half_slot_parallelization > 0) {
-      feptx_cmd_t *feptx_cmd = &arr[nbfeptx];
-      feptx_cmd->ans = &ans;
-      feptx_cmd->aid = aid;
-      feptx_cmd->ru = ru;
-      feptx_cmd->slot = slot;
-      feptx_cmd->startSymbol = ru->nr_frame_parms->symbols_per_slot >> 1;
-      feptx_cmd->numSymbols = ru->nr_frame_parms->symbols_per_slot >> 1;
+    if ((nbfeptx) == (int)(sz) - 1) {   /* [fep-inline] caller runs the last task */
+      nr_feptx(t.args);
+    } else {
+      NR_RU_PUSH_TX(ru, t);
+    }
 
-      task_t t = {.func = nr_feptx, .args = feptx_cmd};
-      pushTpool(ru->threadPool, t);
-      nbfeptx++;
+    nbfeptx++;
     }
   }
   join_task_ans(&ans);
@@ -276,15 +311,13 @@ void nr_fep(void *arg)
   int slot = feprx_cmd->slot;
   int startSymbol = feprx_cmd->startSymbol;
   int endSymbol = feprx_cmd->endSymbol;
-
-  for (int l = startSymbol; l <= endSymbol; l++)
-    nr_symbol_fep_ul(feprx_cmd->fp,
-                     feprx_cmd->rxdata,
-                     &feprx_cmd->rxdataF[l * feprx_cmd->fp->ofdm_symbol_size],
-                     l,
-                     slot,
-                     feprx_cmd->sample_offet);
-
+  start_meas(feprx_cmd->task_stats);
+  const NR_DL_FRAME_PARMS *fp = feprx_cmd->fp;
+  for (int l = startSymbol; l <= endSymbol; l++) {
+    c16_t *sym_f = &feprx_cmd->rxdataF[l * fp->ofdm_symbol_size];
+    nr_symbol_fep_ul(fp, feprx_cmd->rxdata, sym_f, l, slot, feprx_cmd->sample_offet, feprx_cmd->dft_stats);
+  }
+  stop_meas(feprx_cmd->task_stats);
   completed_task_ans(feprx_cmd->ans);
 }
 
@@ -296,15 +329,15 @@ void nr_fep_tp(RU_t *ru, int slot)
 
   NR_DL_FRAME_PARMS *fp = ru->nr_frame_parms;
   int nt = fp->nb_antennas_rx;
-  int tasks_per_slot = (ru->half_slot_parallelization > 0) ? 2 : 1;
+  int tasks_per_slot = (ru->half_slot_parallelization > 0) ? NR_RU_FEP_TASKS_RX() : 1;
   size_t const sz = nt * tasks_per_slot;
   feprx_cmd_t arr[sz];
   task_ans_t ans;
   init_task_ans(&ans, sz);
   int rxdataF_offset = (slot % RU_RX_SLOT_DEPTH) * fp->symbols_per_slot * fp->ofdm_symbol_size;
 
-  int symbols_per_task = fp->symbols_per_slot / tasks_per_slot;
-
+  int symbols_per_task =(fp->symbols_per_slot - 1) / tasks_per_slot + 1;
+  start_meas(&ru->feprx_dispatch_stats);
   for (int task_idx = 0; task_idx < tasks_per_slot; task_idx++) {
     int start_symbol = task_idx * symbols_per_task;
     int end_symbol = (task_idx + 1) * symbols_per_task - 1;
@@ -321,13 +354,22 @@ void nr_fep_tp(RU_t *ru, int slot)
       feprx_cmd->rxdata = (const c16_t *)ru->common.rxdata[aid];
       feprx_cmd->rxdataF = (c16_t *)&ru->common.rxdataF[aid][rxdataF_offset];
       feprx_cmd->sample_offet = ru->N_TA_offset;
-
+      int idx = aid * tasks_per_slot + task_idx;
+      feprx_cmd->task_stats = &ru->feprx_task_stats[idx];
+      feprx_cmd->dft_stats  = &ru->fep_dft_stats[idx];
       task_t t = {.func = nr_fep, .args = feprx_cmd};
-      pushTpool(ru->threadPool, t);
+      if ((nbfeprx) == (int)(sz) - 1) {   /* [fep-inline] caller runs the last task */
+        nr_fep(t.args);
+      } else {
+        NR_RU_PUSH_RX(ru, t);
+      }
+
       nbfeprx++;
     }
   }
+  stop_meas(&ru->feprx_dispatch_stats);
+  start_meas(&ru->feprx_join_stats);
   join_task_ans(&ans);
-
+  stop_meas(&ru->feprx_join_stats);
   stop_meas(&ru->ofdm_demod_stats);
 }

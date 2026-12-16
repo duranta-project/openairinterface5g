@@ -377,7 +377,8 @@ static int nrLDPC_launch_TB_encoding(nrLDPC_slot_encoding_parameters_t *nrLDPC_s
                                       int dlsch_id,
                                       thread_info_tm_t *t_info,
                                       uint8_t **f,
-                                      uint8_t **f2)
+                                      uint8_t **f2,
+                                      int inline_last /* [ldpc-hybrid] */)
 {
   nrLDPC_TB_encoding_parameters_t *nrLDPC_TB_encoding_parameters = &nrLDPC_slot_encoding_parameters->TBs[dlsch_id];
 
@@ -392,7 +393,7 @@ static int nrLDPC_launch_TB_encoding(nrLDPC_slot_encoding_parameters_t *nrLDPC_s
     .Kb = nrLDPC_TB_encoding_parameters->Kb,
     .Zc = nrLDPC_TB_encoding_parameters->Z,
     .BG = nrLDPC_TB_encoding_parameters->BG,
-    .output = nrLDPC_TB_encoding_parameters->output, 
+    .output = nrLDPC_TB_encoding_parameters->output,
     .K = nrLDPC_TB_encoding_parameters->K,
     .F = nrLDPC_TB_encoding_parameters->F,
   };
@@ -412,13 +413,33 @@ static int nrLDPC_launch_TB_encoding(nrLDPC_slot_encoding_parameters_t *nrLDPC_s
     perJobImpp->f2 = f2[j];
 
     task_t t = {.func = ldpc8blocks, .args = perJobImpp};
-    pushTpool(nrLDPC_slot_encoding_parameters->threadPool, t);
+    if (inline_last && j == (int)n_tasks - 1) {
+      /* [ldpc-hybrid] The calling thread is itself an L1 tx pool worker: it runs exactly one
+       * task (the last one of the last TB of the slot) while the pool runs the rest, so a
+       * multi-TB slot stays parallel instead of being serialized inline. Single-task slots
+       * end up fully inline, as before. ldpc8blocks() completes its own task. */
+      ldpc8blocks(perJobImpp);
+    } else {
+      pushTpool_tag(nrLDPC_slot_encoding_parameters->threadPool, t, "dl-enc");
+    }
   }
   return n_tasks;
 }
 
+/* [enc-ph] elapsed microseconds between two CLOCK_MONOTONIC stamps. */
+static inline long enc_el(const struct timespec *a, const struct timespec *b)
+{
+  return (long)(b->tv_sec - a->tv_sec) * 1000000L + (long)(b->tv_nsec - a->tv_nsec) / 1000L;
+}
+
 int nrLDPC_coding_encoder(nrLDPC_slot_encoding_parameters_t *nrLDPC_slot_encoding_parameters)
 {
+  /* [enc-ph] per-call phase split, see patch_encphases.py */
+  struct timespec ep_t[5];
+  struct timespec ep_cpu0;
+  struct timespec ep_cpu1;
+  clock_gettime(CLOCK_MONOTONIC, &ep_t[0]);
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ep_cpu0);
   int nbTasks = 0;
 
   uint32_t Emax = 0;
@@ -435,6 +456,7 @@ int nrLDPC_coding_encoder(nrLDPC_slot_encoding_parameters_t *nrLDPC_slot_encodin
     }
   }
 
+  clock_gettime(CLOCK_MONOTONIC, &ep_t[1]);
   // Create f and f2 to old encoding tasks outputs
   uint32_t Emax_ceil_mod = ceil_mod(Emax, 64);
   uint8_t f[nbTasks][Emax_ceil_mod] __attribute__((aligned(64)));
@@ -444,6 +466,7 @@ int nrLDPC_coding_encoder(nrLDPC_slot_encoding_parameters_t *nrLDPC_slot_encodin
   task_ans_t ans;
   init_task_ans(&ans, nbTasks);
   thread_info_tm_t t_info = {.buf = (uint8_t *)arr, .len = 0, .cap = nbTasks, .ans = &ans};
+  clock_gettime(CLOCK_MONOTONIC, &ep_t[2]);
 
   int nbEncode = 0;
   nbTasks = 0;
@@ -460,7 +483,8 @@ int nrLDPC_coding_encoder(nrLDPC_slot_encoding_parameters_t *nrLDPC_slot_encodin
     }
 
     // Launch tasks encoding TB
-    nbEncode += nrLDPC_launch_TB_encoding(nrLDPC_slot_encoding_parameters, dlsch_id, &t_info, f_2d, f2_2d);
+    nbEncode += nrLDPC_launch_TB_encoding(nrLDPC_slot_encoding_parameters, dlsch_id, &t_info, f_2d, f2_2d,
+                                          (dlsch_id == nrLDPC_slot_encoding_parameters->nb_TBs - 1)); /* [ldpc-hybrid] */
 
     nbTasks += n_seg;
   }
@@ -469,6 +493,7 @@ int nrLDPC_coding_encoder(nrLDPC_slot_encoding_parameters_t *nrLDPC_slot_encodin
   }
   // Execute thread pool tasks
   join_task_ans(&ans);
+  clock_gettime(CLOCK_MONOTONIC, &ep_t[3]);
 
   // Write output
   time_stats_t *tconcat = nrLDPC_slot_encoding_parameters->tconcat;
@@ -515,5 +540,22 @@ int nrLDPC_coding_encoder(nrLDPC_slot_encoding_parameters_t *nrLDPC_slot_encodin
   if (tconcat != NULL)
     stop_meas(tconcat);
 
+  clock_gettime(CLOCK_MONOTONIC, &ep_t[4]);
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ep_cpu1);
+  {
+    const long ep_tot = enc_el(&ep_t[0], &ep_t[4]);
+    if (ep_tot > 800)
+      fprintf(stderr,
+              "[enc-ph] ntasks=%d Emax=%u Ecm=%u total=%ld scan=%ld vla=%ld launchjoin=%ld write=%ld cpu=%ld\n",
+              (int)nbTasks,
+              (unsigned)Emax,
+              (unsigned)Emax_ceil_mod,
+              ep_tot,
+              enc_el(&ep_t[0], &ep_t[1]),
+              enc_el(&ep_t[1], &ep_t[2]),
+              enc_el(&ep_t[2], &ep_t[3]),
+              enc_el(&ep_t[3], &ep_t[4]),
+              enc_el(&ep_cpu0, &ep_cpu1));
+  }
   return 0;
 }

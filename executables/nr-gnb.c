@@ -9,6 +9,10 @@
 #define _GNU_SOURCE
 #undef MALLOC //there are two conflicting definitions, so we better make sure we don't use it at all
 
+/* [k3] core placement from gNBs.[0].k3_tuning (see doc/RISCV_K3_PORTING.md). */
+char k3_tpool_tx_conf[64] = "";
+char k3_tpool_rx_conf[64] = "";
+
 #include <fcntl.h> // for SEEK_SET
 #include <pthread.h> // for pthread_join
 #include <stdint.h>
@@ -96,8 +100,9 @@ static void tx_func(processingData_L1tx_t *info)
   if (tx_slot_type == NR_DOWNLINK_SLOT || tx_slot_type == NR_MIXED_SLOT || get_softmodem_params()->continuous_tx
       || IS_SOFTMODEM_RFSIM || cfg->analog_beamforming_ve.analog_bf_vendor_ext.value) {
     start_meas(&info->gNB->phy_proc_tx);
+    start_meas(&info->gNB->phy_tx_compute_stats);
     phy_procedures_gNB_TX(info->gNB, &sched_response.DL_req, &sched_response.TX_req, &sched_response.UL_dci_req, frame_tx,slot_tx);
-
+    stop_meas(&info->gNB->phy_tx_compute_stats);
     PHY_VARS_gNB *gNB = info->gNB;
     processingData_RU_t syncMsgRU;
     syncMsgRU.frame_tx = frame_tx;
@@ -105,7 +110,9 @@ static void tx_func(processingData_L1tx_t *info)
     syncMsgRU.ru = gNB->RU_list[0];
     syncMsgRU.timestamp_tx = info->timestamp_tx;
     LOG_D(PHY, "gNB: %d.%d : calling RU TX function\n", syncMsgRU.frame_tx, syncMsgRU.slot_tx);
+    start_meas(&gNB->ru_tx_wait_stats);
     ru_tx_func((void *)&syncMsgRU);
+    stop_meas(&gNB->ru_tx_wait_stats);
     stop_meas(&info->gNB->phy_proc_tx);
   }
 }
@@ -143,6 +150,19 @@ void *L1_tx_thread(void *arg) {
   return NULL;
 }
 
+
+// [ring-release-decode] defined in openair1/SCHED_NR/phy_procedures_nr_gNB.c; declared
+// here to avoid touching the header
+void phy_procedures_gNB_uespec_RX_decode(PHY_VARS_gNB *gNB,
+                                         int frame_rx,
+                                         int slot_rx,
+                                         NR_UL_IND_t *UL_INFO,
+                                         const int *idx,
+                                         int n_idx);
+int phy_procedures_gNB_take_ulsch_idx(int *out, int max);
+
+
+
 static void rx_func(processingData_L1_t *info)
 {
   PHY_VARS_gNB *gNB = info->gNB;
@@ -158,19 +178,28 @@ static void rx_func(processingData_L1_t *info)
     LOG_D(NR_PHY, "%d.%d Starting RX processing\n", frame_rx, slot_rx);
 
     // UE-specific RX processing for subframe n
-    NR_UL_IND_t UL_INFO = {.frame = frame_rx, .slot = slot_rx, .module_id = gNB->Mod_id, .CC_id = gNB->CC_id};
-    // Do PRACH RU processing
-    UL_INFO.rach_ind.pdu_list = UL_INFO.prach_pdu_indication_list;
-    UL_INFO.rach_ind.number_of_pdus = 0;
-    // even if processing is late, we might collect all PRACH
-    // the last PRACH's frame/slot is when all UE's appear to have accessed
-    prach_item_t p;
-    while (spsc_q_get(&gNB->prach_l1rx_queue, &p, sizeof(p)))
-      L1_nr_prach_procedures(gNB, &p, &UL_INFO.rach_ind);
+    /* Thread-local static: zero-initialised once by the loader instead of a per-slot
+     * memset of the whole PDU array block (measured 145 us/slot, 29% of the slot, on the
+     * L1 RX thread).  RISC-V only: other targets keep the per-slot memset. */
+#if defined(__riscv)
+    static __thread NR_UL_IND_t UL_INFO_tls;
+    NR_UL_IND_t *UL_INFO_p = &UL_INFO_tls; /* already all-zero */
+#else
+    NR_UL_IND_t UL_INFO_zeros;
+    memset(&UL_INFO_zeros, 0, sizeof UL_INFO_zeros);
+    NR_UL_IND_t *UL_INFO_p = &UL_INFO_zeros;
+#endif
+    UL_INFO_p->frame = frame_rx;
+    UL_INFO_p->slot = slot_rx;
+    UL_INFO_p->module_id = gNB->Mod_id;
+    UL_INFO_p->CC_id = gNB->CC_id;
+    UL_INFO_p->rach_ind.pdu_list = UL_INFO_p->prach_pdu_indication_list;
+    UL_INFO_p->rach_ind.number_of_pdus = 0;
+    prach_item_t p; /* [ring-release-early] drained below, after the RX ring is freed */
 
     //WA: comment rotation in tx/rx
+    //apply the rx signal rotation here
     if (gNB->phase_comp) {
-      //apply the rx signal rotation here
       int soffset = (slot_rx % RU_RX_SLOT_DEPTH) * gNB->frame_parms.symbols_per_slot * gNB->frame_parms.ofdm_symbol_size;
       const NR_DL_FRAME_PARMS *fp = &gNB->frame_parms;
       for (int aa = 0; aa < fp->nb_antennas_rx; aa++) {
@@ -187,21 +216,38 @@ static void rx_func(processingData_L1_t *info)
                                       sym);
       }
     }
-    phy_procedures_gNB_uespec_RX(gNB, frame_rx, slot_rx, &UL_INFO);
+    phy_procedures_gNB_uespec_RX(gNB, frame_rx, slot_rx, &(*UL_INFO_p));
+
+    /* [ring-release-early] nothing below reads rxdataF any more: free the RX ring slot now
+     * instead of after the PRACH processing, so the RU does not block in wait_free_rx_tti */
+    {
+      notifiedFIFO_elt_t *res = newNotifiedFIFO_elt(sizeof(processingData_L1_t), 0, &gNB->L1_rx_out, NULL);
+      processingData_L1_t *syncMsg = NotifiedFifoData(res);
+      syncMsg->gNB = gNB;
+      syncMsg->frame_rx = frame_rx;
+      syncMsg->slot_rx = slot_rx;
+      res->key = slot_rx;
+      LOG_D(NR_PHY, "Signaling completion for %d.%d on L1_rx_out\n", frame_rx, slot_rx);
+      pushNotifiedFIFO(&gNB->L1_rx_out, res);
+
+      /* [ring-release-decode] decoding does not read rxdataF: the ring is already released,
+       * so decode now; still before NR_UL_indication(), so the (*UL_INFO_p) the MAC sees is
+       * unchanged */
+      int dcs_idx[MAX_UL_PDUS_PER_SLOT];
+      const int dcs_n = phy_procedures_gNB_take_ulsch_idx(dcs_idx, MAX_UL_PDUS_PER_SLOT);
+      phy_procedures_gNB_uespec_RX_decode(gNB, frame_rx, slot_rx, &(*UL_INFO_p), dcs_idx, dcs_n);
+    }
+
+    /* PRACH is self-contained in the prach_item (the RU extracted the samples), so it can
+     * run after the ring release while keeping the RACH indication in this slot's (*UL_INFO_p) */
+    while (spsc_q_get(&gNB->prach_l1rx_queue, &p, sizeof(p)))
+      L1_nr_prach_procedures(gNB, &p, &(*UL_INFO_p).rach_ind);
+
 
     // Call the scheduler
     start_meas(&gNB->ul_indication_stats);
-    gNB->if_inst->NR_UL_indication(&UL_INFO);
+    gNB->if_inst->NR_UL_indication(&(*UL_INFO_p));
     stop_meas(&gNB->ul_indication_stats);
-
-    notifiedFIFO_elt_t *res = newNotifiedFIFO_elt(sizeof(processingData_L1_t), 0, &gNB->L1_rx_out, NULL);
-    processingData_L1_t *syncMsg = NotifiedFifoData(res);
-    syncMsg->gNB = gNB;
-    syncMsg->frame_rx = frame_rx;
-    syncMsg->slot_rx = slot_rx;
-    res->key = slot_rx;
-    LOG_D(NR_PHY, "Signaling completion for %d.%d (mod_slot %d) on L1_rx_out\n", frame_rx, slot_rx, slot_rx % RU_RX_SLOT_DEPTH);
-    pushNotifiedFIFO(&gNB->L1_rx_out, res);
   }
 
 }
@@ -216,17 +262,54 @@ static size_t dump_L1_meas_stats(PHY_VARS_gNB *gNB, RU_t *ru, char *output, size
   output += print_meas_log(&gNB->dlsch_scrambling_stats, "DLSCH scrambling", NULL, NULL, output, end-output);
   output += print_meas_log(&gNB->dlsch_modulation_stats, "DLSCH modulation", NULL, NULL, output, end - output);
   output += print_meas_log(&gNB->dlsch_pdsch_generation_stats, "PDSCH generation", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->dci_generation_stats, "PDCCH (DCI) generation", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->dlsch_layer_mapping_stats, "DLSCH layer mapping", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->dlsch_precoding_stats, "DLSCH precoding", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->dlsch_resource_mapping_stats, "DLSCH resource mapping", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->tinput, "DLSCH LDPC input    ", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->tinput_memcpy, "DLSCH LDPC in-memcpy", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->tprep, "DLSCH LDPC prep     ", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->tparity, "DLSCH LDPC parity   ", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->toutput, "DLSCH LDPC output   ", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->tconcat, "DLSCH LDPC concat   ", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->phase_comp_stats, "Phase compensation", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->tx_txdataf_zero_stats, "txdataF clear", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->tx_ssb_stats, "SSB generation", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->tx_csi_rs_stats, "CSI-RS generation", NULL, NULL, output, end - output);
   output += print_meas_log(&gNB->phy_proc_rx, "L1 Rx processing", NULL, NULL, output, end - output);
   output += print_meas_log(&gNB->ts_deinterleave, "UL segment deinterleaving", NULL, NULL, output, end - output);
   output += print_meas_log(&gNB->ts_rate_unmatch, "UL segment rate recovery", NULL, NULL, output, end - output);
   output += print_meas_log(&gNB->ts_ldpc_decode, "UL segments decoding", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->rx_pusch_stats, "PUSCH rx (trigger+demod)", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->rx_srs_stats, "SRS rx", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->ulsch_decoding_stats, "ULSCH procedures (dec+CRC)", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->phy_tx_compute_stats, "L1 Tx compute", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->ru_tx_wait_stats,     "ru_tx_func (wait)", NULL, NULL, output, end - output);
   output += print_meas_log(&gNB->ul_indication_stats, "UL Indication", NULL, NULL, output, end - output);
   output += print_meas_log(&gNB->slot_indication_stats, "Slot Indication", NULL, NULL, output, end - output);
   output += print_meas_log(&gNB->rx_pusch_stats, "PUSCH inner-receiver", NULL, NULL, output, end - output);
+  // [P0-4] PUSCH inner-receiver breakdown: these stats were already collected and
+  // merged per slot, they were simply never printed. The per-symbol stage stats are
+  // per task (merge_meas sums the task measurements), so the slot total is avg*tasks.
+  output += print_meas_log(&gNB->ulsch_channel_estimation_stats, "PUSCH ch-est", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->rx_pusch_init_stats, "PUSCH init(rbs)", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->rx_pusch_symbol_processing_stats, "PUSCH symProc wall", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->pusch_extraction_stats, "PUSCH extract RBs", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->pusch_channel_compensation_stats, "PUSCH ch-comp", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->ulsch_llr_stats, "PUSCH LLR", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->ulsch_layer_demapping_stats, "PUSCH demap", NULL, NULL, output, end - output);
+  output += print_meas_log(&gNB->ulsch_unscrambling_stats, "PUSCH unscram", NULL, NULL, output, end - output);
   output += print_meas_log(&gNB->rx_prach, "PRACH RX", NULL, NULL, output, end - output);
-  if (ru->feprx)
+  if (ru->feprx){
     output += print_meas_log(&ru->ofdm_demod_stats, "feprx", NULL, NULL, output, end - output);
-
+    output += print_meas_log(&ru->feprx_dispatch_stats,  "feprx dispatch", NULL, NULL, output, end - output);
+    output += print_meas_log(&ru->feprx_join_stats,      "feprx join",     NULL, NULL, output, end - output);
+    output += print_meas_log(&ru->feprx_task_stats[0],   "feprx task0",    NULL, NULL, output, end - output);
+    output += print_meas_log(&ru->feprx_task_stats[1],   "feprx task1",    NULL, NULL, output, end - output);
+    output += print_meas_log(&ru->fep_dft_stats[0],      "fep dft0",       NULL, NULL, output, end - output);
+    output += print_meas_log(&ru->fep_dft_stats[1],      "fep dft1",       NULL, NULL, output, end - output);
+  }
+  output += print_meas_log(&ru->feprx_task_stats[2], "feprx task2", NULL, NULL, output, end - output);
   bool full_slot = ru->half_slot_parallelization == 0;
   if (ru->feptx_prec) {
     output += print_meas_log(&ru->precoding_stats,
@@ -277,9 +360,40 @@ void *nrL1_stats_thread(void *param) {
   reset_meas(&gNB->ul_indication_stats);
   reset_meas(&gNB->slot_indication_stats);
   reset_meas(&gNB->rx_pusch_stats);
+  // [P0-4] reset the PUSCH inner-receiver breakdown stats as well
+  reset_meas(&gNB->ulsch_channel_estimation_stats);
+  reset_meas(&gNB->rx_pusch_init_stats);
+  reset_meas(&gNB->rx_pusch_symbol_processing_stats);
+  reset_meas(&gNB->pusch_extraction_stats);
+  reset_meas(&gNB->pusch_channel_compensation_stats);
+  reset_meas(&gNB->ulsch_llr_stats);
+  reset_meas(&gNB->ulsch_layer_demapping_stats);
+  reset_meas(&gNB->ulsch_unscrambling_stats);
   reset_meas(&gNB->dlsch_scrambling_stats);
   reset_meas(&gNB->dlsch_modulation_stats);
   reset_meas(&gNB->dlsch_pdsch_generation_stats);
+  reset_meas(&gNB->dci_generation_stats);
+  reset_meas(&gNB->dlsch_layer_mapping_stats);
+  reset_meas(&gNB->dlsch_precoding_stats);
+  reset_meas(&gNB->dlsch_resource_mapping_stats);
+  reset_meas(&gNB->tinput);
+  reset_meas(&gNB->tinput_memcpy);
+  reset_meas(&gNB->tprep);
+  reset_meas(&gNB->tparity);
+  reset_meas(&gNB->toutput);
+  reset_meas(&gNB->tconcat);
+  reset_meas(&gNB->phase_comp_stats);
+  reset_meas(&gNB->tx_txdataf_zero_stats);
+  reset_meas(&gNB->tx_ssb_stats);
+  reset_meas(&gNB->tx_csi_rs_stats);
+  reset_meas(&gNB->phy_tx_compute_stats);
+  reset_meas(&gNB->ru_tx_wait_stats);
+  reset_meas(&ru->feprx_dispatch_stats);
+  reset_meas(&ru->feprx_join_stats);
+  for (int i = 0; i < 8; i++) {
+    reset_meas(&ru->feprx_task_stats[i]);
+    reset_meas(&ru->fep_dft_stats[i]);
+  }
   while (!oai_exit) {
     sleep(1);
     if (ftruncate(fileno(fd), 0) != 0 || fseek(fd, 0, SEEK_SET) != 0) {
@@ -308,7 +422,22 @@ void init_gNB_Tpool(int inst)
   gNB = RC.gNB[inst];
   gNB_L1_proc_t *proc = &gNB->proc;
   // ULSCH decoding threadpool
+#ifdef TPOOL_TX_RX_SPLIT
+  /* [tpool-split] Two L1 pools, always on: the DL chain (LDPC encode, symbol
+   * processing) runs on Tpool_tx and the UL chain (channel estimation, demodulation)
+   * on Tpool_rx, so that a busy UL cannot take the workers away from the DL.  The
+   * cores are k3_tuning.tpool_tx_cores / tpool_rx_cores, --thread-pool is the
+   * fallback.  NOTE: keep the two lists disjoint from each other and from the RU
+   * pool (ru_config), otherwise two RT workers land on one core. */
+  char *txc = k3_tpool_tx_conf[0] ? k3_tpool_tx_conf : get_softmodem_params()->threadPoolConfig;
+  char *rxc = k3_tpool_rx_conf[0] ? k3_tpool_rx_conf : get_softmodem_params()->threadPoolConfig;
+  initNamedTpool(txc, &gNB->threadPool_tx, cpumeas(CPUMEAS_GETSTATE), "Tpool_tx");
+  initNamedTpool(rxc, &gNB->threadPool_rx, cpumeas(CPUMEAS_GETSTATE), "Tpool_rx");
+  initTpool("n", &gNB->threadPool, cpumeas(CPUMEAS_GETSTATE)); /* legacy: inline, unused */
+  LOG_I(NR_PHY, "[tpool-split] tx=%s rx=%s\n", txc, rxc);
+#else
   initTpool(get_softmodem_params()->threadPoolConfig, &gNB->threadPool, cpumeas(CPUMEAS_GETSTATE));
+#endif
 
   // L1 RX result FIFO
   initNotifiedFIFO(&gNB->resp_L1);
@@ -332,6 +461,10 @@ void term_gNB_Tpool(int inst) {
   abortNotifiedFIFO(&gNB->L1_tx_out);
   pthread_join(gNB->L1_tx_thread, NULL);
 
+  #ifdef TPOOL_TX_RX_SPLIT
+  abortTpool(&gNB->threadPool_tx);
+  abortTpool(&gNB->threadPool_rx);
+#endif
   abortTpool(&gNB->threadPool);
   abortNotifiedFIFO(&gNB->L1_rx_out);
 

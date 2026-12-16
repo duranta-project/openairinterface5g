@@ -64,7 +64,8 @@
 static int DEFBANDS[] = {7};
 static int DEFENBS[] = {0};
 static int DEFBFW[] = {0x00007fff};
-static int DEFRUTPCORES[] = {-1,-1,-1,-1};
+static int DEFRUTPCORES_TX[] = {-1};
+static int DEFRUTPCORES_RX[] = {-1};
 
 /**
  * @brief Helper define to allocate and initialize SetupRelease structures
@@ -1167,6 +1168,57 @@ static nr_ptrs_config_t *get_ptrs_config()
   return ptrs;
 }
 
+/* [k3-tuning] Read the k3_tuning section (K3 / RISC-V specific tuning).  The section is
+ * optional; when it is absent every field keeps the upstream default of -1 ("not set"). */
+/* [k3] A100 decode-pool size from the configuration file (defined in nrLDPC_decoder.c). */
+extern int k3_fec_a100_conf;
+/* [k3] DL MCS cap / PUCCH ACK limit from k3_tuning (defined in the MAC). */
+extern int k3_dl_max_mcs_conf;
+extern int k3_pucch_max_conf;
+/* [k3] core placement from k3_tuning (defined in exec/nr-gnb.c). */
+extern char k3_tpool_tx_conf[];
+extern char k3_tpool_rx_conf[];
+/* [k3] first A100 decode core from k3_tuning.fec_a100_core0. */
+extern int k3_fec_a100_core0_conf;
+
+static nr_k3_tuning_config_t *get_k3_tuning_config(void)
+{
+  char aprefix[MAX_OPTNAME_SIZE * 2 + 8];
+  snprintf(aprefix, sizeof(aprefix), "%s.[%i]", GNB_CONFIG_STRING_GNB_LIST, 0);
+  GET_PARAMS_LIST(k3_ParamsList, k3_Params, GNB_K3_TUNING_PARAMS_DESC, GNB_CONFIG_STRING_K3_TUNING, aprefix);
+  if (k3_ParamsList.numelt == 0) {
+    LOG_I(GNB_APP, "No K3 tuning configuration found\n");
+    return NULL;
+  }
+  nr_k3_tuning_config_t *k3 = calloc_or_fail(1, sizeof(*k3));
+  k3->ul_max_mcs   = *k3_ParamsList.paramarray[0][0].iptr;
+  k3->ul_short_mcs = *k3_ParamsList.paramarray[0][1].iptr;
+  k3->ul_short_sym = *k3_ParamsList.paramarray[0][2].iptr;
+  k3->fec_a100     = *k3_ParamsList.paramarray[0][3].iptr;
+  k3->dl_max_mcs   = *k3_ParamsList.paramarray[0][4].iptr;
+  k3->pucch_max    = *k3_ParamsList.paramarray[0][5].iptr;
+  k3->tpool_tx_cores = *k3_ParamsList.paramarray[0][6].strptr;
+  k3->tpool_rx_cores = *k3_ParamsList.paramarray[0][7].strptr;
+  k3->fec_a100_core0 = *k3_ParamsList.paramarray[0][8].iptr;
+  LOG_I(GNB_APP, "K3 tuning: ul_max_mcs %d, ul_short_mcs %d, ul_short_sym %d, fec_a100 %d, "
+        "dl_max_mcs %d, pucch_max %d\n",
+        k3->ul_max_mcs, k3->ul_short_mcs, k3->ul_short_sym, k3->fec_a100,
+        k3->dl_max_mcs, k3->pucch_max);
+  /* [k3] Hand the A100 decode-pool size over to the PHY (see nr_fec_a100.h). */
+  if (k3->fec_a100 > 0)
+    k3_fec_a100_conf = k3->fec_a100;
+  /* [k3] Hand the DL MCS cap and the PUCCH ACK limit to the scheduler. */
+  k3_dl_max_mcs_conf = k3->dl_max_mcs;
+  k3_pucch_max_conf = k3->pucch_max;
+  if (k3->tpool_tx_cores && k3->tpool_tx_cores[0])
+    snprintf(k3_tpool_tx_conf, 64, "%s", k3->tpool_tx_cores);
+  if (k3->tpool_rx_cores && k3->tpool_rx_cores[0])
+    snprintf(k3_tpool_rx_conf, 64, "%s", k3->tpool_rx_cores);
+  if (k3->fec_a100_core0 >= 8 && k3->fec_a100_core0 <= 15)
+    k3_fec_a100_core0_conf = k3->fec_a100_core0;
+  return k3;
+}
+
 static nr_redcap_config_t *get_redcap_config(int gnb_idx)
 {
   paramdef_t RedCap_Params[] = GNB_REDCAP_PARAMS_DESC;
@@ -1575,6 +1627,7 @@ void RCconfig_nr_macrlc(configmodule_interface_t *cfg)
 
   config.redcap = get_redcap_config(0);
   config.ptrs = get_ptrs_config();
+  config.k3 = get_k3_tuning_config();
 
   char aprefix[MAX_OPTNAME_SIZE * 2 + 8];
   snprintf(aprefix, sizeof(aprefix), "%s.[%d].%s", GNB_CONFIG_STRING_GNB_LIST, 0, GNB_CONFIG_STRING_TIMERS_CONFIG);

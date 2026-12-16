@@ -221,6 +221,40 @@ bool has_cap_sys_nice(void)
  * applications". */
 #include <sys/syscall.h>      /* Definition of SYS_* constants */
 #include <linux/capability.h> /* capabilities used below */
+
+/* [ai-thread] cpu8-15 (the A100 cluster) accept only threads that registered in
+ * /proc/set_ai_thread.  threadCreate() pins from the *parent* side and asserts, so a
+ * child cannot register in time -> EINVAL.  For affinity >= 8 wrap the entry point:
+ * the child registers itself, pins itself with a raw syscall, then runs func. */
+typedef struct {
+  void *(*func)(void *);
+  void *param;
+  int cpu;
+} tc_ai_args_t;
+
+static void *tc_ai_wrapper(void *p)
+{
+  tc_ai_args_t *a = (tc_ai_args_t *)p;
+  int fd = open("/proc/set_ai_thread", O_WRONLY);
+  if (fd >= 0) {
+    char b[32];
+    const int n = snprintf(b, sizeof b, "%ld\n", (long)syscall(SYS_gettid));
+    if (write(fd, b, n) < 0)
+      LOG_E(UTIL, "[ai-thread] set_ai_thread write failed (cpu%d)\n", a->cpu);
+    close(fd);
+  } else {
+    LOG_E(UTIL, "[ai-thread] cannot open /proc/set_ai_thread (cpu%d)\n", a->cpu);
+  }
+  unsigned long mask = 1UL << a->cpu;
+  if (syscall(SYS_sched_setaffinity, 0, sizeof mask, &mask) != 0)
+    LOG_E(UTIL, "[ai-thread] could not pin to cpu%d\n", a->cpu);
+  else
+    LOG_I(UTIL, "[ai-thread] thread running in the A100 cluster on cpu%d\n", a->cpu);
+  void *(*f)(void *) = a->func;
+  void *arg = a->param;
+  free(a);
+  return f(arg);
+}
 /* \brief reports if the current thread has capability CAP_SYS_NICE, i.e. */
 bool has_cap_sys_nice(void)
 {
@@ -232,7 +266,8 @@ bool has_cap_sys_nice(void)
 }
 #endif
 
-void threadCreate(pthread_t* t, void * (*func)(void*), void * param, char* name, int affinity, int priority)
+void 
+threadCreate(pthread_t* t, void * (*func)(void*), void * param, char* name, int affinity, int priority)
 {
   int ret;
   bool set_prio = has_cap_sys_nice();
@@ -263,7 +298,17 @@ void threadCreate(pthread_t* t, void * (*func)(void*), void * param, char* name,
     LOG_I(UTIL, "%s() for %s: creating thread (no affinity, default priority)\n", __func__, name);
   }
 
-  ret=pthread_create(t, &attr, func, param);
+  if (affinity >= 8) {
+    /* [ai-thread] A100 cluster: the child registers+pins itself (see tc_ai_wrapper) */
+    tc_ai_args_t *a = malloc(sizeof(*a));
+    AssertFatal(a != NULL, "Memory exhausted");
+    a->func = func;
+    a->param = param;
+    a->cpu = affinity;
+    ret = pthread_create(t, &attr, tc_ai_wrapper, a);
+  } else {
+    ret=pthread_create(t, &attr, func, param);
+  }
   AssertFatal(ret == 0, "Error in pthread_create(): ret: %d, errno: %d\n", ret, errno);
 
   char short_name[16];
@@ -272,7 +317,9 @@ void threadCreate(pthread_t* t, void * (*func)(void*), void * param, char* name,
   ret = pthread_setname_np(*t, short_name);
   AssertFatal(ret == 0, "Error in pthread_setname_np(): ret: %d, errno: %d\n", ret, errno);
 
-  if (affinity != -1 ) {
+  if (affinity >= 8) {
+    /* already pinned by tc_ai_wrapper */
+  } else if (affinity != -1) {
     cpu_set_t cpuset;
     CPU_ZERO(&cpuset);
     CPU_SET(affinity, &cpuset);

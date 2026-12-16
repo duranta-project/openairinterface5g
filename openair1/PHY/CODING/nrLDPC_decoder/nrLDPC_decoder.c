@@ -9,6 +9,9 @@
 */
 
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
 #include "PHY/sse_intrin.h"
 #include "nrLDPCdecoder_defs.h"
 #include "nrLDPC_types.h"
@@ -16,11 +19,11 @@
 #include "nrLDPC_mPass.h"
 #include "nrLDPC_cnProc.h"
 #include "nrLDPC_bnProc.h"
+#include "nrLDPC_tcm.h"
 #include "openair1/PHY/CODING/coding_defs.h"
 #include "log.h"
 
-//#define NR_LDPC_PROFILER_DETAIL(a) a
-#define NR_LDPC_PROFILER_DETAIL(a)
+#define NR_LDPC_PROFILER_DETAIL(a) a /* [uldec-prof] */
 
 #include "openair1/PHY/CODING/nrLDPC_extern.h"
 
@@ -44,6 +47,18 @@ static inline uint32_t nrLDPC_decoder_core(int8_t* p_llr,
                                            t_nrLDPC_dec_params* p_decParams,
                                            t_nrLDPC_time_stats* p_profiler,
                                            decode_abort_t* ab);
+
+/* The decoder is the stock flooding core on every architecture; there is no
+ * switch for it.  The working set goes to the banked TCM when the decode runs on an
+ * A100 core (nrLDPC_tcm.h); there is no storage switch either. */
+
+/* [k3-simplify] There is no separate storage switch any more: nrLDPC_tcm_base() hands
+ * out banked TCM exactly when the A100 decode pool is enabled, otherwise the aligned
+ * heap slab is used.  Kept as a stub so the call sites stay readable. */
+static inline int nrLDPC_flood_tcm_mode(void)
+{
+  return 0;
+}
 
 int32_t LDPCinit()
 {
@@ -69,7 +84,9 @@ int32_t LDPCdecoder(t_nrLDPC_dec_params* p_decParams,
   numLLR = nrLDPC_init(p_decParams, p_lut);
 
   // Launch LDPC decoder core for one segment
-  int numIter = nrLDPC_decoder_core(p_llr, p_out, numLLR, p_lut, p_decParams, p_profiler, ab);
+  int numIter;
+  /* [dbg-off] the uldec-core-probe print block has been removed */
+    numIter = nrLDPC_decoder_core(p_llr, p_out, numLLR, p_lut, p_decParams, p_profiler, ab);
   if (numIter >= p_decParams->numMaxIter) {
     LOG_D(PHY, "set abort: %d, %d\n", numIter, p_decParams->numMaxIter);
     set_abort(ab, true);
@@ -101,12 +118,36 @@ static inline uint32_t nrLDPC_decoder_core(int8_t* p_llr,
    // int8_t* cnProcBuf=  cnProcBuf;
    // int8_t* cnProcBufRes= cnProcBufRes;
 
-    int8_t cnProcBuf[NR_LDPC_SIZE_CN_PROC_BUF]    __attribute__ ((aligned(64)));
-    int8_t cnProcBufRes[NR_LDPC_SIZE_CN_PROC_BUF] __attribute__ ((aligned(64)));
-    int8_t bnProcBuf[NR_LDPC_SIZE_BN_PROC_BUF]    __attribute__ ((aligned(64)));
-    int8_t bnProcBufRes[NR_LDPC_SIZE_BN_PROC_BUF] __attribute__ ((aligned(64)));
-    int8_t llrRes[NR_LDPC_MAX_NUM_LLR]            __attribute__ ((aligned(64)));
-    int8_t llrProcBuf[NR_LDPC_MAX_NUM_LLR] __attribute__((aligned(64)));
+    int8_t cnProcBuf_s[NR_LDPC_SIZE_CN_PROC_BUF]    __attribute__ ((aligned(64)));
+    int8_t cnProcBufRes_s[NR_LDPC_SIZE_CN_PROC_BUF] __attribute__ ((aligned(64)));
+    int8_t bnProcBuf_s[NR_LDPC_SIZE_BN_PROC_BUF]    __attribute__ ((aligned(64)));
+    int8_t bnProcBufRes_s[NR_LDPC_SIZE_BN_PROC_BUF] __attribute__ ((aligned(64)));
+    int8_t llrRes_s[NR_LDPC_MAX_NUM_LLR]            __attribute__ ((aligned(64)));
+    int8_t llrProcBuf_s[NR_LDPC_MAX_NUM_LLR] __attribute__((aligned(64)));
+
+    int8_t *cnProcBuf    = cnProcBuf_s;
+    int8_t *cnProcBufRes = cnProcBufRes_s;
+    int8_t *bnProcBuf    = bnProcBuf_s;
+    int8_t *bnProcBufRes = bnProcBufRes_s;
+    int8_t *llrRes       = llrRes_s;
+    int8_t *llrProcBuf   = llrProcBuf_s;
+
+    /* [ldpc-lt] optional re-placement of the flooding working set: banked TCM
+     * (OAI_LDPC_TCM=1) or a 128-byte aligned heap slab (OAI_LDPC_TCM=2).  The
+     * stock code path is untouched when the knob is off. */
+    if (nrLDPC_flood_tcm_mode()) {
+      const size_t ebuf = NR_LDPC_SIZE_CN_PROC_BUF;
+      const size_t sbuf = (size_t)((NR_LDPC_MAX_NUM_LLR + 127) & ~127);
+      int8_t *a = nrLDPC_tcm_slab(4 * ebuf + 2 * sbuf, "ldpc-flood");
+      if (a) {
+        cnProcBuf = a;
+        cnProcBufRes = cnProcBuf + ebuf;
+        bnProcBuf = cnProcBufRes + ebuf;
+        bnProcBufRes = bnProcBuf + ebuf;
+        llrRes = bnProcBufRes + ebuf;
+        llrProcBuf = llrRes + sbuf;
+      }
+    }
     // Minimum number of iterations is 1
     // 0 iterations means hard-decision on input LLRs
     // Initialize with parity check fail != 0
@@ -162,7 +203,7 @@ static inline uint32_t nrLDPC_decoder_core(int8_t* p_llr,
 
     // BN processing
     NR_LDPC_PROFILER_DETAIL(start_meas(&p_profiler->bnProcPc));
-    nrLDPC_bnProcPc(p_lut, bnProcBuf, bnProcBufRes, llrProcBuf, llrRes, Z);
+    nrLDPC_bnProcPc_bnProc(p_lut, bnProcBuf, bnProcBufRes, llrProcBuf, llrRes, Z);
     NR_LDPC_PROFILER_DETAIL(stop_meas(&p_profiler->bnProcPc));
 
 #ifdef NR_LDPC_DEBUG_MODE
@@ -171,7 +212,7 @@ static inline uint32_t nrLDPC_decoder_core(int8_t* p_llr,
 #endif
 
     NR_LDPC_PROFILER_DETAIL(start_meas(&p_profiler->bnProc));
-    nrLDPC_bnProc(p_lut, bnProcBuf, bnProcBufRes, llrRes, Z);
+    /* [bn-fuse] folded into the call above; timer kept so [ldpc-dec] keeps its fields */
     NR_LDPC_PROFILER_DETAIL(stop_meas(&p_profiler->bnProc));
 
 #ifdef NR_LDPC_DEBUG_MODE
@@ -238,7 +279,7 @@ static inline uint32_t nrLDPC_decoder_core(int8_t* p_llr,
 
         // BN Processing
         NR_LDPC_PROFILER_DETAIL(start_meas(&p_profiler->bnProcPc));
-        nrLDPC_bnProcPc(p_lut, bnProcBuf, bnProcBufRes, llrProcBuf, llrRes, Z);
+        nrLDPC_bnProcPc_bnProc(p_lut, bnProcBuf, bnProcBufRes, llrProcBuf, llrRes, Z);
         NR_LDPC_PROFILER_DETAIL(stop_meas(&p_profiler->bnProcPc));
 
 #ifdef NR_LDPC_DEBUG_MODE
@@ -246,7 +287,7 @@ static inline uint32_t nrLDPC_decoder_core(int8_t* p_llr,
 #endif
 
         NR_LDPC_PROFILER_DETAIL(start_meas(&p_profiler->bnProc));
-        nrLDPC_bnProc(p_lut, bnProcBuf, bnProcBufRes, llrRes, Z);
+        /* [bn-fuse] folded into the call above; timer kept so [ldpc-dec] keeps its fields */
         NR_LDPC_PROFILER_DETAIL(stop_meas(&p_profiler->bnProc));
 
 #ifdef NR_LDPC_DEBUG_MODE
@@ -300,6 +341,10 @@ static inline uint32_t nrLDPC_decoder_core(int8_t* p_llr,
       NR_LDPC_PROFILER_DETAIL(start_meas(&p_profiler->llrRes2llrOut));
       nrLDPC_llrRes2llrOut(p_lut, p_llrOut, llrRes, Z, BG);
       NR_LDPC_PROFILER_DETAIL(stop_meas(&p_profiler->llrRes2llrOut));
+      {
+        /* [ldpc-lt] debug: dump the flooding core's a-posteriori LLRs in
+         * column order, so an external checker can verify the graph. */
+      }
       // Hard-decision
       NR_LDPC_PROFILER_DETAIL(start_meas(&p_profiler->llr2bit));
       if (outMode == nrLDPC_outMode_BIT)
@@ -310,7 +355,6 @@ static inline uint32_t nrLDPC_decoder_core(int8_t* p_llr,
     }
     return numIter;
 }
-
 
 
 

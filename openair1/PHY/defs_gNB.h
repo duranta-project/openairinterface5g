@@ -445,6 +445,11 @@ typedef struct PHY_VARS_gNB_s {
 
   time_stats_t dci_generation_stats;
   time_stats_t phase_comp_stats;
+  time_stats_t tx_txdataf_zero_stats;   /* memset(txdataF) */
+  time_stats_t tx_ssb_stats;            /* SSB generation */
+  time_stats_t tx_csi_rs_stats;         /* CSI-RS generation */
+  time_stats_t ru_tx_wait_stats;
+  time_stats_t phy_tx_compute_stats;
   time_stats_t rx_pusch_stats;
   time_stats_t rx_pusch_init_stats;
   time_stats_t rx_pusch_symbol_processing_stats;
@@ -476,6 +481,16 @@ typedef struct PHY_VARS_gNB_s {
   notifiedFIFO_t L1_tx_out;
   notifiedFIFO_t L1_rx_out;
   tpool_t threadPool;
+#if defined(__riscv) && !defined(NO_TPOOL_TX_RX_SPLIT)
+/* [tpool-split] RISC-V only, always on: a second pool so that the UL chain
+ * (demodulation / channel estimation) cannot take the workers away from the DL chain
+ * (LDPC encode / symbol processing).  The cores of the two pools come from
+ * k3_tuning.tpool_tx_cores / tpool_rx_cores in the configuration file.
+ * x86/arm builds never see these fields or the macros. */
+#define TPOOL_TX_RX_SPLIT 1
+  tpool_t threadPool_tx;
+  tpool_t threadPool_rx;
+#endif
   int num_pusch_symbols_per_thread;
   int num_pdsch_symbols_per_thread;
   int dmrs_num_antennas_per_thread;
@@ -485,6 +500,15 @@ typedef struct PHY_VARS_gNB_s {
   int L1_tx_thread_core;
   void *scopeData;
 } PHY_VARS_gNB;
+
+#ifdef TPOOL_TX_RX_SPLIT
+/* [tpool-split] DL -> TX pool, UL -> RX pool. */
+#define NR_TPOOL_TX(g) (&(g)->threadPool_tx)
+#define NR_TPOOL_RX(g) (&(g)->threadPool_rx)
+#else
+#define NR_TPOOL_TX(g) (&(g)->threadPool)
+#define NR_TPOOL_RX(g) (&(g)->threadPool)
+#endif
 
 struct puschSymbolReqId {
   uint16_t ulsch_id;

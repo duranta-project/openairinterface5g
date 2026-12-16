@@ -404,3 +404,66 @@ static inline int encode_parity_check_part_orig(unsigned char *c,unsigned char *
   return(0);
 }
 
+/* [enc-parity-idx] Same result as encode_parity_check_part_orig(), without the
+ * O(Kb*Zc^2) byte moves.  The reference rotates every one of the Kb input
+ * blocks left by one byte on each of its Zc passes, so when it reads
+ * c[i3*Zc + shift] on pass i2 it is really reading the original
+ * c[i3*Zc + (shift + i2) % Zc]; and Zc rotations of a Zc-long block are the
+ * identity, so the buffer must be left untouched.  Indexing modulo Zc
+ * therefore gives byte-identical parity for every lifting size.
+ * Verified at run time by OAI_ENC_PARITY_SELFTEST=1. */
+static inline int encode_parity_check_part_idx(unsigned char *c,
+                                               unsigned char *d,
+                                               short BG,
+                                               short Zc,
+                                               short Kb,
+                                               short block_length)
+{
+  short *Gen_shift_values = choose_generator_matrix(BG, Zc);
+  const short *no_shift_values;
+  const short *pointer_shift_values;
+  short nrows, ncols, rate = 3;
+
+  if (BG == 1) {
+    no_shift_values = (short *)no_shift_values_BG1;
+    pointer_shift_values = (short *)pointer_shift_values_BG1;
+    nrows = 46;
+    ncols = 22;
+    rate = 3;
+  } else if (BG == 2) {
+    no_shift_values = (short *)no_shift_values_BG2;
+    pointer_shift_values = (short *)pointer_shift_values_BG2;
+    nrows = 42;
+    ncols = 10;
+    rate = 5;
+  } else {
+    printf("problem with BG: is %d\n", BG);
+    return (-1);
+  }
+
+  const int no_punctured_columns =
+      (int)((nrows - 2) * Zc + block_length - block_length * rate) / Zc;
+
+  for (int i2 = 0; i2 < Zc; i2++) {
+    for (int i1 = 0; i1 < nrows - no_punctured_columns; i1++) {
+      unsigned char channel_temp = 0;
+      for (int i3 = 0; i3 < Kb; i3++) {
+        const int tp = i1 * ncols + i3;
+        const short *sh = &Gen_shift_values[pointer_shift_values[tp]];
+        const int ns = no_shift_values[tp];
+        const unsigned char *row = &c[i3 * Zc];
+        for (int i4 = 0; i4 < ns; i4++) {
+          /* the reference rotates FIRST and then reads, so on pass i2 the
+           * buffer has been rotated i2+1 times: the offset is i2+1, not i2 */
+          int k = sh[i4] + i2 + 1;
+          if (k >= Zc)
+            k -= Zc;
+          channel_temp ^= row[k];
+        }
+      }
+      d[i2 + i1 * Zc] = channel_temp;
+    }
+  }
+  return (0);
+}
+

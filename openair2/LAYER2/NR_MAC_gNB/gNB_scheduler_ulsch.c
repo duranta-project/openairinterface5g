@@ -999,6 +999,10 @@ static void _nr_rx_sdu(const module_id_t gnb_mod_idP,
     if (sduP != NULL) {
       LOG_D(NR_MAC, "Received PDU at MAC gNB \n");
       UE->UE_sched_ctrl.pusch_consecutive_dtx_cnt = 0;
+      UE->UE_sched_ctrl.pusch_consecutive_fail_cnt = 0;
+      /* [ul-failure] remember when the UE last got a PUSCH through */
+      UE->UE_sched_ctrl.pusch_last_ok_slot =
+          (int64_t)frameP * gNB_mac->frame_structure.numb_slots_frame + slotP;
       UE_scheduling_control->sched_ul_bytes -= sdu_lenP;
       if (UE_scheduling_control->sched_ul_bytes < 0)
         UE_scheduling_control->sched_ul_bytes = 0;
@@ -1018,6 +1022,35 @@ static void _nr_rx_sdu(const module_id_t gnb_mod_idP,
               slotP,
               UE->rnti,
               UE->UE_sched_ctrl.pusch_consecutive_dtx_cnt);
+        nr_mac_trigger_ul_failure(&UE->UE_sched_ctrl, UE->current_UL_BWP.scs);
+      }
+
+      /* [dl-failure] the DTX rule above only counts PUSCH occasions with a very low
+       * SNR, so a UE that is gone while its PUSCH keeps decoding to CRC failures
+       * (the usual case in a zombie context) is never declared in UL failure and
+       * its context is never released.  Count every failed PUSCH reception too,
+       * and declare the UL failure when no PUSCH of the UE was decoded for
+       * pusch_failure_thres grants in a row. */
+      /* [ul-failure] no PUSCH decoded for at least 3 s as well as failure_thres
+       * consecutive failures: with the downlink at full rate the UE's PUSCH can fail
+       * for a fraction of a second (grant rate ~10/s), which is nowhere near a lost
+       * UE, while a really dead UE is still caught within seconds. */
+      const int64_t n_slots = gNB_mac->frame_structure.numb_slots_frame;
+      const int64_t sfn_slots = n_slots * 1024;
+      const int64_t abs_slot = (int64_t)frameP * n_slots + slotP;
+      const int64_t since_ok =
+          ((abs_slot - UE->UE_sched_ctrl.pusch_last_ok_slot) % sfn_slots + sfn_slots) % sfn_slots;
+      const int64_t min_ul_fail_slots = 3000LL * (1 << UE->current_UL_BWP.scs); /* 3 s */
+      if (!get_softmodem_params()->phy_test
+          && ++UE->UE_sched_ctrl.pusch_consecutive_fail_cnt >= pusch_failure_thres
+          && since_ok >= min_ul_fail_slots) {
+        LOG_W(NR_MAC,
+              "%4d.%2d UE %04x: Detected UL Failure after %d failed PUSCH receptions (%.2f s), stopping scheduling\n",
+              frameP,
+              slotP,
+              UE->rnti,
+              UE->UE_sched_ctrl.pusch_consecutive_fail_cnt,
+              (double)since_ok / (n_slots * 100.0));
         nr_mac_trigger_ul_failure(&UE->UE_sched_ctrl, UE->current_UL_BWP.scs);
       }
     }

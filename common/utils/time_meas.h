@@ -104,7 +104,12 @@ static inline uint64_t rdtsc_oai(void)
 {
 #if __riscv_xlen == 64
   uint64_t value;
-  __asm__ volatile("rdtime %0" : "=r"(value) :: "memory");
+  #if defined(__riscv)
+    __asm__ volatile("rdtime %0" : "=r"(value));
+  #else
+    /* [k3] not a RISC-V target: the probe timestamps are unused */
+    value = 0;
+  #endif
   return value;
 #else
   /*
@@ -178,6 +183,7 @@ static inline void stop_meas(time_stats_t *ts) {
 
       if ((out - ts->in) > ts->max)
         ts->max = out - ts->in;
+
 
       ts->meas_flag = 0;
     }

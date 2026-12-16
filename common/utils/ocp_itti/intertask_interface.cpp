@@ -244,6 +244,7 @@ typedef struct timer_elm_s {
     return itti_get_events_locked(task_id, events, nb_evts);
   }
 
+
   void itti_receive_msg(task_id_t task_id, MessageDef **received_msg) {
     // Reception of one message, blocking caller
     task_list_t *t=tasks[task_id];

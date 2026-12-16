@@ -5,6 +5,8 @@
 #define _LARGEFILE_SOURCE
 #define _FILE_OFFSET_BITS 64
 #include <string.h>
+#include <sched.h>
+#include <stdlib.h>
 #include <pthread.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -405,6 +407,10 @@ static void trx_usrp_end(openair0_device_t *device)
       @param antenna_id index of the antenna if the device has multiple antennas
       @param flags flags must be set to true if timestamp parameter needs to be applied
 */
+#if defined(__riscv_vector)
+#include <riscv_vector.h>
+#endif
+
 static int trx_usrp_write(openair0_device_t *device,
 			  openair0_timestamp_t timestamp,
 			  void **buff,
@@ -412,6 +418,7 @@ static int trx_usrp_write(openair0_device_t *device,
 			  int cc,
 			  int flags)
 {
+
   int ret=0;
   usrp_state_t *s = (usrp_state_t *)device->priv;
   timestamp -= device->openair0_cfg->command_line_sample_advance + device->openair0_cfg->tx_sample_advance;
@@ -463,6 +470,21 @@ static int trx_usrp_write(openair0_device_t *device,
 
       // bring TX data into 16 MSBs, assuming it is on the 12 LSB  after OAI computation
       const int shift = 4;
+#if defined(__riscv_vector)
+      /* [usrp-rvv] SIMDe has no RVV backend: the AVX2 path degenerates to a
+       * scalar per-int16 loop (~208us/slot at 106PRB). vsll_vx is bit-exact
+       * with _mm256_slli_epi16 (per-16bit-lane logical shift). */
+      for (int i = 0; i < cc; i++) {
+        int16_t *src = (int16_t *)buff[i];
+        int16_t *dst = (int16_t *)buff_tx[i];
+        const size_t n = (size_t)nsamps * 2;
+        for (size_t k = 0; k < n;) {
+          size_t vl = __riscv_vsetvl_e16m2(n - k);
+          __riscv_vse16_v_i16m2(dst + k, __riscv_vsll_vx_i16m2(__riscv_vle16_v_i16m2(src + k, vl), shift, vl), vl);
+          k += vl;
+        }
+      }
+#else
       for (int i = 0; i < cc; i++) {
         for (int j = 0; j < nsamps2; j++) {
           if ((((uintptr_t)buff[i]) & 0x1F) == 0) {
@@ -473,6 +495,7 @@ static int trx_usrp_write(openair0_device_t *device,
           }
         }
       }
+#endif
 
       s->tx_md.has_time_spec = true;
       s->tx_md.start_of_burst = (s->tx_count == 0) ? true : first_packet_state;
@@ -592,6 +615,20 @@ void *trx_usrp_write_thread(void * arg)
         simde__m256i buff_tx[cc < 2 ? 2 : cc][nsamps2];
         // bring TX data into 16 MSBs, assuming it is on the 12 LSB  after OAI computation
         const int shift = 4;
+#if defined(__riscv_vector)
+        // [WT-RVV] identical to the conversion in trx_usrp_write(): nsamps is the number
+        // of complex samples, i.e. 2*nsamps int16 values. k += vl is mandatory.
+        for (int i = 0; i < cc; i++) {
+          const int16_t *src = (const int16_t *)buff[i];
+          int16_t *dst = (int16_t *)buff_tx[i];
+          const size_t n16 = (size_t)nsamps * 2;
+          for (size_t k = 0; k < n16;) {
+            size_t vl = __riscv_vsetvl_e16m2(n16 - k);
+            __riscv_vse16_v_i16m2(dst + k, __riscv_vsll_vx_i16m2(__riscv_vle16_v_i16m2(src + k, vl), shift, vl), vl);
+            k += vl;
+          }
+        }
+#else
         for (int i = 0; i < cc; i++) {
           for (int j = 0; j < nsamps2; j++) {
             if ((((uintptr_t) buff[i])&0x1F)==0) {
@@ -604,6 +641,7 @@ void *trx_usrp_write_thread(void * arg)
             }
           }
         }
+#endif
 
     s->tx_md.has_time_spec  = true;
     s->tx_md.start_of_burst = (s->tx_count==0) ? true : first_packet;
@@ -662,6 +700,33 @@ int trx_usrp_write_init(openair0_device_t *device)
                (char*)"trx_usrp_write_thread",
                -1,
                OAI_PRIORITY_RT_MAX);
+  // [P0-5] Pin the async USRP write thread away from the real-time X100 cores.
+  // It runs at OAI_PRIORITY_RT_MAX and was created with affinity -1, so it can preempt
+  // the RU thread inside recv(): the B210 RX buffer (max 1916 samples per UHD packet,
+  // less than the 2304 samples UHD wants for 100us of jitter) then overflows -> "O".
+  // Default target is cpu 7, an X100 core the UL-RX pool does not use; it is chosen
+  // with OAI_USRP_WT_CORE=<n> (this runs when the USRP is opened, i.e. before the
+  // configuration file is parsed, so it is an environment variable and not a
+  // k3_tuning key).  Never default to an A100 core: those only accept a thread after
+  // /proc/set_ai_thread, so pinning there fails with EINVAL and the thread silently
+  // stays unpinned.  OAI_USRP_WT_CORE=-1 keeps OAI's default (no affinity).
+  // Note: threadCreate() would AssertFatal here, so the affinity is set explicitly.
+  {
+    const char *ev = getenv("OAI_USRP_WT_CORE");
+    const int wtcore = (ev && *ev) ? atoi(ev) : 7;   /* default: cpu 7 */
+    if (wtcore >= 0) {
+      cpu_set_t cs;
+      CPU_ZERO(&cs);
+      CPU_SET(wtcore, &cs);
+      int rc = pthread_setaffinity_np(write_thread->pthread_write, sizeof(cs), &cs);
+      if (rc == 0)
+        printf("[P0-5] USRP write thread pinned to cpu %d\n", wtcore);
+      else
+        LOG_W(HW, "[P0-5] cannot pin USRP write thread to cpu %d (%s), leaving it unpinned\n", wtcore, strerror(rc));
+    } else {
+      LOG_W(HW, "[P0-5] USRP write thread affinity disabled (OAI_USRP_WT_CORE=%s)\n", ev ? ev : "-1");
+    }
+  }
   return(0);
 }
 
@@ -736,6 +801,19 @@ static int trx_usrp_read(openair0_device_t *device, openair0_timestamp_t *ptimes
   if (samples_received == nsamps) s->wait_for_first_pps=0;
 
   // bring RX data into 12 LSBs for softmodem RX
+#if defined(__riscv_vector)
+  /* [usrp-rvv] same as TX: vsra_vx is bit-exact with _mm256_srai_epi16 */
+  for (int i=0; i<cc; i++) {
+    int16_t *src = (int16_t *)buff_tmp[i];
+    int16_t *dst = (int16_t *)buff[i];
+    const size_t n = (size_t)nsamps * 2;
+    for (size_t k = 0; k < n;) {
+      size_t vl = __riscv_vsetvl_e16m2(n - k);
+      __riscv_vse16_v_i16m2(dst + k, __riscv_vsra_vx_i16m2(__riscv_vle16_v_i16m2(src + k, vl), rxshift, vl), vl);
+      k += vl;
+    }
+  }
+#else
   for (int i=0; i<cc; i++) {
     for (int j = 0; j < nsamps2; j++) {
       // bring RX data into 12 LSBs for softmodem RX,
@@ -750,6 +828,7 @@ static int trx_usrp_read(openair0_device_t *device, openair0_timestamp_t *ptimes
       }
     }
   }
+#endif
 
   if (samples_received < nsamps) {
     LOG_E(HW,"[recv] received %d samples out of %d\n",samples_received,nsamps);

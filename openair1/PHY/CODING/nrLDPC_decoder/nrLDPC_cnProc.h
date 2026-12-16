@@ -898,11 +898,20 @@ static inline void nrLDPC_cnProc_BG1(t_nrLDPC_lut* p_lut, int8_t* cnProcBuf, int
  * RVV two-pass group kernel — RISC-V vector (runtime VL).
  * ------------------------------------------------------------------------- */
 #if defined(__riscv) && defined(__riscv_vector)
-static inline vuint8m1_t nrLDPC_rvv_abs_i8m1(vint8m1_t v, size_t vl)
+/* [cnProc-lmul] e8m1 -> e8m4.
+ * With m1 (VLEN=256) vl = 32 B, so one CN group at Zc=384 needs 12 i-iterations;
+ * with m4 (128 B) it needs only 3. vsetvl automatically yields a smaller vl at
+ * the tail, so no epilogue loop is required. Mask type follows N = 8/LMUL:
+ *   m1->vbool8_t  m2->vbool4_t  m4->vbool2_t  m8->vbool1_t
+ * Register pressure: 6 live vectors x 4 = 24 regs, still within 32. If it turns
+ * out slower in practice, switch everything below from m4 back to m2 and
+ * vbool2_t back to _b4/vbool4_t (Zc=384 then needs 6 iterations, which is still
+ * 2x faster than m1). */
+static inline vuint8m4_t nrLDPC_rvv_abs_i8m4(vint8m4_t v, size_t vl)
 {
-    vbool8_t neg = __riscv_vmslt_vx_i8m1_b8(v, 0, vl);
-    vint8m1_t neg_v = __riscv_vneg_v_i8m1(v, vl);
-    return __riscv_vreinterpret_v_i8m1_u8m1(__riscv_vmerge_vvm_i8m1(v, neg_v, neg, vl));
+    vbool2_t neg = __riscv_vmslt_vx_i8m4_b2(v, 0, vl);
+    vint8m4_t neg_v = __riscv_vneg_v_i8m4(v, vl);
+    return __riscv_vreinterpret_v_i8m4_u8m4(__riscv_vmerge_vvm_i8m4(v, neg_v, neg, vl));
 }
 
 static inline void nrLDPC_cnProc_group_2pass_rvv(int8_t  *cnProcBuf,
@@ -912,31 +921,31 @@ static inline void nrLDPC_cnProc_group_2pass_rvv(int8_t  *cnProcBuf,
                                                  uint32_t off)
 {
     for (uint32_t i = 0; i < numBytes;) {
-        size_t vl = __riscv_vsetvl_e8m1(numBytes - i);
-        vuint8m1_t vmin1 = __riscv_vmv_v_x_u8m1(127, vl);
-        vuint8m1_t vmin2 = __riscv_vmv_v_x_u8m1(127, vl);
-        vint8m1_t vsgn_xor = __riscv_vmv_v_x_i8m1(0, vl);
+        size_t vl = __riscv_vsetvl_e8m4((size_t)(numBytes - i));
+        vuint8m4_t vmin1 = __riscv_vmv_v_x_u8m4(127, vl);
+        vuint8m4_t vmin2 = __riscv_vmv_v_x_u8m4(127, vl);
+        vint8m4_t vsgn_xor = __riscv_vmv_v_x_i8m4(0, vl);
 
         for (uint32_t k = 0; k < numBN; k++) {
-            vint8m1_t vk = __riscv_vle8_v_i8m1(&cnProcBuf[k * off + i], vl);
-            vuint8m1_t vak = nrLDPC_rvv_abs_i8m1(vk, vl);
-            vsgn_xor = __riscv_vxor_vv_i8m1(vsgn_xor, vk, vl);
-            vuint8m1_t new_min1 = __riscv_vminu_vv_u8m1(vmin1, vak, vl);
-            vuint8m1_t new_min2 = __riscv_vminu_vv_u8m1(vmin2, __riscv_vmaxu_vv_u8m1(vmin1, vak, vl), vl);
+            vint8m4_t vk = __riscv_vle8_v_i8m4(&cnProcBuf[k * off + i], vl);
+            vuint8m4_t vak = nrLDPC_rvv_abs_i8m4(vk, vl);
+            vsgn_xor = __riscv_vxor_vv_i8m4(vsgn_xor, vk, vl);
+            vuint8m4_t new_min1 = __riscv_vminu_vv_u8m4(vmin1, vak, vl);
+            vuint8m4_t new_min2 = __riscv_vminu_vv_u8m4(vmin2, __riscv_vmaxu_vv_u8m4(vmin1, vak, vl), vl);
             vmin1 = new_min1;
             vmin2 = new_min2;
         }
 
         for (uint32_t k = 0; k < numBN; k++) {
-            vint8m1_t vk = __riscv_vle8_v_i8m1(&cnProcBuf[k * off + i], vl);
-            vuint8m1_t vak = nrLDPC_rvv_abs_i8m1(vk, vl);
-            vbool8_t use_min2 = __riscv_vmseq_vv_u8m1_b8(vak, vmin1, vl);
-            vuint8m1_t out_mag = __riscv_vmerge_vvm_u8m1(vmin1, vmin2, use_min2, vl);
-            vint8m1_t out_mag_i8 = __riscv_vreinterpret_v_u8m1_i8m1(out_mag);
-            vint8m1_t other_xor = __riscv_vxor_vv_i8m1(vsgn_xor, vk, vl);
-            vbool8_t neg = __riscv_vmslt_vx_i8m1_b8(other_xor, 0, vl);
-            vint8m1_t neg_out = __riscv_vneg_v_i8m1(out_mag_i8, vl);
-            __riscv_vse8_v_i8m1(&cnProcBufRes[k * off + i], __riscv_vmerge_vvm_i8m1(out_mag_i8, neg_out, neg, vl), vl);
+            vint8m4_t vk = __riscv_vle8_v_i8m4(&cnProcBuf[k * off + i], vl);
+            vuint8m4_t vak = nrLDPC_rvv_abs_i8m4(vk, vl);
+            vbool2_t use_min2 = __riscv_vmseq_vv_u8m4_b2(vak, vmin1, vl);
+            vuint8m4_t out_mag = __riscv_vmerge_vvm_u8m4(vmin1, vmin2, use_min2, vl);
+            vint8m4_t out_mag_i8 = __riscv_vreinterpret_v_u8m4_i8m4(out_mag);
+            vint8m4_t other_xor = __riscv_vxor_vv_i8m4(vsgn_xor, vk, vl);
+            vbool2_t neg = __riscv_vmslt_vx_i8m4_b2(other_xor, 0, vl);
+            vint8m4_t neg_out = __riscv_vneg_v_i8m4(out_mag_i8, vl);
+            __riscv_vse8_v_i8m4(&cnProcBufRes[k * off + i], __riscv_vmerge_vvm_i8m4(out_mag_i8, neg_out, neg, vl), vl);
         }
 
         i += vl;
@@ -950,18 +959,18 @@ static inline uint32_t nrLDPC_cnProcPc_group_rvv(const int8_t *cnProcBuf,
                                                  uint32_t      off)
 {
     for (uint32_t i = 0; i < numBytes;) {
-        size_t vl = __riscv_vsetvl_e8m1(numBytes - i);
-        vint8m1_t zero = __riscv_vmv_v_x_i8m1(0, vl);
-        vbool8_t pc = __riscv_vmsne_vx_i8m1_b8(zero, 0, vl);
+        size_t vl = __riscv_vsetvl_e8m4((size_t)(numBytes - i));
+        vint8m4_t zero = __riscv_vmv_v_x_i8m4(0, vl);
+        vbool2_t pc = __riscv_vmsne_vx_i8m4_b2(zero, 0, vl);
 
         for (uint32_t j = 0; j < numBN; j++) {
-            vint8m1_t in = __riscv_vle8_v_i8m1(&cnProcBuf[j * off + i], vl);
-            vint8m1_t res = __riscv_vle8_v_i8m1(&cnProcBufRes[j * off + i], vl);
-            vint8m1_t sum = __riscv_vsadd_vv_i8m1(in, res, vl);
-            pc = __riscv_vmxor_mm_b8(pc, __riscv_vmslt_vx_i8m1_b8(sum, 0, vl), vl);
+            vint8m4_t in = __riscv_vle8_v_i8m4(&cnProcBuf[j * off + i], vl);
+            vint8m4_t res = __riscv_vle8_v_i8m4(&cnProcBufRes[j * off + i], vl);
+            vint8m4_t sum = __riscv_vsadd_vv_i8m4(in, res, vl);
+            pc = __riscv_vmxor_mm_b2(pc, __riscv_vmslt_vx_i8m4_b2(sum, 0, vl), vl);
         }
 
-        if (__riscv_vcpop_m_b8(pc, vl) != 0)
+        if (__riscv_vcpop_m_b2(pc, vl) != 0)
             return 1;
         i += vl;
     }

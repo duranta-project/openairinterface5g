@@ -27,6 +27,13 @@
 #ifdef __riscv_vector
 #include <riscv_vector.h>
 
+#include "time_meas.h"          /* time_stats_t / start_meas / reset_meas; used to be included only at line 531, too late */
+#define STK_TICKS_PER_US 24.0   /* on this board rdtsc_oai()=rdtime at 24 MHz (get_cpu_freq_GHz prints 0.024001) */
+static __thread time_stats_t stk_ph[8][6];   /* __thread: each FEP task keeps its own, no conf change needed */
+/* [dbg-off] unused: static __thread long stk_ph_calls; */
+static __thread time_stats_t stk_ph3[3];
+/* [dbg-off] unused: static __thread long stk_ph3_calls; */
+
 /* ===================================================================
  * RVV DFT primitives. Each is byte-exact with the SIMDe kernel it
  * replaces (validated in openair1/PHY/rvv_harness/dft_{bfly,transpose,
@@ -310,8 +317,8 @@ static int16_t *stk_subfft(const stk_plan_t *pl, int dir, int which, int s, int 
 #define STK_TW(DR, DI, WI, DST)                                                                                   \
   do {                                                                                                            \
     int16_t wr = w[2 * (WI)], wi = w[2 * (WI) + 1];                                                               \
-    vint32m1_t re = __riscv_vsub_vv_i32m1(__riscv_vwmul_vx_i32m1(DR, wr, vl), __riscv_vwmul_vx_i32m1(DI, wi, vl), vl); \
-    vint32m1_t im = __riscv_vadd_vv_i32m1(__riscv_vwmul_vx_i32m1(DR, wi, vl), __riscv_vwmul_vx_i32m1(DI, wr, vl), vl); \
+    vint32m1_t re = __riscv_vwmacc_vx_i32m1(__riscv_vwmul_vx_i32m1(DR, wr, vl), (int16_t)(-wi), DI, vl); \
+    vint32m1_t im = __riscv_vwmacc_vx_i32m1(__riscv_vwmul_vx_i32m1(DR, wi, vl), (int16_t)wr, DI, vl); \
     vint16mf2_t rr = __riscv_vnclip_wx_i16mf2(re, 15 + sh, __RISCV_VXRM_RNU, vl);                                 \
     vint16mf2_t ii = __riscv_vnclip_wx_i16mf2(im, 15 + sh, __RISCV_VXRM_RNU, vl);                                 \
     __riscv_vsseg2e16_v_i16mf2x2((DST) + o, __riscv_vcreate_v_i16mf2x2(rr, ii), vl);                              \
@@ -337,8 +344,8 @@ static void stk_twiddle(const stk_plan_t *pl, int dir, int16_t *A, int N)
     vint16mf2x2_t Xa = __riscv_vlseg2e16_v_i16mf2x2(A + o, vl), Xw = __riscv_vlseg2e16_v_i16mf2x2(W + o, vl);
     vint16mf2_t ar = __riscv_vget_v_i16mf2x2_i16mf2(Xa, 0), ai = __riscv_vget_v_i16mf2x2_i16mf2(Xa, 1);
     vint16mf2_t wr = __riscv_vget_v_i16mf2x2_i16mf2(Xw, 0), wi = __riscv_vget_v_i16mf2x2_i16mf2(Xw, 1);
-    vint32m1_t re = __riscv_vsub_vv_i32m1(__riscv_vwmul_vv_i32m1(ar, wr, vl), __riscv_vwmul_vv_i32m1(ai, wi, vl), vl);
-    vint32m1_t im = __riscv_vadd_vv_i32m1(__riscv_vwmul_vv_i32m1(ar, wi, vl), __riscv_vwmul_vv_i32m1(ai, wr, vl), vl);
+    vint32m1_t re = __riscv_vwmacc_vv_i32m1(__riscv_vwmul_vv_i32m1(ar, wr, vl), ai, __riscv_vneg_v_i16mf2(wi, vl), vl);
+    vint32m1_t im = __riscv_vwmacc_vv_i32m1(__riscv_vwmul_vv_i32m1(ar, wi, vl), ai, wr, vl);
     __riscv_vsseg2e16_v_i16mf2x2(A + o, __riscv_vcreate_v_i16mf2x2(
         __riscv_vnclip_wx_i16mf2(re, 15, __RISCV_VXRM_RNU, vl), __riscv_vnclip_wx_i16mf2(im, 15, __RISCV_VXRM_RNU, vl)), vl);
     i += vl;
@@ -360,23 +367,67 @@ static void stk_transpose(const int16_t *A, int16_t *At, int N1, int N2)
   }
 }
 
+/* [dft-fuse] fold the step-B element-wise rotation into the transposing scatter store:
+ * At[n2][k1] = A[k1][n2]*W_N^{k1*n2}, same table as stk_twiddle (pl->btw[dir], linear
+ * index k1*N2+n2) and same formula (vwmacc + vnclip 15 RNU), hence bit-exact; saves a
+ * whole pass of independent read-modify-write over N complex values. */
+static void stk_twiddle_transpose(const stk_plan_t *pl, int dir, const int16_t *A, int16_t *At, int N1, int N2)
+{
+  const int16_t *WT = pl->btw[dir];
+  for (int k1 = 0; k1 < N1; k1++) {
+    const int16_t *src = A + 2 * (size_t)k1 * N2;
+    const int16_t *wt = WT + 2 * (size_t)k1 * N2;
+    uint32_t *dst = (uint32_t *)At + k1;
+    for (int n2 = 0; n2 < N2;) {
+      size_t vl = __riscv_vsetvl_e16mf2(N2 - n2);
+      int o = 2 * n2;
+      vint16mf2x2_t X = __riscv_vlseg2e16_v_i16mf2x2(src + o, vl);
+      vint16mf2x2_t W = __riscv_vlseg2e16_v_i16mf2x2(wt + o, vl);
+      vint16mf2_t ar = __riscv_vget_v_i16mf2x2_i16mf2(X, 0), ai = __riscv_vget_v_i16mf2x2_i16mf2(X, 1);
+      vint16mf2_t wr = __riscv_vget_v_i16mf2x2_i16mf2(W, 0), wi = __riscv_vget_v_i16mf2x2_i16mf2(W, 1);
+      vint32m1_t re = __riscv_vwmacc_vv_i32m1(__riscv_vwmul_vv_i32m1(ar, wr, vl), ai, __riscv_vneg_v_i16mf2(wi, vl), vl);
+      vint32m1_t im = __riscv_vwmacc_vv_i32m1(__riscv_vwmul_vv_i32m1(ar, wi, vl), ai, wr, vl);
+      vint16mf2_t rr = __riscv_vnclip_wx_i16mf2(re, 15, __RISCV_VXRM_RNU, vl);
+      vint16mf2_t ii = __riscv_vnclip_wx_i16mf2(im, 15, __RISCV_VXRM_RNU, vl);
+      /* keep the u32 layout of the original stk_transpose: low16=re, high16=im */
+      vuint32m1_t ur = __riscv_vzext_vf2_u32m1(__riscv_vreinterpret_v_i16mf2_u16mf2(rr), vl);
+      vuint32m1_t ui = __riscv_vzext_vf2_u32m1(__riscv_vreinterpret_v_i16mf2_u16mf2(ii), vl);
+      __riscv_vsse32_v_u32m1(dst + (size_t)n2 * N1, (ptrdiff_t)N1 * 4,
+                             __riscv_vor_vv_u32m1(ur, __riscv_vsll_vx_u32m1(ui, 16, vl), vl), vl);
+      n2 += (int)vl;
+    }
+  }
+}
+
 /* 4-step (Bailey) transform, size N = N1*N2 (pow-4 factors). scale!=0 applies
  * >>1 per radix-4 stage (total 1/sqrt(N)). fwd=0 inverse, fwd=1 forward. Every
  * load/store is unit-stride/segment except the one transpose (strided store).
  * Scratch is per-call (stack) so the shared const plan stays reentrant. */
 static void stk_run(int N, const int16_t *in16, int16_t *out16, int scale, int fwd)
 {
+  const int si = (N >= 64 && (N & (N - 1)) == 0) ? (__builtin_ctz((unsigned)N) - 6) : 0;
   const stk_plan_t *pl = stk_get(N);
   int N1 = pl->N1, N2 = pl->N2, dir = fwd ? 1 : 0, s = fwd ? -1 : 1, sh = scale ? 1 : 0;
-  int16_t A[2 * STK_MAXN] __attribute__((aligned(32)));
+  /*int16_t A[2 * STK_MAXN] __attribute__((aligned(32)));
   int16_t Bs[2 * STK_MAXN] __attribute__((aligned(32)));
-  int16_t T[2 * STK_MAXN] __attribute__((aligned(32)));
-  memcpy(A, in16, sizeof(int16_t) * 2 * N);
-  int16_t *r = stk_subfft(pl, dir, 0, s, sh, A, Bs, N1, N2); /* pass A: size-N1 FFTs, batched over N2 */
-  stk_twiddle(pl, dir, r, N);
-  stk_transpose(r, T, N1, N2);                               /* [N1][N2] -> [N2][N1] */
-  r = stk_subfft(pl, dir, 1, s, sh, T, A, N2, N1);           /* pass D: size-N2 FFTs, batched over N1 */
-  memcpy(out16, r, sizeof(int16_t) * 2 * N);
+  int16_t T[2 * STK_MAXN] __attribute__((aligned(32)));*/
+  int16_t A[2 * N], Bs[2 * N], T[2 * N];
+ //memcpy(A, in16, sizeof(int16_t) * 2 * N);
+ //int16_t *r = stk_subfft(pl, dir, 0, s, sh, A, Bs, N1, N2); /* pass A: size-N1 FFTs, batched over N2 */
+ // stk_twiddle(pl, dir, r, N);
+ // stk_transpose(r, T, N1, N2);                               /* [N1][N2] -> [N2][N1] */
+ // r = stk_subfft(pl, dir, 1, s, sh, T, A, N2, N1);           /* pass D: size-N2 FFTs, batched over N1 */
+ // memcpy(out16, r, sizeof(int16_t) * 2 * N);*/
+  int16_t *r;
+
+  start_meas(&stk_ph[si][0]); memcpy(A, in16, sizeof(int16_t) * 2 * N);                stop_meas(&stk_ph[si][0]);
+  start_meas(&stk_ph[si][1]); r = stk_subfft(pl, dir, 0, s, sh, A, Bs, N1, N2);        stop_meas(&stk_ph[si][1]);
+  start_meas(&stk_ph[si][2]); stk_twiddle_transpose(pl, dir, r, T, N1, N2);                              stop_meas(&stk_ph[si][2]);
+  start_meas(&stk_ph[si][3]); (void)0;                             stop_meas(&stk_ph[si][3]);
+  start_meas(&stk_ph[si][4]); r = stk_subfft(pl, dir, 1, s, sh, T, A, N2, N1);         stop_meas(&stk_ph[si][4]);
+  start_meas(&stk_ph[si][5]); memcpy(out16, r, sizeof(int16_t) * 2 * N);               stop_meas(&stk_ph[si][5]);
+
+  /* [dbg-off] the dft-phase dump block has been removed */
 }
 static const stk_r2plan_t *stk_get_r2(int N)
 {
@@ -394,10 +445,11 @@ static void stk_run2(int N, const int16_t *in16, int16_t *out16, int scale, int 
   const stk_r2plan_t *pl = stk_get_r2(N);
   int M = pl->M;
   const int16_t *tw = pl->r2tw[fwd ? 1 : 0][scale ? 1 : 0];
-  int16_t a[2 * STK_MAXM] __attribute__((aligned(32)));
+  /*int16_t a[2 * STK_MAXM] __attribute__((aligned(32)));
   int16_t b[2 * STK_MAXM] __attribute__((aligned(32)));
   int16_t Ao[2 * STK_MAXM] __attribute__((aligned(32)));
-  int16_t Bo[2 * STK_MAXM] __attribute__((aligned(32)));
+  int16_t Bo[2 * STK_MAXM] __attribute__((aligned(32)));*/
+  int16_t a[2 * M], b[2 * M], Ao[2 * M], Bo[2 * M];
   for (int n = 0; n < M;) {
     size_t vl = __riscv_vsetvl_e16mf2(M - n);
     int o = 2 * n;
@@ -418,8 +470,8 @@ static void stk_run2(int N, const int16_t *in16, int16_t *out16, int scale, int 
     __riscv_vsseg2e16_v_i16mf2x2(a + o, __riscv_vcreate_v_i16mf2x2(ar, ai), vl);
     vint16mf2x2_t W = __riscv_vlseg2e16_v_i16mf2x2(tw + o, vl);
     vint16mf2_t wr = __riscv_vget_v_i16mf2x2_i16mf2(W, 0), wi = __riscv_vget_v_i16mf2x2_i16mf2(W, 1);
-    vint32m1_t bre = __riscv_vsub_vv_i32m1(__riscv_vwmul_vv_i32m1(dr, wr, vl), __riscv_vwmul_vv_i32m1(di, wi, vl), vl);
-    vint32m1_t bim = __riscv_vadd_vv_i32m1(__riscv_vwmul_vv_i32m1(dr, wi, vl), __riscv_vwmul_vv_i32m1(di, wr, vl), vl);
+    vint32m1_t bre = __riscv_vwmacc_vv_i32m1(__riscv_vwmul_vv_i32m1(dr, wr, vl), di, __riscv_vneg_v_i16mf2(wi, vl), vl);
+    vint32m1_t bim = __riscv_vwmacc_vv_i32m1(__riscv_vwmul_vv_i32m1(dr, wi, vl), di, wr, vl);
     __riscv_vsseg2e16_v_i16mf2x2(b + o, __riscv_vcreate_v_i16mf2x2(
         __riscv_vnclip_wx_i16mf2(bre, 15, __RISCV_VXRM_RNU, vl), __riscv_vnclip_wx_i16mf2(bim, 15, __RISCV_VXRM_RNU, vl)), vl);
     n += (int)vl;
@@ -430,8 +482,7 @@ static void stk_run2(int N, const int16_t *in16, int16_t *out16, int scale, int 
   const uint32_t *sA = (const uint32_t *)Ao, *sB = (const uint32_t *)Bo;
   for (int r = 0; r < M;) {
     size_t vl = __riscv_vsetvl_e32m1(M - r);
-    __riscv_vsse32_v_u32m1(dst + 2 * r, 8, __riscv_vle32_v_u32m1(sA + r, vl), vl);
-    __riscv_vsse32_v_u32m1(dst + 2 * r + 1, 8, __riscv_vle32_v_u32m1(sB + r, vl), vl);
+    __riscv_vsseg2e32_v_u32m1x2(dst + 2 * r, __riscv_vcreate_v_u32m1x2(__riscv_vle32_v_u32m1(sA + r, vl), __riscv_vle32_v_u32m1(sB + r, vl)), vl);
     r += (int)vl;
   }
 }
@@ -445,17 +496,19 @@ static const stk_r3plan_t *stk_get_r3(int N)
 /* radix-3 (N = 3*M) transform: one 3-point DIF butterfly (unit-stride over M) ->
  * b0/b1/b2, the inner M-DFT on each (stk_run pow-4 M, or stk_run2 for M=2*pow-4),
  * then a stride-3 interleave store (out[3r+q]=Cq[r]). Per-call stack scratch. */
-static void stk_run3(int N, const int16_t *in16, int16_t *out16, int scale, int fwd)
+static __attribute__((noinline)) void stk_run3(int N, const int16_t *in16, int16_t *out16, int scale, int fwd)
 {
   const stk_r3plan_t *pl = stk_get_r3(N);
   int M = pl->M, dir = fwd ? 1 : 0;
   const int16_t *w1 = pl->r3tw1[dir][scale ? 1 : 0], *w2 = pl->r3tw2[dir][scale ? 1 : 0];
-  int16_t b0[2 * STK_MAXM] __attribute__((aligned(32)));
+  /*int16_t b0[2 * STK_MAXM] __attribute__((aligned(32)));
   int16_t b1[2 * STK_MAXM] __attribute__((aligned(32)));
   int16_t b2[2 * STK_MAXM] __attribute__((aligned(32)));
   int16_t C0[2 * STK_MAXM] __attribute__((aligned(32)));
   int16_t C1[2 * STK_MAXM] __attribute__((aligned(32)));
-  int16_t C2[2 * STK_MAXM] __attribute__((aligned(32)));
+  int16_t C2[2 * STK_MAXM] __attribute__((aligned(32)));*/
+  int16_t b0[2 * M], b1[2 * M], b2[2 * M], C0[2 * M], C1[2 * M], C2[2 * M];
+  start_meas(&stk_ph3[0]);
   for (int n = 0; n < M;) {
     size_t vl = __riscv_vsetvl_e16mf2(M - n);
     int o = 2 * n;
@@ -487,18 +540,20 @@ static void stk_run3(int N, const int16_t *in16, int16_t *out16, int scale, int 
     __riscv_vsseg2e16_v_i16mf2x2(b0 + o, __riscv_vcreate_v_i16mf2x2(b0r, b0i), vl);
     vint16mf2x2_t W1 = __riscv_vlseg2e16_v_i16mf2x2(w1 + o, vl);
     vint16mf2_t w1r = __riscv_vget_v_i16mf2x2_i16mf2(W1, 0), w1i = __riscv_vget_v_i16mf2x2_i16mf2(W1, 1);
-    vint32m1_t b1re = __riscv_vsub_vv_i32m1(__riscv_vwmul_vv_i32m1(c1r, w1r, vl), __riscv_vwmul_vv_i32m1(c1i, w1i, vl), vl);
-    vint32m1_t b1im = __riscv_vadd_vv_i32m1(__riscv_vwmul_vv_i32m1(c1r, w1i, vl), __riscv_vwmul_vv_i32m1(c1i, w1r, vl), vl);
+    vint32m1_t b1re = __riscv_vwmacc_vv_i32m1(__riscv_vwmul_vv_i32m1(c1r, w1r, vl), c1i, __riscv_vneg_v_i16mf2(w1i, vl), vl);
+    vint32m1_t b1im = __riscv_vwmacc_vv_i32m1(__riscv_vwmul_vv_i32m1(c1r, w1i, vl), c1i, w1r, vl);
     __riscv_vsseg2e16_v_i16mf2x2(b1 + o, __riscv_vcreate_v_i16mf2x2(
         __riscv_vnclip_wx_i16mf2(b1re, 15, __RISCV_VXRM_RNU, vl), __riscv_vnclip_wx_i16mf2(b1im, 15, __RISCV_VXRM_RNU, vl)), vl);
     vint16mf2x2_t W2 = __riscv_vlseg2e16_v_i16mf2x2(w2 + o, vl);
     vint16mf2_t w2r = __riscv_vget_v_i16mf2x2_i16mf2(W2, 0), w2i = __riscv_vget_v_i16mf2x2_i16mf2(W2, 1);
-    vint32m1_t b2re = __riscv_vsub_vv_i32m1(__riscv_vwmul_vv_i32m1(c2r, w2r, vl), __riscv_vwmul_vv_i32m1(c2i, w2i, vl), vl);
-    vint32m1_t b2im = __riscv_vadd_vv_i32m1(__riscv_vwmul_vv_i32m1(c2r, w2i, vl), __riscv_vwmul_vv_i32m1(c2i, w2r, vl), vl);
+    vint32m1_t b2re = __riscv_vwmacc_vv_i32m1(__riscv_vwmul_vv_i32m1(c2r, w2r, vl), c2i, __riscv_vneg_v_i16mf2(w2i, vl), vl);
+    vint32m1_t b2im = __riscv_vwmacc_vv_i32m1(__riscv_vwmul_vv_i32m1(c2r, w2i, vl), c2i, w2r, vl);
     __riscv_vsseg2e16_v_i16mf2x2(b2 + o, __riscv_vcreate_v_i16mf2x2(
         __riscv_vnclip_wx_i16mf2(b2re, 15, __RISCV_VXRM_RNU, vl), __riscv_vnclip_wx_i16mf2(b2im, 15, __RISCV_VXRM_RNU, vl)), vl);
     n += (int)vl;
   }
+  stop_meas(&stk_ph3[0]);
+  start_meas(&stk_ph3[1]);
   if (pl->Mrad2) {
     stk_run2(M, b0, C0, scale, fwd);
     stk_run2(M, b1, C1, scale, fwd);
@@ -508,15 +563,18 @@ static void stk_run3(int N, const int16_t *in16, int16_t *out16, int scale, int 
     stk_run(M, b1, C1, scale, fwd);
     stk_run(M, b2, C2, scale, fwd);
   }
+  stop_meas(&stk_ph3[1]);
   uint32_t *dst = (uint32_t *)out16;
   const uint32_t *s0 = (const uint32_t *)C0, *s1 = (const uint32_t *)C1, *s2 = (const uint32_t *)C2;
+  start_meas(&stk_ph3[2]);
   for (int r = 0; r < M;) {   /* interleave out[3r+q]=Cq[r] */
     size_t vl = __riscv_vsetvl_e32m1(M - r);
-    __riscv_vsse32_v_u32m1(dst + 3 * r, 12, __riscv_vle32_v_u32m1(s0 + r, vl), vl);
-    __riscv_vsse32_v_u32m1(dst + 3 * r + 1, 12, __riscv_vle32_v_u32m1(s1 + r, vl), vl);
-    __riscv_vsse32_v_u32m1(dst + 3 * r + 2, 12, __riscv_vle32_v_u32m1(s2 + r, vl), vl);
+    __riscv_vsseg3e32_v_u32m1x3(dst + 3 * r, __riscv_vcreate_v_u32m1x3(__riscv_vle32_v_u32m1(s0 + r, vl), __riscv_vle32_v_u32m1(s1 + r, vl), __riscv_vle32_v_u32m1(s2 + r, vl)), vl);
     r += (int)vl;
   }
+  stop_meas(&stk_ph3[2]);
+
+  /* [dbg-off] the r3-phase dump block has been removed */
 }
 #endif /* __riscv_vector */
 

@@ -738,6 +738,38 @@ typedef enum {
 #define GNB_ULPTRSMAXPORTS_0_IDX      13
 #define GNB_ULPTRSPOWER_0_IDX         14
 
+
+/* -------------------------------------------------------------------------------------------------------------------------------------
+ * K3 (RISC-V) tuning parameters.
+ * The defaults keep the upstream behaviour; set them in the k3_tuning section of the
+ * gNB configuration file, or override them with the OAI_<KEY> environment variable.
+ * ------------------------------------------------------------------------------------------------------------------------------------- */
+
+#define GNB_CONFIG_STRING_K3_TUNING "k3_tuning"
+#define GNB_CONFIG_STRING_K3_ULMAXMCS "ul_max_mcs"
+#define GNB_CONFIG_STRING_K3_ULSHORTMCS "ul_short_mcs"
+#define GNB_CONFIG_STRING_K3_ULSHORTSYM "ul_short_sym"
+#define GNB_CONFIG_STRING_K3_FECA100 "fec_a100"
+#define GNB_CONFIG_STRING_K3_DLMAXMCS "dl_max_mcs"
+#define GNB_CONFIG_STRING_K3_PUCCHMAX "pucch_max"
+#define GNB_CONFIG_STRING_K3_TPOOLTX "tpool_tx_cores"
+#define GNB_CONFIG_STRING_K3_TPOOLRX "tpool_rx_cores"
+#define GNB_CONFIG_STRING_K3_FECCORE0 "fec_a100_core0"
+
+#define GNB_K3_TUNING_PARAMS_DESC { \
+{GNB_CONFIG_STRING_K3_ULMAXMCS, "hard cap on UL MCS for new transmissions (-1 = no cap)", 0, .iptr=NULL, .defintval=-1, TYPE_INT, 0}, \
+{GNB_CONFIG_STRING_K3_ULSHORTMCS, "cap on UL MCS for short grants (-1 = no cap)", 0, .iptr=NULL, .defintval=-1, TYPE_INT, 0}, \
+{GNB_CONFIG_STRING_K3_ULSHORTSYM, "max number of symbols for a grant to count as short", 0, .iptr=NULL, .defintval=-1, TYPE_INT, 0}, \
+{GNB_CONFIG_STRING_K3_FECA100, "number of A100 cores used for LDPC decoding (0 = disabled)", 0, .iptr=NULL, .defintval=-1, TYPE_INT, 0}, \
+{GNB_CONFIG_STRING_K3_DLMAXMCS, "hard cap on DL MCS (-1 = no cap)", 0, .iptr=NULL, .defintval=-1, TYPE_INT, 0}, \
+{GNB_CONFIG_STRING_K3_PUCCHMAX, "max HARQ-ACK bits carried by one PUCCH (0 = upstream default)", 0, .iptr=NULL, .defintval=-1, TYPE_INT, 0}, \
+{GNB_CONFIG_STRING_K3_TPOOLTX, "cores of the DL TX pool", 0, .strptr=NULL, .defstrval="", TYPE_STRING, 0}, \
+{GNB_CONFIG_STRING_K3_TPOOLRX, "cores of the UL RX (demodulation) pool", 0, .strptr=NULL, .defstrval="", TYPE_STRING, 0}, \
+{GNB_CONFIG_STRING_K3_FECCORE0, "first A100 core of the LDPC decode pool (8..15, -1 = not set)", 0, .iptr=NULL, .defintval=-1, TYPE_INT, 0}, \
+}
+
+
+
 /*---------------------------------------------------------------------------------------------------------------------------------------*/
 /*---------------------------------------------------------------------------------------------------------------------------------------*/
 /* SCTP configuration parameters section name */

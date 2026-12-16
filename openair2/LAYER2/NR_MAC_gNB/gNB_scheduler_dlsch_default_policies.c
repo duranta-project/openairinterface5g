@@ -142,6 +142,108 @@ int nr_dl_beam_select_default(NR_beam_info_t *beam_info,
   return n_valid;
 }
 
+/* [olla] anchored offset controller, see patch_olla.py.  backoff[rnti&0xFF]
+ * is the bounded distance below the CQI-derived anchor; -1 means "never set",
+ * in which case the controller starts at the original behaviour's value. */
+static int olla_enabled(void)
+{
+  static int cached = -1;
+  static time_t last;
+  time_t now = time(NULL);
+  if (cached < 0 || now != last) {
+    last = now;
+    FILE *f = NULL /* [k3] /tmp knob removed */;
+    if (f != NULL) {
+      int v = 0;
+      if (fscanf(f, "%d", &v) == 1)
+        cached = v;
+      fclose(f);
+    }
+  }
+  return cached > 0;
+}
+
+static int olla_select_mcs(const nr_dl_candidate_t *cand, const NR_bler_options_t *bo)
+{
+  static int8_t backoff[256];
+  static uint8_t init_done[256];
+  const int idx = cand->rnti & 0xFF;
+  const int anchor = cand->max_mcs;
+  if (!init_done[idx]) {
+    init_done[idx] = 1;
+    backoff[idx] = 3; /* start where the measured link lives (MCS 24 of 27) */
+  }
+  if (cand->bler_updated) {
+    static int no_deadband = -1;
+    static float tgt_knob = -1.0f;
+    static time_t last2;
+    time_t now2 = time(NULL);
+    if (no_deadband < 0 || now2 != last2) {
+      last2 = now2;
+      FILE *f2 = NULL /* [k3] /tmp knob removed */;
+      if (f2 != NULL) {
+        int v = 1;
+        if (fscanf(f2, "%d", &v) == 1)
+          no_deadband = v;
+        fclose(f2);
+      }
+      if (no_deadband < 0)
+        no_deadband = 0;
+      /* [olla3] target BLER knob: /tmp/oai_bler_target (e.g. 0.03) */
+      FILE *f3 = NULL /* [k3] /tmp knob removed */;
+      if (f3 != NULL) {
+        float tv = 0.0f;
+        if (fscanf(f3, "%f", &tv) == 1 && tv > 0.0f && tv < 0.5f)
+          tgt_knob = tv;
+        fclose(f3);
+      }
+    }
+    if (no_deadband) {
+      /* [olla2] single target, no dead band: ALWAYS climb back unless above
+       * target, so the equilibrium is the highest usable MCS (report 53.3). */
+      const float target = (tgt_knob > 0.0f) ? tgt_knob : 0.5f * (bo->lower + bo->upper);
+      /* [olla2] 1 Hz visibility so a target sweep can be segmented */
+      {
+        static struct timespec o2_t0;
+        struct timespec o2_now;
+        clock_gettime(CLOCK_MONOTONIC, &o2_now);
+        if (o2_t0.tv_sec == 0 || o2_now.tv_sec > o2_t0.tv_sec) {
+          o2_t0 = o2_now;
+          fprintf(stderr,
+                  "[olla2] target=%.3f backoff=%d anchor=%d mcs=%d bler=%.4f wnd=%.4f\n",
+                  target, backoff[idx], anchor, anchor - backoff[idx], cand->bler,
+                  cand->UE->UE_sched_ctrl.dl_bler_stats.wnd);
+        }
+      }
+      /* [olla4] back off only on a real window spike, recover on the filtered
+       * value (and twice as fast when well below target) -> no integrator
+       * windup after a transient. */
+      if (cand->UE->UE_sched_ctrl.dl_bler_stats.wnd > bo->upper) {
+        if (backoff[idx] < 10)
+          backoff[idx]++;
+      } else if (cand->UE->UE_sched_ctrl.dl_bler_stats.wnd <= 0.5f * target) {
+        backoff[idx] -= 2;
+        if (backoff[idx] < 0)
+          backoff[idx] = 0;
+      } else if (cand->UE->UE_sched_ctrl.dl_bler_stats.wnd <= target && backoff[idx] > 0) {
+        backoff[idx]--;
+      }
+    } else if (cand->bler > bo->upper) {
+      if (backoff[idx] < 10)
+        backoff[idx]++;
+    } else if (cand->bler < bo->lower) {
+      if (backoff[idx] > 0)
+        backoff[idx]--;
+    }
+  }
+  int mcs = anchor - backoff[idx];
+  if (mcs > anchor)
+    mcs = anchor;
+  if (mcs < bo->min_mcs)
+    mcs = bo->min_mcs;
+  return mcs;
+}
+
 void nr_dl_mcs_select_default(const gNB_MAC_INST *mac, nr_dl_candidate_t *candidates, int n_candidates)
 {
   const NR_bler_options_t *bo = &mac->dl_bler;
@@ -154,6 +256,9 @@ void nr_dl_mcs_select_default(const gNB_MAC_INST *mac, nr_dl_candidate_t *candid
       mcs = max(bo->min_mcs, min(bo->max_mcs, cand->max_mcs));
     } else if (!cand->bler_updated) {
       mcs = cand->current_mcs;
+    } else if (olla_enabled()) {
+      /* [olla] anchored: MCS = anchor - bounded backoff (see patch_olla.py) */
+      mcs = olla_select_mcs(cand, bo);
     } else {
       mcs = nr_adapt_mcs_from_bler(cand->current_mcs,
                                    bo->min_mcs,
@@ -163,7 +268,24 @@ void nr_dl_mcs_select_default(const gNB_MAC_INST *mac, nr_dl_candidate_t *candid
                                    bo->upper,
                                    cand->last_num_sched);
     }
+    /* [la-cap] DL MCS ceiling from gNBs.[0].k3_tuning.dl_max_mcs (env OAI_DL_MAX_MCS overrides).
+     * The adaptation loop below/above still runs normally -- this only stops it from
+     * going above the cap, so a cap sweep yields real per-MCS operating points
+     * (real CQI, real TBS, real HARQ) instead of the forced-MCS path, which rewrites
+     * the MCS after the payload-driven rbSize shrink and produced artificial 100%
+     * BLER at MCS >= 22.  Clamping here also clamps the persisted LA state, so the
+     * loop settles at the cap instead of hunting above it. */
+    {
+      extern int g_la_dl_max_mcs;
+      if (!cand->is_retx && g_la_dl_max_mcs >= 0 && mcs > g_la_dl_max_mcs)
+        mcs = g_la_dl_max_mcs;
+    }
     cand->sched_pdsch.mcs = mcs;
+    if (NULL)
+      printf("[mcs-sel-dbg] retx=%d bler_updated=%d current=%d cand_max=%d bo_max=%d bo_min=%d"
+             " bler=%.4f sched=%d -> mcs=%d\n",
+             cand->is_retx, cand->bler_updated, cand->current_mcs, cand->max_mcs,
+             bo->max_mcs, bo->min_mcs, cand->bler, cand->last_num_sched, mcs);
     /* Persist for all candidates — BLER-based MCS ramps even for UEs the
      * policy rejects this slot (failed CCE, no free RBs, etc.). */
     if (!cand->is_retx)

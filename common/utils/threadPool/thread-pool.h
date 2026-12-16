@@ -42,6 +42,10 @@ typedef struct {
 /// @param task task description
 void pushTpool(tpool_t *tpool, task_t task);
 
+/// @brief pushTpool with a task-type tag, for the [pool-qw] queueing probe.
+///        Use short static strings ("ul-dec", "dl-enc", "ul-demod", ...).
+void pushTpool_tag(tpool_t *tpool, task_t task, const char *tag);
+
 /// @brief Abort tpool, stop all threads and return
 /// @param t 
 void abortTpool(tpool_t *t);
@@ -66,6 +70,16 @@ void initFloatingCoresTpool(int nbThreads,tpool_t *pool, bool performanceMeas, c
 
 /// Convenience macro
 #define  initTpool(PARAMPTR,TPOOLPTR, MEASURFLAG) initNamedTpool(PARAMPTR,TPOOLPTR, MEASURFLAG, NULL)
+
+/* [tpool-widx] push to a FIXED worker (its own queue => its own core), so one pool can
+ * serve two directions on two cores without any extra pool or extra synchronization. */
+void pushTpool_worker(tpool_t *tpool, task_t task, int widx);
+void pushTpool_worker_tag(tpool_t *tpool, task_t task, const char *tag, int widx);
+
+/* [tpool-grp] round-robin over a GROUP of workers (worker first .. first+count-1).
+ * Used to give one direction several cores (e.g. UL fep on cpu4+cpu6) without
+ * creating a separate pool, so the pool's completion FIFOs stay untouched. */
+void pushTpool_worker_grp(tpool_t *tpool, task_t task, const char *tag, int first, int count);
 
 /// Returns the index of the worker thread in the thread pool
 /// @return index of the worker thread in a thread pool or -1 if not called from a thread pool worker thread

@@ -157,6 +157,20 @@ int ul_MaxPorts_0;
 int ul_Power_0;
 } nr_ptrs_config_t;
 
+/* [k3-tuning] RISC-V/K3 specific tuning, filled from the `k3_tuning` section of the
+ * gNB configuration file.  A field value of -1 means "not set" -> upstream default. */
+typedef struct {
+  int ul_max_mcs;
+  int ul_short_mcs;
+  int ul_short_sym;
+  int fec_a100;
+  int dl_max_mcs;
+  int pucch_max;
+  char *tpool_tx_cores;
+  char *tpool_rx_cores;
+  int fec_a100_core0;
+} nr_k3_tuning_config_t;
+
 typedef struct {
   int id;
   int scs;
@@ -221,6 +235,7 @@ typedef struct nr_mac_config_s {
   int num_agg_level_candidates[NUM_PDCCH_AGG_LEVELS];
   nr_redcap_config_t *redcap;
   nr_ptrs_config_t *ptrs;
+  nr_k3_tuning_config_t *k3; /* [k3-tuning] */
   nr_config_report_type_t report_type;
   nr_beam_table_t bt;
   /// Spatial stream indexing for mapping onto RU ports. Needed for MU-MIMO
@@ -557,6 +572,7 @@ typedef struct NR_UE_harq {
 typedef struct NR_bler_stats {
   frame_t last_frame;
   float bler;
+  float wnd; /* [olla4] instantaneous window BLER */
   uint8_t mcs;
   uint64_t rounds[8];
   int last_num_sched; // scheduling count at last BLER update (for activity guard)
@@ -694,6 +710,15 @@ typedef struct {
   int16_t ta_update;
   bool ta_apply;
   int pusch_consecutive_dtx_cnt;
+  /* [dl-failure] number of consecutive PUSCH receptions of this UE that failed
+   * (DTX or CRC error); reset by any successfully decoded PUSCH */
+  int pusch_consecutive_fail_cnt;
+  /* [ul-failure] absolute slot (frame * slots_per_frame + slot, modulo one SFN
+   * cycle) of the last successfully decoded PUSCH of this UE.  The UL failure
+   * declaration depends on how long the UE has been failing, not only on how many
+   * grants failed: a short burst of failures while the downlink is saturated must
+   * not unschedule a live UE. */
+  int64_t pusch_last_ok_slot;
   int pucch_consecutive_dtx_cnt;
   bool ul_failure;
   int ul_failure_timer;
@@ -739,6 +764,9 @@ typedef struct {
 
   nr_power_control_t pusch_pc;
   nr_power_control_t pucch_pc;
+  /* [dl-failure] number of consecutive PUCCH occasions on which the HARQ-ACK of
+   * this UE did not arrive at all (DTX) while we were sending DL data to it */
+  int pucch_dtx_streak;
 } NR_UE_sched_ctrl_t;
 
 typedef struct NR_mac_dir_stats {

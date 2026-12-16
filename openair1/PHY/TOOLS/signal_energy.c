@@ -56,6 +56,24 @@ uint32_t signal_energy_nodc(const c16_t *input, uint32_t length)
    * dB_fixed/SNR/AGC). vlseg2 (re/im) + vwmul/vwmacc (|c|^2) + widening reduction. */
   const int16_t *p = (const int16_t *)input;
   int64_t acc = 0;
+  /* [i0-fast] short vectors (the I0 measurement passes length == 12, 1484 times per
+   * slot): e16mf2 only holds VLEN/32 elements, so 12 needs two loop iterations and
+   * two reduction round trips.  e16m1 holds it in one. */
+  if (length <= (uint32_t)__riscv_vsetvlmax_e16m1()) {
+    const size_t vl = __riscv_vsetvl_e16m1((size_t)length);
+    vint16m1x2_t v = __riscv_vlseg2e16_v_i16m1x2(p, vl);
+    vint16m1_t cr = __riscv_vget_v_i16m1x2_i16m1(v, 0), ci = __riscv_vget_v_i16m1x2_i16m1(v, 1);
+    vint32m2_t pw = __riscv_vwmacc_vv_i32m2(__riscv_vwmul_vv_i32m2(cr, cr, vl), ci, ci, vl);
+    acc = __riscv_vmv_x_s_i64m1_i64(
+        __riscv_vwredsum_vs_i32m2_i64m1(pw, __riscv_vmv_s_x_i64m1(0, 1), vl));
+    /* [i0-fast] the two lengths I0 actually uses get a constant divisor, so the
+     * division becomes a multiply-high instead of a full 64-bit divide */
+    if (length == 12)
+      return (uint32_t)(acc / 12);
+    if (length == 6)
+      return (uint32_t)(acc / 6);
+    return (uint32_t)(acc / (int64_t)length);
+  }
   for (uint32_t n = 0; n < length;) {
     size_t vl = __riscv_vsetvl_e16mf2(length - n);
     vint16mf2x2_t v = __riscv_vlseg2e16_v_i16mf2x2(p + 2 * n, vl);
@@ -64,7 +82,7 @@ uint32_t signal_energy_nodc(const c16_t *input, uint32_t length)
     acc += __riscv_vmv_x_s_i64m1_i64(__riscv_vwredsum_vs_i32m1_i64m1(pw, __riscv_vmv_s_x_i64m1(0, 1), vl));
     n += (uint32_t)vl;
   }
-  return (uint32_t)((double)acc / (double)length);
+  return (uint32_t)(acc / (int64_t)length); /* [i0-fast] exact: acc >= 0 */
 #else
   // init
   simde__m128 mm0 = simde_mm_setzero_ps();

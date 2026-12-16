@@ -171,7 +171,20 @@ extern "C" {
       .i = (int16_t)((a.r * b.i + a.i * b.r) >> Shift)
     };
   }
-
+  /* Same as c16mulShift(), but the narrowing to 16 bits SATURATES instead of
+   * wrapping: scalar equivalent of oai_mm_cpx_mult()/simde_mm_packs_epi32(),
+   * i.e. of "madd + srai + packs". Products are summed with wrapping 32-bit
+   * arithmetic (as madd does) before the arithmetic shift. Used as the scalar
+   * tail of the RVV complex-multiply kernels, which must stay bit-exact with
+   * the SIMDe body they replace. */
+  __attribute__((always_inline)) inline c16_t c16mulShiftSat(const c16_t a, const c16_t b, const int Shift) {
+    const int32_t re = (int32_t)((uint32_t)((int32_t)a.r * b.r) - (uint32_t)((int32_t)a.i * b.i));
+    const int32_t im = (int32_t)((uint32_t)((int32_t)a.r * b.i) + (uint32_t)((int32_t)a.i * b.r));
+    const int32_t rs = re >> Shift;
+    const int32_t is = im >> Shift;
+    return (c16_t){.r = (int16_t)(rs > 32767 ? 32767 : (rs < -32768 ? -32768 : rs)),
+                   .i = (int16_t)(is > 32767 ? 32767 : (is < -32768 ? -32768 : is))};
+  }
   __attribute__((always_inline)) inline c16_t c16mulRealShift(const c16_t a, const int32_t b, const int Shift)
   {
     return (c16_t){.r = (int16_t)((a.r * b) >> Shift), .i = (int16_t)((a.i * b) >> Shift)};
@@ -521,6 +534,40 @@ static inline void mult_cpx_vector(const c16_t *x1, // Q15
                                    const uint32_t N,
                                    const int output_shift)
 {
+#if defined(__riscv) && defined(__riscv_vector)
+  /* RVV path: y[i] = sat_pack((x1.r*x2.r - x1.i*x2.i) >> shift,
+                              (x1.r*x2.i + x1.i*x2.r) >> shift)
+   * == oai_mm_cpx_mult()/packs (madd + srai + packs, i.e. vnclip RDN) on the
+   * SIMDe path this replaces. Full-VLMAX chunks + scalar tail, per the
+   * mult_complex_vectors() RVV path (no partial-vl segment store).
+   * Hot in the RX phase rotation (apply_nr_rotation_symbol_RX). */
+  {
+    const int16_t *p1 = &x1[0].r, *p2 = &x2[0].r;
+    int16_t *py = &y[0].r;
+    const size_t vlmax = __riscv_vsetvlmax_e16m1();
+    size_t i = 0;
+    for (; i + vlmax <= N; i += vlmax) {
+      vint16m1x2_t s1 = __riscv_vlseg2e16_v_i16m1x2(p1 + 2 * i, vlmax);
+      vint16m1x2_t s2 = __riscv_vlseg2e16_v_i16m1x2(p2 + 2 * i, vlmax);
+      vint16m1_t ar = __riscv_vget_v_i16m1x2_i16m1(s1, 0), ai = __riscv_vget_v_i16m1x2_i16m1(s1, 1);
+      vint16m1_t br = __riscv_vget_v_i16m1x2_i16m1(s2, 0), bi = __riscv_vget_v_i16m1x2_i16m1(s2, 1);
+      vint32m2_t re = __riscv_vsub_vv_i32m2(__riscv_vwmul_vv_i32m2(ar, br, vlmax),
+                                            __riscv_vwmul_vv_i32m2(ai, bi, vlmax),
+                                            vlmax);
+      vint32m2_t im = __riscv_vadd_vv_i32m2(__riscv_vwmul_vv_i32m2(ar, bi, vlmax),
+                                            __riscv_vwmul_vv_i32m2(ai, br, vlmax),
+                                            vlmax);
+      __riscv_vsseg2e16_v_i16m1x2(
+          py + 2 * i,
+          __riscv_vcreate_v_i16m1x2(__riscv_vnclip_wx_i16m1(re, (size_t)output_shift, __RISCV_VXRM_RDN, vlmax),
+                                    __riscv_vnclip_wx_i16m1(im, (size_t)output_shift, __RISCV_VXRM_RDN, vlmax)),
+          vlmax);
+    }
+    for (; i < N; i++)
+      y[i] = c16mulShift(x1[i], x2[i], output_shift);
+  }
+  return;
+#endif
   const simde__m128i *x1_128 = (simde__m128i *)x1;
   const simde__m128i *x2_128 = (simde__m128i *)x2;
   simde__m128i *y_128 = (simde__m128i *)y;
@@ -940,6 +987,39 @@ static inline void rotate_cpx_vector(const c16_t *const x, const c16_t alpha, c1
   // stores result in y
   // N is the number of complex numbers
   // output_shift reduces the result of the multiplication by this number of bits
+#if defined(__riscv) && defined(__riscv_vector)
+  /* RVV path: y[i] = sat_pack((alpha.r*x.r - alpha.i*x.i) >> shift,
+                               (alpha.r*x.i + alpha.i*x.r) >> shift)
+   * Bit-exact with the SIMDe body below (madd + srai + packs == vnclip RDN).
+   * x and y may alias: every gNB/UE call site rotates in place.
+   * This is the #1 PHY-TX compute item at 51/106 PRB (apply_nr_rotation_TX),
+   * and it is also on the RX path via apply_nr_rotation_symbol_RX. */
+  {
+    const int16_t ar = alpha.r, ai = alpha.i;
+    const int16_t *px = &x[0].r;
+    int16_t *py = &y[0].r;
+    const size_t vlmax = __riscv_vsetvlmax_e16m1();
+    size_t i = 0;
+    for (; i + vlmax <= N; i += vlmax) {
+      vint16m1x2_t s = __riscv_vlseg2e16_v_i16m1x2(px + 2 * i, vlmax);
+      vint16m1_t xr = __riscv_vget_v_i16m1x2_i16m1(s, 0), xi = __riscv_vget_v_i16m1x2_i16m1(s, 1);
+      vint32m2_t re = __riscv_vsub_vv_i32m2(__riscv_vwmul_vx_i32m2(xr, ar, vlmax),
+                                            __riscv_vwmul_vx_i32m2(xi, ai, vlmax),
+                                            vlmax);
+      vint32m2_t im = __riscv_vadd_vv_i32m2(__riscv_vwmul_vx_i32m2(xr, ai, vlmax),
+                                            __riscv_vwmul_vx_i32m2(xi, ar, vlmax),
+                                            vlmax);
+      __riscv_vsseg2e16_v_i16m1x2(
+          py + 2 * i,
+          __riscv_vcreate_v_i16m1x2(__riscv_vnclip_wx_i16m1(re, (size_t)output_shift, __RISCV_VXRM_RDN, vlmax),
+                                    __riscv_vnclip_wx_i16m1(im, (size_t)output_shift, __RISCV_VXRM_RDN, vlmax)),
+          vlmax);
+    }
+    for (; i < N; i++)
+      y[i] = c16mulShift(x[i], alpha, output_shift);
+  }
+  return;
+#endif
 #if defined(__x86_64__) || defined(__i386__)
   if (__builtin_cpu_supports("avx2")) {
     // output is 32 bytes aligned, but not the input

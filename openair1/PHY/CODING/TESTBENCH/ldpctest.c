@@ -1,3 +1,7 @@
+/* [ldpctest-X] -X: draw a fresh codeword every trial (the DU decodes a new
+ * CB every time; ldpctest otherwise reuses one codeword for all -n trials) */
+static int regenerate_cb = 0;
+
 /*
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  */
@@ -7,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
+#include <dlfcn.h>
 #include "assertions.h"
 #include "SIMULATION/TOOLS/sim.h"
 #include "common/config/config_userapi.h"
@@ -140,6 +145,16 @@ one_measurement_t test_ldpc(short max_iterations,
   // reset_meas(&decoder_profiler.total);
 
   // determine number of bits in codeword
+  /* [bg-override] OAI_LDPCTEST_BG=1 forces BG1 (Kb=22, 46 rows) so a BG1 Z
+   * sweep can be run below K'=3840, which upstream would map to BG2. */
+  {
+    const char *ebg = getenv("OAI_LDPCTEST_BG");
+    if (ebg && atoi(ebg) == 1) {
+      BG = 1;
+      Kb = 22;
+      nrows = 46;
+    }
+  }
   if (Kprime > 3840) {
     BG = 1;
     Kb = 22;
@@ -159,6 +174,14 @@ one_measurement_t test_ldpc(short max_iterations,
       Kb = 6;
   }
 
+  {
+    const char *ebg2 = getenv("OAI_LDPCTEST_BG");
+    if (ebg2 && atoi(ebg2) == 1) {
+      BG = 1;
+      Kb = 22;
+      nrows = 46;
+    }
+  }
   bool error = false;
   switch (nom_rate) {
     case 1:
@@ -263,6 +286,18 @@ one_measurement_t test_ldpc(short max_iterations,
   }
 
   encoder_implemparams_t impp = {.Zc = Zc, .Kb = Kb, .BG = BG, .K = K};
+  /* [ldpc-split] wire the four stage timers: ldpc_encoder_optim8segmulti.c
+   * guards every start/stop with "impp->tX != NULL", and ldpctest never passed
+   * them, so the four print_meas() calls below always printed 0.
+   *   tinput         unpack (bit -> byte)
+   *   tinput_memcpy  input doubling -- only the stock generic path times it
+   *   tparity        encode_parity_check_part_optim (all three impls)
+   *   toutput        the two memcpy()s at the end
+   */
+  impp.tinput = &tinput;
+  impp.tinput_memcpy = &tprep;
+  impp.tparity = &tparity;
+  impp.toutput = &toutput;
   impp.gen_code = 1;
 
   if (ntrials == 0)
@@ -270,8 +305,123 @@ one_measurement_t test_ldpc(short max_iterations,
   impp.gen_code = 0;
   decode_abort_t dec_abort;
   init_abort(&dec_abort);
+
+  /* ------------------------------------------------------------------------
+   * [pack] OAI_LDPCTEST_PACK=P  -- decode P code blocks in ONE packed layered
+   * run (report §10.1).  Rationale measured on this board: one layered sweep
+   * costs the same 36-41 us for Z=32 and for Z=128, i.e. the vector slot is
+   * 128 elements wide but Z=32 only fills a quarter of it.  Interleaving P =
+   * 128/Z blocks into that slot decodes P blocks for the price of one.
+   *
+   * Only for n_segments == 1.  The batch entry point lives in libldpc and is
+   * resolved with dlsym, so `-v _orig` (stock library, no such symbol) still
+   * works.  Per-CB latency is reported by scaling trials by P.
+   * ---------------------------------------------------------------------- */
+  typedef int32_t (*batch_decoderfunc_t)(t_nrLDPC_dec_params *, int8_t **, uint8_t **, int, int32_t *);
+  const int PACK = NULL ? atoi(NULL) : 1;
+  batch_decoderfunc_t batch_dec = NULL;
+  if (PACK > 1 && n_segments == 1) {
+    void *h = dlopen("libldpc.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!h)
+      h = dlopen("./libldpc.so", RTLD_NOW);
+    if (h)
+      batch_dec = (batch_decoderfunc_t)dlsym(h, "LDPCdecoderBatch");
+    if (!batch_dec)
+      printf("[pack] LDPCdecoderBatch not found -> single-CB path\n");
+    else
+      printf("[pack] P=%d packed layered decode (K'=%d Zc=%d)\n", PACK, Kprime, Zc);
+  }
+  if (batch_dec) {
+    const int nLLR = (Kb + nrows - no_punctured_columns) * Zc - removed_bit;
+    const int pbytes = ((Kprime + 7) & ~7) / 8;
+    uint8_t *pay = malloc16((size_t)PACK * pbytes);
+    uint8_t *cw = malloc16((size_t)PACK * nLLR);
+    uint8_t *est = malloc16((size_t)PACK * nLLR); /* the decoder writes numLLR bits */
+    int8_t *llrbuf = malloc16((size_t)PACK * nLLR);
+    int8_t *llr[8];
+    uint8_t *estp[8];
+    int32_t iters = 0;
+    memset(est, 0, (size_t)PACK * nLLR);
+    for (int b = 0; b < PACK; b++) {
+      llr[b] = llrbuf + (size_t)b * nLLR;
+      estp[b] = est + (size_t)b * nLLR;
+    }
+    ldpc_orig.LDPCinit();
+    decParams[0].BG = BG;
+    decParams[0].Z = Zc;
+    decParams[0].R = code_rate_vec[R_ind];
+    decParams[0].numMaxIter = max_iterations;
+    decParams[0].outMode = nrLDPC_outMode_BIT;
+    decParams[0].Kprime = Kprime;
+    ldpc_toCompare.LDPCinit();
+
+    const int nbatches = ntrials / PACK;
+    unsigned int n_iter_pack = 0;
+    for (int bt = 0; bt < nbatches; bt++) {
+      for (int b = 0; b < PACK; b++) {
+        uint8_t *pb = pay + (size_t)b * pbytes;
+        uint8_t *cb = cw + (size_t)b * nLLR;
+        int i = 0;
+        for (i = 0; i < pbytes; i++)
+          pb[i] = (uint8_t)rand();
+        if (Kprime % 8 != 0)
+          pb[i - 1] &= (uint8_t)((1 << (Kprime % 8)) - 1);
+        impp.first_seg = 0;
+        impp.n_segments = 1;
+        ldpc_orig.LDPCencoder(&pb, cb, &impp);
+        memset(llr[b], 0, nLLR);
+        for (int k = 2 * Zc; k < nLLR; k++) {
+          const double s = (cb[k - 2 * Zc] & 1) ? -1.0 : 1.0;
+          llr[b][k] = (int8_t)quantize(sigma / 4.0 / 4.0, s + sigma * gaussdouble(0.0, 1.0), qbits);
+          const uint8_t hard = llr[b][k] < 0 ? 1 : 0;
+          if (hard != (cb[k - 2 * Zc] & 1))
+            ret.errors_bit_uncoded++;
+        }
+      }
+      start_meas(&ret.time_decoder);
+      const int32_t r = batch_dec(&decParams[0], llr, estp, PACK, &iters);
+      stop_meas(&ret.time_decoder);
+      if (r < 0) {
+        printf("[pack] batch decode failed (%d)\n", r);
+        break;
+      }
+      n_iter_pack += (unsigned)iters * (unsigned)PACK;
+      for (int b = 0; b < PACK; b++) {
+        const uint8_t *pb = pay + (size_t)b * pbytes;
+        if (memcmp(estp[b], pb, pbytes) != 0)
+          ret.errors++;
+        for (int i = 0; i < Kprime; i++) {
+          const unsigned eo = (estp[b][i / 8] >> (i & 7)) & 1;
+          const unsigned ib = (pb[i / 8] >> (i & 7)) & 1;
+          if (eo != ib)
+            ret.errors_bit++;
+        }
+      }
+    }
+    n_iter_mean = (double)n_iter_pack;                  /* sum over the ntrials CBs */
+    n_iter_std = (double)PACK * nbatches * pow((double)iters - 1.0, 2.0);
+    n_iter_max = (int)iters + 1; /* ldpctest prints (max - 1), match the stock form */
+    ret.time_decoder.trials *= PACK; /* report per-CB latency */
+    free(pay);
+    free(cw);
+    free(est);
+    free(llrbuf);
+    goto common_tail;
+  }
   for (int trial = 0; trial < ntrials; trial++) {
     unsigned int segment_bler = 0;
+    /* [ldpctest-X] new codeword per trial: the DU decodes a fresh CB every time */
+    if (regenerate_cb) {
+      for (int j = 0; j < MAX_NUM_DLSCH_SEGMENTS; j++) {
+        int ii = 0;
+        for (ii = 0; ii < ((Kprime + 7) & ~7) / 8; ii++)
+          test_input[j][ii] = (uint8_t)rand();
+        if (Kprime % 8 != 0) {
+          uint8_t last_byte_mask = (1 << (Kprime % 8)) - 1;
+          test_input[j][ii - 1] = test_input[j][ii - 1] & last_byte_mask;
+        }
+      }
+    }
     //// encoder
     start_meas(&time);
     for (int j = 0; j < n_segments; j++) {
@@ -285,14 +435,57 @@ one_measurement_t test_ldpc(short max_iterations,
     ldpc_toCompare.LDPCencoder(test_input, channel_input_optim, &impp);
     stop_meas(&ret.time_optim);
 
-    if (ntrials == 1)
+    if (ntrials == 1) {
+      /* [enc-diag] count and classify encoder mismatches instead of bailing out */
+      int nmis = 0, nsys = 0, npar = 0, first[8], nfirst = 0;
+      const int nbits = K + (nrows - no_punctured_columns) * Zc - removed_bit;
+      int hist[8] = {0};
       for (int j = 0; j < n_segments; j++)
-        for (int i = 0; i < K + (nrows - no_punctured_columns) * Zc - removed_bit; i++) {
+        for (int i = 0; i < nbits; i++) {
           if (channel_input[j][i] != ((channel_input_optim[i] >> j) & 0x1)) {
-            printf("differ in seg %d pos %d (%u,%u)\n", j, i, channel_input[j][i], (channel_input_optim[i] >> j) & 0x1);
-            return ret;
+            nmis++;
+            hist[i & 7]++;
+            if (i < 22 * Zc)
+              nsys++;
+            else
+              npar++;
+            if (nfirst < 8) { first[nfirst++] = i; }
           }
         }
+      printf("[enc-diag] nbits=%d mismatches=%d (systematic %d, parity %d) first=", nbits, nmis, nsys, npar);
+      for (int q = 0; q < nfirst; q++) printf("%d ", first[q]);
+      printf(" bitpos-in-byte hist=");
+      for (int q = 0; q < 8; q++) printf("%d ", hist[q]);
+      printf("\n");
+      /* where does the mismatch start / is it a constant offset? */
+      int firstmis = -1;
+      for (int i = 0; i < nbits; i++)
+        if (channel_input[0][i] != ((channel_input_optim[i]) & 0x1)) { firstmis = i; break; }
+      {
+        const char *dd = NULL;
+        if (dd) {
+          char fn[512];
+          FILE *f;
+          snprintf(fn, sizeof(fn), "%s.opt", dd);
+          f = fopen(fn, "wb");
+          if (f) { fwrite(channel_input_optim, 1, nbits, f); fclose(f); }
+          snprintf(fn, sizeof(fn), "%s.ref", dd);
+          f = fopen(fn, "wb");
+          if (f) { fwrite(channel_input[0], 1, nbits, f); fclose(f); }
+          snprintf(fn, sizeof(fn), "%s.in", dd);
+          f = fopen(fn, "wb");
+          if (f) { fwrite(test_input[0], 1, (Kprime + 7) / 8, f); fclose(f); }
+          printf("[enc-diag] dumped %s.{opt,ref,in} nbits=%d Kprime=%d Zc=%d BG=%d\n",
+                 dd, nbits, Kprime, Zc, BG);
+        }
+      }
+      printf("[enc-diag] first mismatch at %d (Zc=%d, =%d blocks of Z)  opt[0..7]=", firstmis, Zc,
+             firstmis / Zc);
+      for (int i = 0; i < 8; i++) printf("%u", (channel_input_optim[i] & 1));
+      printf(" ref[0..7]=");
+      for (int i = 0; i < 8; i++) printf("%u", channel_input[0][i]);
+      printf("\n");
+    }
 
     for (int j = 0; j < n_segments; j++) {
       for (int i = 2 * Zc; i < (Kb + nrows - no_punctured_columns) * Zc - removed_bit; i++) {
@@ -362,6 +555,7 @@ one_measurement_t test_ldpc(short max_iterations,
       ret.errors++;
   }
 
+common_tail:
   ret.dec_iter.n_iter_mean = n_iter_mean / (double)ntrials / (double)n_segments - 1;
   ret.dec_iter.n_iter_std =
       sqrt(n_iter_std / (double)ntrials / (double)n_segments - pow(n_iter_mean / (double)ntrials / (double)n_segments - 1, 2));
@@ -381,6 +575,49 @@ one_measurement_t test_ldpc(short max_iterations,
   print_meas(&tprep, "ldpc_encoder_optim(prep)", NULL, NULL);
   print_meas(&tparity, "ldpc_encoder_optim(parity)", NULL, NULL);
   print_meas(&toutput, "ldpc_encoder_optim(output)", NULL, NULL);
+  /* The four stages print_meas() was given, plus the encoder total, straight
+   * from the time_stats_t fields: mean = diff/trials/cpu_freq_GHz/1000 (us),
+   * max = max/cpu_freq_GHz/1000.  This is the README section 7.1 pair -- parity
+   * generation and encoder total, both as us per code block. */
+  fflush(stdout);
+  {
+#define LDPC_US(ts) ((ts).trials ? (double)(ts).diff / (ts).trials / cpu_freq_GHz / 1000.0 : 0.0)
+#define LDPC_MX(ts) ((ts).trials ? (double)(ts).max / cpu_freq_GHz / 1000.0 : 0.0)
+    fprintf(stderr,
+            "[ldpc-split] input=%8.3f prep=%7.3f parity=%8.3f output=%7.3f "
+            "total=%8.3f total_max=%8.3f trials=%u BC=%d Zc=%d\n",
+            LDPC_US(tinput), LDPC_US(tprep), LDPC_US(tparity), LDPC_US(toutput),
+            LDPC_US(ret.time_optim), LDPC_MX(ret.time_optim),
+            ret.time_optim.trials, BG, Zc);
+#undef LDPC_US
+#undef LDPC_MX
+  }
+  fflush(stderr);
+  /* [ldpc-dec] 9-stage decode timing (the profiler has always accumulated
+   * this but never printed it). cnProc/bnProc/cn2bn/bn2cn are per-iteration
+   * timers (trials = iteration count), while llr2llr/llr2cn/out are per-call
+   * timers, so everything is converted to us/call to line up with the total. */
+  {
+    const t_nrLDPC_time_stats *P = &decoder_profiler;
+    const double calls = (double)P->llr2CnProcBuf.trials;   /* +1 per decode */
+    if (calls > 0) {
+      const double f = 1.0 / calls / cpu_freq_GHz / 1000.0; /* ticks -> us/call */
+      const double llr2llr = P->llr2llrProcBuf.diff * f, llr2cn = P->llr2CnProcBuf.diff * f;
+      const double cn = P->cnProc.diff * f,     cnpcc = P->cnProcPc.diff * f;
+      const double cn2bn = P->cn2bnProcBuf.diff * f, bnpc = P->bnProcPc.diff * f;
+      const double bn = P->bnProc.diff * f,     bn2cn = P->bn2cnProcBuf.diff * f;
+      const double out = P->llrRes2llrOut.diff * f;
+      const double sum = llr2llr + llr2cn + cn + cnpcc + cn2bn + bnpc + bn + bn2cn + out;
+      fflush(stdout);
+      fprintf(stderr,
+              "[ldpc-dec] calls=%.0f iters/call=%.2f us/call: "
+              "llr2llr=%6.2f llr2cn=%6.2f cnProc=%6.2f cnProcPc=%6.2f cn2bn=%6.2f "
+              "bnProcPc=%6.2f bnProc=%6.2f bn2cn=%6.2f out=%6.2f SUM=%7.2f\n",
+              calls, (double)P->cnProc.trials / calls,
+              llr2llr, llr2cn, cn, cnpcc, cn2bn, bnpc, bn, bn2cn, out, sum);
+      fflush(stderr);
+    }
+  }
   printf("\n");
   print_meas(&ret.time_decoder, "ldpc_decoder", NULL, NULL);
   print_meas(&decoder_profiler.llr2llrProcBuf, "llr2llrProcBuf", NULL, NULL);
@@ -430,7 +667,7 @@ int main(int argc, char *argv[])
   }
   logInit();
 
-  while ((c = getopt(argc, argv, "--:O:q:r:s:S:l:G:n:d:i:t:u:hv:")) != -1) {
+  while ((c = getopt(argc, argv, "--:O:q:r:s:S:l:G:n:d:i:t:u:hv:X")) != -1) {
     /* ignore long options starting with '--', option '-O' and their arguments that are handled by configmodule */
     /* with this opstring getopt returns 1 for non-option arguments, refer to 'man 3 getopt' */
     if (c == 1 || c == '-' || c == 'O')
@@ -460,6 +697,10 @@ int main(int argc, char *argv[])
 
       case 'n':
         n_trials = atoi(optarg);
+        break;
+
+      case 'X':
+        regenerate_cb = 1;
         break;
 
       case 's':

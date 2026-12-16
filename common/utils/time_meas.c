@@ -257,7 +257,9 @@ void run_cpumeasur(void) {
 }
 
 
+
 void init_meas(void) {
+
   pthread_t thid;
   paramdef_t cpumeasur_params[] = CPUMEASUR_PARAMS_DESC;
   int numparams = sizeofArray(cpumeasur_params);

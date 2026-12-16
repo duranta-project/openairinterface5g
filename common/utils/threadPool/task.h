@@ -7,6 +7,8 @@
 
 typedef struct {
   void* args;
+  unsigned long long enq_us; /* [pool-qw] enqueue ts (us) */
+  const char* tag;           /* [pool-qw] task type, for the queueing probe */
   void (*func)(void* args);
 } task_t;
 

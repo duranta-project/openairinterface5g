@@ -856,7 +856,7 @@ static int do_one_dlsch(unsigned char *input_ptr, PHY_VARS_gNB *gNB, NR_gNB_DLSC
       rdata->tx_layers[l] = tx_layers[l];
     if (l_symbol < rel15->StartSymbolIndex + rel15->NrOfSymbols - num_pdsch_symbols_per_task) {
       task_t t = {.func = &nr_pdsch_symbol_processing, .args = rdata};
-      pushTpool(&gNB->threadPool, t);
+      pushTpool_tag(NR_TPOOL_TX(gNB), t, "dl-other");
     } else {
       nr_pdsch_symbol_processing(rdata);
     }

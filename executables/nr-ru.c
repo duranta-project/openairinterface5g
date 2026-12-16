@@ -1,3 +1,6 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 /*
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  */
@@ -34,7 +37,8 @@
 static int DEFBANDS[] = {7};
 static int DEFENBS[] = {0};
 static int DEFBFW[] = {0x00007fff};
-static int DEFRUTPCORES[] = {-1,-1,-1,-1};
+static int DEFRUTPCORES_TX[] = {-1};
+static int DEFRUTPCORES_RX[] = {-1};
 
 #include "ENB_APP/enb_paramdef.h"
 #include "GNB_APP/gnb_paramdef.h"
@@ -551,14 +555,10 @@ void ru_tx_func(void *param)
   int frame_tx = info->frame_tx;
   int slot_tx = info->slot_tx;
 
-  // do TX front-end processing if needed (precoding and/or IDFTs)
   if (ru->feptx_prec)
-    ru->feptx_prec(ru,frame_tx,slot_tx);
-
-  // do OFDM with/without TX front-end processing  if needed
+    ru->feptx_prec(ru, frame_tx, slot_tx);
   if (ru->feptx_ofdm)
     ru->feptx_ofdm(ru, frame_tx, slot_tx);
-
   if (ru->fh_south_out)
     ru->fh_south_out(ru, frame_tx, slot_tx, info->timestamp_tx);
 }
@@ -582,6 +582,41 @@ void ru_tx_func(void *param)
  */
 static bool wait_free_rx_tti(notifiedFIFO_t *L1_rx_out, bool rx_tti_busy[RU_RX_SLOT_DEPTH], int frame_rx, int slot_rx)
 {
+  if (!IS_SOFTMODEM_RFSIM) {
+    /* Real radios must not block here: ru_thread drives fronthaul timing, so stalling it to
+     * wait for L1 would miss deadlines.  But drain the completion queue anyway and report
+     * when we are about to overwrite a slot L1 has not finished reading.
+     *
+     * That overwrite is invisible everywhere else.  The fronthaul delivered the samples
+     * correctly, so every rx_err_* counter stays at zero; we destroy the data ourselves,
+     * and the only symptom is the PUCCH/PUSCH receiver finding no energy where there
+     * should be some -- i.e. an L1 DTX with a strong signal and no error anywhere. The
+     * ring is only RU_RX_SLOT_DEPTH slots deep, so L1_rx falling that far behind is
+     * enough, and measured RX tails of ~1.6 ms on consecutive UL slots are within reach
+     * of a 2 ms ring. */
+    const int idx = slot_rx % RU_RX_SLOT_DEPTH;
+    notifiedFIFO_elt_t *res;
+    while ((res = pollNotifiedFIFO(L1_rx_out)) != NULL) { /* non-blocking */
+      processingData_L1_t *info = NotifiedFifoData(res);
+      rx_tti_busy[info->slot_rx % RU_RX_SLOT_DEPTH] = false;
+      delNotifiedFIFO_elt(res);
+    }
+    if (rx_tti_busy[idx]) {
+      static uint64_t overwrites = 0;
+      overwrites++;
+      /* rate limited, prime modulus: see the TX overrun alarm for why not 100 */
+      if (1) /* [ovf-count] no rate limiting: print everything so that grep -c gives the exact count */
+        LOG_W(NR_PHY,
+              "%4d.%2d RX slot overwrite: L1 has not released ring slot %d (%llu total). "
+              "Samples are being destroyed; expect L1 DTX with no fronthaul error.\n",
+              frame_rx,
+              slot_rx,
+              idx,
+              (unsigned long long)overwrites);
+    }
+    rx_tti_busy[idx] = true;
+    return true; /* proceed regardless: never stall the fronthaul */
+  }
   int idx = slot_rx % RU_RX_SLOT_DEPTH;
   if (rx_tti_busy[idx]) {
     bool not_done = true;
@@ -785,10 +820,21 @@ void *ru_thread(void *param)
           // need to extract RACH data for later processing by rx_nr_prach()
           rx_nr_prach_ru(&p, ru->common.rxdata, ru->nr_frame_parms, ru->N_TA_offset, gNB->enable_analog_das);
           bool success = spsc_q_put(&gNB->prach_l1rx_queue, &p, sizeof(p));
-          // assume prach_l1rx_queue never full: prach_ru_queue filled at
-          // constant pace, but prach_l1rx_queue emptied as fast as possible,
-          // see rx_func()
-          DevAssert(success);
+          /* [prach-ovf] The "queue never full" assumption above does not hold at 106 PRB
+             (PRACH detection rate > rx_func() drain rate): DevAssert() killed the gNB here
+             (nr-ru.c:837).  Drop the indication and rate-limit the warning: a dropped
+             PRACH is recoverable (UE retries), a dead gNB is not. */
+          if (!success) {
+            static uint64_t prach_drop;
+            static time_t last;
+            time_t now_s = time(NULL);
+            prach_drop++;
+            if (last == 0 || now_s - last >= 1) {
+              LOG_E(NR_PHY, "[prach-ovf] prach_l1rx_queue full, dropped %llu so far\n",
+                    (unsigned long long)prach_drop);
+              last = now_s;
+            }
+          }
         } // end if (prach_id >= 0)
       } // end if (ru->feprx)
     } // end if (slot_type == NR_UPLINK_SLOT || slot_type == NR_MIXED_SLOT) {
@@ -988,7 +1034,20 @@ void init_NR_RU(configmodule_interface_t *cfg, char *rf_config_file)
       for (int icpu = 1; icpu < threadCnt; icpu++) {
         s_offset += sprintf(pool + s_offset, ",%d", ru->tpcores[icpu]);
       }
-      LOG_I(PHY, "RU thread-pool core string %s (size %d)\n", pool, threadCnt);
+      LOG_I(PHY, "RU thread-pool core string %s (size %d: %d DL, %d UL)\n",
+            pool, threadCnt, ru->num_tpcores_tx, ru->num_tpcores_rx);
+#if defined(__riscv) && !defined(NO_TPOOL_TX_RX_SPLIT)
+      /* [ru-tpool-split] One RU pool whose tasks are routed per direction: the workers
+       * of the tp_cores_tx list run the DL FEP (feptx) tasks and the workers of the
+       * tp_cores_rx list run the UL FEP (fep) tasks, see nr_ru_procedures.c. */
+      {
+        extern int nr_ru_widx_tx, nr_ru_widx_tx_n, nr_ru_widx_rx, nr_ru_widx_rx_n;
+        nr_ru_widx_tx = 0;
+        nr_ru_widx_tx_n = ru->num_tpcores_tx;
+        nr_ru_widx_rx = ru->num_tpcores_tx;
+        nr_ru_widx_rx_n = ru->num_tpcores_rx;
+      }
+#endif
       ru->threadPool = malloc(sizeof(tpool_t));
       initTpool(pool, ru->threadPool, cpumeas(CPUMEAS_GETSTATE));
       // FEP RX result FIFO
@@ -1168,13 +1227,24 @@ static void NRRCconfig_RU(configmodule_interface_t *cfg)
           ru->openair0_cfg.nr_scs_for_raster);
     ru->openair0_cfg.rxfh_cores[0] = *param[RU_RXFH_CORE_ID].iptr;
     ru->openair0_cfg.txfh_cores[0] = *param[RU_TXFH_CORE_ID].iptr;
-    ru->num_tpcores = *param[RU_NUM_TP_CORES].iptr;
+    /* [ru-tpool-split] The RU thread-pool cores are given as two lists, one per
+     * direction: tp_cores_tx (DL FEP) then tp_cores_rx (UL FEP).  The number of cores
+     * of a list is its length, there is no separate count parameter. */
+    const int max_tpcores = (int)(sizeof(ru->tpcores) / sizeof(ru->tpcores[0]));
+    AssertFatal(param[RU_TP_CORES].numelt + param[RU_TP_CORES_RX].numelt <= max_tpcores,
+                "Number of TP cores should be <= %d\n",
+                max_tpcores);
+    ru->num_tpcores = 0;
+    for (int i = 0; i < param[RU_TP_CORES].numelt && ru->num_tpcores < max_tpcores; i++)
+      ru->tpcores[ru->num_tpcores++] = param[RU_TP_CORES].iptr[i];
+    ru->num_tpcores_tx = ru->num_tpcores;
+    for (int i = 0; i < param[RU_TP_CORES_RX].numelt && ru->num_tpcores < max_tpcores; i++)
+      ru->tpcores[ru->num_tpcores++] = param[RU_TP_CORES_RX].iptr[i];
+    ru->num_tpcores_rx = ru->num_tpcores - ru->num_tpcores_tx;
+    LOG_I(PHY, "[RU %d] TP cores: DL %d, UL %d\n", j, ru->num_tpcores_tx, ru->num_tpcores_rx);
     ru->half_slot_parallelization = *param[RU_HALF_SLOT_PARALLELIZATION].iptr;
     ru->ru_thread_core = *param[RU_RU_THREAD_CORE].iptr;
     LOG_D(PHY, "[RU %d] Setting half-slot parallelization to %d\n", j, ru->half_slot_parallelization);
-    AssertFatal(ru->num_tpcores <= param[RU_TP_CORES].numelt, "Number of TP cores should be <=16\n");
-    for (int i = 0; i < ru->num_tpcores; i++)
-      ru->tpcores[i] = param[RU_TP_CORES].iptr[i];
   } // j=0..num_rus
   return;
 }

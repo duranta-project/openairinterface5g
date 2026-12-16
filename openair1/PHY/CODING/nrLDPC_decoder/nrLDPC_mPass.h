@@ -27,8 +27,33 @@
 */
 
 #define arrPos(a, b) a.d + b* a.dim2
+#if defined(__riscv_vector)
+#include <riscv_vector.h>
+#endif
+
 static inline void *nrLDPC_inv_circ_memcpy(int8_t *str1, const int8_t *str2, uint16_t Z, uint16_t cshift)
 {
+#if defined(__riscv_vector)
+  // [ldpc-rvv-memcpy] inv_circ_memcpy: same two-pass rotation, vectorized. This primitive is called
+  // ~626 times per decoder iteration by each of the three conversion kernels.
+  {
+    const uint16_t rem = Z - cshift;
+    uint32_t i = 0;
+    while (i < rem) {
+      size_t vl = __riscv_vsetvl_e8m2(rem - i);
+      __riscv_vse8_v_i8m2(str1 + cshift + i, __riscv_vle8_v_i8m2(str2 + i, vl), vl);
+      i += vl;
+    }
+    i = 0;
+    while (i < cshift) {
+      size_t vl = __riscv_vsetvl_e8m2(cshift - i);
+      __riscv_vse8_v_i8m2(str1 + i, __riscv_vle8_v_i8m2(str2 + rem + i, vl), vl);
+      i += vl;
+    }
+  }
+  return str1;
+#endif
+
     if (cshift == 0)
       return memcpy(str1, str2, Z);
 
@@ -52,6 +77,27 @@ static inline void *nrLDPC_inv_circ_memcpy(int8_t *str1, const int8_t *str2, uin
 */
 static inline void *nrLDPC_circ_memcpy(int8_t *str1, const int8_t *str2, uint16_t Z, uint16_t cshift)
 {
+#if defined(__riscv_vector)
+  // [ldpc-rvv-memcpy] circ_memcpy: same two-pass rotation, vectorized. This primitive is called
+  // ~626 times per decoder iteration by each of the three conversion kernels.
+  {
+    const uint16_t rem = Z - cshift;
+    uint32_t i = 0;
+    while (i < rem) {
+      size_t vl = __riscv_vsetvl_e8m4(rem - i);
+      __riscv_vse8_v_i8m4(str1 + i, __riscv_vle8_v_i8m4(str2 + cshift + i, vl), vl);
+      i += vl;
+    }
+    i = 0;
+    while (i < cshift) {
+      size_t vl = __riscv_vsetvl_e8m4(cshift - i);
+      __riscv_vse8_v_i8m4(str1 + rem + i, __riscv_vle8_v_i8m4(str2 + i, vl), vl);
+      i += vl;
+    }
+  }
+  return str1;
+#endif
+
     if (cshift == 0)
       return memcpy(str1, str2, Z);
 

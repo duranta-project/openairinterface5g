@@ -7,12 +7,21 @@
  */
 
 // [from gNB coding]
+/* [k3] A100 decode-pool size as configured in the gNB configuration file
+ * (gNBs.[0].k3_tuning.fec_a100); -1 = not configured.  Consumed by
+ * nr_fec_a100.h, so it has to live in a translation unit that both the gNB and
+ * the UE binary link. */
+int k3_fec_a100_conf = -1;
+/* [k3] first A100 core of the decode pool (k3_tuning.fec_a100_core0). */
+int k3_fec_a100_core0_conf = 8;
+
 #include "PHY/defs_gNB.h"
 #include "PHY/CODING/coding_extern.h"
 #include "PHY/CODING/coding_defs.h"
 #include "PHY/CODING/lte_interleaver_inline.h"
 #include "PHY/CODING/nrLDPC_coding/nrLDPC_coding_interface.h"
 #include "PHY/CODING/nrLDPC_extern.h"
+#include "PHY/CODING/nrLDPC_coding/nr_fec_a100.h"
 #include "PHY/NR_TRANSPORT/nr_transport_common_proto.h"
 #include "PHY/NR_TRANSPORT/nr_transport_proto.h"
 #include "PHY/NR_TRANSPORT/nr_ulsch.h"
@@ -87,12 +96,19 @@ int nr_ulsch_decoding(PHY_VARS_gNB *phy_vars_gNB,
                       int *ULSCH_ids,
                       int nb_pusch)
 {
+  /* [bounds] TBs[] below is a VLA on the L1 RX thread stack, sized by a count that
+   * comes from the UL indication; see the note in nrLDPC_coding_decoder(). */
+  if (nb_pusch <= 0 || nb_pusch > MAX_UL_PDUS_PER_SLOT) {
+    LOG_E(PHY, "%4d.%2d UL decode: nb_pusch = %d out of range (max %d)\n",
+          frame, nr_tti_rx, nb_pusch, MAX_UL_PDUS_PER_SLOT);
+    return -1;
+  }
   nrLDPC_TB_decoding_parameters_t TBs[nb_pusch];
   memset(TBs, 0, sizeof(TBs));
   nrLDPC_slot_decoding_parameters_t slot_parameters = {.frame = frame,
                                                        .slot = nr_tti_rx,
                                                        .nb_TBs = nb_pusch,
-                                                       .threadPool = &phy_vars_gNB->threadPool,
+                                                       .threadPool = NR_TPOOL_RX(phy_vars_gNB),
                                                        .TBs = TBs};
 
   int max_num_segments = 0;
@@ -264,7 +280,26 @@ int nr_ulsch_decoding(PHY_VARS_gNB *phy_vars_gNB,
     }
   }
 
+#ifdef TPOOL_TX_RX_SPLIT
+  /* [fec-a100] OAI_FEC_A100=<n>: the whole decode runs on A100 worker(s).
+   * Waiting happens here, on the dedicated L1 RX thread -- never inside a pool
+   * task, which would hold a worker while waiting for A100. */
+  int ret_decoder;
+  /* [fec-a100-pool] swap in the A100 pool for this decode, then restore.  The decode
+   * pushes its C code blocks onto the N A100 workers and joins, so the L1 RX thread
+   * waits (C/N) segment times instead of C, and no pool worker is held while waiting. */
+  tpool_t *a100 = fec_a100_pool();
+  if (a100) {
+    tpool_t *saved_pool = slot_parameters.threadPool;
+    slot_parameters.threadPool = a100;
+    ret_decoder = phy_vars_gNB->nrLDPC_coding_interface.nrLDPC_coding_decoder(&slot_parameters);
+    slot_parameters.threadPool = saved_pool;
+  } else {
+    ret_decoder = phy_vars_gNB->nrLDPC_coding_interface.nrLDPC_coding_decoder(&slot_parameters);
+  }
+#else
   int ret_decoder = phy_vars_gNB->nrLDPC_coding_interface.nrLDPC_coding_decoder(&slot_parameters);
+#endif
   // post decode
   for (uint8_t pusch_id = 0; pusch_id < nb_pusch; pusch_id++) {
     uint8_t ULSCH_id = ULSCH_ids[pusch_id];

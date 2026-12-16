@@ -23,6 +23,17 @@ static inline vint8m1_t nrLDPC_rvv_clip_i16m2_to_i8m1(vint16m2_t v, size_t vl)
     v = __riscv_vmin_vx_i16m2(v, 127, vl);
     return __riscv_vnclip_wx_i8m1(v, 0, __RISCV_VXRM_RNU, vl);
 }
+
+/* [bn-rvv] e8m4 variant: int16 accumulator is e16m8, narrowing back to e8m4.
+ * Same vnclip+RNU+shift-0 idiom as the m1 helper above (already proven in this
+ * file); exact because the input was clamped to [-128,127] first.
+ * m4 is the LMUL ceiling here: an e16m16 accumulator does not exist. */
+static inline vint8m4_t nrLDPC_rvv_clip_i16m8_to_i8m4(vint16m8_t v, size_t vl)
+{
+    v = __riscv_vmax_vx_i16m8(v, -128, vl);
+    v = __riscv_vmin_vx_i16m8(v, 127, vl);
+    return __riscv_vnclip_wx_i8m4(v, 0, __RISCV_VXRM_RNU, vl);
+}
 #endif
 
 /**
@@ -53,17 +64,21 @@ static inline void nrLDPC_bnProcPc(t_nrLDPC_lut* p_lut, int8_t* bnProcBuf, int8_
             int8_t *res = &llrRes[llrStart];
             uint32_t off = numBN * NR_LDPC_ZMAX;
             uint32_t numBytes = numBN * Z;
+            // [bn-rvv] e8m1 -> e8m4 (VLEN=256: 32 B -> 128 B per vector op).
+            // vwadd_wv adds an i8 vector into an i16 accumulator in one instruction
+            // instead of vsext_vf2 + vadd_vv. int16 can never saturate here
+            // (numCN <= 13, |int8| <= 128), so this stays bit-exact.
             for (uint32_t i = 0; i < numBytes;) {
-                size_t vl = __riscv_vsetvl_e8m1(numBytes - i);
-                vint8m1_t vbuf = __riscv_vle8_v_i8m1(&buf[i], vl);
-                vint16m2_t acc = __riscv_vsext_vf2_i16m2(vbuf, vl);
+                size_t vl = __riscv_vsetvl_e8m4(numBytes - i);
+                vint8m4_t vbuf = __riscv_vle8_v_i8m4(&buf[i], vl);
+                vint16m8_t acc = __riscv_vsext_vf2_i16m8(vbuf, vl);
                 for (uint32_t k = 1; k < numCN; k++) {
-                    vbuf = __riscv_vle8_v_i8m1(&buf[k * off + i], vl);
-                    acc = __riscv_vadd_vv_i16m2(acc, __riscv_vsext_vf2_i16m2(vbuf, vl), vl);
+                    vint8m4_t vk = __riscv_vle8_v_i8m4(&buf[k * off + i], vl);
+                    acc = __riscv_vwadd_wv_i16m8(acc, vk, vl);
                 }
-                vint8m1_t vllr = __riscv_vle8_v_i8m1(&llr[i], vl);
-                acc = __riscv_vadd_vv_i16m2(acc, __riscv_vsext_vf2_i16m2(vllr, vl), vl);
-                __riscv_vse8_v_i8m1(&res[i], nrLDPC_rvv_clip_i16m2_to_i8m1(acc, vl), vl);
+                vint8m4_t vllr = __riscv_vle8_v_i8m4(&llr[i], vl);
+                acc = __riscv_vwadd_wv_i16m8(acc, vllr, vl);
+                __riscv_vse8_v_i8m4(&res[i], nrLDPC_rvv_clip_i16m8_to_i8m4(acc, vl), vl);
                 i += vl;
             }
         }
@@ -154,13 +169,17 @@ static inline void nrLDPC_bnProc(t_nrLDPC_lut* p_lut, int8_t* bnProcBuf, int8_t*
             int8_t *llr = &llrRes[llrStart];
             uint32_t off = numBN * NR_LDPC_ZMAX;
             uint32_t numBytes = numBN * Z;
+            // [bn-rvv] e8m1 -> e8m4 (VLEN=256: 32 B -> 128 B per vector op).
+            // keep k outer: each output row is written sequentially
+            // (streaming stores). Exchanging the loops broke store locality and was
+            // measured ~70% slower.
             for (uint32_t k = 0; k < numCN; k++) {
                 int8_t *p_res = &res[k * off];
                 for (uint32_t i = 0; i < numBytes;) {
-                    size_t vl = __riscv_vsetvl_e8m1(numBytes - i);
-                    vint8m1_t vllr = __riscv_vle8_v_i8m1(&llr[i], vl);
-                    vint8m1_t vbuf = __riscv_vle8_v_i8m1(&buf[k * off + i], vl);
-                    __riscv_vse8_v_i8m1(&p_res[i], __riscv_vssub_vv_i8m1(vllr, vbuf, vl), vl);
+                    size_t vl = __riscv_vsetvl_e8m4(numBytes - i);
+                    vint8m4_t vllr = __riscv_vle8_v_i8m4(&llr[i], vl);
+                    vint8m4_t vbuf = __riscv_vle8_v_i8m4(&buf[k * off + i], vl);
+                    __riscv_vse8_v_i8m4(&p_res[i], __riscv_vssub_vv_i8m4(vllr, vbuf, vl), vl);
                     i += vl;
                 }
             }
@@ -209,6 +228,65 @@ static inline void nrLDPC_bnProc(t_nrLDPC_lut* p_lut, int8_t* bnProcBuf, int8_t*
 }
 
 /**
+   \brief Fused BN processing: bnProcPc and bnProc in a single pass.
+          The clamped LLR sum is kept in a vector register and every edge LLR is
+          derived from it immediately, instead of storing it and reading it back
+          numCN times. Bit-identical to calling both functions in sequence.
+   \param p_lut Pointer to decoder LUTs
+   \param Z Lifting size
+*/
+static inline void nrLDPC_bnProcPc_bnProc(t_nrLDPC_lut* p_lut, int8_t* bnProcBuf, int8_t* bnProcBufRes, int8_t* llrProcBuf, int8_t* llrRes, uint16_t Z)
+{
+#if defined(__riscv) && defined(__riscv_vector)
+    const uint8_t*  lut_numBnInBnGroups      = p_lut->numBnInBnGroups;
+    const uint32_t* lut_startAddrBnGroups    = p_lut->startAddrBnGroups;
+    const uint16_t* lut_startAddrBnGroupsLlr = p_lut->startAddrBnGroupsLlr;
+    uint8_t idxBnGroup = 0;
+
+    for (uint32_t grp = 0; grp < NR_LDPC_NUM_BN_GROUPS_BG1_R13; grp++) {
+        uint32_t numBN = lut_numBnInBnGroups[grp];
+        if (numBN == 0) continue;
+        uint32_t numCN    = grp + 1;
+        uint32_t bnStart  = lut_startAddrBnGroups[idxBnGroup];
+        uint32_t llrStart = lut_startAddrBnGroupsLlr[idxBnGroup];
+        idxBnGroup++;
+        {
+            int8_t *buf  = &bnProcBuf[bnStart];
+            int8_t *bres = &bnProcBufRes[bnStart];
+            int8_t *llr  = &llrProcBuf[llrStart];
+            int8_t *res  = &llrRes[llrStart];
+            uint32_t off = numBN * NR_LDPC_ZMAX;
+            uint32_t numBytes = numBN * Z;
+            // [bn-fuse] sum = llr + sum_k buf_k (clamped once), then
+            // bres_k = sat8(sum - buf_k). The only change vs the two-call form is
+            // that llrRes is no longer read back numCN times: it is written once
+            // (it is still needed by llrRes2llrOut) and consumed from a register.
+            for (uint32_t i = 0; i < numBytes;) {
+                size_t vl = __riscv_vsetvl_e8m4(numBytes - i);
+                vint8m4_t vb0 = __riscv_vle8_v_i8m4(&buf[i], vl);
+                vint16m8_t acc = __riscv_vsext_vf2_i16m8(vb0, vl);
+                for (uint32_t k = 1; k < numCN; k++) {
+                    vint8m4_t vk = __riscv_vle8_v_i8m4(&buf[k * off + i], vl);
+                    acc = __riscv_vwadd_wv_i16m8(acc, vk, vl);
+                }
+                acc = __riscv_vwadd_wv_i16m8(acc, __riscv_vle8_v_i8m4(&llr[i], vl), vl);
+                vint8m4_t sum = nrLDPC_rvv_clip_i16m8_to_i8m4(acc, vl);
+                __riscv_vse8_v_i8m4(&res[i], sum, vl);
+                for (uint32_t k = 0; k < numCN; k++) {
+                    vint8m4_t vk = __riscv_vle8_v_i8m4(&buf[k * off + i], vl);
+                    __riscv_vse8_v_i8m4(&bres[k * off + i], __riscv_vssub_vv_i8m4(sum, vk, vl), vl);
+                }
+                i += vl;
+            }
+        }
+    }
+#else
+    nrLDPC_bnProcPc(p_lut, bnProcBuf, bnProcBufRes, llrProcBuf, llrRes, Z);
+    nrLDPC_bnProc(p_lut, bnProcBuf, bnProcBufRes, llrRes, Z);
+#endif
+}
+
+/**
    \brief Performs hard-decision on output LLRs, one bit per byte.
    \param out   Output buffer (one uint8 per bit)
    \param llrOut Input LLR buffer
@@ -216,6 +294,21 @@ static inline void nrLDPC_bnProc(t_nrLDPC_lut* p_lut, int8_t* bnProcBuf, int8_t*
 */
 static inline void nrLDPC_llr2bit(uint8_t* out, int8_t* llrOut, uint16_t numLLR)
 {
+#if defined(__riscv_vector)
+  // [ldpc-rvv] SIMDe has no RVV backend on RISC-V: the loop below was emulated byte
+  // by byte. Same semantics: out[i] = (llr[i] < 0) ? 0xFF : 0x00
+  for (uint32_t i = 0; i < numLLR;) {
+    size_t vl = __riscv_vsetvl_e8m2(numLLR - i);
+    vint8m2_t v = __riscv_vle8_v_i8m2(llrOut + i, vl);
+    // (int8)llr >> 7 is exactly (llr < 0) ? 0xFF : 0x00
+    // (llr < 0) -> 1: the SIMD original ANDs with ones256_epi8 (= all 1s), so the
+    // expected byte value is 0x01, not 0xFF.
+    __riscv_vse8_v_u8m2(out + i,
+                        __riscv_vand_vx_u8m2(__riscv_vreinterpret_v_i8m2_u8m2(__riscv_vsra_vx_i8m2(v, 7, vl)), 1, vl), vl);
+    i += vl;
+  }
+  return;
+#endif
     simde__m256i* p_llrOut = (simde__m256i*) llrOut;
     simde__m256i* p_out    = (simde__m256i*) out;
     const uint32_t M  = numLLR >> 5;
@@ -234,6 +327,28 @@ static inline void nrLDPC_llr2bit(uint8_t* out, int8_t* llrOut, uint16_t numLLR)
 }
 
 /**
+   \brief Scalar reference of the NR bit packing (bit7=a[8i] ... bit0=a[8i+7]).
+   Used by OAI_LDPC_BITPACK=verify to cross-check the vector path.
+*/
+static inline void nrLDPC_llr2bitPacked_ref(uint8_t* out, const int8_t* llrOut, uint16_t numLLR)
+{
+  const uint32_t nbytes = numLLR >> 3;
+  for (uint32_t i = 0; i < nbytes; i++) {
+    uint8_t b = 0;
+    for (int k = 0; k < 8; k++)
+      b = (uint8_t)(b | (uint8_t)((llrOut[(size_t)i * 8 + k] < 0) << (7 - k)));
+    out[i] = b;
+  }
+  const uint32_t mr = numLLR & 7;
+  if (mr) {
+    uint8_t b = 0;
+    for (uint32_t k = 0; k < mr; k++)
+      b = (uint8_t)(b | (uint8_t)((llrOut[(size_t)nbytes * 8 + k] < 0) << (7 - k)));
+    out[nbytes] = b;
+  }
+}
+
+/**
    \brief Performs hard-decision on output LLRs and packs the output byte-aligned per TS 38.321 Section 6.1.1.
    OUT byte i: bit7=a[8i], bit6=a[8i+1], ..., bit0=a[8i+7]
    \param out   Output buffer (packed bits)
@@ -242,6 +357,101 @@ static inline void nrLDPC_llr2bit(uint8_t* out, int8_t* llrOut, uint16_t numLLR)
 */
 static inline void nrLDPC_llr2bitPacked(uint8_t* out, int8_t* llrOut, uint16_t numLLR)
 {
+#if defined(__riscv_vector)
+  /* [ldpc-bitpack] Fast path: pack the sign mask of a whole e8m1 vector with
+   * one vsm.v (128 LLRs -> 16 output bytes on the A100, 32 -> 4 on the X100)
+   * and fix the bit order with a 3-step scalar bit reversal per byte.
+   *
+   * The stock path below does a 32-lane vrgather per 32 LLRs just to get
+   * MSB-first byte order, and on the K3 A100 that gather costs ~290 cycles:
+   * 816 iterations = 132 us per code block at Z=384, i.e. 23% of a whole
+   * flooding decode (OAI's own llr2bit profiler: 132.4 us mean, 173.1 us max).
+   * vsm stores mask bit k of element 8m+k into bit k of byte m (LSB first) and
+   * TS 38.212 wants bit 7-... so reversing each byte's bits is equivalent to
+   * the shuffle.  Measured cost of this path: ~7 us.
+   * OAI_LDPC_BITPACK=0 restores the vrgather path, =verify checks both agree. */
+  {
+    static int mode = -1;
+    if (mode < 0) {
+      const char *e = getenv("OAI_LDPC_BITPACK");
+      mode = (e && e[0] == '0') ? 0 : (e && e[0] == 'v') ? 2 : 1;
+    }
+    if (mode && !(numLLR & 7)) {
+      /* byte bit-reversal table, built once (idempotent, so the unsynchronised
+       * init is harmless) */
+      static uint8_t brev[256];
+      if (!brev[1]) {
+        for (int i = 0; i < 256; i++) {
+          uint8_t x = (uint8_t)i, r = 0;
+          for (int b = 0; b < 8; b++)
+            r = (uint8_t)((r << 1) | ((x >> b) & 1u));
+          brev[i] = r;
+        }
+      }
+      uint8_t *o = out;
+      uint32_t done = 0;
+      /* [bitpack-wide] `vsm.v` costs ~136 ns per instruction on the A100 almost
+       * regardless of vl (report §8.7), so the narrow e8m1 loop above issues
+       * 66 vsm's for a Z=384 codeword (8448 bits) = ~9 us.  Going to e8m8 (1024
+       * LLRs per chunk) needs 9 vsm's instead of 66.  Bit order is unaffected:
+       * vsm stores mask bit k of element 8m+k into bit k of byte m for any vl.
+       * OAI_LDPC_BITPACK=verify cross-checks against the scalar reference. */
+      while (done < numLLR) {
+        size_t vl = __riscv_vsetvl_e8m8(numLLR - done);
+        vint8m8_t v = __riscv_vle8_v_i8m8(llrOut + done, vl);
+        vbool1_t neg = __riscv_vmslt_vx_i8m8_b1(v, 0, vl);
+        __riscv_vsm_v_b1(o, neg, vl);
+        const size_t nb = (vl + 7) / 8;
+        for (size_t i = 0; i < nb; i++)
+          o[i] = brev[o[i]];
+        o += nb;
+        done += (uint32_t)vl;
+      }
+      if (mode == 1)
+        return;
+      /* mode == 2: fall through and also run the reference path for a check */
+      static __thread uint8_t ref[4096];
+      if (numLLR / 8 <= (uint16_t)sizeof(ref)) {
+        nrLDPC_llr2bitPacked_ref(ref, llrOut, numLLR);
+        if (memcmp(ref, out, numLLR / 8) != 0)
+          fprintf(stderr, "[bitpack] MISMATCH vs reference for numLLR=%u\n", numLLR);
+      }
+      return;
+    }
+  }
+  // [ldpc-rvv] Same permutation as constShuffle below, then vsm_v_b8 packs the sign
+  // mask exactly like movemask_epi8 (LSB-first) => bit7=a[8i] ... bit0=a[8i+7].
+  // Needs 32 bytes = one e8m2 register (VLEN >= 256); otherwise fall through to SIMDe.
+  if (__riscv_vlenb() >= 32) {
+  // _mm256_shuffle_epi8 indexes within each 16-byte lane, so the original constant
+  // (7..0,15..8 twice) is lane-relative. vrgather indexes the whole register, so the
+  // global equivalent is 7..0, 15..8, 23..16, 31..24.
+  static const uint8_t ldpc_rvv_shuf[32] = {7, 6, 5, 4, 3, 2, 1, 0,
+                                            15, 14, 13, 12, 11, 10, 9, 8,
+                                            23, 22, 21, 20, 19, 18, 17, 16,
+                                            31, 30, 29, 28, 27, 26, 25, 24};
+  const uint32_t nblock = numLLR >> 5;
+  uint8_t* p_out = out;
+  for (uint32_t b = 0; b < nblock; b++) {
+    const uint8_t* src = (const uint8_t *)llrOut + (size_t)b * 32;
+    vuint8m2_t v   = __riscv_vle8_v_u8m2(src, 32);
+    vuint8m2_t idx = __riscv_vle8_v_u8m2(ldpc_rvv_shuf, 32);
+    vuint8m2_t p   = __riscv_vrgather_vv_u8m2(v, idx, 32);
+    vbool4_t neg   = __riscv_vmslt_vx_i8m2_b4(__riscv_vreinterpret_v_u8m2_i8m2(p), 0, 32);
+    __riscv_vsm_v_b4(p_out, neg, 32);   /* GCC 15.2: (base, mask, vl) */
+    p_out += 4;
+  }
+  const uint32_t Mr = numLLR & 31;
+  if (Mr) {
+    const int8_t* p_llrOut8 = llrOut + (size_t)nblock * 32;
+    uint32_t bitsTmp = 0;
+    for (uint32_t i = 0; i < Mr; i++)
+      bitsTmp |= (uint32_t)(p_llrOut8[i] < 0) << ((7 - i) + (16 * (i / 8)));
+    *(uint32_t *)p_out = bitsTmp;
+  }
+  return;
+  }
+#endif
     const uint8_t constShuffle[32] __attribute__((aligned(32))) =
         {7,6,5,4,3,2,1,0, 15,14,13,12,11,10,9,8, 7,6,5,4,3,2,1,0, 15,14,13,12,11,10,9,8};
     const simde__m256i* p_shuffle = (simde__m256i*) constShuffle;

@@ -19,6 +19,7 @@
 #include "common/utils/nr/nr_common.h"
 #include <syscall.h>
 #include <openair2/UTIL/OPT/opt.h>
+#include <time.h>
 
 // #define DEBUG_DLSCH_CODING
 // #define DEBUG_DLSCH_FREE 1
@@ -84,6 +85,12 @@ NR_gNB_DLSCH_t new_gNB_dlsch(NR_DL_FRAME_PARMS *frame_parms, uint16_t N_RB)
   return (dlsch);
 }
 
+/* [dlenc-split] elapsed microseconds between two CLOCK_MONOTONIC stamps. */
+static inline long dlenc_el(const struct timespec *a, const struct timespec *b)
+{
+  return (long)(b->tv_sec - a->tv_sec) * 1000000L + (long)(b->tv_nsec - a->tv_nsec) / 1000L;
+}
+
 int nr_dlsch_encoding(PHY_VARS_gNB *gNB,
                       int n_dlsch,
                       NR_gNB_DLSCH_t *dlsch_array,
@@ -100,6 +107,9 @@ int nr_dlsch_encoding(PHY_VARS_gNB *gNB,
                       time_stats_t *dlsch_interleaving_stats,
                       time_stats_t *dlsch_segmentation_stats)
 {
+  /* [dlenc-split] per-call phase split, see patch_dlencsplit.py */
+  struct timespec de_t[6];
+  clock_gettime(CLOCK_MONOTONIC, &de_t[0]);
   nrLDPC_TB_encoding_parameters_t TBs[n_dlsch];
   memset(TBs, 0, sizeof(TBs));
 
@@ -189,6 +199,7 @@ int nr_dlsch_encoding(PHY_VARS_gNB *gNB,
     num_segments += TB_parameters->C;
   }
 
+  clock_gettime(CLOCK_MONOTONIC, &de_t[1]);
   nrLDPC_segment_encoding_parameters_t segments[num_segments];
   memset(segments, 0, sizeof(segments));
   size_t segments_offset = 0;
@@ -257,21 +268,50 @@ int nr_dlsch_encoding(PHY_VARS_gNB *gNB,
   nrLDPC_slot_encoding_parameters_t slot_parameters = {.frame = frame,
                                                        .slot = slot,
                                                        .nb_TBs = n_dlsch,
-                                                       .threadPool = &gNB->threadPool,
+                                                       .threadPool = NR_TPOOL_TX(gNB),
                                                        .tinput = tinput,
                                                        .tprep = tprep,
                                                        .tparity = tparity,
                                                        .toutput = toutput,
                                                        .TBs = TBs};
+  clock_gettime(CLOCK_MONOTONIC, &de_t[2]);
   gNB->nrLDPC_coding_interface.nrLDPC_coding_encoder(&slot_parameters);
+  clock_gettime(CLOCK_MONOTONIC, &de_t[3]);
 
+  /* [dlsch-enc-probe] separate worker-side compute from pool waiting */
+  static time_stats_t ts_enc_probe[3];
+  /* [dbg-off] unused: static uint64_t ts_enc_probe_calls; */
   for (int i = 0; i < n_dlsch; i++) {
     nrLDPC_TB_encoding_parameters_t *TB_parameters = &TBs[i];
     for (int r = 0; r < TB_parameters->C; r++) {
       nrLDPC_segment_encoding_parameters_t *segment_parameters = &TB_parameters->segments[r];
       merge_meas(dlsch_interleaving_stats, &segment_parameters->ts_interleave);
       merge_meas(dlsch_rate_matching_stats, &segment_parameters->ts_rate_match);
-      // merge_meas(, &segment_parameters->ts_ldpc_encode);
+      merge_meas(&ts_enc_probe[0], &segment_parameters->ts_ldpc_encode);
+      merge_meas(&ts_enc_probe[1], &segment_parameters->ts_rate_match);
+      merge_meas(&ts_enc_probe[2], &segment_parameters->ts_interleave);
+    }
+  }
+  clock_gettime(CLOCK_MONOTONIC, &de_t[4]);
+  clock_gettime(CLOCK_MONOTONIC, &de_t[5]);
+  {
+    const long de_tot = dlenc_el(&de_t[0], &de_t[5]);
+    if (de_tot > 800) {
+      const nrLDPC_TB_encoding_parameters_t *tb0 = n_dlsch > 0 ? &TBs[0] : NULL;
+      fprintf(stderr,
+              "[dlenc-split] %d.%d total=%ld loop1=%ld prep=%ld enc=%ld merge=%ld tail=%ld C=%d Z=%u BG=%d A=%u\n",
+              frame,
+              (int)slot,
+              de_tot,
+              dlenc_el(&de_t[0], &de_t[1]),
+              dlenc_el(&de_t[1], &de_t[2]),
+              dlenc_el(&de_t[2], &de_t[3]),
+              dlenc_el(&de_t[3], &de_t[4]),
+              dlenc_el(&de_t[4], &de_t[5]),
+              tb0 ? tb0->C : 0,
+              tb0 ? tb0->Z : 0u,
+              tb0 ? tb0->BG : 0,
+              tb0 ? tb0->A : 0u);
     }
   }
   return 0;

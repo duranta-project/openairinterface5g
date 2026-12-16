@@ -70,8 +70,8 @@ typedef enum {
 #define CONFIG_STRING_RU_RX_SUBDEV                "rx_subdev"
 #define CONFIG_STRING_RU_RXFH_CORE_ID             "rxfh_core_id"
 #define CONFIG_STRING_RU_TXFH_CORE_ID             "txfh_core_id"
-#define CONFIG_STRING_RU_TP_CORES                 "tp_cores"
-#define CONFIG_STRING_RU_NUM_TP_CORES             "num_tp_cores"
+#define CONFIG_STRING_RU_TP_CORES                 "tp_cores_tx"
+#define CONFIG_STRING_RU_TP_CORES_RX              "tp_cores_rx"
 #define CONFIG_STRING_RU_NUM_INTERFACES           "num_interfaces"
 #define CONFIG_STRING_RU_HALF_SLOT_PARALLELIZATION "half_slot_parallelization"
 #define CONFIG_STRING_RU_RU_THREAD_CORE            "ru_thread_core"
@@ -83,8 +83,8 @@ typedef enum {
 #define HLP_RU_NR_SCS_FOR_RASTER "NR SCS for raster (for AW2SORI)"
 #define HLP_RU_RXFH_CORE_ID "Core ID for RX Fronthaul thread (ECPRI IF5)"
 #define HLP_RU_TXFH_CORE_ID "Core ID for TX Fronthaul thread (ECPRI IF5)"
-#define HLP_RU_TP_CORES "List of cores for RU ThreadPool"
-#define HLP_RU_NUM_TP_CORES "Number of cores for RU ThreadPool"
+#define HLP_RU_TP_CORES "List of cores of the RU ThreadPool for the DL (transmit) direction"
+#define HLP_RU_TP_CORES_RX "List of cores of the RU ThreadPool for the UL (receive) direction"
 #define HLP_RU_NUM_INTERFACES "Number of network interfaces for RU"
 #define HLP_RU_HALF_SLOT_PARALLELIZATION "run half slots in parallel in RU FEP"
 #define HLP_RU_RU_THREAD_CORE "id of core to pin ru_thread, -1 is default"
@@ -128,7 +128,7 @@ typedef enum {
 #define RU_RXFH_CORE_ID               35
 #define RU_TXFH_CORE_ID               36
 #define RU_TP_CORES                   37
-#define RU_NUM_TP_CORES               38
+#define RU_TP_CORES_RX                38
 #define RU_NUM_INTERFACES             39
 #define RU_HALF_SLOT_PARALLELIZATION  40
 #define RU_RU_THREAD_CORE             41
@@ -176,8 +176,8 @@ typedef enum {
   {CONFIG_STRING_RU_RX_SUBDEV,                 NULL,                              0,       .strptr=NULL,     .defstrval="",                TYPE_STRING,      0}, \
   {CONFIG_STRING_RU_RXFH_CORE_ID,              HLP_RU_RXFH_CORE_ID,               0,       .uptr=NULL,       .defintval=0,                 TYPE_UINT,        0}, \
   {CONFIG_STRING_RU_TXFH_CORE_ID,              HLP_RU_TXFH_CORE_ID,               0,       .uptr=NULL,       .defintval=0,                 TYPE_UINT,        0}, \
-  {CONFIG_STRING_RU_TP_CORES,                  HLP_RU_TP_CORES,                   0,       .uptr=NULL,       .defintarrayval=DEFRUTPCORES, TYPE_INTARRAY,    8}, \
-  {CONFIG_STRING_RU_NUM_TP_CORES,              HLP_RU_NUM_TP_CORES,               0,       .uptr=NULL,       .defintval=2,                 TYPE_UINT,        0}, \
+  {CONFIG_STRING_RU_TP_CORES,                  HLP_RU_TP_CORES,                   0,       .uptr=NULL,       .defintarrayval=DEFRUTPCORES_TX, TYPE_INTARRAY, 1}, \
+  {CONFIG_STRING_RU_TP_CORES_RX,               HLP_RU_TP_CORES_RX,                0,       .uptr=NULL,       .defintarrayval=DEFRUTPCORES_RX, TYPE_INTARRAY, 1}, \
   {CONFIG_STRING_RU_NUM_INTERFACES,            HLP_RU_NUM_INTERFACES,             0,       .uptr=NULL,       .defintval=1,                 TYPE_UINT,        0}, \
   {CONFIG_STRING_RU_HALF_SLOT_PARALLELIZATION, HLP_RU_HALF_SLOT_PARALLELIZATION,  0,       .uptr=NULL,       .defintval=1,                 TYPE_UINT,        0}, \
   {CONFIG_STRING_RU_RU_THREAD_CORE,            HLP_RU_RU_THREAD_CORE,             0,       .iptr=NULL,       .defintval=-1,                TYPE_INT,         0}, \

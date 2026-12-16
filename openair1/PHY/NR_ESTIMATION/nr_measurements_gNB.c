@@ -123,8 +123,27 @@ void dump_nr_I0_stats(FILE *fd, PHY_VARS_gNB *gNB)
   fprintf(fd, "\nPRACH I0 = %d.%d dB\n", gNB->measurements.prach_I0 / 10, gNB->measurements.prach_I0 % 10);
 }
 
+/* [k3-fast] The interference estimate is refreshed every K3_I0_EVERY-th UL slot on
+ * RISC-V: the estimator feeds an EMA, so the steady state is unchanged and the L1 RX
+ * thread gets the cycles back.  Other architectures keep measuring every slot. */
+#if defined(__riscv)
+#define K3_I0_EVERY 5
+#else
+#define K3_I0_EVERY 1
+#endif
+static inline int i0_skip(void)
+{
+  if (K3_I0_EVERY == 1)
+    return 0;
+  static __thread unsigned cnt = 0;
+  cnt++;
+  return (cnt % (unsigned)K3_I0_EVERY) != 0;
+}
+
 void gNB_I0_measurements(PHY_VARS_gNB *gNB, int slot, int first_symb, int num_symb, uint32_t rb_mask_ul[14][MAX_BWP_SIZE])
 {
+  if (i0_skip())
+    return;
   NR_DL_FRAME_PARMS *frame_parms = &gNB->frame_parms;
   NR_gNB_COMMON *common_vars = &gNB->common_vars;
   PHY_MEASUREMENTS_gNB *measurements = &gNB->measurements;
@@ -179,10 +198,19 @@ void gNB_I0_measurements(PHY_VARS_gNB *gNB, int slot, int first_symb, int num_sy
       for (int aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++) {
         tmp_n0_subband[aarx][rb] /= nb_symb[rb];
         // Initialize n0_subband_power from the first measurement before EMA
-        if (init_meas)
+        if (init_meas) {
           n0_subband_power[aarx][rb] = tmp_n0_subband[aarx][rb];
-        // apply exponential moving average to smooth noise measurements
-        n0_subband_power[aarx][rb] = 0.9 * n0_subband_power[aarx][rb] + 0.1 * tmp_n0_subband[aarx][rb];
+        } else {
+          /* [asym] Noise floor estimator must not be polluted by signals that are not
+             in rb_mask_ul (e.g. PRACH preambles, see fill_ul_rb_mask() which has no
+             PRACH input): a 20 dB preamble used to raise the floor by ~10 dB in one
+             step (0.9/0.1 EMA) and the RB is never re-measured while the UE transmits
+             there, so the bias locked in and SNR stayed ~6-10 dB low. Fall fast,
+             rise at 1% per measurement. */
+          unsigned int cur = n0_subband_power[aarx][rb];
+          unsigned int nw  = tmp_n0_subband[aarx][rb];
+          n0_subband_power[aarx][rb] = (nw < cur) ? nw : cur + (nw - cur) / 100;
+        }
         n0_subband_tot_perPRB += n0_subband_power[aarx][rb];
         n0_subband_tot_perANT[aarx] += n0_subband_power[aarx][rb];
       }

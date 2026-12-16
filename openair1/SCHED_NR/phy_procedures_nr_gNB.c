@@ -222,6 +222,7 @@ static void nr_generate_csi_rs_gNB(PHY_VARS_gNB *gNB, int slot, const nfapi_nr_d
                      gNB->common_vars.txdataF + ant_port_offset);
 }
 
+
 void phy_procedures_gNB_TX(PHY_VARS_gNB *gNB,
                            const nfapi_nr_dl_tti_request_t *DL_req,
                            const nfapi_nr_tx_data_request_t *TX_req,
@@ -236,9 +237,11 @@ void phy_procedures_gNB_TX(PHY_VARS_gNB *gNB,
     return;
 
   // clear the transmit data array and beam index for the current slot
+  start_meas(&gNB->tx_txdataf_zero_stats);
   for (int aa = 0; aa < fp->nb_antennas_tx; aa++) {
     memset(gNB->common_vars.txdataF[aa], 0, fp->samples_per_slot_wCP * sizeof(**gNB->common_vars.txdataF));
   }
+  stop_meas(&gNB->tx_txdataf_zero_stats);
 
   // Check for PRS slot - section 7.4.1.7.4 in 3GPP rel16 38.211
   for(int rsc_id = 0; rsc_id < gNB->prs_vars.NumPRSResources; rsc_id++)
@@ -255,21 +258,29 @@ void phy_procedures_gNB_TX(PHY_VARS_gNB *gNB,
     }
   }
 
+  start_meas(&gNB->dci_generation_stats);
   for (int i = 0; i < UL_dci_req->numPdus; ++i)
     nr_generate_dci(gNB, &UL_dci_req->ul_dci_pdu_list[i].pdcch_pdu.pdcch_pdu_rel15, &gNB->frame_parms, slot);
+  stop_meas(&gNB->dci_generation_stats);
 
   int num_pdsch = 0;
   for (int i = 0; i < DL_req->dl_tti_request_body.nPDUs; ++i) {
     const nfapi_nr_dl_tti_request_pdu_t *dl_tti_pdu = &DL_req->dl_tti_request_body.dl_tti_pdu_list[i];
     switch (dl_tti_pdu->PDUType) {
       case NFAPI_NR_DL_TTI_SSB_PDU_TYPE:
+        start_meas(&gNB->tx_ssb_stats);
         nr_common_signal_procedures(gNB, frame, slot, &dl_tti_pdu->ssb_pdu);
+        stop_meas(&gNB->tx_ssb_stats);
         break;
       case NFAPI_NR_DL_TTI_PDCCH_PDU_TYPE:
+        start_meas(&gNB->dci_generation_stats);
         nr_generate_dci(gNB, &dl_tti_pdu->pdcch_pdu.pdcch_pdu_rel15, &gNB->frame_parms, slot);
+        stop_meas(&gNB->dci_generation_stats);
         break;
       case NFAPI_NR_DL_TTI_CSI_RS_PDU_TYPE:
+        start_meas(&gNB->tx_csi_rs_stats);
         nr_generate_csi_rs_gNB(gNB, slot, &dl_tti_pdu->csi_rs_pdu);
+        stop_meas(&gNB->tx_csi_rs_stats);
         break;
       case NFAPI_NR_DL_TTI_PDSCH_PDU_TYPE: {
         int tx_data_idx = dl_tti_pdu->pdsch_pdu.pdsch_pdu_rel15.pduIndex;
@@ -318,6 +329,7 @@ void phy_procedures_gNB_TX(PHY_VARS_gNB *gNB,
       T_BUFFER(gNB->common_vars.txdataF[aa], fp->samples_per_slot_wCP * sizeof(int32_t)));
   }
   stop_meas(&gNB->phase_comp_stats);
+
 }
 
 static int nr_ulsch_procedures(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, int *ulsch_to_decode, int nb_pusch, NR_UL_IND_t *UL_INFO)
@@ -788,12 +800,7 @@ nr_srs_info_t nr_srs_rx_procedures(PHY_VARS_gNB *gNB,
 
     noise_power_avg /= nb_antennas_rx;
     *snr = dB_fixed(signal_power_avg) - dB_fixed(max(noise_power_avg, 1));
-
-    const uint16_t m_SRS_b = get_m_srs(srs_pdu->config_index, srs_pdu->bandwidth_index);
-    for (int rb = 0; rb < m_SRS_b; rb++) {
-      snr_per_rb[rb] = dB_fixed(signal_power_avg) - dB_fixed(max(noise_power_per_rb[rb] / nb_antennas_rx, 1));
-    }
-    stop_meas(&gNB->srs_channel_estimation_stats);
+  stop_meas(&gNB->srs_channel_estimation_stats);
 
     start_meas(&gNB->srs_timing_advance_stats);
     for (int ant_rx_ind = 0; ant_rx_ind < nb_antennas_rx; ant_rx_ind++) {
@@ -1159,6 +1166,43 @@ static NR_MU_MIMO_job_groups_t group_pusch_jobs(PHY_VARS_gNB *gNB, NR_gNB_PUSCH_
   return groups;
 }
 
+// [ring-release-decode] nr_ulsch_procedures() performs the LDPC decode synchronously (measured
+// max ~2 ms at 106 PRB) and does not read rxdataF, so rx_func() now calls it after releasing
+// the RX ring instead of holding the ring.  Same thread, same slot, so the file-static
+// hand-off needs no lock; UL_INFO lives on the rx_func stack and is still valid here.
+/* [dc-sep] the caller takes over the list of ULSCHs to decode: decoding may move to another * thread, and file-static state is not thread safe */
+static int ulsch_decode_deferred_idx[MAX_UL_PDUS_PER_SLOT];
+static int n_ulsch_decode_deferred = 0;
+
+int phy_procedures_gNB_take_ulsch_idx(int *out, int max)
+{
+  int n = n_ulsch_decode_deferred;
+  if (n > max)
+    n = max;
+  if (out != NULL && n > 0)
+    memcpy(out, ulsch_decode_deferred_idx, n * sizeof(*out));
+  n_ulsch_decode_deferred = 0;
+  return n;
+}
+
+void phy_procedures_gNB_uespec_RX_decode(PHY_VARS_gNB *gNB,
+                                         int frame_rx,
+                                         int slot_rx,
+                                         NR_UL_IND_t *UL_INFO,
+                                         const int *idx,
+                                         int n_idx)
+{
+  if (n_idx <= 0 || UL_INFO == NULL)
+    return;
+
+  start_meas(&gNB->ulsch_decoding_stats);
+  const int ret = nr_ulsch_procedures(gNB, frame_rx, slot_rx, (int *)idx, n_idx, UL_INFO);
+  stop_meas(&gNB->ulsch_decoding_stats);
+  if (ret != 0)
+    LOG_E(NR_PHY, "Error in nr_ulsch_procedures, returned %d\n", ret);
+}
+
+
 int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, NR_UL_IND_t *UL_INFO)
 {
   /* those variables to log T_GNB_PHY_PUCCH_PUSCH_IQ only when we try to decode */
@@ -1268,13 +1312,11 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, N
     }
   }
 
-  start_meas(&gNB->ulsch_decoding_stats);
-  if (num_pusch > 0) {
-    int ret_nr_ulsch_procedures = nr_ulsch_procedures(gNB, frame_rx, slot_rx, ulsch_idx_to_decode, num_pusch, UL_INFO);
-    if (ret_nr_ulsch_procedures != 0)
-      LOG_E(NR_PHY, "Error in nr_ulsch_procedures, returned %d\n", ret_nr_ulsch_procedures);
-  }
-  stop_meas(&gNB->ulsch_decoding_stats);
+  /* [ring-release-decode] handed to phy_procedures_gNB_uespec_RX_decode(), which rx_func()
+   * calls after releasing the RX ring; the job list has to be copied out because the local   * array dies with the slot */
+  n_ulsch_decode_deferred = num_pusch;
+  if (num_pusch > 0)
+    memcpy(ulsch_decode_deferred_idx, ulsch_idx_to_decode, num_pusch * sizeof(*ulsch_idx_to_decode));
 
   UL_INFO->srs_ind.sfn = frame_rx;
   UL_INFO->srs_ind.slot = slot_rx;

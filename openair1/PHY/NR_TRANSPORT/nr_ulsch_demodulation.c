@@ -21,7 +21,6 @@
 #include "T_messages_creator.h"
 #include <sys/time.h>
 #include "openair1/SCHED_NR/sched_nr.h"
-
 #define NR_MAX_PUSCH_SCRAMBLING_STACK_BYTES (2 * 1024 * 1024) // 2MB
 
 #if T_TRACER
@@ -283,6 +282,128 @@ static void inner_rx(PHY_VARS_gNB *gNB,
 #endif
     }
   }
+  /* [ulramp] derotate the data symbol by the DMRS-to-DMRS phase slope.
+   * get_valid_dmrs_idx_for_channel_est() holds the previous DMRS estimate for every data
+   * symbol, so a common phase drift between DMRS symbols is left uncorrected and grows
+   * with the distance from that DMRS (worst for the symbols after the last one).
+   * slope = angle(h[d1] * conj(h[d0])) / (d1 - d0)  [rad/symbol]
+   * correction: rx *= exp(-j * slope * (symbol - d0)) so that rx*conj(h[d0]) is phase clean.
+   * OAI_UL_RAMP: default on, 0 = off, 2 = on + 1 Hz stats. */
+  {
+    static int ulramp_env = -1;
+    static unsigned long long ulramp_calls;
+    static double ulramp_sum, ulramp_max;
+    static struct timespec ulramp_t0;
+    /* [ulramp-hold] last measured slope per UE, for single-DMRS grants */
+    static struct {
+      uint16_t rnti;
+      float slope;
+      int valid;
+    } ulramp_hold[32];
+    static int ulramp_hold_env = -1;
+    static unsigned long long ulramp_nohop, ulramp_extrap;
+    static double ulramp_slope_sum;
+    static unsigned long long ulramp_slope_n;
+    /* [k3-fixed] UL per-symbol phase-ramp correction (RAMP) and the single-DMRS slope
+     * hold are always on: the DMRS-to-DMRS phase drift is what limits UL at high MCS on
+     * this board (256QAM), and grants with a single DMRS can only be corrected by
+     * re-using the last measured slope.  No runtime switch any more. */
+    if (ulramp_env < 0) {
+      ulramp_env = 1;
+      ulramp_hold_env = 1;
+    }
+    if (ulramp_env && !dmrs_symbol_flag) {
+      const int ps = rel15_ul->start_symbol_index;
+      const int pe = ps + rel15_ul->nr_of_symbols;
+      const int ofdm = frame_parms->ofdm_symbol_size;
+      const int start_re = (frame_parms->first_carrier_offset
+                            + (rel15_ul->rb_start + rel15_ul->bwp_start) * NR_NB_SC_PER_RB) % ofdm;
+      const int nre = rel15_ul->rb_size * NR_NB_SC_PER_RB;
+      int d0 = -1, d1 = -1, dm1 = -1, a = -1, b = -1;
+      for (int s = symbol - 1; s >= ps; s--)
+        if ((rel15_ul->ul_dmrs_symb_pos >> s) & 1) { d0 = s; break; }
+      if (d0 < 0)
+        for (int s = symbol + 1; s < pe; s++)
+          if ((rel15_ul->ul_dmrs_symb_pos >> s) & 1) { d0 = s; break; }
+      if (d0 >= 0) {
+        for (int s = d0 + 1; s < pe; s++)
+          if ((rel15_ul->ul_dmrs_symb_pos >> s) & 1) { d1 = s; break; }
+        if (d1 >= 0) { a = d0; b = d1; }
+        else {
+          for (int s = d0 - 1; s >= ps; s--)
+            if ((rel15_ul->ul_dmrs_symb_pos >> s) & 1) { dm1 = s; break; }
+          if (dm1 >= 0) { a = dm1; b = d0; }
+        }
+      }
+      double slope_use = 0.0;
+      int have_slope = 0;
+      const unsigned hidx = (unsigned)(rel15_ul->rnti & 31u);
+      if (a >= 0 && b > a && nre > 0) {
+        const c16_t *hA = (c16_t *)pusch_vars->ul_ch_estimates[0];
+        const c16_t *hB = (c16_t *)pusch_vars->ul_ch_estimates[0];
+        double re = 0.0, im = 0.0;
+        for (int i = 0; i < nre; i++) {
+          const int kk = (start_re + i) % ofdm;
+          const double ar = (double)hA[a * ofdm + kk].r, ai = (double)hA[a * ofdm + kk].i;
+          const double br = (double)hB[b * ofdm + kk].r, bi = (double)hB[b * ofdm + kk].i;
+          re += br * ar + bi * ai;
+          im += bi * ar - br * ai;
+        }
+        if (re != 0.0 || im != 0.0) {
+          slope_use = atan2(im, re) / (double)(b - a);
+          have_slope = 1;
+          ulramp_hold[hidx].rnti = rel15_ul->rnti;
+          ulramp_hold[hidx].slope = (float)slope_use;
+          ulramp_hold[hidx].valid = 1;
+          ulramp_slope_sum += fabs(slope_use) * 180.0 / 3.14159265358979;
+          ulramp_slope_n++;
+        }
+      } else if (d0 >= 0 && nre > 0) {
+        /* no DMRS-to-DMRS hop inside this grant (single-DMRS short grant) */
+        ulramp_nohop++;
+        if (ulramp_hold_env && ulramp_hold[hidx].valid && ulramp_hold[hidx].rnti == rel15_ul->rnti) {
+          slope_use = (double)ulramp_hold[hidx].slope;
+          have_slope = 1;
+          ulramp_extrap++;
+        }
+      }
+      if (have_slope) {
+        {
+          const double phi = slope_use * (double)(symbol - d0);
+          const double ap = fabs(phi) * 180.0 / 3.14159265358979;
+          ulramp_sum += ap;
+          if (ap > ulramp_max)
+            ulramp_max = ap;
+          ulramp_calls++;
+          const double arg = -phi;
+          const int32_t cq = (int32_t)(32767.0 * cos(arg));
+          const int32_t sq = (int32_t)(32767.0 * sin(arg));
+          for (int aarx = 0; aarx < nb_rx_ant; aarx++) {
+            for (int i = 0; i < nre; i++) {
+              const int64_t vr = (int64_t)rxFext[aarx][i].r, vi = (int64_t)rxFext[aarx][i].i;
+              const int64_t qr = (vr * cq - vi * sq) >> 15;
+              const int64_t qi = (vr * sq + vi * cq) >> 15;
+              rxFext[aarx][i].r = (int16_t)qr;
+              rxFext[aarx][i].i = (int16_t)qi;
+            }
+          }
+        }
+      }
+    }
+    if (ulramp_env == 2) {
+      struct timespec t;
+      clock_gettime(CLOCK_MONOTONIC, &t);
+      if (ulramp_t0.tv_sec == 0)
+        ulramp_t0 = t;
+      else if (t.tv_sec > ulramp_t0.tv_sec) {
+        ulramp_sum = ulramp_max = 0.0;
+        ulramp_calls = 0;
+        ulramp_nohop = ulramp_extrap = ulramp_slope_n = 0;
+        ulramp_slope_sum = 0.0;
+        ulramp_t0 = t;
+      }
+    }
+  }
   start_meas(pusch_ch_comp);
   c16_t rho[nb_layer][nb_layer][buffer_length] __attribute__((aligned(64)));
   c16_t rxF_ch_maga[nb_layer][buffer_length] __attribute__((aligned(64)));
@@ -308,6 +429,7 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                           symbol,
                           output_shift);
   stop_meas(pusch_ch_comp);
+
 
   if (nb_layer == 1 && rel15_ul->transform_precoding == transformPrecoder_enabled && rel15_ul->qam_mod_order <= 6) {
     if (rel15_ul->qam_mod_order > 2)
@@ -595,19 +717,6 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   joint_pdu.dmrs_ports = combined_dmrs_ports;
 
   NR_gNB_PUSCH *joint_pv = pusch_vars_group[0];
-  LOG_D(PHY,
-        "%4u.%u MU-MIMO joint RX: %d UEs, %d total layers, rb_start=%u rb_size=%u qam=%u\n",
-        frame,
-        slot,
-        group_size,
-        total_layers,
-        rel15_ul_ref->rb_start,
-        rel15_ul_ref->rb_size,
-        rel15_ul_ref->qam_mod_order);
-
-  //----------------------------------------------------------
-  //------------------- Channel estimation -------------------
-  //----------------------------------------------------------
   start_meas(&gNB->ulsch_channel_estimation_stats);
   int max_ch = 0;
   uint32_t nvar = 0;
@@ -696,16 +805,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
     joint_pv->ulsch_noise_power[aa_pusch] +=
         average_u32(&n0_subband_power[aarx][rel15_ul_ref->bwp_start + rel15_ul_ref->rb_start], rel15_ul_ref->rb_size);
 
-    LOG_D(NR_PHY,
-          "aa %d, bwp_start%d, rb_start %d, rb_size %d: ulsch_power %d, ulsch_noise_power %d\n",
-          aarx,
-          rel15_ul_ref->bwp_start,
-          rel15_ul_ref->rb_start,
-          rel15_ul_ref->rb_size,
-          joint_pv->ulsch_power[aa_pusch],
-          joint_pv->ulsch_noise_power[aa_pusch]);
   }
-  stop_meas(&gNB->ulsch_channel_estimation_stats);
 
   start_meas(&gNB->rx_pusch_init_stats);
 
@@ -883,9 +983,17 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
 
       if (rel15_ul_ref->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_PTRS) {
         nr_pusch_symbol_processing(rdata);
+      } else if (task_index == loop_iter - 1) {
+        // [pusch-inline] The last symbol task (the cheapest one: it carries the truncated
+        // symbol remainder) is executed by the caller itself instead of being pushed to the
+        // pool. The caller is the L1 RX thread, which would otherwise just block in
+        // join_task_ans() below -> this adds a third worker at no extra task latency.
+        // nr_pusch_symbol_processing() accounts the task completion through rdata->ans,
+        // exactly like the PTRS branch above.
+        nr_pusch_symbol_processing(rdata);
       } else {
         task_t t = {.func = &nr_pusch_symbol_processing, .args = rdata};
-        pushTpool(&gNB->threadPool, t);
+        pushTpool_tag(NR_TPOOL_RX(gNB), t, "ul-demod");
       }
 
       LOG_D(PHY, "%d.%d Added symbol %d to process, in pipe\n", frame, slot, symbol);

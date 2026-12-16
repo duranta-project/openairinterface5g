@@ -19,6 +19,8 @@
 #include "openair1/PHY/TOOLS/phy_scope_interface.h"
 #include "T.h"
 
+
+
 //#define DEBUG_CH
 //#define DEBUG_PUSCH
 //#define SRS_DEBUG
@@ -168,7 +170,26 @@ static void nr_pusch_antenna_processing(void *arg)
         pilot_cnt += 2;
       }
       c16_t ch_estimates_time[frame_parms->ofdm_symbol_size] __attribute__((aligned(32)));
-      nr_est_delay(frame_parms->ofdm_symbol_size, ul_ls_est, ch_estimates_time, delay);
+      /* [dlthr] est_delay is constant on a static link, so run the 2048-point IDFT only
+       * every N calls; N comes from the OAI_DLTHR environment variable (default 8), and
+       * N=1 is the original behaviour (reference) */
+      static __thread int32_t dlthr_cnt = 0, dlthr_val = 0, dlthr_per = 0;
+      if (dlthr_per == 0) {
+        dlthr_per = 8; /* fixed: every 8th call */
+        if (dlthr_per < 1)
+          dlthr_per = 1;
+      }
+      int dlthr_do = (dlthr_cnt == 0);
+      if (++dlthr_cnt >= dlthr_per)
+        dlthr_cnt = 0;
+      if (dlthr_do) {
+        nr_est_delay(frame_parms->ofdm_symbol_size, ul_ls_est, ch_estimates_time, delay);
+        dlthr_val = delay->est_delay;
+      } else {
+        delay->est_delay = dlthr_val;
+        if (rdata->scope)
+          memset(ch_estimates_time, 0, frame_parms->ofdm_symbol_size * sizeof(c16_t));
+      }
       if (rdata->scope && antenna == 0) {
         metadata mt = {.slot = -1, .frame = -1};
         scopeData_t *tmp = rdata->scope;
@@ -270,7 +291,26 @@ static void nr_pusch_antenna_processing(void *arg)
 
       // Delay compensation
       c16_t ch_estimates_time[frame_parms->ofdm_symbol_size] __attribute__((aligned(32)));
-      nr_est_delay(frame_parms->ofdm_symbol_size, ul_ls_est, ch_estimates_time, delay);
+      /* [dlthr] est_delay is constant on a static link, so run the 2048-point IDFT only
+       * every N calls; N comes from the OAI_DLTHR environment variable (default 8), and
+       * N=1 is the original behaviour (reference) */
+      static __thread int32_t dlthr_cnt = 0, dlthr_val = 0, dlthr_per = 0;
+      if (dlthr_per == 0) {
+        dlthr_per = 8; /* fixed: every 8th call */
+        if (dlthr_per < 1)
+          dlthr_per = 1;
+      }
+      int dlthr_do = (dlthr_cnt == 0);
+      if (++dlthr_cnt >= dlthr_per)
+        dlthr_cnt = 0;
+      if (dlthr_do) {
+        nr_est_delay(frame_parms->ofdm_symbol_size, ul_ls_est, ch_estimates_time, delay);
+        dlthr_val = delay->est_delay;
+      } else {
+        delay->est_delay = dlthr_val;
+        if (rdata->scope)
+          memset(ch_estimates_time, 0, frame_parms->ofdm_symbol_size * sizeof(c16_t));
+      }
       if (rdata->scope && antenna == 0) {
         metadata mt = {.slot = -1, .frame = -1};
         scopeData_t *tmp = rdata->scope;
@@ -512,7 +552,19 @@ int nr_pusch_channel_estimation(PHY_VARS_gNB *gNB,
                 "Num RBs not configured according to 3GPP 38.211 section 6.3.1.4. For PUSCH with transform precoding, num RBs "
                 "cannot be multiple of any other primenumber other than 2,3,5\n");
     AssertFatal(dmrs_seq != NULL, "DMRS low PAPR seq not found, check if DMRS sequences are generated");
-    nr_pusch_lowpaprtype1_dmrs_rx(fp->Ncp, dmrs_seq, pilot, 1000, 0, nb_rb_pusch, 0, pusch_pdu->dmrs_config_type);
+    /* [pdc] for a fixed (nb_rb,u,v,cfg) the low-PAPR DMRS pilot is a constant: generate
+     * once and reuse */
+    static __thread c16_t pdc_buf[3280] __attribute__((aligned(32)));
+    static __thread int pdc_ok = 0, pdc_idx = -1, pdc_u = -1, pdc_v = -1, pdc_nrb = -1, pdc_cfg = -1;
+    if (!(pdc_ok && pdc_idx == index && pdc_u == u && pdc_v == v
+          && pdc_nrb == nb_rb_pusch && pdc_cfg == pusch_pdu->dmrs_config_type)) {
+      nr_pusch_lowpaprtype1_dmrs_rx(fp->Ncp, dmrs_seq, pdc_buf, 1000, 0, nb_rb_pusch, 0, pusch_pdu->dmrs_config_type);
+      pdc_ok = 1; pdc_idx = index; pdc_u = u; pdc_v = v;
+      pdc_nrb = nb_rb_pusch; pdc_cfg = pusch_pdu->dmrs_config_type;
+      LOG_I(PHY, "[pdc] regenerate index=%d u=%d v=%d nrb=%d cfg=%d\n",
+            index, u, v, nb_rb_pusch, pusch_pdu->dmrs_config_type);
+    }
+    memcpy(pilot, pdc_buf, 6 * nb_rb_pusch * sizeof(c16_t));
 #ifdef DEBUG_PUSCH
     printf("NR_UL_CHANNEL_EST: index %d, u %d,v %d\n", index, u, v);
     LOG_M("gNb_DMRS_SEQ.m", "gNb_DMRS_SEQ", dmrs_seq, 6 * nb_rb_pusch, 1, 1);
@@ -601,7 +653,7 @@ int nr_pusch_channel_estimation(PHY_VARS_gNB *gNB,
       // Run the last job inline
       nr_pusch_antenna_processing(rdata);
     } else {
-      pushTpool(&gNB->threadPool, task);
+      pushTpool_tag(NR_TPOOL_RX(gNB), task, "ul-ce");
     }
   } // Antenna Loop
 

@@ -254,6 +254,11 @@ void nr_csi_meas_reporting(int Mod_idP,frame_t frame, slot_t slot)
       curr_pucch->ul_slot = sched_slot;
       curr_pucch->resource_indicator = res_index;
       curr_pucch->csi_bits += nr_get_csi_bitlen(&UE->csi_report_template[csi_report_id]);
+      if (NULL)
+        printf("[csi-dbg] alloc report#%d csi_bitlen=%d csi_bits_total=%d\n",
+               csi_report_id,
+               nr_get_csi_bitlen(&UE->csi_report_template[csi_report_id]),
+               curr_pucch->csi_bits);
       curr_pucch->active = true;
 
       int bwp_start = ul_bwp->BWPStart;
@@ -656,6 +661,11 @@ static void evaluate_cqi_report(uint8_t *payload,
   int cqi_bitlen = csi_report->csi_meas_bitlen.cqi_bitlen[ri];
 
   uint8_t temp_cqi = pickandreverse_bits(payload, 4, cumul_bits);
+  /* [csi-dbg] */
+  if (NULL)
+    printf("[csi-dbg] cqi_rep payload=%02x%02x%02x%02x cumul_bits=%d cqi_bitlen=%d temp_cqi=%d ri=%d cqiTable=%d mcsTable=%d\n",
+           payload ? payload[0] : 0, payload ? payload[1] : 0, payload ? payload[2] : 0, payload ? payload[3] : 0,
+           cumul_bits, cqi_bitlen, temp_cqi, ri, cqi_Table, UE->current_DL_BWP.mcsTableIdx);
 
   DevAssert(temp_cqi >= 0 && temp_cqi <= 15);  // binX: value is 0-indexed, so it uses temp_cqi below
   DevAssert(ri >= 0 && ri <= 7);               // binY: value is 0-indexed, so it used ri below
@@ -681,6 +691,9 @@ static void evaluate_cqi_report(uint8_t *payload,
   sched_ctrl->dl_max_mcs = get_mcs_from_cqi(mcs_table, cqi_Table, cqi_idx);
 
   LOG_D(MAC, "Reported CQI = %d, dl_max_mcs %d\n", temp_cqi, sched_ctrl->dl_max_mcs);
+  if (NULL)
+    printf("[csi-dbg] -> wb_cqi_1tb=%d cqi_idx=%d dl_max_mcs=%d\n",
+           sched_ctrl->CSI_report.cri_ri_li_pmi_cqi_report.wb_cqi_1tb, cqi_idx, sched_ctrl->dl_max_mcs);
 }
 
 static uint8_t evaluate_pmi_report(uint8_t *payload,
@@ -746,6 +759,13 @@ static void extract_pucch_csi_report(NR_CSI_MeasConfig_t *csi_MeasConfig,
   /** From Table 6.3.1.1.2-3: RI, LI, CQI, and CRI of codebookType=typeI-SinglePanel */
   uint8_t *payload = uci_pdu->csi_part1.csi_part1_payload;
   uint16_t bitlen = uci_pdu->csi_part1.csi_part1_bit_len;
+  if (NULL)
+    printf("[csi-dbg2] ENTER ue=%04x csi_part1_bit_len=%d ncfg=%d\n",
+           UE->rnti,
+           bitlen,
+           csi_MeasConfig->csi_ReportConfigToAddModList
+               ? csi_MeasConfig->csi_ReportConfigToAddModList->list.count
+               : -1);
   NR_CSI_ReportConfig__reportQuantity_PR reportQuantity_type = NR_CSI_ReportConfig__reportQuantity_PR_NOTHING;
   NR_CSI_ReportConfig__ext2__reportQuantity_r16_PR reportQuantity_type_r16 =
       NR_CSI_ReportConfig__ext2__reportQuantity_r16_PR_NOTHING;
@@ -775,6 +795,10 @@ static void extract_pucch_csi_report(NR_CSI_MeasConfig_t *csi_MeasConfig,
     if ((n_slots_frame*frame + slot - offset)%period == 0) {
       reportQuantity_type = csi_report->reportQuantity_type;
       reportQuantity_type_r16 = csi_report->reportQuantity_type_r16;
+      if (NULL)
+        printf("[csi-dbg2] HIT id=%d rq=%d rq16=%d period=%d (rq==0/NOTHING => the RRC"
+               " CSI config never filled the enum)\n",
+               csi_report_id, reportQuantity_type, reportQuantity_type_r16, period);
       LOG_D(MAC, "SFN/SF:%d/%d reportQuantity type = %d, type_r16 = %d\n", frame, slot, reportQuantity_type, reportQuantity_type_r16);
       if (reportQuantity_type_r16 == NR_CSI_ReportConfig__ext2__reportQuantity_r16_PR_cri_SINR_r16
           || reportQuantity_type_r16 == NR_CSI_ReportConfig__ext2__reportQuantity_r16_PR_ssb_Index_SINR_r16) {
@@ -904,6 +928,10 @@ static NR_UE_harq_t *find_harq(frame_t frame, slot_t slot, NR_UE_info_t * UE, in
   return harq;
 }
 
+/* [dl-failure] consecutive missing HARQ-ACKs (DTX) after which the UE is declared in
+ * UL failure and released (see the caller of this constant) */
+#define NR_PUCCH_DTX_FAILURE 200
+
 void handle_nr_uci_pucch_0_1(module_id_t mod_id, frame_t frame, slot_t slot, const nfapi_nr_uci_pucch_pdu_format_0_1_t *uci_01)
 {
   gNB_MAC_INST *nrmac = RC.nrmac[mod_id];
@@ -959,11 +987,26 @@ void handle_nr_uci_pucch_0_1(module_id_t mod_id, frame_t frame, slot_t slot, con
         UE->mac_stats.pucch0_DTX++;
         // DTX for each _bit_, but maybe once for PUCCH is enough? not sure
         nr_mac_signal_dtx(&sched_ctrl->pucch_pc);
+        /* [dl-failure] a UE that stays silent while the gNB sends data to it is
+         * gone (switched off, crashed, uplink lost).  Without this the context is
+         * never released (no RLC status PDU -> no RLF, no RRC release), and the
+         * gNB keeps scheduling a UE that is not there: PDCCH/PUCCH resources are
+         * wasted and L1 keeps reporting measurements for it.  After
+         * NR_PUCCH_DTX_FAILURE consecutive DTX we declare the UL failure, which
+         * asks the CU to release the UE and drops it if the CU does not answer. */
+        if (++sched_ctrl->pucch_dtx_streak >= NR_PUCCH_DTX_FAILURE)
+          nr_mac_trigger_ul_failure(sched_ctrl, UE->current_DL_BWP.scs);
       }
     }
 
     // tpc (power control) only if we received AckNack
     if (uci_01->harq.harq_confidence_level == 0 && uci_01->ul_cqi != 0xff) {
+      /* [dl-failure] the UE answered: it is alive, cancel a failure that was
+       * raised by the silence rule above (other UL-failure sources are left
+       * alone) and restart the silence counter. */
+      if (sched_ctrl->pucch_dtx_streak >= NR_PUCCH_DTX_FAILURE && sched_ctrl->ul_failure)
+        nr_mac_reset_ul_failure(sched_ctrl);
+      sched_ctrl->pucch_dtx_streak = 0;
       int pucch_snrx10 = uci_01->ul_cqi * 5 - 640;
       nr_mac_pc_snr(&sched_ctrl->pucch_pc, pucch_snrx10, uci_01->rssi);
 
@@ -1168,6 +1211,35 @@ bool check_bits_vs_coderate_limit(NR_PUCCH_Config_t *pucch_Config, int O_uci, in
 
 // this function returns an index to NR_sched_pucch structure
 // if the function returns -1 it was not possible to schedule acknack
+static int pc_maxack = 2;
+/* [k3] value read from the configuration file; 0/-1 = not set. */
+int k3_pucch_max_conf = -1;   /* [k3] set from k3_tuning.pucch_max */
+static int pc_simharq = 0;
+
+static void pucch_knob_refresh(void)
+{
+  static time_t last;
+  time_t now = time(NULL);
+  if (now != last) {
+    last = now;
+    /* [k3] HARQ-ACK bits per PUCCH: OAI_PUCCH_MAX (env/command line) >
+     * gNBs.[0].k3_tuning.pucch_max > 2 (upstream default).  Previously /tmp/oai_pucchmax. */
+    {
+      const char *e = getenv("OAI_PUCCH_MAX");
+      int v = (e && *e) ? atoi(e) : k3_pucch_max_conf;
+      if (v > 0)
+        pc_maxack = v;
+    }
+    FILE *f = NULL /* [k3] /tmp knob removed */;
+    if (f != NULL) {
+      int v = 0;
+      if (fscanf(f, "%d", &v) == 1)
+        pc_simharq = v;
+      fclose(f);
+    }
+  }
+}
+
 int nr_acknack_scheduling(gNB_MAC_INST *mac,
                           NR_UE_info_t *UE,
                           frame_t frame,
@@ -1184,6 +1256,7 @@ int nr_acknack_scheduling(gNB_MAC_INST *mac,
   const int NTN_gNB_Koffset = get_NTN_Koffset(scc);
 
   const int minfbtime = mac->radio_config.minRXTXTIME + NTN_gNB_Koffset;
+  pucch_knob_refresh();
   const NR_UE_UL_BWP_t *ul_bwp = &UE->current_UL_BWP;
   const frame_structure_t *fs = &mac->frame_structure;
   const int n_slots_frame = fs->numb_slots_frame;
@@ -1203,14 +1276,16 @@ int nr_acknack_scheduling(gNB_MAC_INST *mac,
 
   for (int f = 0; f < fb_size; f++) {
     // can't schedule ACKNACK before minimum feedback time
-    if((pdsch_to_harq_feedback[f] + NTN_gNB_Koffset) < minfbtime)
+    if((pdsch_to_harq_feedback[f] + NTN_gNB_Koffset) < minfbtime) {
       continue;
+    }
     const int pucch_slot = (slot + pdsch_to_harq_feedback[f] + NTN_gNB_Koffset) % n_slots_frame;
     // check if the slot is UL
     if (fs->frame_type == TDD) {
       int mod_slot = get_slot_idx_in_period(pucch_slot, fs);
-      if (!is_ul_slot(mod_slot, fs))
+      if (!is_ul_slot(mod_slot, fs)) {
         continue;
+      }
       const tdd_period_config_t *pc = &fs->period_cfg;
       if (r_pucch >= 0 && is_mixed_slot(mod_slot, fs) && pc->tdd_slot_bitmap[mod_slot].num_ul_symbols < 2)
         continue;
@@ -1226,11 +1301,13 @@ int nr_acknack_scheduling(gNB_MAC_INST *mac,
             frame, slot, pucch_frame, pucch_slot, curr_pucch->dai_c, curr_pucch->csi_bits);
       // we can't schedule if short pucch is already full
       if (curr_pucch->csi_bits == 0 &&
-          curr_pucch->dai_c == 2)
+          curr_pucch->dai_c >= pc_maxack) { /* [pucch] capacity knob */
         continue;
+      }
       // if there is CSI but simultaneous HARQ+CSI is disable we can't schedule
-      if (curr_pucch->csi_bits > 0 && !curr_pucch->simultaneous_harqcsi)
+      if (curr_pucch->csi_bits > 0 && !curr_pucch->simultaneous_harqcsi && !pc_simharq) {
         continue;
+      }
       // check if the number of bits to be scheduled can fit in current PUCCH
       // according to PUCCH code rate (if not we search for another allocation)
       // the number of bits in the check need to include possible SR (1 bit)

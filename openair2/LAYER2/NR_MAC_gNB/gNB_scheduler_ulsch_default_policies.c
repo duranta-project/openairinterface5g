@@ -15,6 +15,7 @@
 #include "executables/softmodem-common.h"
 #include "common/utils/nr/nr_common.h"
 #include "utils.h"
+#include <stdlib.h>
 #include <openair2/UTIL/OPT/opt.h>
 #include "LAYER2/nr_rlc/nr_rlc_oai_api.h"
 
@@ -209,9 +210,65 @@ void nr_ul_mcs_select_default(const gNB_MAC_INST *mac, nr_ul_candidate_t *candid
                                    bo->upper,
                                    cand->last_num_sched);
     }
+    /* [ulmax-mcs] OAI_UL_MAX_MCS: hard cap on the MCS of new UL transmissions.
+     * The conf key `ul_max_mcs` is only a paramdef string -- nothing reads it -- so
+     * the LA freely walks to MCS 22, where this link falls off the 256QAM waterfall
+     * (fixed-MCS sweep: MCS 21 = 0.42% long-grant BLER / 35.0 Mbps, MCS 22 = 21.65%).
+     * Capping before `mcs_la` is captured caps the LA state as well, so the loop
+     * settles at the cap instead of hunting 21<->22.  Retx are untouched. */
+    if (!cand->is_retx) {
+      /* [k3-tuning] OAI_UL_MAX_MCS (env/CLI) overrides k3_tuning.ul_max_mcs (conf),
+       * which overrides the upstream default of -1 (no cap). */
+      static int ulmax_mcs = -2;
+      if (ulmax_mcs == -2) {
+        const char *e = getenv("OAI_UL_MAX_MCS");
+        if (e && *e)
+          ulmax_mcs = atoi(e);
+        else if (mac && mac->radio_config.k3)
+          ulmax_mcs = mac->radio_config.k3->ul_max_mcs;
+        else
+          ulmax_mcs = -1;
+      }
+      if (ulmax_mcs >= 0 && mcs > ulmax_mcs)
+        mcs = ulmax_mcs;
+    }
+    /* [ulshort-mcs] OAI_UL_SHORT_MCS: cap the MCS of short UL grants.  Measured on
+     * K3: 3-symbol grants (special slot, start symbol 10) run at the same MCS as
+     * 13-symbol grants and show 25-32% BLER vs 4-8.8% -- 33% DMRS overhead and next
+     * to no time diversity.  First transmissions only; retx keeps its original MCS.
+     * The open-loop LA state keeps the UNcapped MCS, otherwise a capped short grant
+     * would drag the next long grant down to the cap. */
+    const int mcs_la = mcs;
+    if (!cand->is_retx) {
+      /* [k3-tuning] same precedence as above: env/CLI > k3_tuning (conf) > default. */
+      static int ulshort_mcs = -2;
+      static int ulshort_sym = -2;
+      if (ulshort_mcs == -2) {
+        const char *e = getenv("OAI_UL_SHORT_MCS");
+        if (e)
+          ulshort_mcs = atoi(e);
+        else if (mac && mac->radio_config.k3)
+          ulshort_mcs = mac->radio_config.k3->ul_short_mcs;
+        else
+          ulshort_mcs = -1;
+        const char *s2 = getenv("OAI_UL_SHORT_SYM");
+        if (s2)
+          ulshort_sym = atoi(s2);
+        else if (mac && mac->radio_config.k3)
+          ulshort_sym = mac->radio_config.k3->ul_short_sym;
+        else
+          ulshort_sym = 4;
+        if (ulshort_sym < 1)
+          ulshort_sym = 4;
+      }
+      if (ulshort_mcs >= 0 && cand->sched_pusch.tda_info.nrOfSymbols <= ulshort_sym
+          && mcs > ulshort_mcs) {
+        mcs = ulshort_mcs;
+      }
+    }
     cand->sched_pusch.mcs = mcs;
     if (!cand->is_retx)
-      cand->UE->UE_sched_ctrl.ul_bler_stats.mcs = mcs;
+      cand->UE->UE_sched_ctrl.ul_bler_stats.mcs = mcs_la;
   }
 }
 

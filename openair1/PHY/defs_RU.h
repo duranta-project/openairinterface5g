@@ -148,6 +148,8 @@ typedef struct {
  const NR_DL_FRAME_PARMS *fp;
  int32_t sample_offet;
  task_ans_t *ans;
+ time_stats_t *task_stats;
+ time_stats_t *dft_stats;
 } feprx_cmd_t;
 
 typedef struct {
@@ -160,7 +162,7 @@ typedef struct {
  task_ans_t *ans;
 } feptx_cmd_t;
 
-#define RU_RX_SLOT_DEPTH 4
+#define RU_RX_SLOT_DEPTH 16
 typedef struct RU_proc_t_s {
   /// Pointer to associated RU descriptor
   struct RU_t_s *ru;
@@ -522,6 +524,10 @@ typedef struct RU_t_s {
   time_stats_t precoding_stats;
   /// Timing statistics
   time_stats_t ofdm_demod_stats;
+  time_stats_t feprx_dispatch_stats;     /* pushTpool dispatch cost */
+  time_stats_t feprx_join_stats;         /* join_task_ans wait */
+  time_stats_t feprx_task_stats[8];      /* actual execution time of each task */
+  time_stats_t fep_dft_stats[8];         /* pure DFT time inside a task */
   /// Timing statistics (TX)
   time_stats_t ofdm_mod_stats;
   /// Timing statistics (TX)
@@ -593,10 +599,13 @@ typedef struct RU_t_s {
   int num_fd;
   /// Core id of ru_thread
   int ru_thread_core;
-  /// list of cores for RU ThreadPool
+  /// list of cores for RU ThreadPool (DL cores first, then the UL cores)
   int tpcores[16];
-  /// number of cores for RU ThreadPool
+  /// total number of cores for RU ThreadPool
   int num_tpcores;
+  /// number of cores of the DL (tp_cores_tx) / UL (tp_cores_rx) list
+  int num_tpcores_tx;
+  int num_tpcores_rx;
   void* scopeData;
 } RU_t;
 

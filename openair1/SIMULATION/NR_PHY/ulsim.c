@@ -66,6 +66,16 @@
 #include "nfapi_nr_interface_scf.h"
 #include "nr_ue_phy_meas.h"
 #include "openair1/SIMULATION/NR_PHY/nr_unitary_defs.h"
+
+/* [meas-fix] this branch defers UL decoding to phy_procedures_gNB_uespec_RX_decode() (in the
+ * real gNB called from rx_func), but ulsim was not updated, so LDPC decoding never ran:
+ * ts_ldpc_decode stayed 0 and BER stayed 1.  Declare and call it here so the simulation can
+ * measure decoding time and validate the bit errors. */
+ * RX-ring release, so the entry point takes the UL_INFO and the deferred ULSCH id
+ * list.  3-arg calls pass garbage (nr_ulsch_decoding() then sees frame_parms==NULL). */
+void phy_procedures_gNB_uespec_RX_decode(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx,
+                                         NR_UL_IND_t *UL_INFO, const int *idx, int n_idx);
+int phy_procedures_gNB_take_ulsch_idx(int *out, int max);
 #include "openair1/SIMULATION/TOOLS/sim.h"
 #include "openair2/LAYER2/NR_MAC_UE/mac_proto.h"
 #include "openair2/LAYER2/NR_MAC_gNB/mac_proto.h"
@@ -1593,6 +1603,13 @@ int main(int argc, char *argv[])
                                       was_symbol_used);
 
         ul_proc_error = phy_procedures_gNB_uespec_RX(gNB, frame, slot, &UL_INFO);
+        /* [meas-fix] drain the deferred ULSCH ids exactly like the real gNB (nr-gnb.c) does,
+         * then run the real decode path -- this is what exercises the FEC-A100 hook. */
+        {
+          int dcs_idx[8];
+          const int dcs_n = phy_procedures_gNB_take_ulsch_idx(dcs_idx, 8);
+          phy_procedures_gNB_uespec_RX_decode(gNB, frame, slot, &UL_INFO, dcs_idx, dcs_n);
+        }
 
         if (n_trials == 1 && round == 0) {
           LOG_M("rxsig0.m", "rx0", &rxdata[0][slot_offset], slot_length, 1, 1 | log_format);
@@ -1852,12 +1869,12 @@ int main(int argc, char *argv[])
       gNB->ulsch_unscrambling_stats.trials = gNB->rx_pusch_symbol_processing_stats.trials;
       printStatIndent3(&gNB->ulsch_unscrambling_stats, "RX PUSCH unscrambling");
       printStatIndent(&gNB->ulsch_decoding_stats,"ULSCH total decoding time");
-      gNB->ts_deinterleave.trials = n_trials;
-      printStatIndent2(&gNB->ts_deinterleave, "ULSCH segment deinterleaving time");
-      gNB->ts_rate_unmatch.trials = n_trials;
-      printStatIndent2(&gNB->ts_rate_unmatch, "ULSCH segment rate matching time");
-      gNB->ts_ldpc_decode.trials = n_trials;
-      printStatIndent2(&gNB->ts_ldpc_decode, "ULSCH segments decoding time");
+      if (gNB->ts_deinterleave.trials > 0)
+        printStatIndent2(&gNB->ts_deinterleave, "ULSCH segment deinterleaving time");
+      if (gNB->ts_rate_unmatch.trials > 0)
+        printStatIndent2(&gNB->ts_rate_unmatch, "ULSCH segment rate matching time");
+      if (gNB->ts_ldpc_decode.trials > 0)
+        printStatIndent2(&gNB->ts_ldpc_decode, "ULSCH segments decoding time");
       printStatIndent(&gNB->rx_srs_stats,"RX SRS time");
       printStatIndent2(&gNB->generate_srs_stats,"Generate SRS sequence time");
       printStatIndent2(&gNB->get_srs_signal_stats,"Get SRS signal time");
@@ -1944,3 +1961,5 @@ int main(int argc, char *argv[])
 
   return ret;
 }
+
+ * which nr_ulsim does not link).  Measurement-only, see ulsim_link_fix.py. */
