@@ -105,6 +105,9 @@ typedef struct {
   uint8_t comp_hdr_type;
   uint8_t iq_width;
   uint8_t prach_offset;
+  // step between the low-level endpoints used for consecutive channels
+  uint8_t tx_endpoint_step;
+  uint8_t rx_endpoint_step;
 
   // DU sends to RU and xran
   uint16_t du_port_bitmask;
@@ -174,7 +177,7 @@ typedef struct {
 
 void free_ru_session_list(ru_session_list_t *src);
 
-bool get_config_for_xran(const char *buffer, const int max_num_ant, xran_mplane_t *xran_mplane);
+bool get_config_for_xran(const char *buffer, const int num_tx_ant, const int num_rx_ant, xran_mplane_t *xran_mplane);
 
 bool get_uplane_info(const char *buffer, ru_mplane_config_t *ru_mplane_config);
 

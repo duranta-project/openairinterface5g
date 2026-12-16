@@ -309,10 +309,8 @@ static bool create_uplane_conf_v2(const ru_session_t *ru_session, const split7_c
     VERIFY_SUCCESS(ret == LY_SUCCESS, "[MPLANE] Failed to create \"active\" node.\n");
   }
 
-  // this is a hack due to Benetel limitation
-  // 2x2 mode requires 2 odd (1+3) or 2 even (0+2) antennas
-  int i_rx = (num_rx_ch == 2) ? 2 : 1;
-  int i_tx = (num_tx_ch == 2) ? 2 : 1;
+  const int i_rx = ru_session->xran_mplane.rx_endpoint_step;
+  const int i_tx = ru_session->xran_mplane.tx_endpoint_step;
 
   // PUSCH & PRACH endpoints
   for (size_t i = 0; i < num_rx_ch; i++) {
