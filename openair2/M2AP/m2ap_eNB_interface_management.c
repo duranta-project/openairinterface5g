@@ -25,12 +25,6 @@
 
 #include "M2AP_MBSFN-Area-Configuration-List.h" 
 
-//#include "m2ap_common.h"
-//#include "m2ap_encoder.h"
-//#include "m2ap_decoder.h"
-//#include "m2ap_itti_messaging.h"
-//#include "m2ap_eNB_interface_management.h"
-//#include "assertions.h"
 
 extern m2ap_setup_req_t *m2ap_enb_data_g;
 
@@ -71,12 +65,6 @@ int eNB_handle_MBMS_SCHEDULING_INFORMATION(instance_t instance, sctp_assoc_t ass
   M2AP_FIND_PROTOCOLIE_BY_ID(M2AP_MbmsSchedulingInformation_Ies_t, ie, container,M2AP_ProtocolIE_ID_id_MBSFN_Area_Configuration_List ,true);
 
   if(ie){
-
-	  //printf("id %d\n",ie->id);
-	  //printf("MBSFN_Area_Configuration_List  %p\n",ie->value.choice.MBSFN_Area_Configuration_List.list.array);
-	  /*M2AP_MBSFN_Area_Configuration_Item_t  * kk  = &ie->value.choice.MBSFN_Area_Configuration_List.list.array[0];
-	  printf("M2AP_MBSFN_Area_Configuration_Item %p\n",kk);
-	  printf("M2AP_MBSFN_Area_Configuration_Item %d\n",kk->id);*/
 
 	  const asn_anonymous_sequence_ *list = _A_CSEQUENCE_FROM_VOID((void*)&ie->value.choice.MBSFN_Area_Configuration_List);
 	  if(list->count > 0 ){
@@ -147,28 +135,12 @@ int eNB_handle_MBMS_SCHEDULING_INFORMATION(instance_t instance, sctp_assoc_t ass
                   }
 		
 
-		  //printf("%lu\n", ((M2AP_MBSFN_Area_Configuration_Item_t*)memb_ptr3)->id);
 		  M2AP_MBSFN_Area_Configuration_Item_t * m2ap_mbsfn_area_configuration_item3 = (M2AP_MBSFN_Area_Configuration_Item_t*)memb_ptr3;
-		  //printf("count %d\n",m2ap_mbsfn_area_configuration_item2->value.choice.MBSFN_Subframe_ConfigurationList.list.count);
-		  //printf("Common_Subframe_Allocation_Period %lu\n",m2ap_mbsfn_area_configuration_item3->value.choice.Common_Subframe_Allocation_Period);
 		  M2AP_MBMS_SCHEDULING_INFORMATION(message_p).mbms_area_config_list[i].common_sf_allocation_period = m2ap_mbsfn_area_configuration_item3->value.choice.Common_Subframe_Allocation_Period;
 
-		  //printf("%lu\n", ((M2AP_MBSFN_Area_Configuration_Item_t*)memb_ptr4)->id);
 		  M2AP_MBSFN_Area_Configuration_Item_t * m2ap_mbsfn_area_configuration_item4 = (M2AP_MBSFN_Area_Configuration_Item_t*)memb_ptr4;
-		  //printf("MBMS_Area_ID %lu\n",m2ap_mbsfn_area_configuration_item4->value.choice.MBSFN_Area_ID);
 		  M2AP_MBMS_SCHEDULING_INFORMATION(message_p).mbms_area_config_list[i].mbms_area_id = m2ap_mbsfn_area_configuration_item4->value.choice.MBSFN_Area_ID;
 	  } 
-	
-
-	  //const asn_anonymous_sequence_ *list3 = _A_CSEQUENCE_FROM_VOID((void*)memb_ptr2);
-	  //void * memb_ptr3 = list3->array[0];
-	  //printf("%p\n", memb_ptr3);
-
-
-
-
-	  //xer_fprint(stdout, &asn_DEF_M2AP_MBSFN_Area_Configuration_List,  &ie->value.choice.MBSFN_Area_Configuration_List);
-	
   }
   
   itti_send_msg_to_task(TASK_RRC_ENB, ENB_MODULE_ID_TO_INSTANCE(instance), message_p);
@@ -176,16 +148,7 @@ int eNB_handle_MBMS_SCHEDULING_INFORMATION(instance_t instance, sctp_assoc_t ass
   
 }
 int eNB_send_MBMS_SCHEDULING_INFORMATION_RESPONSE(instance_t instance, m2ap_mbms_scheduling_information_resp_t * m2ap_mbms_scheduling_information_resp){
-//	module_id_t mce_mod_idP;
-  //module_id_t enb_mod_idP;
-
-  // This should be fixed
- // enb_mod_idP = (module_id_t)0;
- // mce_mod_idP  = (module_id_t)0;
-
   M2AP_M2AP_PDU_t           pdu;
-  //M2AP_MbmsSchedulingInformationResponse_t    *out;
-  //M2AP_MbmsSchedulingInformationResponse_Ies_t *ie;
 
   uint8_t  *buffer;
   uint32_t  len;
@@ -195,31 +158,9 @@ int eNB_send_MBMS_SCHEDULING_INFORMATION_RESPONSE(instance_t instance, m2ap_mbms
   /* 0. Message Type */
   memset(&pdu, 0, sizeof(pdu));
   pdu.present = M2AP_M2AP_PDU_PR_successfulOutcome;
-  //pdu.choice.successfulOutcome = (M2AP_SuccessfulOutcome_t *)calloc(1, sizeof(M2AP_SuccessfulOutcome_t));
   pdu.choice.successfulOutcome.procedureCode = M2AP_ProcedureCode_id_mbmsSchedulingInformation;
   pdu.choice.successfulOutcome.criticality   = M2AP_Criticality_reject;
   pdu.choice.successfulOutcome.value.present = M2AP_SuccessfulOutcome__value_PR_MbmsSchedulingInformationResponse;
-  //out = &pdu.choice.successfulOutcome.value.choice.MbmsSchedulingInformationResponse;
-  
-
-//  /* mandatory */
-//  /* c1. MCE_MBMS_M2AP_ID (integer value) */ //long
-//  ie = (M2AP_MbmsSchedulingInformationResponse_Ies_t *)calloc(1, sizeof(M2AP_MbmsSchedulingInformationResponse_Ies_t));
-//  ie->id                        = M2AP_ProtocolIE_ID_id_MCE_MBMS_M2AP_ID;
-//  ie->criticality               = M2AP_Criticality_reject;
-//  ie->value.present             = M2AP_MbmsSchedulingInformationResponse_Ies__value_PR_MCE_MBMS_M2AP_ID;
-//  //ie->value.choice.MCE_MBMS_M2AP_ID = 0;
-//  asn1cSeqAdd(&out->protocolIEs.list, ie);
-//
-// /* mandatory */
-//  /* c1. MCE_MBMS_M2AP_ID (integer value) */ //long
-//  ie = (M2AP_SessionStartResponse_Ies_t *)calloc(1, sizeof(M2AP_SessionStartResponse_Ies_t));
-//  ie->id                        = M2AP_ProtocolIE_ID_id_ENB_MBMS_M2AP_ID;
-//  ie->criticality               = M2AP_Criticality_reject;
-//  ie->value.present             = M2AP_MbmsSchedulingInformationResponse_Ies__value_PR_ENB_MBMS_M2AP_ID;
-//  //ie->value.choice.MCE_MBMS_M2AP_ID = 0;
-//  asn1cSeqAdd(&out->protocolIEs.list, ie);
-//
 
   if (m2ap_encode_pdu(&pdu, &buffer, &len) < 0) {
     LOG_E(M2AP, "Failed to encode M2 SessionStart Response\n");
@@ -325,13 +266,6 @@ int eNB_send_MBMS_SESSION_START_RESPONSE(instance_t instance, m2ap_session_start
 
 
 int eNB_send_MBMS_SESSION_START_FAILURE(instance_t instance, m2ap_session_start_failure_t * m2ap_session_start_failure){
-  //module_id_t enb_mod_idP;
-  //module_id_t mce_mod_idP;
-
-  // This should be fixed
-  //enb_mod_idP = (module_id_t)0;
- // mce_mod_idP  = (module_id_t)0;
-
   M2AP_M2AP_PDU_t           pdu;
   M2AP_SessionStartFailure_t    *out;
   M2AP_SessionStartFailure_Ies_t *ie;
@@ -348,15 +282,6 @@ int eNB_send_MBMS_SESSION_START_FAILURE(instance_t instance, m2ap_session_start_
   pdu.choice.unsuccessfulOutcome.criticality   = M2AP_Criticality_reject;
   pdu.choice.unsuccessfulOutcome.value.present = M2AP_UnsuccessfulOutcome__value_PR_SessionStartFailure;
   out = &pdu.choice.unsuccessfulOutcome.value.choice.SessionStartFailure;
-
-  /* mandatory */
-  /* c1. Transaction ID (integer value)*/
- // ie = (M2AP_M2SetupFailure_Ies_t *)calloc(1, sizeof(M2AP_M2SetupFailure_Ies_t));
- // ie->id                        = M2AP_ProtocolIE_ID_id_GlobalENB_ID;
- // ie->criticality               = M2AP_Criticality_reject;
- // ie->value.present             = M2AP_M2SetupFailure_Ies__value_PR_GlobalENB_ID;
- // ie->value.choice.GlobalENB_ID = M2AP_get_next_transaction_identifier(enb_mod_idP, mce_mod_idP);
- // asn1cSeqAdd(&out->protocolIEs.list, ie);
 
  /* mandatory */
   /* c1. MCE_MBMS_M2AP_ID (integer value) */ //long
@@ -398,14 +323,7 @@ int eNB_handle_MBMS_SESSION_STOP_REQUEST(instance_t instance, sctp_assoc_t assoc
   LOG_D(M2AP, "eNB_handle_MBMS_SESSION_STOP_REQUEST assoc_id %d\n",assoc_id);
 
   MessageDef                         *message_p;
-  //M2AP_SessionStopRequest_t              *container;
-  //M2AP_SessionStopRequest_Ies_t           *ie;
-  //int i = 0;
-
   DevAssert(pdu != NULL);
-
-  //container = &pdu->choice.initiatingMessage.value.choice.SessionStopRequest;
-
   /* M2 Setup Request == Non UE-related procedure -> stream 0 */
   if (stream != 0) {
     LOG_D(M2AP, "[SCTP %d] Received MMBS session start request on stream != 0 (%d)\n",
@@ -416,14 +334,6 @@ int eNB_handle_MBMS_SESSION_STOP_REQUEST(instance_t instance, sctp_assoc_t assoc
 
 
   itti_send_msg_to_task(TASK_ENB_APP, ENB_MODULE_ID_TO_INSTANCE(instance), message_p);
-
-
-
-
-//  if(1){
-//	eNB_send_MBMS_SESSION_STOP_RESPONSE(instance,NULL);
-//  }else
-//	eNB_send_MBMS_SESSION_STOP_FAILURE(instance,NULL);
   return 0;
   
 }
@@ -499,8 +409,6 @@ int eNB_send_MBMS_SESSION_STOP_RESPONSE(instance_t instance, m2ap_session_stop_r
 
 // SETUP REQUEST
 int eNB_send_M2_SETUP_REQUEST(m2ap_eNB_instance_t *instance_p, m2ap_eNB_data_t* m2ap_eNB_data_p) {
- // module_id_t enb_mod_idP=0;
- // module_id_t du_mod_idP=0;
 
   M2AP_M2AP_PDU_t          pdu;
   M2AP_M2SetupRequest_t    *out;
@@ -515,7 +423,6 @@ int eNB_send_M2_SETUP_REQUEST(m2ap_eNB_instance_t *instance_p, m2ap_eNB_data_t* 
   /* 0. pdu Type */
   memset(&pdu, 0, sizeof(pdu));
   pdu.present = M2AP_M2AP_PDU_PR_initiatingMessage;
-  //pdu.choice.initiatingMessage = (M2AP_InitiatingMessage_t *)calloc(1, sizeof(M2AP_InitiatingMessage_t));
   pdu.choice.initiatingMessage.procedureCode = M2AP_ProcedureCode_id_m2Setup;
   pdu.choice.initiatingMessage.criticality   = M2AP_Criticality_reject;
   pdu.choice.initiatingMessage.value.present = M2AP_InitiatingMessage__value_PR_M2SetupRequest;
@@ -539,15 +446,6 @@ int eNB_send_M2_SETUP_REQUEST(m2ap_eNB_instance_t *instance_p, m2ap_eNB_data_t* 
           ie->value.choice.GlobalENB_ID.eNB_ID.choice.macro_eNB_ID.buf[2]);
 
   asn1cSeqAdd(&out->protocolIEs.list, ie);
-
-  ///* mandatory */
-  ///* c2. GNB_eNB_ID (integrer value) */
-  //ie = (M2AP_M2SetupRequest_Ies_t *)calloc(1, sizeof(M2AP_M2SetupRequest_Ies_t));
-  //ie->id                        = M2AP_ProtocolIE_ID_id_gNB_eNB_ID;
-  //ie->criticality               = M2AP_Criticality_reject;
-  //ie->value.present             = M2AP_M2SetupRequestIEs__value_PR_GNB_eNB_ID;
-  //asn_int642INTEGER(&ie->value.choice.GNB_eNB_ID, 0);
-  //asn1cSeqAdd(&out->protocolIEs.list, ie);
 
      /* optional */
   /* c3. ENBname */
@@ -600,33 +498,9 @@ int eNB_send_M2_SETUP_REQUEST(m2ap_eNB_instance_t *instance_p, m2ap_eNB_data_t* 
 			char buf[2];
 			INT16_TO_BUFFER(instance_p->mbms_configuration_data_list[i].mbms_service_area_list[j],buf);
 			OCTET_STRING_fromBuf(mbms_service_area,buf,2);
-			//LOG_D(M2AP,"%s\n",instance_p->mbms_configuration_data_list[i].mbms_service_area_list[j]);
-			//OCTET_STRING_fromBuf(mbms_service_area,"03",2);
                 	asn1cSeqAdd(&mbms_configuration_data_item->mbmsServiceAreaList.list,mbms_service_area);
 		}
-                /*M2AP_MBMS_Service_Area_t * mbms_service_area,*mbms_service_area2;
-                mbms_service_area = (M2AP_MBMS_Service_Area_t*)calloc(1,sizeof(M2AP_MBMS_Service_Area_t));
-                mbms_service_area2 = (M2AP_MBMS_Service_Area_t*)calloc(1,sizeof(M2AP_MBMS_Service_Area_t));
-		//memset(mbms_service_area,0,sizeof(OCTET_STRING_t));
-		OCTET_STRING_fromBuf(mbms_service_area,"01",2);
-                asn1cSeqAdd(&mbms_configuration_data_item->mbmsServiceAreaList.list,mbms_service_area);
-		OCTET_STRING_fromBuf(mbms_service_area2,"02",2);
-                asn1cSeqAdd(&mbms_configuration_data_item->mbmsServiceAreaList.list,mbms_service_area2);*/
-
-
         }
-
-
-        //M2AP_ENB_MBMS_Configuration_data_Item_t mbms_configuration_data_item;
-        //memset((void *)&mbms_configuration_data_item, 0, sizeof(M2AP_ENB_MBMS_Configuration_data_Item_t));
-
-        //M2AP_ECGI_t      eCGI;
-                //M2AP_PLMN_Identity_t     pLMN_Identity;
-                //M2AP_EUTRANCellIdentifier_t      eUTRANcellIdentifier
-        //M2AP_MBSFN_SynchronisationArea_ID_t      mbsfnSynchronisationArea;
-        //M2AP_MBMS_Service_Area_ID_List_t         mbmsServiceAreaList;
-
-
         asn1cSeqAdd(&ie->value.choice.ENB_MBMS_Configuration_data_List.list,mbms_configuration_data_list_item_ies);
 
  }
@@ -641,14 +515,6 @@ int eNB_send_M2_SETUP_REQUEST(m2ap_eNB_instance_t *instance_p, m2ap_eNB_data_t* 
 
 
   LOG_D(M2AP,"pdu.present %d\n",pdu.present);
-
-//  buffer = &bytes[0];
-//  len = 40;
-//
-//  for(int i=0; i < len; i++ )
-//	printf("%02X",buffer[i]);
-//  printf("\n");
-//
   m2ap_eNB_itti_send_sctp_data_req(instance_p->instance, m2ap_eNB_data_p->assoc_id, buffer, len, 0);
 
   return 0;
@@ -673,13 +539,10 @@ int eNB_handle_M2_SETUP_RESPONSE(instance_t instance, sctp_assoc_t assoc_id, uin
 
 
    M2AP_M2SetupResponse_Ies_t *ie;
-   //int GlobalMCE_ID = -1;
    int num_cells_to_activate = 0;
-   //M2AP_Cells_to_be_Activated_List_Item_t *cell;
    int i,j;
 
    MessageDef *msg_p = itti_alloc_new_message (TASK_M2AP_ENB, 0, M2AP_SETUP_RESP);
-   //MessageDef *msg_p2 = itti_alloc_new_message (TASK_M2AP_ENB, 0, M2AP_SETUP_RESP);
 
    LOG_D(M2AP, "M2AP: M2Setup-Resp: protocolIEs.list.count %d\n",
          in->protocolIEs.list.count);
@@ -691,25 +554,13 @@ int eNB_handle_M2_SETUP_RESPONSE(instance_t instance, sctp_assoc_t assoc_id, uin
 		   "ie->criticality != M2AP_Criticality_reject\n");
        AssertFatal(ie->value.present == M2AP_M2SetupResponse_Ies__value_PR_GlobalMCE_ID,
 		   "ie->value.present != M2AP_M2SetupResponse_Ies__value_PR_GlobalMCE_ID\n");
-       LOG_D(M2AP, "M2AP: M2Setup-Resp: GlobalMCE_ID \n");/*,
-             GlobalMCE_ID);*/
-       /*PLMNID_TO_MCC_MNC(&m2ap_pmchconfiguration_item->mbms_Session_List.list.array[k]->tmgi.pLMNidentity,
-				&M2AP_MBMS_SCHEDULING_INFORMATION(message_p).mbms_area_config_list[i].pmch_config_list[j].mbms_session_list[k].mcc,
-				&M2AP_MBMS_SCHEDULING_INFORMATION(message_p).mbms_area_config_list[i].pmch_config_list[j].mbms_session_list[k].mnc,
-				&M2AP_MBMS_SCHEDULING_INFORMATION(message_p).mbms_area_config_list[i].pmch_config_list[j].mbms_session_list[k].mnc_length);*/
-
-       
+       LOG_D(M2AP, "M2AP: M2Setup-Resp: GlobalMCE_ID \n");
        break;
      case M2AP_ProtocolIE_ID_id_MCEname:
        AssertFatal(ie->criticality == M2AP_Criticality_ignore,
 		   "ie->criticality != M2AP_Criticality_ignore\n");
        AssertFatal(ie->value.present == M2AP_M2SetupResponse_Ies__value_PR_MCEname,
 		   "ie->value.present != M2AP_M2SetupResponse_Ies__value_PR_MCEname\n");
-       //M2AP_SETUP_RESP (msg_p).MCE_name = malloc(ie->value.choice.size+1);
-       //memcpy(M2AP_SETUP_RESP (msg_p).gNB_CU_name,ie->value.choice.GNB_CU_Name.buf,ie->value.choice.GNB_CU_Name.size);
-       //M2AP_SETUP_RESP (msg_p).gNB_CU_name[ie->value.choice.GNB_CU_Name.size]='\0';
-       //LOG_D(M2AP, "M2AP: M2Setup-Resp: gNB_CU_name %s\n",
-             //M2AP_SETUP_RESP (msg_p).gNB_CU_name);
        break;
      case M2AP_ProtocolIE_ID_id_MCCHrelatedBCCH_ConfigPerMBSFNArea:
        AssertFatal(ie->criticality == M2AP_Criticality_reject,
@@ -732,14 +583,6 @@ int eNB_handle_M2_SETUP_RESPONSE(instance_t instance, sctp_assoc_t assoc_id, uin
 	M2AP_SETUP_RESP(msg_p).mcch_config_per_mbsfn[i].mcs 	     = (uint8_t)config_per_mbsfn_area_item->modulationAndCodingScheme;
 	M2AP_SETUP_RESP(msg_p).mcch_config_per_mbsfn[i].repetition_period  = (uint8_t)config_per_mbsfn_area_item->repetitionPeriod;
 
-	//LOG_E(M2AP,"mcs %lu\n",config_per_mbsfn_area_item->modulationAndCodingScheme);
-	//LOG_E(M2AP,"pdcch_length %lu\n",config_per_mbsfn_area_item->pdcchLength);
-	//LOG_E(M2AP,"modification_period %lu\n",config_per_mbsfn_area_item->modificationPeriod);
-	//LOG_E(M2AP,"repetition_period %lu\n",config_per_mbsfn_area_item->repetitionPeriod);
-	//LOG_E(M2AP,"offset %lu\n",config_per_mbsfn_area_item->offset);
-	//LOG_E(M2AP,"subframe_allocation_info %lu\n", config_per_mbsfn_area_item->subframeAllocationInfo.size);
-	
-
 	if(config_per_mbsfn_area_item->subframeAllocationInfo.size == 1){
 		M2AP_SETUP_RESP(msg_p).mcch_config_per_mbsfn[i].subframe_allocation_info = config_per_mbsfn_area_item->subframeAllocationInfo.buf[0]>>2;
 		LOG_D(M2AP,"subframe_allocation_info %d\n", config_per_mbsfn_area_item->subframeAllocationInfo.buf[0]);
@@ -748,16 +591,6 @@ int eNB_handle_M2_SETUP_RESPONSE(instance_t instance, sctp_assoc_t assoc_id, uin
        break;
      }
    }
-   //AssertFatal(GlobalMCE_ID!=-1,"GlobalMCE_ID was not sent\n");
-   //AssertFatal(num_cells_to_activate>0,"No cells activated\n");
-   //M2AP_SETUP_RESP (msg_p).num_cells_to_activate = num_cells_to_activate;
-
-   //for (int i=0;i<num_cells_to_activate;i++)  
-   //  AssertFatal(M2AP_SETUP_RESP (msg_p).num_SI[i] > 0, "System Information %d is missing",i);
-
-   //LOG_D(M2AP, "Sending M2AP_SETUP_RESP ITTI message to ENB_APP with assoc_id (%d->%d)\n",
-   //      assoc_id,ENB_MOeNBLE_ID_TO_INSTANCE(assoc_id));
-   //itti_send_msg_to_task(TASK_ENB_APP, ENB_MODULE_ID_TO_INSTANCE(assoc_id), msg_p2);
    itti_send_msg_to_task(TASK_RRC_ENB, ENB_MODULE_ID_TO_INSTANCE(assoc_id), msg_p);
 
    return 0;
@@ -791,16 +624,6 @@ int eNB_handle_M2_SETUP_FAILURE(instance_t instance, sctp_assoc_t assoc_id, uint
        break;
      }
    }
-   //AssertFatal(GlobalMCE_ID!=-1,"GlobalMCE_ID was not sent\n");
-   //AssertFatal(num_cells_to_activate>0,"No cells activated\n");
-   //M2AP_SETUP_RESP (msg_p).num_cells_to_activate = num_cells_to_activate;
-
-   //for (int i=0;i<num_cells_to_activate;i++)  
-   //  AssertFatal(M2AP_SETUP_RESP (msg_p).num_SI[i] > 0, "System Information %d is missing",i);
-
-   //LOG_D(M2AP, "Sending M2AP_SETUP_RESP ITTI message to ENB_APP with assoc_id (%d->%d)\n",
-   //      assoc_id,ENB_MOeNBLE_ID_TO_INSTANCE(assoc_id));
-
    itti_send_msg_to_task(TASK_ENB_APP, ENB_MODULE_ID_TO_INSTANCE(assoc_id), msg_p);
   
   return 0;
@@ -935,13 +758,6 @@ int eNB_send_eNB_CONFIGURATION_UPDATE(instance_t instance, m2ap_enb_configuratio
 
   LOG_D(M2AP,"pdu.present %d\n",pdu.present);
 
-//  buffer = &bytes[0];
-//  len = 40;
-//
-//  for(int i=0; i < len; i++ )
-//	printf("%02X",buffer[i]);
-//  printf("\n");
-//
   m2ap_eNB_itti_send_sctp_data_req(instance, m2ap_enb_data_g->assoc_id, buffer, len, 0);
 
    return 0;
@@ -963,29 +779,6 @@ int eNB_handle_eNB_CONFIGURATION_UPDATE_FAILURE(instance_t instance, sctp_assoc_
 
    LOG_D(M2AP, "M2AP: ENBConfigurationUpdate-Failure: protocolIEs.list.count %d\n",
          in->protocolIEs.list.count);
-   //for (int i=0;i < in->protocolIEs.list.count; i++) {
-   //  ie = in->protocolIEs.list.array[i];
-   // // switch (ie->id) {
-   // // case M2AP_ProtocolIE_ID_id_TimeToWait:
-   // //   AssertFatal(ie->criticality == M2AP_Criticality_ignore,
-   // //    	   "ie->criticality != M2AP_Criticality_ignore\n");
-   // //   AssertFatal(ie->value.present == M2AP_M2SetupFailure_Ies__value_PR_TimeToWait,
-   // //    	   "ie->value.present != M2AP_M2SetupFailure_Ies__value_PR_TimeToWait\n");
-   // //   LOG_D(M2AP, "M2AP: M2Setup-Failure: TimeToWait %d\n");/*,
-   // //         GlobalMCE_ID);*/
-   // //   break;
-   // // }
-   //}
-   //AssertFatal(GlobalMCE_ID!=-1,"GlobalMCE_ID was not sent\n");
-   //AssertFatal(num_cells_to_activate>0,"No cells activated\n");
-   //M2AP_SETUP_RESP (msg_p).num_cells_to_activate = num_cells_to_activate;
-
-   //for (int i=0;i<num_cells_to_activate;i++)  
-   //  AssertFatal(M2AP_SETUP_RESP (msg_p).num_SI[i] > 0, "System Information %d is missing",i);
-
-   //LOG_D(M2AP, "Sending M2AP_SETUP_RESP ITTI message to ENB_APP with assoc_id (%d->%d)\n",
-   //      assoc_id,ENB_MOeNBLE_ID_TO_INSTANCE(assoc_id));
-
    itti_send_msg_to_task(TASK_ENB_APP, ENB_MODULE_ID_TO_INSTANCE(assoc_id), msg_p);
 
    return 0;
@@ -999,13 +792,7 @@ int eNB_handle_eNB_CONFIGURATION_UPDATE_ACKNOWLEDGE(instance_t instance,
   LOG_D(M2AP, "eNB_handle_eNB_CONFIGURATION_UPDATE_ACKNOWLEDGE assoc_id %d\n",assoc_id);
 
   MessageDef                         *message_p;
-  //M2AP_ENBConfigurationUpdateAcknowledge_t              *container;
-  //M2AP_ENBConfigurationUpdateAcknowledge_Ies_t           *ie;
-  //int i = 0;
-
   DevAssert(pdu != NULL);
-
-  //container = &pdu->choice.initiatingMessage.value.choice.ENBConfigurationUpdate;
 
   /* M2 Setup Request == Non UE-related procedure -> stream 0 */
   if (stream != 0) {
@@ -1143,17 +930,12 @@ int eNB_handle_MBMS_SERVICE_COUNTING_REQ(instance_t instance, sctp_assoc_t assoc
 
    LOG_D(M2AP, "eNB_handle_MBMS_SERVICE_COUNTING_REQUEST assoc_id %d\n",assoc_id);
  
-   //MessageDef                         *message_p;
-  //M2AP_MbmsServiceCountingRequest_t              *container;
-  //M2AP_MbmsServiceCountingRequest_Ies_t           *ie;
   M2AP_MbmsServiceCountingRequest_t              *in;
   M2AP_MbmsServiceCountingRequest_Ies_t           *ie;
-  //int i = 0;
   int j;
 
   DevAssert(pdu != NULL);
 
- // container = &pdu->choice.initiatingMessage.value.choice.MbmsServiceCountingRequest;
   in = &pdu->choice.initiatingMessage.value.choice.MbmsServiceCountingRequest;
 
   /* M2 Setup Request == Non UE-related procedure -> stream 0 */
