@@ -8,6 +8,7 @@ add_executable(nr_schedsim
   observe.c
   invariants.c
   results.c
+  metrics.c
   scenarios.c
   ${OPENAIR_DIR}/tests/common/nr_mac_test_setup.c
 )

@@ -36,6 +36,8 @@ typedef struct {
   bool waiting; /* sent, decode not reported yet */
   int feedback_frame;
   int feedback_slot;
+  int sdu_ends; /* RLC SDUs of the DRB that end in the TB */
+  int first_packet; /* DL packet of the first of them */
   sim_tx_t tx;
 } sim_dl_harq_t;
 
@@ -43,6 +45,9 @@ typedef struct {
  * the UE built for the first transmission and resends unchanged. */
 typedef struct {
   int round;
+  uint32_t data_bytes; /* user data in the PDU, without MAC and RLC headers */
+  int first_packet; /* first UL packet that ends in the PDU */
+  int packets; /* UL packets that end in the PDU */
   int bsr_index;
   bool has_phr;
   NR_SINGLE_ENTRY_PHR_MAC_CE phr;
@@ -57,9 +62,11 @@ typedef struct {
   uint32_t ul_buffer; /* bytes waiting for UL transmission */
   int ul_packet; /* oldest packet in ul_buffer, index in the UE's result */
   uint32_t ul_packet_left; /* its bytes not transmitted yet */
+  uint32_t ul_sdu_left; /* bytes of the RLC SDU at the head of ul_buffer not transmitted yet */
   bool sr_pending; /* a regular BSR is triggered and not sent yet */
   double ul_f_db; /* PUSCH closed-loop power adjustment, TS 38.213 7.1.1 */
   int phr_due; /* first slot of the next periodic PHR */
+  int dl_packet; /* next DL packet to end in a PDSCH, index in the UE's result */
 } sim_ue_t;
 
 /* Counters of violated invariants that the PHY detects. */
@@ -75,9 +82,13 @@ typedef struct {
 typedef struct {
   const sim_scenario_t *scenario;
   gNB_MAC_INST *mac;
+  const nr_cell_sched_t *cell;
   int slots_per_frame;
   int mu;
+  int n_rb;
   int harq_round_max;
+  double re_power_w; /* gNB power per RE */
+  double symbol_s; /* OFDM symbol duration */
   sim_link_model_t link;
   sim_ue_t ue[SIM_MAX_UES];
   sim_result_t *result;
@@ -85,9 +96,12 @@ typedef struct {
   FILE *csv;
 } sim_phy_t;
 
+/* Metrics count from slot r->metrics_from on. */
 void sim_phy_init(sim_phy_t *phy,
                   const sim_scenario_t *s,
                   gNB_MAC_INST *mac,
+                  const nr_cell_sched_t *cell,
+                  int n_rb,
                   int slots_per_frame,
                   int harq_round_max,
                   sim_result_t *r,

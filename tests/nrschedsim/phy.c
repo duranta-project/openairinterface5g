@@ -32,6 +32,19 @@
 /* Pcmax reported in PHRs, dBm */
 #define SIM_PCMAX_DBM 23
 #define SIM_SDU_BYTES 1500
+/* gNB transmit power over the whole carrier, dBm, spread evenly over its
+ * REs: the energy metric counts radiated REs. */
+#define SIM_GNB_POWER_DBM 43
+
+static bool in_window_metrics(const sim_phy_t *phy, int slot)
+{
+  return slot >= phy->result->metrics_from;
+}
+
+static double dbm_to_w(double dbm)
+{
+  return pow(10.0, (dbm - 30) / 10);
+}
 
 static int in_window(const sim_forced_loss_t *l, int slot)
 {
@@ -77,9 +90,19 @@ static sim_ue_result_t *ue_result(sim_phy_t *phy, const sim_ue_t *u)
   return &phy->result->ue[u - phy->ue];
 }
 
+/* Transmit power of the UE over `rbs` RBs with closed-loop adjustment f_db,
+ * capped at Pcmax, dBm. */
+static double ue_power_dbm(const sim_phy_t *phy, const sim_ue_t *u, int slot, int rbs, double f_db)
+{
+  const double p = SIM_PCMAX_DBM - ul_headroom(u, slot) + 10 * log10(rbs << phy->mu) + f_db;
+  return min(p, (double)SIM_PCMAX_DBM);
+}
+
 void sim_phy_init(sim_phy_t *phy,
                   const sim_scenario_t *s,
                   gNB_MAC_INST *mac,
+                  const nr_cell_sched_t *cell,
+                  int n_rb,
                   int slots_per_frame,
                   int harq_round_max,
                   sim_result_t *r,
@@ -88,9 +111,16 @@ void sim_phy_init(sim_phy_t *phy,
   memset(phy, 0, sizeof(*phy));
   phy->scenario = s;
   phy->mac = mac;
+  phy->cell = cell;
+  phy->n_rb = n_rb;
   phy->slots_per_frame = slots_per_frame;
   phy->mu = __builtin_ctz(slots_per_frame / 10);
   phy->harq_round_max = harq_round_max;
+  phy->re_power_w = dbm_to_w(SIM_GNB_POWER_DBM) / (n_rb * NR_NB_SC_PER_RB);
+  phy->symbol_s = 1e-3 / (NR_SYMBOLS_PER_SLOT << phy->mu);
+  r->slots = s->slots;
+  r->n_rb = n_rb;
+  r->mu = phy->mu;
   phy->link.slope_db = 0.4;
   phy->result = r;
   phy->csv = csv;
@@ -104,7 +134,7 @@ void sim_phy_init(sim_phy_t *phy,
     r->ue[i].rnti = u->rnti;
   }
   if (csv)
-    fprintf(csv, "slot,rnti,dir,snr,snr_eff,mcs,oracle_mcs,layers,rbs,tbs,round,ack,la_snr,la_delta,ph,la_ph\n");
+    fprintf(csv, "slot,rnti,dir,snr,snr_eff,mcs,oracle_mcs,layers,rbs,tbs,round,ack,la_snr,la_delta,ph,la_ph,energy_uj\n");
 }
 
 /* Fill the oracle fields of a transmission. */
@@ -147,11 +177,151 @@ static bool decode(sim_phy_t *phy, sim_ue_t *u, bool ul, sim_tx_t *tx)
             ul ? la.ul_snr : la.dl_snr,
             ul ? la.ul_delta : la.dl_delta);
     if (ul)
-      fprintf(phy->csv, ",%.1f,%d\n", ul_headroom(u, tx->slot) - u->ul_f_db, la.ul_ph);
+      fprintf(phy->csv, ",%.1f,%d", ul_headroom(u, tx->slot) - u->ul_f_db, la.ul_ph);
     else
-      fprintf(phy->csv, ",,\n");
+      fprintf(phy->csv, ",,");
+    fprintf(phy->csv, ",%.3f\n", tx->energy_j * 1e6);
   }
   return tx->fail;
+}
+
+/* User data and RLC SDU ends of the DRB in a DL MAC PDU (TS 38.321 6.1.2),
+ * RLC UM with 12-bit SN (TS 38.322 6.2.2.3): the RLC header is 1 byte for a
+ * whole SDU, 2 for a first segment, 4 for the others. */
+static void dl_payload(const uint8_t *pdu, uint32_t len, uint32_t *bytes, int *ends)
+{
+  *bytes = 0;
+  *ends = 0;
+  uint32_t pos = 0;
+  while (pos < len) {
+    const bool f = pdu[pos] & 0x40;
+    const int lcid = pdu[pos] & 0x3f;
+    pos++;
+    if (lcid == DL_SCH_LCID_PADDING)
+      break;
+    uint32_t l;
+    if (lcid <= 32) {
+      l = pdu[pos++];
+      if (f)
+        l = (l << 8) | pdu[pos++];
+    } else if (lcid == DL_SCH_LCID_DRX || lcid == DL_SCH_LCID_DRX - 1) {
+      l = 0; /* DRX command, long DRX command */
+    } else if (lcid == DL_SCH_LCID_TA_COMMAND) {
+      l = 1;
+    } else if (lcid == DL_SCH_LCID_CON_RES_ID) {
+      l = 6;
+    } else {
+      AssertFatal(false, "DL MAC CE LCID %d not parsed\n", lcid);
+    }
+    AssertFatal(pos + l <= len, "DL MAC PDU subPDU beyond the PDU\n");
+    if (lcid == NR_MAC_TEST_DRB_LCID && l > 0) {
+      const int si = pdu[pos] >> 6;
+      const uint32_t hdr = si == 0 ? 1 : si == 1 ? 2 : 4;
+      *bytes += l > hdr ? l - hdr : 0;
+      *ends += si == 0 || si == 2;
+    }
+    pos += l;
+  }
+}
+
+/* A new PDSCH of air slot abs_slot carries the ends of `ends` RLC SDUs:
+ * those of the next DL packets, as RLC sends SDUs in order. Returns the
+ * first of them. */
+static int dl_sent(sim_phy_t *phy, sim_ue_t *u, int abs_slot, int ends)
+{
+  const int first = u->dl_packet;
+  if (u->cfg->dl_traffic.kind != SIM_TRAFFIC_PERIODIC)
+    return first;
+  sim_packet_list_t *l = &ue_result(phy, u)->dl_packets;
+  for (; ends > 0 && u->dl_packet < l->n; ends--)
+    l->p[u->dl_packet++].sent = abs_slot;
+  return first;
+}
+
+/* `n` packets from `first` were decoded in air slot abs_slot. */
+static void packets_delivered(sim_packet_list_t *l, int first, int n, int abs_slot)
+{
+  for (int k = first; k >= 0 && k < first + n && k < l->n; k++)
+    l->p[k].delivered = abs_slot;
+}
+
+/* REs per RB of a CSI-RS PDU: ports x density, TS 38.211 Table
+ * 7.4.1.5.3-1. Zero-power CSI-RS radiates nothing. */
+static double csirs_re_per_rb(const nfapi_nr_dl_tti_csi_rs_pdu_rel15_t *c)
+{
+  static const int ports[19] = {0, 1, 1, 2, 4, 4, 8, 8, 8, 12, 12, 16, 16, 24, 24, 24, 32, 32, 32};
+  if (c->csi_type == 2)
+    return 0;
+  AssertFatal(c->row >= 1 && c->row <= 18, "CSI-RS row %d\n", c->row);
+  const double density = c->freq_density == 3 ? 3 : c->freq_density == 2 ? 1 : 0.5;
+  return ports[c->row] * density;
+}
+
+/* Count the DL REs radiated in a slot and the DCIs, and the REs available. */
+static void dl_counters(sim_phy_t *phy, int abs_slot, const NR_Sched_Rsp_t *rsp)
+{
+  if (!in_window_metrics(phy, abs_slot))
+    return;
+  sim_cell_counters_t *c = &phy->result->c;
+  int dl_sym, ul_sym;
+  sim_observe_slot_symbols(phy->cell, abs_slot % phy->slots_per_frame, &dl_sym, &ul_sym);
+  c->dl_re_avail += (uint64_t)dl_sym * phy->n_rb * NR_NB_SC_PER_RB;
+  c->ul_re_avail += (uint64_t)ul_sym * phy->n_rb * NR_NB_SC_PER_RB;
+
+  /* PDSCH REs once per RB and symbol, whatever the number of UEs on them */
+  static bool used[MAX_BWP_SIZE][NR_SYMBOLS_PER_SLOT];
+  memset(used, 0, sizeof(used));
+  uint64_t re = 0;
+  const nfapi_nr_dl_tti_request_body_t *dl = &rsp->DL_req.dl_tti_request_body;
+  for (int i = 0; i < dl->nPDUs; i++) {
+    const nfapi_nr_dl_tti_request_pdu_t *p = &dl->dl_tti_pdu_list[i];
+    switch (p->PDUType) {
+      case NFAPI_NR_DL_TTI_PDCCH_PDU_TYPE:
+        for (int d = 0; d < p->pdcch_pdu.pdcch_pdu_rel15.numDlDci; d++) {
+          const int al = p->pdcch_pdu.pdcch_pdu_rel15.dci_pdu[d].AggregationLevel;
+          c->re_pdcch += al * 6 * NR_NB_SC_PER_RB; /* a CCE is 6 REGs of 12 REs */
+          re += al * 6 * NR_NB_SC_PER_RB;
+          c->cces += al;
+          c->dl_dci++;
+        }
+        break;
+      case NFAPI_NR_DL_TTI_SSB_PDU_TYPE:
+        c->re_ssb += 240 * 4; /* 20 RBs over 4 symbols */
+        re += 240 * 4;
+        break;
+      case NFAPI_NR_DL_TTI_CSI_RS_PDU_TYPE: {
+        const double n = p->csi_rs_pdu.csi_rs_pdu_rel15.nr_of_rbs * csirs_re_per_rb(&p->csi_rs_pdu.csi_rs_pdu_rel15);
+        c->re_csirs += lrint(n);
+        re += lrint(n);
+        break;
+      }
+      case NFAPI_NR_DL_TTI_PDSCH_PDU_TYPE: {
+        const nfapi_nr_dl_tti_pdsch_pdu_rel15_t *s = &p->pdsch_pdu.pdsch_pdu_rel15;
+        for (int rb = s->BWPStart + s->rbStart; rb < s->BWPStart + s->rbStart + s->rbSize && rb < MAX_BWP_SIZE; rb++)
+          for (int sym = s->StartSymbolIndex; sym < s->StartSymbolIndex + s->NrOfSymbols && sym < NR_SYMBOLS_PER_SLOT; sym++) {
+            if (!used[rb][sym]) {
+              c->re_pdsch += NR_NB_SC_PER_RB;
+              re += NR_NB_SC_PER_RB;
+            }
+            used[rb][sym] = true;
+          }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  for (int i = 0; i < rsp->UL_dci_req.numPdus; i++) {
+    const nfapi_nr_dl_tti_pdcch_pdu_rel15_t *p = &rsp->UL_dci_req.ul_dci_pdu_list[i].pdcch_pdu.pdcch_pdu_rel15;
+    for (int d = 0; d < p->numDlDci; d++) {
+      const int al = p->dci_pdu[d].AggregationLevel;
+      c->re_pdcch += al * 6 * NR_NB_SC_PER_RB;
+      re += al * 6 * NR_NB_SC_PER_RB;
+      c->cces += al;
+      c->ul_dci++;
+    }
+  }
+  c->gnb_energy_j += re * phy->re_power_w * phy->symbol_s;
 }
 
 /* Pair the PDSCHs of this slot with the DL HARQ processes the MAC started
@@ -159,16 +329,21 @@ static bool decode(sim_phy_t *phy, sim_ue_t *u, bool ul, sim_tx_t *tx)
  * it schedules a PDSCH for it. */
 static void dl_slot(sim_phy_t *phy, int abs_slot, const NR_Sched_Rsp_t *rsp)
 {
+  dl_counters(phy, abs_slot, rsp);
   const nfapi_nr_dl_tti_pdsch_pdu_rel15_t *pdsch[SIM_MAX_UES] = {0};
+  const uint8_t *payload[SIM_MAX_UES] = {0};
   const nfapi_nr_dl_tti_request_body_t *dl = &rsp->DL_req.dl_tti_request_body;
   for (int i = 0; i < dl->nPDUs; i++) {
     if (dl->dl_tti_pdu_list[i].PDUType != NFAPI_NR_DL_TTI_PDSCH_PDU_TYPE)
       continue;
     const nfapi_nr_dl_tti_pdsch_pdu_rel15_t *p = &dl->dl_tti_pdu_list[i].pdsch_pdu.pdsch_pdu_rel15;
     bool tx_data_ok = false;
+    const uint8_t *data = NULL;
     for (int t = 0; t < rsp->TX_req.Number_of_PDUs; t++)
-      if (rsp->TX_req.pdu_list[t].PDU_index == p->pduIndex)
+      if (rsp->TX_req.pdu_list[t].PDU_index == p->pduIndex) {
         tx_data_ok = rsp->TX_req.pdu_list[t].TLVs[0].length == p->TBSize[0];
+        data = (const uint8_t *)rsp->TX_req.pdu_list[t].TLVs[0].value.ptr;
+      }
     phy->err.tx_data_mismatch += !tx_data_ok;
     sim_ue_t *u = find_ue(phy, p->rnti);
     if (!u)
@@ -176,6 +351,7 @@ static void dl_slot(sim_phy_t *phy, int abs_slot, const NR_Sched_Rsp_t *rsp)
     const int idx = u - phy->ue;
     phy->err.pdsch_harq_mismatch += pdsch[idx] != NULL; /* one TB per UE and slot */
     pdsch[idx] = p;
+    payload[idx] = tx_data_ok ? data : NULL;
   }
 
   for (int i = 0; i < phy->scenario->num_ues; i++) {
@@ -200,11 +376,24 @@ static void dl_slot(sim_phy_t *phy, int abs_slot, const NR_Sched_Rsp_t *rsp)
       phy->err.dl_feedback_lost += h->waiting;
       phy->err.pdsch_sched_mismatch += p->mcsIndex[0] != view[k].mcs || p->nrOfLayers != view[k].layers;
       paired = true;
+      /* a retransmission carries the MAC PDU of the first transmission */
+      uint32_t bytes = h->tx.payload_bytes;
+      int ends = h->sdu_ends;
+      int first_packet = h->first_packet;
+      if (view[k].round == 0) {
+        bytes = 0;
+        ends = 0;
+        if (payload[i])
+          dl_payload(payload[i], p->TBSize[0], &bytes, &ends);
+        first_packet = dl_sent(phy, u, abs_slot, ends);
+      }
       *h = (sim_dl_harq_t){
           .paired = true,
           .waiting = true,
           .feedback_frame = view[k].feedback_frame,
           .feedback_slot = view[k].feedback_slot,
+          .sdu_ends = ends,
+          .first_packet = first_packet,
           .tx =
               {
                   .slot = abs_slot,
@@ -213,8 +402,11 @@ static void dl_slot(sim_phy_t *phy, int abs_slot, const NR_Sched_Rsp_t *rsp)
                   .table = p->mcsTable[0],
                   .layers = p->nrOfLayers,
                   .rbs = p->rbSize,
+                  .symbols = p->NrOfSymbols,
                   .tbs = p->TBSize[0],
+                  .payload_bytes = bytes,
                   .snr_db = dl_snr(u, abs_slot),
+                  .energy_j = (double)p->rbSize * NR_NB_SC_PER_RB * p->NrOfSymbols * phy->re_power_w * phy->symbol_s,
               },
       };
       set_oracle(phy, &h->tx);
@@ -237,7 +429,10 @@ static int dl_harq_feedback(sim_phy_t *phy, sim_ue_t *u, const NR_UE_info_t *UE,
     if (h->feedback_frame != frame || h->feedback_slot != slot)
       continue;
     h->waiting = false;
-    fail[found++] = decode(phy, u, false, &h->tx);
+    fail[found] = decode(phy, u, false, &h->tx);
+    if (!fail[found] && u->cfg->dl_traffic.kind == SIM_TRAFFIC_PERIODIC)
+      packets_delivered(&ue_result(phy, u)->dl_packets, h->first_packet, h->sdu_ends, h->tx.slot);
+    found++;
   }
   return found;
 }
@@ -254,13 +449,14 @@ static void put_bits(uint8_t *payload, int pos, int len, uint32_t value)
 }
 
 /* CSI part 1 of the reports due in abs_slot, TS 38.212 6.3.1.1.2. Returns
- * its length in bits. */
-static int csi_payload(sim_phy_t *phy, sim_ue_t *u, const NR_UE_info_t *UE, int abs_slot, uint8_t *payload)
+ * its length in bits, and the number of reports in *reports. */
+static int csi_payload(sim_phy_t *phy, sim_ue_t *u, const NR_UE_info_t *UE, int abs_slot, uint8_t *payload, int *reports)
 {
   const int frame = (abs_slot / phy->slots_per_frame) % 1024;
   const int slot = abs_slot % phy->slots_per_frame;
   sim_csi_report_view_t rep[8];
   const int n = sim_observe_csi_reports(UE, frame, slot, phy->slots_per_frame, rep, 8);
+  *reports = n;
   const int rsrp_dbm = u->cfg->rsrp_dbm ? u->cfg->rsrp_dbm : SIM_DEFAULT_RSRP_DBM;
   /* TS 38.133 Table 10.1.6.1-1: index 16 is -140 dBm, 113 is -44 dBm */
   const int rsrp_index = max(16, min(113, rsrp_dbm + 156));
@@ -315,6 +511,13 @@ static void pucch(sim_phy_t *phy, int abs_slot, const nfapi_nr_pucch_pdu_t *pdu,
     fail[i] = true; /* NACK for a bit without PDSCH */
   const bool sr = pdu->sr_flag && u->sr_pending;
   ue_result(phy, u)->sr_sent += sr;
+  sim_ue_counters_t *c = &ue_result(phy, u)->c;
+  const bool count = in_window_metrics(phy, abs_slot);
+  if (count) {
+    c->pucch++;
+    c->sr += sr;
+    c->pucch_energy_j += dbm_to_w(ue_power_dbm(phy, u, abs_slot, pdu->prb_size, 0)) * pdu->nr_of_symbols * phy->symbol_s;
+  }
   const uint8_t ul_cqi = ul_cqi_from_snr(ul_snr(u, abs_slot));
 
   AssertFatal(ind->n_uci < SIM_MAX_IND_PDUS, "too many UCIs\n");
@@ -369,8 +572,11 @@ static void pucch(sim_phy_t *phy, int abs_slot, const nfapi_nr_pucch_pdu_t *pdu,
       o->pduBitmap |= 4;
       o->csi_part1.csi_part1_bit_len = pdu->bit_len_csi_part1;
       o->csi_part1.csi_part1_crc = 0;
-      const int len = csi_payload(phy, u, UE, abs_slot, o->csi_part1.csi_part1_payload);
+      int reports;
+      const int len = csi_payload(phy, u, UE, abs_slot, o->csi_part1.csi_part1_payload, &reports);
       phy->err.csi_bits_mismatch += len != pdu->bit_len_csi_part1;
+      if (count)
+        c->csi_reports += reports;
     }
     AssertFatal(pdu->bit_len_csi_part2 == 0, "CSI part 2 not modelled\n");
   }
@@ -396,7 +602,7 @@ static int ph_index(double ph)
 }
 
 /* Remove `bytes` sent in air slot abs_slot from the UL buffer. */
-static void drain_ul_buffer(sim_phy_t *phy, sim_ue_t *u, int abs_slot, uint32_t bytes)
+static void drain_ul_buffer(sim_phy_t *phy, sim_ue_t *u, int abs_slot, uint32_t bytes, sim_ul_harq_t *h)
 {
   bytes = min(bytes, u->ul_buffer);
   u->ul_buffer -= bytes;
@@ -408,6 +614,8 @@ static void drain_ul_buffer(sim_phy_t *phy, sim_ue_t *u, int abs_slot, uint32_t 
     bytes -= n;
     u->ul_packet_left -= n;
     if (u->ul_packet_left == 0) {
+      if (h->packets++ == 0)
+        h->first_packet = u->ul_packet;
       l->p[u->ul_packet].sent = abs_slot;
       u->ul_packet = u->ul_packet + 1 < l->n ? u->ul_packet + 1 : -1;
       u->ul_packet_left = u->ul_packet >= 0 ? u->cfg->ul_traffic.bytes : 0;
@@ -415,9 +623,45 @@ static void drain_ul_buffer(sim_phy_t *phy, sim_ue_t *u, int abs_slot, uint32_t 
   }
 }
 
+/* User data that fits in `room` bytes of a MAC PDU: the UL buffer is a queue
+ * of RLC SDUs (the UE's packets, or SIM_SDU_BYTES with a full buffer), each
+ * whole SDU or segment an RLC UMD PDU with a 12-bit SN (TS 38.322 6.2.2.3:
+ * 1 byte header, 2 for a first segment, 4 with an SO) in a MAC subPDU with an
+ * 8 or 16-bit L (TS 38.321 6.1.2). */
+static uint32_t ul_user_data(sim_ue_t *u, uint32_t room)
+{
+  const uint32_t sdu = u->cfg->ul_traffic.kind == SIM_TRAFFIC_PERIODIC ? u->cfg->ul_traffic.bytes : SIM_SDU_BYTES;
+  uint32_t data = 0;
+  uint32_t buffer = u->ul_buffer;
+  uint32_t sdu_left = u->ul_sdu_left;
+  while (buffer > 0) {
+    if (sdu_left == 0)
+      sdu_left = sdu;
+    const uint32_t left = min(sdu_left, buffer);
+    const bool first = sdu_left == sdu;
+    const uint32_t mac = room > 257 ? 3 : 2;
+    uint32_t n;
+    if (mac + (first ? 1 : 4) + left <= room) {
+      n = left;
+      room -= mac + (first ? 1 : 4) + n;
+    } else {
+      const uint32_t hdr = mac + (first ? 2 : 4);
+      if (room <= hdr)
+        break;
+      n = room - hdr;
+      room = 0;
+    }
+    data += n;
+    buffer -= n;
+    sdu_left -= n;
+  }
+  u->ul_sdu_left = sdu_left;
+  return data;
+}
+
 /* Build the MAC CEs of a new UL MAC PDU of `size` bytes in air slot abs_slot:
  * a PHR when due, then the data, then a padding BSR (TS 38.321 5.4.5) of the
- * buffer left. The data is padding too: it does not reach RLC. */
+ * buffer left. The data is padding in the PDU: it does not reach RLC. */
 static void
 build_ul_pdu(sim_phy_t *phy, sim_ue_t *u, const NR_UE_info_t *UE, int abs_slot, uint32_t size, double ph, sim_ul_harq_t *h)
 {
@@ -430,8 +674,12 @@ build_ul_pdu(sim_phy_t *phy, sim_ue_t *u, const NR_UE_info_t *UE, int abs_slot, 
     ce += 3;
   }
   const uint32_t bsr_size = 2;
-  const uint32_t data = size > ce + bsr_size ? size - ce - bsr_size : 0;
-  drain_ul_buffer(phy, u, abs_slot, data);
+  const uint32_t data = ul_user_data(u, size > ce + bsr_size ? size - ce - bsr_size : 0);
+  h->data_bytes = data;
+  h->packets = 0;
+  if (h->has_phr && in_window_metrics(phy, abs_slot))
+    ue_result(phy, u)->c.phr++;
+  drain_ul_buffer(phy, u, abs_slot, data, h);
   h->bsr_index = size >= ce + bsr_size ? short_bsr_index(u->ul_buffer) : -1;
   /* TS 38.321 5.4.4: a MAC PDU with a BSR, or with all the data, cancels a
    * pending SR */
@@ -490,12 +738,19 @@ static void pusch(sim_phy_t *phy, int abs_slot, const nfapi_nr_pusch_pdu_t *pdu,
       .table = pdu->mcs_table,
       .layers = pdu->nrOfLayers,
       .rbs = pdu->rb_size,
+      .symbols = pdu->nr_of_symbols,
       .tbs = pdu->pusch_data.tb_size,
+      .payload_bytes = h->data_bytes,
       .snr_db = ul_snr(u, abs_slot) + u->ul_f_db - lack,
       .power_lack_db = lack,
+      .energy_j = dbm_to_w(ue_power_dbm(phy, u, abs_slot, pdu->rb_size, u->ul_f_db)) * pdu->nr_of_symbols * phy->symbol_s,
   };
   set_oracle(phy, &tx);
+  if (in_window_metrics(phy, abs_slot))
+    phy->result->c.re_pusch += (uint64_t)pdu->rb_size * NR_NB_SC_PER_RB * pdu->nr_of_symbols;
   const bool fail = decode(phy, u, true, &tx);
+  if (!fail)
+    packets_delivered(&ue_result(phy, u)->ul_packets, h->first_packet, h->packets, abs_slot);
 
   /* as nr_fill_indication() fills them */
   AssertFatal(ind->n_crc < SIM_MAX_IND_PDUS && ind->n_rx < SIM_MAX_IND_PDUS, "too many PUSCHs\n");
@@ -557,26 +812,34 @@ static void ul_data(sim_ue_t *u, uint32_t bytes)
 
 void sim_phy_traffic(sim_phy_t *phy, int abs_slot)
 {
+  const bool count = in_window_metrics(phy, abs_slot);
   for (int i = 0; i < phy->scenario->num_ues; i++) {
     sim_ue_t *u = &phy->ue[i];
+    sim_ue_result_t *r = ue_result(phy, u);
     const sim_traffic_t *dl = &u->cfg->dl_traffic;
     if (dl->kind == SIM_TRAFFIC_FULL_BUFFER) {
       for (int queued = nr_rlc_tx_list_occupancy(u->rnti, NR_MAC_TEST_DRB_LCID); queued < SIM_FULL_BUFFER_BYTES;
-           queued += SIM_SDU_BYTES)
+           queued += SIM_SDU_BYTES) {
         nr_mac_test_dl_data_req(u->rnti, SIM_SDU_BYTES);
+        r->c.dl_offered_bytes += count ? SIM_SDU_BYTES : 0;
+      }
     } else if (dl->kind == SIM_TRAFFIC_PERIODIC && abs_slot % dl->period == 0) {
       nr_mac_test_dl_data_req(u->rnti, dl->bytes);
+      r->c.dl_offered_bytes += count ? dl->bytes : 0;
+      sim_record_packet(&r->dl_packets, abs_slot);
     }
 
     const sim_traffic_t *ul = &u->cfg->ul_traffic;
     if (ul->kind == SIM_TRAFFIC_FULL_BUFFER && u->ul_buffer < SIM_FULL_BUFFER_BYTES) {
+      r->c.ul_offered_bytes += count ? SIM_FULL_BUFFER_BYTES - u->ul_buffer : 0;
       ul_data(u, SIM_FULL_BUFFER_BYTES - u->ul_buffer);
     } else if (ul->kind == SIM_TRAFFIC_PERIODIC && abs_slot % ul->period == 0) {
-      const int k = sim_record_packet(&ue_result(phy, u)->ul_packets, abs_slot);
+      const int k = sim_record_packet(&r->ul_packets, abs_slot);
       if (u->ul_packet < 0) {
         u->ul_packet = k;
         u->ul_packet_left = ul->bytes;
       }
+      r->c.ul_offered_bytes += count ? ul->bytes : 0;
       ul_data(u, ul->bytes);
     }
   }

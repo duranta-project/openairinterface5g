@@ -20,6 +20,8 @@ ctest -R nr_schedsim                               # run all, one test each
 | `-s <name>` | scenario to run |
 | `-l` | list the scenarios |
 | `-Z <file>` | write a CSV line per transmission (see below) |
+| `-M <file>` | write the metrics as JSON (see below) |
+| `-W <slot>` | first slot of the metrics window, default the scenario's |
 | `-L <file>` | keep the OAI log in `<file>` (default: a temporary file) |
 | `-a <slots>` | scheduler advance `sl_ahead`, default 6 |
 | `-p <slots>` | L1 UL processing delay, default 1 |
@@ -30,11 +32,12 @@ The output lists each check as `PASS`, `FAIL`, `XFAIL` (a known failure) or
 `FAIL` and on `XPASS`.
 
 The CSV columns are `slot,rnti,dir,snr,snr_eff,mcs,oracle_mcs,layers,rbs,tbs,
-round,ack,la_snr,la_delta,ph,la_ph`: the SNR of the transmission
-and after HARQ combining, the MCS used and the oracle's, the decoding result,
-and the state of the MAC at the time of decoding: its link adaptation, the
-MCS cap from the last CQI report (DL), and the power headroom of the UE next
-to the one the MAC holds from the last PHR (UL, normalized to one 15 kHz RB).
+round,ack,la_snr,la_delta,ph,la_ph,energy_uj`: the SNR of the
+transmission and after HARQ combining, the MCS used and the oracle's, the
+decoding result, the state of the MAC at the time of decoding (its link
+adaptation, the MCS cap from the last CQI report (DL), and the power headroom
+of the UE next to the one the MAC holds from the last PHR (UL, normalized to
+one 15 kHz RB)), and the energy radiated for the transmission.
 
 ## What runs
 
@@ -72,10 +75,16 @@ The UE model (`phy.c`):
 - **CSI**: SSB-RSRP reports carry a fixed RSRP. CQI reports carry the wideband
   CQI of 38.214 5.2.2.1 (the highest CQI with BLER at most 10 %) for rank 1.
   Other report types abort the run.
+- **DL payload**: the test parses the MAC PDU of each PDSCH and counts the
+  RLC SDU bytes and SDU ends of the data bearer (RLC UM, 12-bit SN), to know
+  what the UE receives and when each DL packet arrives.
 - **PUSCH**: the CRC result is drawn from the same decoding model. The MAC
-  PDU carries a single-entry PHR every `phr-PeriodicTimer`, the UE's data as
-  padding (it does not reach RLC) and a padding BSR of the data left. A
-  retransmission carries the PDU of the first transmission.
+  PDU carries a single-entry PHR every `phr-PeriodicTimer`, the UE's data and
+  a padding BSR of the data left. The data is a queue of RLC SDUs (the UE's
+  packets, or 1500 bytes with a full buffer) sent as RLC UM PDUs with a 12-bit
+  SN, each in a MAC subPDU: it counts their headers, but the PDU carries the
+  data as padding (it does not reach RLC). A retransmission carries the PDU of
+  the first transmission.
 - **SR**: UL data arriving in an empty buffer triggers a regular BSR; the UE
   sends a positive SR at each SR occasion until a PUSCH carries the BSR.
 - **UL power**: the scenario gives the SNR of a PUSCH without closed-loop
@@ -92,6 +101,54 @@ waiting for feedback, to pair PDSCHs with HARQ processes and order the
 HARQ-ACK bits; the TPC of the UL DCI, which the UE would decode; the CSI and
 PHR configuration; and the link adaptation state, for the CSV. Everything
 else goes through FAPI.
+
+## Metrics
+
+To measure the impact of a scheduler change, each run prints its metrics and,
+with `-M`, writes them as JSON. They count from the start of the metrics
+window to the end of the run: slot 0, unless the scenario starts it after its
+initial convergence, or `-W` does. `compare_metrics.py` prints the differences
+between two such files:
+
+```bash
+./tests/nrschedsim/nr_schedsim -s steady_hi -M before.json
+# change the scheduler, rebuild
+./tests/nrschedsim/nr_schedsim -s steady_hi -M after.json
+../tests/nrschedsim/compare_metrics.py before.json after.json --threshold 1
+```
+
+Per UE and direction, and summed over the cell:
+
+| Metric | Meaning |
+|---|---|
+| `offered_bytes` | data the traffic model generated (full buffer: whatever kept the buffer full) |
+| `delivered_bytes` | user data received in decoded TBs: RLC SDU bytes of the DRB, without MAC and RLC headers |
+| `tb_bytes`, `tx_bytes` | TBS of the decoded transmissions, and of all, retransmissions included |
+| `throughput_mbps` | delivered user data per second |
+| `new_tbs`, `retx`, `lost`, `first_bler`, `residual_bler` | HARQ |
+| `mean_mcs`, `mean_layers` | over first transmissions |
+| `oracle_ratio` | delivered spectral efficiency over the oracle's on the same RBs |
+| `re`, `bits_per_re` | REs used, delivered bits per RE used |
+| `energy_j`, `energy_nj_per_bit` | radiated energy: the gNB's on PDSCH (DL), the UE's on PUSCH and PUCCH (UL) |
+| `latency` | of periodic traffic, from arrival to the decoding of the TB with the packet's last byte: mean, 95th percentile, maximum, undelivered; of the cell, over all the UEs' packets |
+
+Per UE also the PUCCHs, positive SRs, CSI reports and PHRs it sent. For the
+cell:
+
+| Metric | Meaning |
+|---|---|
+| `dl_spectral_efficiency`, `ul_spectral_efficiency` | delivered bits per second and Hz of the carrier, over all slots |
+| `dl_bits_per_available_re`, `ul_bits_per_available_re` | delivered bits per RE of the carrier in DL (UL) symbols |
+| `dl_utilization`, `ul_utilization` | PDSCH (PUSCH) REs over the REs of DL (UL) symbols |
+| `dl_fairness`, `ul_fairness` | Jain's index of the throughput of the full-buffer UEs |
+| `gnb_energy_j`, `gnb_power_w`, `gnb_energy_nj_per_bit` | radiated on PDSCH, PDCCH, SSB and CSI-RS |
+| `ue_energy_j`, `ue_energy_nj_per_bit` | radiated by all UEs, per delivered UL bit |
+| `dl_dci`, `ul_dci`, `cces` | PDCCH load |
+| `pdcch_re_share`, `ssb_re_share`, `csirs_re_share` | control and reference signal REs over all radiated DL REs |
+
+The energy model: the gNB radiates 43 dBm over the whole carrier, the same
+power on every RE it uses. The UE radiates what its power control asks for
+on the PUSCH's RBs (on PUCCH, without closed-loop adjustment), at most 23 dBm.
 
 ## Checks
 
@@ -146,8 +203,8 @@ Known failures, reported as `XFAIL`:
 ## Adding a scenario
 
 A scenario (`scenarios.c`) sets the number of slots, the seed, the UEs (SNR
-and headroom traces, traffic, forced failures), the bounds of its checks and a
-check function. The check function
-reads the per-transmission results (`results.h`) and reports with
-`sim_check()`, or `sim_check_xfail()` for a known failure with its reason. Add
-the scenario name to the `foreach` in `CMakeLists.txt` to run it in ctest.
+and headroom traces, traffic, forced failures), the metrics window, the bounds
+of its checks and a check function. The check function reads the
+per-transmission results (`results.h`) and reports with `sim_check()`, or
+`sim_check_xfail()` for a known failure with its reason. Add the scenario name
+to the `foreach` in `CMakeLists.txt` to run it in ctest.
