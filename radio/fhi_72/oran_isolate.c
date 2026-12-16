@@ -30,6 +30,14 @@
 #ifdef OAI_MPLANE
 #include "mplane/init-mplane.h"
 #include "mplane/connect-mplane.h"
+
+#define MPLANE_ASSERT_FATAL(cond, ru_session_list, fmt, args...) \
+  do {                                                           \
+    if (!(cond)) {                                               \
+      disconnect_mplane(ru_session_list);                        \
+      AssertFatal(false, fmt, ##args);                           \
+    }                                                            \
+  } while (0)
 #endif
 
 /* fh_init/fh_config are kept until trx_oran_start() initializes xran from the FH thread */
@@ -263,10 +271,7 @@ static oran_eth_state_t *oran_fhi72_configure(split7_config_t *s7cfg)
     ru_ready[i] = false;
   }
 
-  if (!all_ok) {
-    disconnect_mplane(ru_session_list);
-    AssertFatal(false, "[MPLANE] Stopping M-plane.\n");
-  }
+  MPLANE_ASSERT_FATAL(all_ok, ru_session_list, "[MPLANE] Stopping M-plane.\n");
 
   while (true) {
     sleep(1);
@@ -294,7 +299,7 @@ static oran_eth_state_t *oran_fhi72_configure(split7_config_t *s7cfg)
   eth->mplane_priv = ru_session_list;
 
   success = get_xran_config(ru_session_list, s7cfg, fh_init, fh_config);
-  AssertFatal(success, "[MPLANE] Cannot configure xran with M-plane info.\n");
+  MPLANE_ASSERT_FATAL(success, ru_session_list, "[MPLANE] Cannot configure xran with M-plane info.\n");
 #else
   success = get_xran_config(NULL, s7cfg, fh_init, fh_config);
   AssertFatal(success, "cannot get configuration for xran\n");
@@ -410,12 +415,21 @@ static void *split7_thread(void *param)
   free(arg);
 
   // fatal: the loop below blocks on slots signalled by xran
-  AssertFatal(trx_oran_start(eth) == 0, "Could not start the O-RAN 7.2 fronthaul\n");
+  int ret_start = trx_oran_start(eth);
+#ifdef OAI_MPLANE
+  MPLANE_ASSERT_FATAL(ret_start == 0, eth->mplane_priv, "Could not start the O-RAN 7.2 CUSM\n");
+#else
+  AssertFatal(ret_start == 0, "Could not start the O-RAN 7.2 CUS\n");
+#endif
 
   wait_sync("split7_thread");
 
   int ret_loader = load_nrLDPC_coding_interface(NULL, &gNB->nrLDPC_coding_interface, 16 * gNB->max_nb_pusch);
+#ifdef OAI_MPLANE
+  MPLANE_ASSERT_FATAL(ret_loader == 0, eth->mplane_priv, "error loading LDPC library\n");
+#else
   AssertFatal(ret_loader == 0, "error loading LDPC library\n");
+#endif
 
   // xran accepts U-plane and sends C-plane only from an SFN wrap on (tti_to_phy_cb()): drop slots until frame 0, slot 0
   oai_xran_slot_t w;
