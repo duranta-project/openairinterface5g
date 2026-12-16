@@ -115,3 +115,28 @@ int sim_observe_csi_reports(const NR_UE_info_t *UE, int frame, int slot, int slo
   }
   return n;
 }
+
+void sim_observe_slot_symbols(const nr_cell_sched_t *cell, int slot, int *dl_symbols, int *ul_symbols)
+{
+  const frame_structure_t *fs = &cell->frame_structure;
+  if (fs->frame_type == FDD) {
+    *dl_symbols = NR_SYMBOLS_PER_SLOT;
+    *ul_symbols = NR_SYMBOLS_PER_SLOT;
+    return;
+  }
+  const tdd_bitmap_t *b = &fs->period_cfg.tdd_slot_bitmap[slot % fs->numb_slots_period];
+  switch (b->slot_type) {
+    case TDD_NR_DOWNLINK_SLOT:
+      *dl_symbols = NR_SYMBOLS_PER_SLOT;
+      *ul_symbols = 0;
+      break;
+    case TDD_NR_UPLINK_SLOT:
+      *dl_symbols = 0;
+      *ul_symbols = NR_SYMBOLS_PER_SLOT;
+      break;
+    default:
+      *dl_symbols = b->num_dl_symbols;
+      *ul_symbols = b->num_ul_symbols;
+      break;
+  }
+}

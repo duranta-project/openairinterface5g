@@ -81,4 +81,7 @@ typedef struct {
 /* CSI reports due in frame.slot, in the order of the UCI payload. */
 int sim_observe_csi_reports(const NR_UE_info_t *UE, int frame, int slot, int slots_per_frame, sim_csi_report_view_t *out, int max);
 
+/* DL and UL symbols of a slot of the cell's TDD pattern. */
+void sim_observe_slot_symbols(const nr_cell_sched_t *cell, int slot, int *dl_symbols, int *ul_symbols);
+
 #endif

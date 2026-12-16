@@ -21,12 +21,17 @@ typedef struct {
   int table;
   int layers;
   int rbs;
+  int symbols;
   uint32_t tbs;
+  /* User data the TB carries: the DRB's RLC SDU bytes (DL) or the UE's data
+   * bytes (UL), without MAC and RLC headers, CEs and padding */
+  uint32_t payload_bytes;
   double snr_db; /* SNR of the slot, before HARQ combining */
   int oracle_mcs; /* at snr_db */
   /* expected spectral efficiency of the oracle MCS on these resources:
    * efficiency x (1 - first-transmission BLER) x layers x rbs */
   double oracle_eff;
+  double energy_j; /* radiated by the gNB (PDSCH) or the UE (PUSCH) */
   bool fail;
   bool lost; /* failed in the last allowed round: the TB is lost */
   /* PUSCH: power the UE would have needed beyond its maximum, dB, 0 if none */
@@ -44,6 +49,7 @@ typedef struct {
 typedef struct {
   int arrival;
   int sent;
+  int delivered; /* decoded with its last byte, -1 if never */
 } sim_packet_t;
 
 typedef struct {
@@ -52,18 +58,52 @@ typedef struct {
   int cap;
 } sim_packet_list_t;
 
+/* Counters of a UE from the start of the metrics window on. */
+typedef struct {
+  uint64_t dl_offered_bytes; /* queued in RLC */
+  uint64_t ul_offered_bytes; /* arrived in the UE's buffer */
+  int pucch; /* PUCCHs sent */
+  int sr; /* positive SRs */
+  int csi_reports; /* CSI reports sent */
+  int phr; /* PHRs sent */
+  double pucch_energy_j; /* radiated by the UE on PUCCH */
+} sim_ue_counters_t;
+
 typedef struct {
   uint16_t rnti;
   sim_dir_result_t dl;
   sim_dir_result_t ul;
+  sim_packet_list_t dl_packets;
   sim_packet_list_t ul_packets;
   int sr_sent; /* SR occasions with a positive SR */
+  sim_ue_counters_t c;
 } sim_ue_result_t;
+
+/* Counters of the cell from the start of the metrics window on. */
+typedef struct {
+  uint64_t dl_re_avail; /* REs of the carrier in DL symbols */
+  uint64_t ul_re_avail; /* REs of the carrier in UL symbols */
+  uint64_t re_pdsch; /* PDSCH REs, any RNTI, counted once per RB and symbol */
+  uint64_t re_pusch; /* PUSCH REs, counted per UE */
+  uint64_t re_pdcch;
+  uint64_t re_ssb;
+  uint64_t re_csirs;
+  int dl_dci;
+  int ul_dci;
+  int cces;
+  double gnb_energy_j; /* radiated on all DL channels */
+} sim_cell_counters_t;
 
 typedef struct {
   int num_ues;
   sim_ue_result_t ue[SIM_MAX_UES];
   int ue_context_release_requests;
+  /* run parameters the metrics need */
+  int slots;
+  int metrics_from; /* first slot of the metrics window */
+  int n_rb;
+  int mu;
+  sim_cell_counters_t c;
 } sim_result_t;
 
 void sim_record_tx(sim_dir_result_t *d, const sim_tx_t *tx);

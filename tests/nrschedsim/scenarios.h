@@ -93,6 +93,8 @@ typedef struct sim_scenario {
   uint64_t seed;
   int num_ues;
   sim_ue_cfg_t ue[SIM_MAX_UES];
+  /* First slot of the metrics window, after the initial convergence */
+  int metrics_from;
   /* Bounds of the scenario's convergence or latency checks */
   int max_slots;
   int max_tbs;

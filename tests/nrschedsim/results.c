@@ -28,7 +28,7 @@ int sim_record_packet(sim_packet_list_t *l, int arrival)
     l->p = realloc(l->p, l->cap * sizeof(*l->p));
     AssertFatal(l->p != NULL, "out of memory\n");
   }
-  l->p[l->n] = (sim_packet_t){.arrival = arrival, .sent = -1};
+  l->p[l->n] = (sim_packet_t){.arrival = arrival, .sent = -1, .delivered = -1};
   return l->n++;
 }
 

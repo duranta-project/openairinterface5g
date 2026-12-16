@@ -25,6 +25,7 @@
 #include "executables/nr-uesoftmodem.h"
 #include "executables/softmodem-common.h"
 #include "invariants.h"
+#include "metrics.h"
 #include "observe.h"
 #include "phy.h"
 #include "results.h"
@@ -242,6 +243,8 @@ typedef struct {
   const char *scenario;
   const char *csv;
   const char *log;
+  const char *metrics;
+  int metrics_from; /* -1: the scenario's */
   int sl_ahead;
   int ul_proc;
   bool verbose;
@@ -276,7 +279,9 @@ static int run(const sim_scenario_t *s, const sim_options_t *opt)
   AssertFatal(!opt->csv || csv, "cannot open %s\n", opt->csv);
   const int slots_per_frame = 10 << mu;
   sim_phy_t *phy = calloc_or_fail(1, sizeof(*phy));
-  sim_phy_init(phy, s, t.mac, slots_per_frame, t.cell->dl_bler.harq_round_max, &result, csv);
+  result.metrics_from = opt->metrics_from >= 0 ? opt->metrics_from : s->metrics_from;
+  AssertFatal(result.metrics_from < s->slots, "metrics window starts after the run\n");
+  sim_phy_init(phy, s, t.mac, t.cell, n_rb, slots_per_frame, t.cell->dl_bler.harq_round_max, &result, csv);
 
   /* Indications of UL slot m reach the MAC before it schedules slot
    * m + ul_proc + sl_ahead: the L1 decodes slot m during ul_proc slots while
@@ -329,6 +334,22 @@ static int run(const sim_scenario_t *s, const sim_options_t *opt)
   }
   printf("  log: %d MAC errors, %d other errors, %d warnings\n", lc.mac_errors, lc.other_errors, lc.warnings);
 
+  uint32_t fb_dl = 0, fb_ul = 0;
+  for (int i = 0; i < s->num_ues; i++) {
+    fb_dl |= (s->ue[i].dl_traffic.kind == SIM_TRAFFIC_FULL_BUFFER) << i;
+    fb_ul |= (s->ue[i].ul_traffic.kind == SIM_TRAFFIC_FULL_BUFFER) << i;
+  }
+  sim_metrics_t *metrics = calloc_or_fail(1, sizeof(*metrics));
+  sim_compute_metrics(&result, fb_dl, fb_ul, metrics);
+  sim_print_metrics(metrics, stdout);
+  if (opt->metrics) {
+    FILE *f = fopen(opt->metrics, "w");
+    AssertFatal(f != NULL, "cannot open %s\n", opt->metrics);
+    sim_write_metrics_json(metrics, s->name, s->seed, f);
+    fclose(f);
+  }
+  free(metrics);
+
   sim_report_t rep = {0};
   const sim_phy_errors_t *e = &phy->err;
   sim_check(&rep, "tx_data_matches_pdsch", e->tx_data_mismatch == 0, "%d mismatches", e->tx_data_mismatch);
@@ -365,6 +386,8 @@ static void usage(void)
       "  -s <name>    scenario (default steady_hi)\n"
       "  -l           list scenarios\n"
       "  -Z <file>    per-transmission CSV trace\n"
+      "  -M <file>    write the metrics as JSON\n"
+      "  -W <slot>    first slot of the metrics window (default: the scenario's)\n"
       "  -L <file>    keep the OAI log in <file>\n"
       "  -a <slots>   scheduler advance sl_ahead (default 6, as RU sl_ahead)\n"
       "  -p <slots>   L1 UL processing delay (default 1)\n"
@@ -385,9 +408,9 @@ int main(int argc, char **argv)
   if ((uniqCfg = load_configmodule(argc + 2, cfg_argv, CONFIG_ENABLECMDLINEONLY)) == NULL)
     return 1;
 
-  sim_options_t opt = {.scenario = "steady_hi", .sl_ahead = 6, .ul_proc = 1};
+  sim_options_t opt = {.scenario = "steady_hi", .sl_ahead = 6, .ul_proc = 1, .metrics_from = -1};
   int c;
-  while ((c = getopt(argc, argv, "a:hlL:p:s:vZ:")) != -1) {
+  while ((c = getopt(argc, argv, "a:hlL:M:p:s:vW:Z:")) != -1) {
     switch (c) {
       case 'a':
         opt.sl_ahead = atoi(optarg);
@@ -397,6 +420,12 @@ int main(int argc, char **argv)
         return 0;
       case 'L':
         opt.log = optarg;
+        break;
+      case 'M':
+        opt.metrics = optarg;
+        break;
+      case 'W':
+        opt.metrics_from = atoi(optarg);
         break;
       case 'p':
         opt.ul_proc = atoi(optarg);
