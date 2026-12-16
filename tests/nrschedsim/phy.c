@@ -34,6 +34,8 @@
 /* gNB transmit power over the whole carrier, dBm, spread evenly over its
  * REs: the energy metric counts radiated REs. */
 #define SIM_GNB_POWER_DBM 43
+/* SINR loss of a PDSCH with more layers than the channel's rank, dB */
+#define SIM_RANK_MISMATCH_DB 30.0
 
 static bool in_window_metrics(const sim_phy_t *phy, int slot)
 {
@@ -89,12 +91,82 @@ static sim_ue_result_t *ue_result(sim_phy_t *phy, const sim_ue_t *u)
   return &phy->result->ue[u - phy->ue];
 }
 
+static int ue_rank(const sim_ue_t *u)
+{
+  return u->cfg->rank > 0 ? u->cfg->rank : 1;
+}
+
 /* Transmit power of the UE over `rbs` RBs with closed-loop adjustment f_db,
  * capped at Pcmax, dBm. */
 static double ue_power_dbm(const sim_phy_t *phy, const sim_ue_t *u, int slot, int rbs, double f_db)
 {
   const double p = SIM_PCMAX_DBM - ul_headroom(u, slot) + 10 * log10(rbs << phy->mu) + f_db;
   return min(p, (double)SIM_PCMAX_DBM);
+}
+
+/* RBs and symbols of a PDSCH or PUSCH, and its layers. */
+typedef struct {
+  uint16_t rnti;
+  int rb0;
+  int nrb;
+  int sym0;
+  int nsym;
+  int layers;
+} sim_alloc_t;
+
+static bool alloc_overlap(const sim_alloc_t *a, const sim_alloc_t *b)
+{
+  return a->rb0 < b->rb0 + b->nrb && b->rb0 < a->rb0 + a->nrb && a->sym0 < b->sym0 + b->nsym && b->sym0 < a->sym0 + a->nsym;
+}
+
+/* SINR of allocation `a` of UE u at SNR snr_db, expressed as the SNR the UE
+ * would need alone for the same per-layer SINR. UEs co-scheduled on the same
+ * RBs (MU-MIMO) interfere, fully in the same beam and attenuated by the
+ * isolation in a different one. In DL the gNB's power is shared by all
+ * layers on the RBs: *power_share is a's share. In UL each UE has its own
+ * power: another UE interferes with the SNR power control gives it. Counts
+ * the co-scheduled UEs in *mu_ues. */
+static double mu_sinr_db(sim_phy_t *phy,
+                         int slot,
+                         bool ul,
+                         const sim_ue_t *u,
+                         double snr_db,
+                         const sim_alloc_t *a,
+                         const sim_alloc_t *all,
+                         int n,
+                         int *mu_ues,
+                         double *power_share)
+{
+  int total_layers = a->layers;
+  double interference = 0;
+  int same_beam_ues = 0;
+  *mu_ues = 0;
+  *power_share = 1;
+  for (int i = 0; i < n; i++) {
+    const sim_alloc_t *b = &all[i];
+    if (b == a || b->rnti == a->rnti || !alloc_overlap(a, b))
+      continue;
+    const sim_ue_t *v = NULL;
+    for (int k = 0; k < phy->scenario->num_ues; k++)
+      if (phy->ue[k].rnti == b->rnti)
+        v = &phy->ue[k];
+    const bool same_beam = !v || v->cfg->beam == u->cfg->beam;
+    const double leak = same_beam ? 1.0 : pow(10, -phy->mu_isolation_db / 10);
+    same_beam_ues += same_beam;
+    interference += ul ? (v ? pow(10, (ul_snr(v, slot) + v->ul_f_db) / 10) : 1) * leak : b->layers * leak;
+    total_layers += b->layers;
+    (*mu_ues)++;
+  }
+  if (*mu_ues == 0)
+    return snr_db;
+  if (in_window_metrics(phy, slot))
+    phy->result->c.mu_same_beam += same_beam_ues > 0;
+  if (ul)
+    return snr_db - 10 * log10(1 + interference);
+  *power_share = (double)a->layers / total_layers;
+  const double noise = pow(10, -snr_db / 10);
+  const double sinr = (double)a->layers / (noise * total_layers + interference);
+  return 10 * log10(sinr);
 }
 
 void sim_phy_init(sim_phy_t *phy,
@@ -115,6 +187,7 @@ void sim_phy_init(sim_phy_t *phy,
   phy->slots_per_frame = slots_per_frame;
   phy->mu = __builtin_ctz(slots_per_frame / 10);
   phy->harq_round_max = harq_round_max;
+  phy->mu_isolation_db = s->mu_isolation_db > 0 ? s->mu_isolation_db : SIM_DEFAULT_MU_ISOLATION_DB;
   phy->re_power_w = dbm_to_w(SIM_GNB_POWER_DBM) / (n_rb * NR_NB_SC_PER_RB);
   phy->symbol_s = 1e-3 / (NR_SYMBOLS_PER_SLOT << phy->mu);
   r->slots = s->slots;
@@ -133,15 +206,33 @@ void sim_phy_init(sim_phy_t *phy,
     r->ue[i].rnti = u->rnti;
   }
   if (csv)
-    fprintf(csv, "slot,rnti,dir,snr,snr_eff,mcs,oracle_mcs,layers,rbs,tbs,round,ack,la_snr,la_delta,ph,la_ph,energy_uj\n");
+    fprintf(csv, "slot,rnti,dir,snr,snr_eff,mcs,oracle_mcs,layers,rbs,tbs,round,ack,la_snr,la_delta,ph,la_ph,mu_ues,energy_uj\n");
 }
 
-/* Fill the oracle fields of a transmission. */
-static void set_oracle(const sim_phy_t *phy, sim_tx_t *tx)
+/* Fill the oracle fields of a transmission: the MCS for its layers at its
+ * SINR, and the efficiency of the best rank, up to max_layers, for the UE
+ * alone at the channel SNR su_snr_db. */
+static void set_oracle(const sim_phy_t *phy, sim_tx_t *tx, double su_snr_db, int max_layers)
 {
   tx->oracle_mcs = sim_oracle_mcs(&phy->link, tx->table, tx->layers, tx->snr_db);
-  const double p = sim_fail_probability(&phy->link, tx->table, tx->oracle_mcs, tx->layers, tx->snr_db, 0);
-  tx->oracle_eff = sim_mcs_efficiency(tx->table, tx->oracle_mcs) * (1 - p) * tx->layers * tx->rbs;
+  tx->oracle_eff = -1;
+  for (int l = 1; l <= max_layers; l++) {
+    const int mcs = sim_oracle_mcs(&phy->link, tx->table, l, su_snr_db);
+    const double p = sim_fail_probability(&phy->link, tx->table, mcs, l, su_snr_db, 0);
+    const double eff = sim_mcs_efficiency(tx->table, mcs) * (1 - p) * l * tx->rbs;
+    if (eff > tx->oracle_eff) {
+      tx->oracle_eff = eff;
+      tx->oracle_layers = l;
+    }
+  }
+}
+
+/* Layers the oracle may use in DL: the channel's rank, within the cell's
+ * configuration. */
+static int dl_max_layers(const sim_phy_t *phy, const sim_ue_t *u)
+{
+  const int cell = phy->scenario->cell.max_layers > 0 ? phy->scenario->cell.max_layers : 1;
+  return min(cell, ue_rank(u));
 }
 
 /* Draw the decoding result of a transmission and record it. */
@@ -179,7 +270,7 @@ static bool decode(sim_phy_t *phy, sim_ue_t *u, bool ul, sim_tx_t *tx)
       fprintf(phy->csv, ",%.1f,%d", ul_headroom(u, tx->slot) - u->ul_f_db, la.ul_ph);
     else
       fprintf(phy->csv, ",,");
-    fprintf(phy->csv, ",%.3f\n", tx->energy_j * 1e6);
+    fprintf(phy->csv, ",%d,%.3f\n", tx->mu_ues, tx->energy_j * 1e6);
   }
   return tx->fail;
 }
@@ -331,6 +422,9 @@ static void dl_slot(sim_phy_t *phy, int abs_slot, const NR_Sched_Rsp_t *rsp)
   dl_counters(phy, abs_slot, rsp);
   const nfapi_nr_dl_tti_pdsch_pdu_rel15_t *pdsch[SIM_MAX_UES] = {0};
   const uint8_t *payload[SIM_MAX_UES] = {0};
+  sim_alloc_t alloc[SIM_MAX_UES];
+  int ue_alloc[SIM_MAX_UES];
+  int n_alloc = 0;
   const nfapi_nr_dl_tti_request_body_t *dl = &rsp->DL_req.dl_tti_request_body;
   for (int i = 0; i < dl->nPDUs; i++) {
     if (dl->dl_tti_pdu_list[i].PDUType != NFAPI_NR_DL_TTI_PDSCH_PDU_TYPE)
@@ -348,9 +442,19 @@ static void dl_slot(sim_phy_t *phy, int abs_slot, const NR_Sched_Rsp_t *rsp)
     if (!u)
       continue;
     const int idx = u - phy->ue;
-    phy->err.pdsch_harq_mismatch += pdsch[idx] != NULL; /* one TB per UE and slot */
+    if (pdsch[idx]) {
+      phy->err.pdsch_harq_mismatch++; /* one TB per UE and slot */
+      continue;
+    }
     pdsch[idx] = p;
     payload[idx] = tx_data_ok ? data : NULL;
+    ue_alloc[idx] = n_alloc;
+    alloc[n_alloc++] = (sim_alloc_t){.rnti = p->rnti,
+                                     .rb0 = p->BWPStart + p->rbStart,
+                                     .nrb = p->rbSize,
+                                     .sym0 = p->StartSymbolIndex,
+                                     .nsym = p->NrOfSymbols,
+                                     .layers = p->nrOfLayers};
   }
 
   for (int i = 0; i < phy->scenario->num_ues; i++) {
@@ -386,6 +490,12 @@ static void dl_slot(sim_phy_t *phy, int abs_slot, const NR_Sched_Rsp_t *rsp)
           dl_payload(payload[i], p->TBSize[0], &bytes, &ends);
         first_packet = dl_sent(phy, u, abs_slot, ends);
       }
+      const double snr = dl_snr(u, abs_slot);
+      int mu_ues;
+      double power_share;
+      double sinr = mu_sinr_db(phy, abs_slot, false, u, snr, &alloc[ue_alloc[i]], alloc, n_alloc, &mu_ues, &power_share);
+      if (p->nrOfLayers > ue_rank(u))
+        sinr -= SIM_RANK_MISMATCH_DB;
       *h = (sim_dl_harq_t){
           .paired = true,
           .waiting = true,
@@ -404,11 +514,14 @@ static void dl_slot(sim_phy_t *phy, int abs_slot, const NR_Sched_Rsp_t *rsp)
                   .symbols = p->NrOfSymbols,
                   .tbs = p->TBSize[0],
                   .payload_bytes = bytes,
-                  .snr_db = dl_snr(u, abs_slot),
-                  .energy_j = (double)p->rbSize * NR_NB_SC_PER_RB * p->NrOfSymbols * phy->re_power_w * phy->symbol_s,
+                  .snr_db = sinr,
+                  .mu_ues = mu_ues,
+                  .energy_j = (double)p->rbSize * NR_NB_SC_PER_RB * p->NrOfSymbols * phy->re_power_w * phy->symbol_s * power_share,
               },
       };
-      set_oracle(phy, &h->tx);
+      set_oracle(phy, &h->tx, snr, dl_max_layers(phy, u));
+      if (in_window_metrics(phy, abs_slot))
+        phy->result->c.pdsch_mu += mu_ues > 0;
     }
     phy->err.pdsch_harq_mismatch += pdsch[i] && !paired;
   }
@@ -447,6 +560,31 @@ static void put_bits(uint8_t *payload, int pos, int len, uint32_t value)
   }
 }
 
+/* Rank and CQI a UE reports: of the ranks the report allows, up to the
+ * channel's rank, the one with the highest throughput (layers x CQI
+ * efficiency), the lowest of equal ones; the lowest allowed rank if none is
+ * within the channel's. Returns the rank. */
+static int select_rank(const sim_phy_t *phy, const sim_ue_t *u, const sim_csi_report_view_t *v, double snr_db, int *cqi)
+{
+  int best = 1;
+  double best_eff = -1;
+  *cqi = 0;
+  for (int r = 1; r <= 8; r++) {
+    if (!(v->ri_restriction & (1 << (r - 1))))
+      continue;
+    if (r > ue_rank(u) && best_eff >= 0)
+      break;
+    const int c = sim_cqi(&phy->link, v->cqi_table, r, snr_db);
+    const double eff = r * sim_cqi_efficiency(v->cqi_table, c);
+    if (eff > best_eff) {
+      best = r;
+      best_eff = eff;
+      *cqi = c;
+    }
+  }
+  return best;
+}
+
 /* CSI part 1 of the reports due in abs_slot, TS 38.212 6.3.1.1.2. Returns
  * its length in bits, and the number of reports in *reports. */
 static int csi_payload(sim_phy_t *phy, sim_ue_t *u, const NR_UE_info_t *UE, int abs_slot, uint8_t *payload, int *reports)
@@ -475,13 +613,29 @@ static int csi_payload(sim_phy_t *phy, sim_ue_t *u, const NR_UE_info_t *UE, int 
           pos += v->diff_rsrp_bitlen; /* differential RSRP 0: same as the strongest */
         break;
       case SIM_CSI_CQI: {
-        /* rank 1, CRI, LI and PMI 0: CRI, RI, LI, zero padding, PMI, CQI */
+        /* CRI, RI, LI, zero padding, PMI, CQI; CRI and LI 0, the PMI is the
+         * UE's beam */
+        int cqi;
+        const int r = select_rank(phy, u, v, dl_snr(u, abs_slot), &cqi);
+        int ri_index = 0;
+        for (int k = 1; k < r; k++)
+          ri_index += (v->ri_restriction >> (k - 1)) & 1;
+        const int li = v->li_bitlen[r - 1];
+        const int x1 = v->pmi_x1_bitlen[r - 1];
+        const int x2 = v->pmi_x2_bitlen[r - 1];
+        const int cqi_bits = v->cqi_bitlen[r - 1];
+        AssertFatal(cqi_bits == 4, "UE %04x: %d CQI bits, only wideband CQI of one TB modelled\n", u->rnti, cqi_bits);
         const int start = pos;
-        pos += v->cri_bitlen + v->ri_bitlen + v->li_bitlen;
-        pos += v->bitlen - (v->cri_bitlen + v->ri_bitlen + v->li_bitlen + v->pmi_bitlen + v->cqi_bitlen);
-        pos += v->pmi_bitlen;
-        AssertFatal(v->cqi_bitlen == 4, "UE %04x: %d CQI bits, only wideband CQI of one TB modelled\n", u->rnti, v->cqi_bitlen);
-        put_bits(payload, pos, 4, sim_cqi(&phy->link, v->cqi_table, 1, dl_snr(u, abs_slot)));
+        pos += v->cri_bitlen;
+        put_bits(payload, pos, v->ri_bitlen, ri_index);
+        pos += v->ri_bitlen + li;
+        pos += v->bitlen - (v->cri_bitlen + v->ri_bitlen + li + x1 + x2 + cqi_bits);
+        const uint32_t pmi = u->cfg->beam;
+        put_bits(payload, pos, x1, x2 < 32 ? (pmi >> x2) & ((1u << x1) - 1) : 0);
+        pos += x1;
+        put_bits(payload, pos, x2, pmi & ((1u << x2) - 1));
+        pos += x2;
+        put_bits(payload, pos, 4, cqi);
         pos += 4;
         AssertFatal(pos - start == v->bitlen, "CSI report length\n");
         break;
@@ -705,7 +859,13 @@ static uint8_t *ul_mac_pdu(const sim_ul_harq_t *h, uint32_t size)
   return pdu;
 }
 
-static void pusch(sim_phy_t *phy, int abs_slot, const nfapi_nr_pusch_pdu_t *pdu, sim_ul_ind_t *ind)
+static void pusch(sim_phy_t *phy,
+                  int abs_slot,
+                  const nfapi_nr_pusch_pdu_t *pdu,
+                  const sim_alloc_t *alloc,
+                  const sim_alloc_t *all,
+                  int n_all,
+                  sim_ul_ind_t *ind)
 {
   sim_ue_t *u = find_ue(phy, pdu->rnti);
   const NR_UE_info_t *UE = find_connected_nr_ue(&phy->mac->UE_info, pdu->rnti);
@@ -730,6 +890,9 @@ static void pusch(sim_phy_t *phy, int abs_slot, const nfapi_nr_pusch_pdu_t *pdu,
   if (h->round == 0)
     build_ul_pdu(phy, u, UE, abs_slot, pdu->pusch_data.tb_size, headroom - u->ul_f_db - rb_db, h);
 
+  const double snr = ul_snr(u, abs_slot) + u->ul_f_db - lack;
+  int mu_ues;
+  double power_share; /* DL only */
   sim_tx_t tx = {
       .slot = abs_slot,
       .round = h->round,
@@ -740,13 +903,16 @@ static void pusch(sim_phy_t *phy, int abs_slot, const nfapi_nr_pusch_pdu_t *pdu,
       .symbols = pdu->nr_of_symbols,
       .tbs = pdu->pusch_data.tb_size,
       .payload_bytes = h->data_bytes,
-      .snr_db = ul_snr(u, abs_slot) + u->ul_f_db - lack,
+      .snr_db = mu_sinr_db(phy, abs_slot, true, u, snr, alloc, all, n_all, &mu_ues, &power_share),
+      .mu_ues = mu_ues,
       .power_lack_db = lack,
       .energy_j = dbm_to_w(ue_power_dbm(phy, u, abs_slot, pdu->rb_size, u->ul_f_db)) * pdu->nr_of_symbols * phy->symbol_s,
   };
-  set_oracle(phy, &tx);
-  if (in_window_metrics(phy, abs_slot))
+  set_oracle(phy, &tx, snr, pdu->nrOfLayers);
+  if (in_window_metrics(phy, abs_slot)) {
     phy->result->c.re_pusch += (uint64_t)pdu->rb_size * NR_NB_SC_PER_RB * pdu->nr_of_symbols;
+    phy->result->c.pusch_mu += mu_ues > 0;
+  }
   const bool fail = decode(phy, u, true, &tx);
   if (!fail)
     packets_delivered(&ue_result(phy, u)->ul_packets, h->first_packet, h->packets, abs_slot);
@@ -783,12 +949,30 @@ void sim_phy_slot(sim_phy_t *phy, int abs_slot, const NR_Sched_Rsp_t *rsp, sim_u
   memset(ind, 0, sizeof(*ind));
   ind->frame = (abs_slot / phy->slots_per_frame) % 1024;
   ind->slot = abs_slot % phy->slots_per_frame;
+  sim_alloc_t alloc[SIM_MAX_IND_PDUS];
+  int n_alloc = 0;
   for (int i = 0; i < rsp->UL_tti_req.n_pdus; i++) {
     const nfapi_nr_ul_tti_request_number_of_pdus_t *p = &rsp->UL_tti_req.pdus_list[i];
-    if (p->pdu_type == NFAPI_NR_UL_CONFIG_PUCCH_PDU_TYPE)
+    if (p->pdu_type != NFAPI_NR_UL_CONFIG_PUSCH_PDU_TYPE)
+      continue;
+    AssertFatal(n_alloc < SIM_MAX_IND_PDUS, "too many PUSCHs\n");
+    const nfapi_nr_pusch_pdu_t *s = &p->pusch_pdu;
+    alloc[n_alloc++] = (sim_alloc_t){.rnti = s->rnti,
+                                     .rb0 = s->bwp_start + s->rb_start,
+                                     .nrb = s->rb_size,
+                                     .sym0 = s->start_symbol_index,
+                                     .nsym = s->nr_of_symbols,
+                                     .layers = s->nrOfLayers};
+  }
+  int k = 0;
+  for (int i = 0; i < rsp->UL_tti_req.n_pdus; i++) {
+    const nfapi_nr_ul_tti_request_number_of_pdus_t *p = &rsp->UL_tti_req.pdus_list[i];
+    if (p->pdu_type == NFAPI_NR_UL_CONFIG_PUCCH_PDU_TYPE) {
       pucch(phy, abs_slot, &p->pucch_pdu, ind);
-    else if (p->pdu_type == NFAPI_NR_UL_CONFIG_PUSCH_PDU_TYPE)
-      pusch(phy, abs_slot, &p->pusch_pdu, ind);
+    } else if (p->pdu_type == NFAPI_NR_UL_CONFIG_PUSCH_PDU_TYPE) {
+      pusch(phy, abs_slot, &p->pusch_pdu, &alloc[k], alloc, n_alloc, ind);
+      k++;
+    }
   }
 }
 

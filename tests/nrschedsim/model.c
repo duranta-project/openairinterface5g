@@ -138,3 +138,10 @@ int sim_cqi(const sim_link_model_t *m, int cqi_table, int layers, double snr_db)
   }
   return cqi;
 }
+
+double sim_cqi_efficiency(int cqi_table, int cqi)
+{
+  AssertFatal(cqi_table == 0 || cqi_table == 1, "CQI table %d not modelled\n", cqi_table + 1);
+  AssertFatal(cqi >= 0 && cqi <= 15, "CQI %d\n", cqi);
+  return cqi == 0 ? 0 : cqi_efficiency[cqi_table][cqi - 1];
+}

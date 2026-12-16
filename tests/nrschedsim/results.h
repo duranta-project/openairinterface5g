@@ -26,11 +26,17 @@ typedef struct {
   /* User data the TB carries: the DRB's RLC SDU bytes (DL) or the UE's data
    * bytes (UL), without MAC and RLC headers, CEs and padding */
   uint32_t payload_bytes;
-  double snr_db; /* SNR of the slot, before HARQ combining */
-  int oracle_mcs; /* at snr_db */
-  /* expected spectral efficiency of the oracle MCS on these resources:
-   * efficiency x (1 - first-transmission BLER) x layers x rbs */
+  /* SINR of the transmission before HARQ combining: the channel SNR, less
+   * the power split with and interference from co-scheduled UEs (MU-MIMO),
+   * and less 30 dB for layers beyond the rank of the channel. */
+  double snr_db;
+  int mu_ues; /* other UEs on the same RBs and symbols */
+  int oracle_mcs; /* for `layers` at snr_db */
+  /* expected spectral efficiency of the best rank and MCS for the UE alone
+   * on these resources: efficiency x (1 - first-transmission BLER) x layers
+   * x rbs, at the best number of layers oracle_layers */
   double oracle_eff;
+  int oracle_layers;
   double energy_j; /* radiated by the gNB (PDSCH) or the UE (PUSCH) */
   bool fail;
   bool lost; /* failed in the last allowed round: the TB is lost */
@@ -83,7 +89,7 @@ typedef struct {
 typedef struct {
   uint64_t dl_re_avail; /* REs of the carrier in DL symbols */
   uint64_t ul_re_avail; /* REs of the carrier in UL symbols */
-  uint64_t re_pdsch; /* PDSCH REs, any RNTI, counted once per RB and symbol */
+  uint64_t re_pdsch; /* PDSCH REs, any RNTI, counted once per MU-MIMO group */
   uint64_t re_pusch; /* PUSCH REs, counted per UE */
   uint64_t re_pdcch;
   uint64_t re_ssb;
@@ -91,6 +97,9 @@ typedef struct {
   int dl_dci;
   int ul_dci;
   int cces;
+  int pdsch_mu; /* PDSCHs sharing RBs with another UE's */
+  int pusch_mu;
+  int mu_same_beam; /* transmissions co-scheduled with a UE of the same beam */
   double gnb_energy_j; /* radiated on all DL channels */
 } sim_cell_counters_t;
 
