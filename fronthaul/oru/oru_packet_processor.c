@@ -269,14 +269,7 @@ void *init_packet_processor(int numerology,
     rte_ring_enqueue(ctx->ul_free_jobs, (void *)&ctx->ul_jobs_pool[i]);
   }
 
-  ctx->eaxcid_config = (struct xran_eaxcid_config){.mask_cuPortId = 0xF000,
-                                                   .mask_bandSectorId = 0x0F00,
-                                                   .mask_ccId = 0x00F0,
-                                                   .mask_ruPortId = 0x000F,
-                                                   .bit_cuPortId = 12,
-                                                   .bit_bandSectorId = 8,
-                                                   .bit_ccId = 4,
-                                                   .bit_ruPortId = 0};
+  ctx->eaxcid_config = (struct xran_eaxcid_config)XRAN_EAXCID_CONFIG_OAI;
 
   ctx->symbol_bitmask_length = tdd_pattern_length_slots * NR_SYMBOLS_PER_SLOT;
   for (int i = 0; i < num_dl_slots * NR_SYMBOLS_PER_SLOT + num_dl_symbols; i++) {
@@ -303,13 +296,13 @@ void set_num_bf_weights(void *context, int num_bf_weights)
 
 oru_eaxc_lists_t oru_eaxc_ru_port_lists(int prach_eaxc_offset)
 {
-  AssertFatal(prach_eaxc_offset >= 0 && prach_eaxc_offset < NUM_RU_PORT_IDS,
+  AssertFatal(prach_eaxc_offset >= 0 && prach_eaxc_offset < XRAN_NUM_RU_PORT_IDS,
               "prach_eaxc_offset %d out of range [0..%d]\n",
               prach_eaxc_offset,
-              NUM_RU_PORT_IDS - 1);
-  oru_eaxc_lists_t lists = {.key_mask = NUM_RU_PORT_IDS - 1,
-                            .num = {NUM_RU_PORT_IDS, NUM_RU_PORT_IDS, NUM_RU_PORT_IDS - prach_eaxc_offset, 0}};
-  for (int i = 0; i < NUM_RU_PORT_IDS; i++) {
+              XRAN_NUM_RU_PORT_IDS - 1);
+  oru_eaxc_lists_t lists = {.key_mask = XRAN_NUM_RU_PORT_IDS - 1,
+                            .num = {XRAN_NUM_RU_PORT_IDS, XRAN_NUM_RU_PORT_IDS, XRAN_NUM_RU_PORT_IDS - prach_eaxc_offset, 0}};
+  for (int i = 0; i < XRAN_NUM_RU_PORT_IDS; i++) {
     lists.id[ORU_EAXC_DL][i] = i;
     lists.id[ORU_EAXC_UL][i] = i;
   }
