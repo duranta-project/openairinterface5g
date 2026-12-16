@@ -68,14 +68,16 @@ typedef struct {
   int cri_ssbri_bitlen;
   int rsrp_bitlen;
   int diff_rsrp_bitlen;
-  /* SIM_CSI_CQI, fields for rank 1 */
+  /* SIM_CSI_CQI, bit lengths indexed by rank - 1 */
   int cqi_table; /* RRC enumeration, 0 = table 1 */
+  int ri_restriction; /* bit r - 1 set: rank r allowed */
   int cri_bitlen;
   int ri_bitlen;
-  int li_bitlen;
-  int pmi_bitlen;
-  int cqi_bitlen;
-  int bitlen; /* the largest over the allowed ranks, rank 1 is zero padded to it */
+  int li_bitlen[8];
+  int pmi_x1_bitlen[8];
+  int pmi_x2_bitlen[8];
+  int cqi_bitlen[8];
+  int bitlen; /* the largest over the allowed ranks, a lower rank is zero padded to it */
 } sim_csi_report_view_t;
 
 /* CSI reports due in frame.slot, in the order of the UCI payload. */

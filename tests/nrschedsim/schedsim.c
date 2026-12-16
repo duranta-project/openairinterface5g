@@ -144,8 +144,11 @@ static void phy_config_req(NR_PHY_Config_t *config)
 /* MACRLC parameter defaults of gnb_config.c, which this test does not run,
  * and one dedicated BWP over the carrier: nr_mac_add_test_ue() puts test UEs
  * on BWP 1. */
-static void apply_gnb_defaults(nr_mac_config_t *conf, int n_rb, int mu)
+static void apply_gnb_defaults(nr_mac_config_t *conf, const sim_cell_cfg_t *cell, int n_rb, int mu)
 {
+  /* DL MIMO of the scenario: cross-polarized ports, Type I single panel */
+  conf->pdsch_AntennaPorts = (nr_pdsch_AntennaPorts_t){.N1 = 1, .N2 = 1, .XP = cell->dl_ports > 0 ? cell->dl_ports : 1};
+  conf->maxMIMO_layers = cell->max_layers > 0 ? cell->max_layers : 1;
   conf->num_additional_bwps = 1;
   conf->bwp_config[0] = (nr_bwp_config_t){.id = 1, .scs = mu, .location_and_bw = PRBalloc_to_locationandbandwidth(n_rb, 0)};
   conf->first_active_bwp = 1;
@@ -263,7 +266,7 @@ static int run(const sim_scenario_t *s, const sim_options_t *opt)
   const int mu = 1;
   const int n_rb = 106;
   nr_mac_test_cell_t t = {.conf = nr_mac_test_default_mac_config(), .rlc_config = nr_mac_test_default_rlc_config()};
-  apply_gnb_defaults(&t.conf, n_rb, mu);
+  apply_gnb_defaults(&t.conf, &s->cell, n_rb, mu);
   nr_mac_test_cell_init(&t, n_rb, mu, phy_config_req);
   apply_gnb_cell_defaults(t.cell);
   /* SIB1, as the DU configures it at startup */
@@ -365,11 +368,13 @@ static int run(const sim_scenario_t *s, const sim_options_t *opt)
   sim_check(&rep,
             "no_resource_overlap",
             inv.pdsch_overlap + inv.pusch_overlap + inv.cce_overlap + inv.pucch_overlap == 0,
-            "PDSCH %d, PUSCH %d, CCE %d, PUCCH %d",
+            "PDSCH %d, PUSCH %d, CCE %d, PUCCH %d (MU-MIMO pairs: PDSCH %d, PUSCH %d)",
             inv.pdsch_overlap,
             inv.pusch_overlap,
             inv.cce_overlap,
-            inv.pucch_overlap);
+            inv.pucch_overlap,
+            inv.pdsch_mu_pairs,
+            inv.pusch_mu_pairs);
   sim_check(&rep, "harq_process_found", lc.harq_not_found == 0, "%d \"Could not find a HARQ process\"", lc.harq_not_found);
   sim_check(&rep, "no_mac_errors", lc.mac_errors == 0, "%d MAC error log lines", lc.mac_errors);
   sim_check(&rep, "no_unexpected_rrc", rrc_unexpected == 0, "%d unexpected MAC to RRC messages", rrc_unexpected);

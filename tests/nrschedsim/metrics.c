@@ -65,6 +65,7 @@ static sim_dir_metrics_t dir_metrics(const sim_dir_result_t *d, int from, int to
     m.tx_bytes += t->tbs;
     m.re += (uint64_t)t->rbs * 12 * t->symbols;
     m.energy_j += t->energy_j;
+    m.mu_tx += t->mu_ues > 0;
     m.lost += t->lost;
     oracle += t->oracle_eff;
     if (!t->fail) {
@@ -109,6 +110,7 @@ static void add_dir(sim_dir_metrics_t *sum, const sim_dir_metrics_t *m)
   sum->lost += m->lost;
   sum->re += m->re;
   sum->energy_j += m->energy_j;
+  sum->mu_tx += m->mu_tx;
   /* weighted by first transmissions, divided in finish_sum() */
   sum->first_bler += m->first_bler * m->new_tbs;
   sum->mean_mcs += m->mean_mcs * m->new_tbs;
@@ -216,6 +218,9 @@ void sim_compute_metrics(const sim_result_t *r, uint32_t full_buffer_dl, uint32_
   m->pdcch_re_share = dl_re > 0 ? c->re_pdcch / dl_re : 0;
   m->ssb_re_share = dl_re > 0 ? c->re_ssb / dl_re : 0;
   m->csirs_re_share = dl_re > 0 ? c->re_csirs / dl_re : 0;
+  m->pdsch_mu = c->pdsch_mu;
+  m->pusch_mu = c->pusch_mu;
+  m->mu_same_beam = c->mu_same_beam;
 }
 
 static void print_dir(FILE *f, const char *name, const sim_dir_metrics_t *d)
@@ -238,6 +243,8 @@ static void print_dir(FILE *f, const char *name, const sim_dir_metrics_t *d)
           d->bits_per_re,
           d->energy_j,
           d->energy_nj_per_bit);
+  if (d->mu_tx)
+    fprintf(f, ", %d MU-MIMO", d->mu_tx);
   if (d->latency.packets || d->latency.undelivered)
     fprintf(f,
             ", latency %.1f/%.1f/%.1f ms mean/p95/max, %d undelivered",
@@ -277,13 +284,17 @@ void sim_print_metrics(const sim_metrics_t *m, FILE *f)
           m->ue_energy_j,
           m->ue_energy_nj_per_bit);
   fprintf(f,
-          "    control: %d DL DCIs, %d UL DCIs, %d CCEs; DL RE share PDCCH %.3f SSB %.3f CSI-RS %.3f\n",
+          "    control: %d DL DCIs, %d UL DCIs, %d CCEs; DL RE share PDCCH %.3f SSB %.3f CSI-RS %.3f; MU-MIMO PDSCH %d PUSCH %d, "
+          "%d in the same beam\n",
           m->dl_dci,
           m->ul_dci,
           m->cces,
           m->pdcch_re_share,
           m->ssb_re_share,
-          m->csirs_re_share);
+          m->csirs_re_share,
+          m->pdsch_mu,
+          m->pusch_mu,
+          m->mu_same_beam);
 }
 
 static void json_dir(FILE *f, const char *name, const sim_dir_metrics_t *d, const char *indent)
@@ -292,7 +303,7 @@ static void json_dir(FILE *f, const char *name, const sim_dir_metrics_t *d, cons
           "%s\"%s\": {\"offered_bytes\": %llu, \"delivered_bytes\": %llu, \"tb_bytes\": %llu, \"tx_bytes\": %llu, "
           "\"new_tbs\": %d, \"retx\": %d, \"lost\": %d, \"first_bler\": %.5f, \"residual_bler\": %.5f, "
           "\"throughput_mbps\": %.4f, \"mean_mcs\": %.3f, \"mean_layers\": %.3f, \"oracle_ratio\": %.4f, "
-          "\"re\": %llu, \"bits_per_re\": %.4f, \"energy_j\": %.6f, \"energy_nj_per_bit\": %.3f, "
+          "\"re\": %llu, \"bits_per_re\": %.4f, \"energy_j\": %.6f, \"energy_nj_per_bit\": %.3f, \"mu_tx\": %d, "
           "\"latency\": {\"packets\": %d, \"undelivered\": %d, \"mean_ms\": %.3f, \"p95_ms\": %.3f, \"max_ms\": %.3f}}",
           indent,
           name,
@@ -313,6 +324,7 @@ static void json_dir(FILE *f, const char *name, const sim_dir_metrics_t *d, cons
           d->bits_per_re,
           d->energy_j,
           d->energy_nj_per_bit,
+          d->mu_tx,
           d->latency.packets,
           d->latency.undelivered,
           d->latency.mean_ms,
@@ -336,7 +348,8 @@ void sim_write_metrics_json(const sim_metrics_t *m, const char *scenario, uint64
           "    \"gnb_energy_j\": %.6f, \"gnb_power_w\": %.4f, \"gnb_energy_nj_per_bit\": %.4f,\n"
           "    \"ue_energy_j\": %.6f, \"ue_energy_nj_per_bit\": %.4f,\n"
           "    \"dl_dci\": %d, \"ul_dci\": %d, \"cces\": %d,\n"
-          "    \"pdcch_re_share\": %.5f, \"ssb_re_share\": %.5f, \"csirs_re_share\": %.5f\n  },\n",
+          "    \"pdcch_re_share\": %.5f, \"ssb_re_share\": %.5f, \"csirs_re_share\": %.5f,\n"
+          "    \"pdsch_mu\": %d, \"pusch_mu\": %d, \"mu_same_beam\": %d\n  },\n",
           m->dl_spectral_efficiency,
           m->ul_spectral_efficiency,
           m->dl_bits_per_available_re,
@@ -355,7 +368,10 @@ void sim_write_metrics_json(const sim_metrics_t *m, const char *scenario, uint64
           m->cces,
           m->pdcch_re_share,
           m->ssb_re_share,
-          m->csirs_re_share);
+          m->csirs_re_share,
+          m->pdsch_mu,
+          m->pusch_mu,
+          m->mu_same_beam);
   fprintf(f, "  \"ue\": [\n");
   for (int i = 0; i < m->num_ues; i++) {
     const sim_ue_metrics_t *u = &m->ue[i];

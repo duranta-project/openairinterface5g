@@ -105,13 +105,17 @@ int sim_observe_csi_reports(const NR_UE_info_t *UE, int frame, int slot, int slo
         .rsrp_bitlen = r->CSI_report_bitlen.rsrp_bitlen,
         .diff_rsrp_bitlen = r->CSI_report_bitlen.diff_rsrp_bitlen,
         .cqi_table = csirep->cqi_Table ? *csirep->cqi_Table : NR_CSI_ReportConfig__cqi_Table_table1,
+        .ri_restriction = b->ri_restriction,
         .cri_bitlen = b->cri_bitlen,
         .ri_bitlen = b->ri_bitlen,
-        .li_bitlen = b->li_bitlen[0],
-        .pmi_bitlen = b->pmi_x1_bitlen[0] + b->pmi_x2_bitlen[0],
-        .cqi_bitlen = b->cqi_bitlen[0],
         .bitlen = nr_get_csi_bitlen((nr_csi_report_t *)r),
     };
+    for (int k = 0; k < 8; k++) {
+      out[n - 1].li_bitlen[k] = b->li_bitlen[k];
+      out[n - 1].pmi_x1_bitlen[k] = b->pmi_x1_bitlen[k];
+      out[n - 1].pmi_x2_bitlen[k] = b->pmi_x2_bitlen[k];
+      out[n - 1].cqi_bitlen[k] = b->cqi_bitlen[k];
+    }
   }
   return n;
 }

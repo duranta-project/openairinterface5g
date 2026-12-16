@@ -458,6 +458,94 @@ static void check_bidir(const sim_scenario_t *s, const sim_result_t *r, sim_repo
     .ul_traffic = SIM_FULL_BUFFER                                                                                    \
   }
 
+/* Many UEs, 2 DL ports and up to 2 layers; half the UEs have a rank-2
+ * channel. SU-MIMO: a UE gets 2 layers when its channel has rank 2 and the
+ * oracle prefers 2 layers, never beyond its channel's rank. MU-MIMO: the
+ * scheduler co-schedules UEs, only UEs of different beams, and their TBs
+ * decode. */
+static void check_many_ue_mimo(const sim_scenario_t *s, const sim_result_t *r, sim_report_t *rep)
+{
+  int rank2_tbs = 0, rank2_two = 0, rank1_tbs = 0, rank1_two = 0;
+  int mu = 0, mu_lost = 0;
+  for (int i = 0; i < r->num_ues; i++) {
+    const sim_dir_result_t *d = &r->ue[i].dl;
+    for (int k = 0; k < d->n; k++) {
+      const sim_tx_t *t = &d->tx[k];
+      if (t->slot < WARMUP)
+        continue;
+      mu += t->mu_ues > 0;
+      mu_lost += t->mu_ues > 0 && t->lost;
+      if (t->round != 0)
+        continue;
+      if (s->ue[i].rank >= 2 && t->oracle_layers == 2) {
+        rank2_tbs++;
+        rank2_two += t->layers == 2;
+      } else if (s->ue[i].rank <= 1) {
+        rank1_tbs++;
+        rank1_two += t->layers > 1;
+      }
+    }
+  }
+  sim_check(rep,
+            "su_mimo_rank2",
+            rank2_tbs > 0 && rank2_two >= 0.9 * rank2_tbs,
+            "%d of %d TBs of rank-2 UEs with 2 layers where the oracle uses 2 (>= 90%%)",
+            rank2_two,
+            rank2_tbs);
+  sim_check(rep,
+            "su_mimo_rank1",
+            rank1_tbs > 0 && rank1_two == 0,
+            "%d of %d TBs of rank-1 UEs with 2 layers",
+            rank1_two,
+            rank1_tbs);
+  /* without MU-MIMO PDSCHs the MU checks would pass with nothing checked */
+  sim_check_xfail(rep, "mu_mimo_used", mu > 0, s->dl_xfail, "%d MU-MIMO PDSCHs", mu);
+  sim_check_xfail(rep,
+                  "mu_mimo_beams",
+                  mu > 0 && r->c.mu_same_beam == 0,
+                  s->dl_xfail,
+                  "%d of %d MU-MIMO PDSCHs/PUSCHs share a beam",
+                  r->c.mu_same_beam,
+                  mu);
+  sim_check_xfail(rep,
+                  "mu_mimo_residual_bler",
+                  mu > 0 && mu_lost <= 0.01 * mu,
+                  s->dl_xfail,
+                  "%d of %d MU-MIMO PDSCHs lost",
+                  mu_lost,
+                  mu);
+  check_no_starvation(rep, "dl", r, false, WARMUP, s->slots, 1000);
+  double eff = 0, oracle = 0;
+  int lost = 0, tbs = 0;
+  for (int i = 0; i < r->num_ues; i++) {
+    const sim_stats_t st = sim_stats(&r->ue[i].dl, WARMUP, s->slots, 0);
+    eff += st.eff;
+    oracle += st.oracle_eff;
+    lost += st.lost;
+    tbs += st.new_tbs;
+  }
+  sim_check(rep, "dl_residual_bler", lost < 0.01 * tbs, "%d of %d TBs lost (< 1%%)", lost, tbs);
+  sim_check(rep, "dl_efficiency", eff >= 0.9 * oracle, "%.2f of the oracle's best rank on the RBs used (>= 0.90)", eff / oracle);
+  int unsent = 0, n = 0;
+  for (int i = 0; i < r->num_ues; i++)
+    for (int k = 0; k < r->ue[i].ul_packets.n; k++) {
+      const sim_packet_t *p = &r->ue[i].ul_packets.p[k];
+      if (p->arrival >= s->slots - 200)
+        continue;
+      n++;
+      unsent += p->sent < 0;
+    }
+  sim_check(rep, "ul_packets_sent", n > 0 && unsent == 0, "%d of %d packets not sent", unsent, n);
+  check_no_release(rep, r);
+}
+
+/* UE i of many_ue_mimo: DL SNR 5 + 1.5 i dB, rank 2 for odd i, beam i % 4 */
+#define MIMO_UE(i_)                                                                              \
+  {                                                                                              \
+    .dl_snr = SIM_CONST(5 + 1.5 * (i_)), .ul_snr = SIM_CONST(15), .dl_traffic = SIM_FULL_BUFFER, \
+    .ul_traffic = SIM_PERIODIC(500, 40), .rank = 1 + ((i_) & 1), .beam = (i_) % 4                \
+  }
+
 #define DL_FULL_BUFFER(dl_)                                               \
   {                                                                       \
     .dl_snr = dl_, .ul_snr = SIM_CONST(20), .dl_traffic = SIM_FULL_BUFFER \
@@ -623,6 +711,35 @@ static const sim_scenario_t scenarios[] = {
                FULL_BUFFER(SIM_CONST(20), SIM_CONST(15))},
         .metrics_from = WARMUP,
         .check = check_bidir,
+    },
+    {
+        .name = "many_ue_mimo",
+        .description =
+            "16 UEs, 2 DL ports, up to 2 layers, DL full buffer 5..27.5 dB, every other UE rank 2, 4 beams, small UL packets",
+        .slots = SLOTS,
+        .seed = 13,
+        .cell = {.dl_ports = 2, .max_layers = 2},
+        .num_ues = 16,
+        .ue = {MIMO_UE(0),
+               MIMO_UE(1),
+               MIMO_UE(2),
+               MIMO_UE(3),
+               MIMO_UE(4),
+               MIMO_UE(5),
+               MIMO_UE(6),
+               MIMO_UE(7),
+               MIMO_UE(8),
+               MIMO_UE(9),
+               MIMO_UE(10),
+               MIMO_UE(11),
+               MIMO_UE(12),
+               MIMO_UE(13),
+               MIMO_UE(14),
+               MIMO_UE(15)},
+        .metrics_from = WARMUP,
+        /* the DL and UL preprocessors set dmrsPorts to (1 << layers) - 1 */
+        .dl_xfail = "the MAC never co-schedules UEs on the same RBs: it always uses the DMRS ports from 0",
+        .check = check_many_ue_mimo,
     },
 };
 

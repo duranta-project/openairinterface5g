@@ -48,5 +48,7 @@ int sim_oracle_mcs(const sim_link_model_t *m, int table, int layers, double snr_
  * efficiency decodes with BLER <= SIM_TARGET_BLER, 0 if none. `cqi_table` is
  * the RRC enumeration (0 = table 1). */
 int sim_cqi(const sim_link_model_t *m, int cqi_table, int layers, double snr_db);
+/* Spectral efficiency of a CQI (1..15) per layer, 0 for CQI 0. */
+double sim_cqi_efficiency(int cqi_table, int cqi);
 
 #endif

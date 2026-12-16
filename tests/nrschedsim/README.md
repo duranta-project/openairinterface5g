@@ -32,18 +32,21 @@ The output lists each check as `PASS`, `FAIL`, `XFAIL` (a known failure) or
 `FAIL` and on `XPASS`.
 
 The CSV columns are `slot,rnti,dir,snr,snr_eff,mcs,oracle_mcs,layers,rbs,tbs,
-round,ack,la_snr,la_delta,ph,la_ph,energy_uj`: the SNR of the
-transmission and after HARQ combining, the MCS used and the oracle's, the
+round,ack,la_snr,la_delta,ph,la_ph,mu_ues,energy_uj`: the SINR of
+the transmission and after HARQ combining, the MCS used and the oracle's, the
 decoding result, the state of the MAC at the time of decoding (its link
 adaptation, the MCS cap from the last CQI report (DL), and the power headroom
 of the UE next to the one the MAC holds from the last PHR (UL, normalized to
-one 15 kHz RB)), and the energy radiated for the transmission.
+one 15 kHz RB)), the number of other UEs on the same RBs, and the energy
+radiated for the transmission.
 
 ## What runs
 
-The cell is 106 PRB at 30 kHz SCS, TDD, in SA mode (`phy_test = 0`): the MAC
-schedules SIB1, CSI-RS and periodic CSI reports, and applies its DTX handling
-and default preprocessors as in a gNB. The MAC configuration takes the
+The cell is 106 PRB at 30 kHz SCS, TDD, in SA mode (`phy_test = 0`), with 1
+DL antenna port and 1 layer, unless the scenario sets 2 ports
+(cross-polarized) and up to 2 layers. The MAC schedules SIB1, CSI-RS and
+periodic CSI reports, and applies its DTX handling and default preprocessors
+as in a gNB. The MAC configuration takes the
 defaults of `gnb_config.c`, which the test does not run (BLER options, power
 control targets, UL inactivity), and enables CSI-RS as the CI configurations
 do. The UEs are added as with `nr_mac_add_test_ue()`, on a dedicated BWP over
@@ -72,9 +75,16 @@ The UE model (`phy.c`):
 - **HARQ-ACK**: the PDSCHs whose feedback is due in a PUCCH are decoded and
   reported in the bit order of the MAC. Format 0/1 and format 2 are filled as
   the OAI L1 fills them.
-- **CSI**: SSB-RSRP reports carry a fixed RSRP. CQI reports carry the wideband
-  CQI of 38.214 5.2.2.1 (the highest CQI with BLER at most 10 %) for rank 1.
-  Other report types abort the run.
+- **CSI**: SSB-RSRP reports carry a fixed RSRP. CQI reports carry the rank,
+  the PMI and the wideband CQI of 38.214 5.2.2.1 (the highest CQI with BLER at
+  most 10 %): the UE reports the rank, up to its channel's, with the highest
+  throughput, and its beam as the PMI. Other report types abort the run.
+- **MIMO**: a UE's channel has a rank: a PDSCH with more layers does not
+  decode. UEs that share RBs and symbols (MU-MIMO) interfere with each other:
+  fully in the same beam, attenuated by the scenario's isolation (20 dB by
+  default) in different ones. In DL they share the gNB's power, by layers; in
+  UL each UE has its own, and interferes with the SNR its power control gives
+  it. The oracle of a UE is the UE alone on its RBs.
 - **DL payload**: the test parses the MAC PDU of each PDSCH and counts the
   RLC SDU bytes and SDU ends of the data bearer (RLC UM, 12-bit SN), to know
   what the UE receives and when each DL packet arrives.
@@ -127,9 +137,10 @@ Per UE and direction, and summed over the cell:
 | `throughput_mbps` | delivered user data per second |
 | `new_tbs`, `retx`, `lost`, `first_bler`, `residual_bler` | HARQ |
 | `mean_mcs`, `mean_layers` | over first transmissions |
-| `oracle_ratio` | delivered spectral efficiency over the oracle's on the same RBs |
+| `oracle_ratio` | delivered spectral efficiency over the oracle's (best MCS and rank) on the same RBs |
 | `re`, `bits_per_re` | REs used, delivered bits per RE used |
-| `energy_j`, `energy_nj_per_bit` | radiated energy: the gNB's on PDSCH (DL), the UE's on PUSCH and PUCCH (UL) |
+| `energy_j`, `energy_nj_per_bit` | radiated energy: the gNB's on PDSCH (DL; under MU-MIMO the UE's share by layers), the UE's on PUSCH and PUCCH (UL) |
+| `mu_tx` | transmissions sharing RBs with another UE's |
 | `latency` | of periodic traffic, from arrival to the decoding of the TB with the packet's last byte: mean, 95th percentile, maximum, undelivered; of the cell, over all the UEs' packets |
 
 Per UE also the PUCCHs, positive SRs, CSI reports and PHRs it sent. For the
@@ -145,6 +156,7 @@ cell:
 | `ue_energy_j`, `ue_energy_nj_per_bit` | radiated by all UEs, per delivered UL bit |
 | `dl_dci`, `ul_dci`, `cces` | PDCCH load |
 | `pdcch_re_share`, `ssb_re_share`, `csirs_re_share` | control and reference signal REs over all radiated DL REs |
+| `pdsch_mu`, `pusch_mu`, `mu_same_beam` | MU-MIMO transmissions, and those sharing RBs with a UE of the same beam |
 
 The energy model: the gNB radiates 43 dBm over the whole carrier, the same
 power on every RE it uses. The UE radiates what its power control asks for
@@ -160,7 +172,7 @@ Every scenario checks:
 | `pdsch_matches_harq` | each PDSCH pairs with one DL HARQ process that started waiting for feedback, with the MCS and layers of the MAC's schedule; no process is reused before its feedback |
 | `pucch_harq_bits` | each PUCCH carries as many HARQ-ACK bits as PDSCHs wait for feedback in that slot |
 | `pucch_csi_bits` | each PUCCH carries as many CSI bits as the reports due in that slot |
-| `no_resource_overlap` | no two PDSCHs or two PUSCHs share RBs in a symbol, no two DCIs share CCEs of a CORESET, no two UEs' PUCCHs collide |
+| `no_resource_overlap` | no two PDSCHs or two PUSCHs share RBs in a symbol, except MU-MIMO pairs (different UEs, the same DMRS symbols and CDM groups without data, disjoint DMRS ports); no two DCIs share CCEs of a CORESET, no two UEs' PUCCHs collide |
 | `harq_process_found` | the MAC never logs "Could not find a HARQ process" |
 | `no_mac_errors` | the MAC logs no error |
 | `no_unexpected_rrc` | the MAC sends no message to the RRC besides a UE context release request |
@@ -187,6 +199,7 @@ Scenarios with several UEs, or a moving one:
 | `cell_edge` | DL and UL full buffer, DL 25 dB, UL 20 dB, headroom 28 dB; path loss 22 dB higher from slot 8000 to 12000, back from 14000 to 18000: DL SNR and headroom 22 dB lower, UL SNR without closed-loop adjustment unchanged (power control with alpha 1); 24000 slots | DL steady state before; both directions still served at the edge; the DL MCS within 2 of the oracle's on the way out and back, within 1 at the edge; the UL MCS and throughput follow the SNR the UE reaches at maximum power; no TB lost; the DL MCS reaches the oracle's within a bound back home; no release |
 | `multi_ue_pf` | 8 UEs, DL and UL full buffer, DL 4 to 25 dB, UL 20 dB with headroom 12 to 19 dB (short of power on the whole carrier) | from slot 7000 in both directions: every UE served every 1000 slots, Jain index of the UEs' REs at least 0.9, less than 1 % of TBs lost; in DL a UE with more SNR gets at least 95 % of the throughput of one with less, and at least 90 % of the oracle's efficiency |
 | `bidir_vs_unidir` | 3 UEs, DL 20 dB, UL 15 dB, full buffer: DL only, UL only, both | from slot 7000: the bidirectional UE gets the DL throughput of the DL-only UE and the UL throughput of the UL-only UE within 10 %; less than 1 % of TBs lost |
+| `many_ue_mimo` | 16 UEs, 2 DL ports, up to 2 layers, DL full buffer at 5 to 27.5 dB, every other UE with a rank-2 channel, 4 beams, a 500-byte UL packet every 40 slots | from slot 7000: SU-MIMO, 2 layers for at least 90 % of the TBs of rank-2 UEs where the oracle uses 2, never for rank-1 UEs; MU-MIMO used, pairing only UEs of different beams, and losing less than 1 % of TBs; every UE served every 1000 slots; less than 1 % of TBs lost; at least 90 % of the oracle's efficiency; every UL packet sent |
 
 The bounds are what the MAC needs with a margin of about 25 %. Its outer
 loop link adaptation (OLLA) lowers its SNR estimate by 0.2 dB per NACK and
@@ -211,12 +224,16 @@ Known failures, reported as `XFAIL`:
   mixed slot, which has fewer UL symbols, gets more RBs to keep its TBS
   (`check_ul_retx_feasibility()`), beyond the headroom. It fails in every
   round.
+- `many_ue_mimo`, MU-MIMO: the DL and UL preprocessors always use the DMRS
+  ports from 0 (`(1 << layers) - 1`), so they never co-schedule UEs on the
+  same RBs.
 
 ## Adding a scenario
 
-A scenario (`scenarios.c`) sets the number of slots, the seed, the UEs (SNR
-and headroom traces, traffic, forced failures), the metrics window, the bounds
-of its checks, its known failures and a check function. The check function
-reads the per-transmission results (`results.h`) and reports with
-`sim_check()`, or `sim_check_xfail()` for a known failure with its reason. Add
-the scenario name to the `foreach` in `CMakeLists.txt` to run it in ctest.
+A scenario (`scenarios.c`) sets the number of slots, the seed, the cell (DL
+ports, layers), the UEs (SNR and headroom traces, traffic, forced failures,
+channel rank, beam), the metrics window, the bounds of its checks, its known
+failures and a check function. The check function reads the per-transmission
+results (`results.h`) and reports with `sim_check()`, or `sim_check_xfail()`
+for a known failure with its reason. Add the scenario name to the `foreach` in
+`CMakeLists.txt` to run it in ctest.

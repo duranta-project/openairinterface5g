@@ -87,6 +87,7 @@ typedef struct {
   int mu;
   int n_rb;
   int harq_round_max;
+  double mu_isolation_db;
   double re_power_w; /* gNB power per RE */
   double symbol_s; /* OFDM symbol duration */
   sim_link_model_t link;

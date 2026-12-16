@@ -9,12 +9,18 @@
 
 #include "common/utils/assertions.h"
 
-/* An allocation of contiguous RBs over contiguous symbols. */
+/* An allocation of contiguous RBs over contiguous symbols. For PDSCH and
+ * PUSCH, also its UE and DMRS, to tell MU-MIMO pairs. */
 typedef struct {
   int rb0;
   int nrb;
   int sym0;
   int nsym;
+  uint16_t rnti;
+  uint16_t dmrs_symbols;
+  int cdm_groups_no_data;
+  int dmrs_type; /* FAPI dmrsConfigType: 0 type 1, 1 type 2 */
+  uint16_t dmrs_ports;
 } sim_area_t;
 
 static bool overlap(int a0, int na, int b0, int nb)
@@ -27,13 +33,36 @@ static bool area_overlap(const sim_area_t *a, const sim_area_t *b)
   return overlap(a->rb0, a->nrb, b->rb0, b->nrb) && overlap(a->sym0, a->nsym, b->sym0, b->nsym);
 }
 
-static int count_overlaps(const sim_area_t *a, int n)
+/* The DMRS ports of `a` are in its CDM groups without data: TS 38.211 Tables
+ * 7.4.1.1.2-1/2, ports 2k and 2k+1 in CDM group k mod 2 (type 1) or k mod 3
+ * (type 2). */
+static bool ports_in_cdm_groups(const sim_area_t *a)
 {
-  int count = 0;
+  for (int p = 0; p < 16; p++)
+    if (a->dmrs_ports & (1 << p) && (p / 2) % (a->dmrs_type ? 3 : 2) >= a->cdm_groups_no_data)
+      return false;
+  return true;
+}
+
+static bool mu_mimo_pair(const sim_area_t *a, const sim_area_t *b)
+{
+  return a->rnti != b->rnti && a->dmrs_symbols == b->dmrs_symbols && a->dmrs_type == b->dmrs_type
+         && a->cdm_groups_no_data == b->cdm_groups_no_data && (a->dmrs_ports & b->dmrs_ports) == 0 && ports_in_cdm_groups(a)
+         && ports_in_cdm_groups(b);
+}
+
+/* Count the overlapping pairs in *invalid, or in *mu if they are MU-MIMO pairs. */
+static void count_overlaps(const sim_area_t *a, int n, int *invalid, int *mu)
+{
   for (int i = 0; i < n; i++)
-    for (int j = i + 1; j < n; j++)
-      count += area_overlap(&a[i], &a[j]);
-  return count;
+    for (int j = i + 1; j < n; j++) {
+      if (!area_overlap(&a[i], &a[j]))
+        continue;
+      if (mu && mu_mimo_pair(&a[i], &a[j]))
+        (*mu)++;
+      else
+        (*invalid)++;
+    }
 }
 
 typedef struct {
@@ -90,7 +119,7 @@ static bool pucch_collide(const nfapi_nr_pucch_pdu_t *a, const nfapi_nr_pucch_pd
 void sim_check_invariants(const NR_Sched_Rsp_t *rsp, sim_invariants_t *inv)
 {
   enum { MAX = 256 };
-  sim_area_t area[MAX];
+  sim_area_t area[MAX] = {0}; /* initialized: GCC cannot see that count_overlaps() reads only n_area */
   sim_dci_t dci[MAX];
   int n_area = 0;
   int n_dci = 0;
@@ -103,10 +132,18 @@ void sim_check_invariants(const NR_Sched_Rsp_t *rsp, sim_invariants_t *inv)
     } else if (p->PDUType == NFAPI_NR_DL_TTI_PDSCH_PDU_TYPE) {
       const nfapi_nr_dl_tti_pdsch_pdu_rel15_t *s = &p->pdsch_pdu.pdsch_pdu_rel15;
       AssertFatal(s->resourceAlloc == 1, "PDSCH resource allocation type %d not checked\n", s->resourceAlloc);
-      area[n_area++] = (sim_area_t){s->BWPStart + s->rbStart, s->rbSize, s->StartSymbolIndex, s->NrOfSymbols};
+      area[n_area++] = (sim_area_t){.rb0 = s->BWPStart + s->rbStart,
+                                    .nrb = s->rbSize,
+                                    .sym0 = s->StartSymbolIndex,
+                                    .nsym = s->NrOfSymbols,
+                                    .rnti = s->rnti,
+                                    .dmrs_symbols = s->dlDmrsSymbPos,
+                                    .cdm_groups_no_data = s->numDmrsCdmGrpsNoData,
+                                    .dmrs_type = s->dmrsConfigType,
+                                    .dmrs_ports = s->dmrsPorts};
     }
   }
-  inv->pdsch_overlap += count_overlaps(area, n_area);
+  count_overlaps(area, n_area, &inv->pdsch_overlap, &inv->pdsch_mu_pairs);
 
   for (int i = 0; i < rsp->UL_dci_req.numPdus; i++)
     n_dci = add_dcis(dci, n_dci, MAX, &rsp->UL_dci_req.ul_dci_pdu_list[i].pdcch_pdu.pdcch_pdu_rel15);
@@ -122,12 +159,20 @@ void sim_check_invariants(const NR_Sched_Rsp_t *rsp, sim_invariants_t *inv)
     if (p->pdu_type == NFAPI_NR_UL_CONFIG_PUSCH_PDU_TYPE) {
       const nfapi_nr_pusch_pdu_t *s = &p->pusch_pdu;
       AssertFatal(s->resource_alloc == 1, "PUSCH resource allocation type %d not checked\n", s->resource_alloc);
-      area[n_area++] = (sim_area_t){s->bwp_start + s->rb_start, s->rb_size, s->start_symbol_index, s->nr_of_symbols};
+      area[n_area++] = (sim_area_t){.rb0 = s->bwp_start + s->rb_start,
+                                    .nrb = s->rb_size,
+                                    .sym0 = s->start_symbol_index,
+                                    .nsym = s->nr_of_symbols,
+                                    .rnti = s->rnti,
+                                    .dmrs_symbols = s->ul_dmrs_symb_pos,
+                                    .cdm_groups_no_data = s->num_dmrs_cdm_grps_no_data,
+                                    .dmrs_type = s->dmrs_config_type,
+                                    .dmrs_ports = s->dmrs_ports};
     } else if (p->pdu_type == NFAPI_NR_UL_CONFIG_PUCCH_PDU_TYPE) {
       pucch[n_pucch++] = &p->pucch_pdu;
     }
   }
-  inv->pusch_overlap += count_overlaps(area, n_area);
+  count_overlaps(area, n_area, &inv->pusch_overlap, &inv->pusch_mu_pairs);
   for (int i = 0; i < n_pucch; i++)
     for (int j = i + 1; j < n_pucch; j++)
       inv->pucch_overlap += pucch_collide(pucch[i], pucch[j]);

@@ -44,6 +44,7 @@ typedef struct {
   double bits_per_re; /* delivered user data bits per RE used */
   double energy_j; /* radiated: gNB PDSCH (DL), UE PUSCH and PUCCH (UL) */
   double energy_nj_per_bit;
+  int mu_tx; /* transmissions co-scheduled with another UE's (MU-MIMO) */
   sim_latency_t latency;
 } sim_dir_metrics_t;
 
@@ -71,7 +72,8 @@ typedef struct {
   /* delivered bits per RE of the carrier in DL (UL) symbols */
   double dl_bits_per_available_re;
   double ul_bits_per_available_re;
-  /* PDSCH (PUSCH) REs over the REs of DL (UL) symbols */
+  /* PDSCH (PUSCH) REs over the REs of DL (UL) symbols; PDSCH REs counted
+   * once per MU-MIMO group, PUSCH REs per UE */
   double dl_utilization;
   double ul_utilization;
   /* Jain's index of the UEs' throughput, over UEs with full-buffer traffic
@@ -90,6 +92,9 @@ typedef struct {
   double pdcch_re_share;
   double ssb_re_share;
   double csirs_re_share;
+  int pdsch_mu; /* PDSCHs co-scheduled with another UE's */
+  int pusch_mu;
+  int mu_same_beam; /* transmissions co-scheduled with a UE of the same beam */
 } sim_metrics_t;
 
 /* `full_buffer_dl` / `full_buffer_ul`: UE i has full-buffer traffic in DL /
