@@ -759,7 +759,8 @@ int main(int argc, char **argv)
             ack_nack_errors += (actual_payload ^ (!harq_list[0].harq_value));
           else if (do_DTX == 0)
             ack_nack_errors +=
-                (((actual_payload & 1) ^ (!harq_list[1].harq_value)) + ((actual_payload >> 1) ^ (!harq_list[0].harq_value)));
+                // payload bit i is HARQ-ACK bit o_i, b(i) of the QPSK symbol
+                (((actual_payload & 1) ^ (!harq_list[0].harq_value)) + ((actual_payload >> 1) ^ (!harq_list[1].harq_value)));
           else if ((!confidence_lvl && !harq_list[0].harq_value) || (!confidence_lvl && nr_bit == 2 && !harq_list[1].harq_value))
             ack_nack_errors++;
         }

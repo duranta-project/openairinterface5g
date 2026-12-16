@@ -874,12 +874,12 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
         uci_pdu->harq.harq_list[1].harq_value = 1;
         xrtmag_dBtimes10 = 10 * (int)dB_fixed64(d0mag / (NR_NB_SC_PER_RB * nb_symbols));
       } else if (d1mag >= d0mag && d1mag >= d2mag && d1mag >= d3mag) {
-        uci_pdu->harq.harq_list[0].harq_value = 1;
-        uci_pdu->harq.harq_list[1].harq_value = 0;
-        xrtmag_dBtimes10 = 10 * (int)dB_fixed64(d1mag / (NR_NB_SC_PER_RB * nb_symbols));
-      } else if (d2mag >= d0mag && d2mag >= d1mag && d2mag >= d3mag) {
         uci_pdu->harq.harq_list[0].harq_value = 0;
         uci_pdu->harq.harq_list[1].harq_value = 1;
+        xrtmag_dBtimes10 = 10 * (int)dB_fixed64(d1mag / (NR_NB_SC_PER_RB * nb_symbols));
+      } else if (d2mag >= d0mag && d2mag >= d1mag && d2mag >= d3mag) {
+        uci_pdu->harq.harq_list[0].harq_value = 1;
+        uci_pdu->harq.harq_list[1].harq_value = 0;
         xrtmag_dBtimes10 = 10 * (int)dB_fixed64(d2mag / (NR_NB_SC_PER_RB * nb_symbols));
       } else {
         uci_pdu->harq.harq_list[0].harq_value = 0;

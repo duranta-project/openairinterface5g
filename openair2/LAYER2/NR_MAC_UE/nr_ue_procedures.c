@@ -83,18 +83,20 @@ static const int sequence_cyclic_shift_2_harq_ack_bits[4]
 
 static int get_pucch0_mcs(const int O_ACK, const int O_SR, const int ack_payload, const int sr_payload)
 {
+  // ack_payload holds o_0 at bit 0, the tables are indexed by (o_0, o_1) with o_0 as the most significant bit
+  const int ack2 = ((ack_payload & 1) << 1) | ((ack_payload >> 1) & 1);
   int mcs = 0;
   if (O_SR == 0 || sr_payload == 0) { /* only ack is transmitted TS 36.213 9.2.3 UE procedure for reporting HARQ-ACK */
     if (O_ACK == 1)
       mcs = sequence_cyclic_shift_1_harq_ack_bit[ack_payload & 0x1]; /* only harq of 1 bit */
     else
-      mcs = sequence_cyclic_shift_2_harq_ack_bits[ack_payload & 0x3]; /* only harq with 2 bits */
+      mcs = sequence_cyclic_shift_2_harq_ack_bits[ack2]; /* only harq with 2 bits */
   } else { /* SR + eventually ack are transmitted TS 36.213 9.2.5.1 UE procedure for multiplexing HARQ-ACK or CSI and SR */
     if (sr_payload == 1) { /* positive scheduling request */
       if (O_ACK == 1)
         mcs = sequence_cyclic_shift_1_harq_ack_bit_positive_sr[ack_payload & 0x1]; /* positive SR and harq of 1 bit */
       else if (O_ACK == 2)
-        mcs = sequence_cyclic_shift_2_harq_ack_bits_positive_sr[ack_payload & 0x3]; /* positive SR and harq with 2 bits */
+        mcs = sequence_cyclic_shift_2_harq_ack_bits_positive_sr[ack2]; /* positive SR and harq with 2 bits */
       else
         mcs = 0; /* only positive SR */
     }
@@ -2650,7 +2652,9 @@ bool get_downlink_ack(NR_UE_MAC_INST_t *mac, frame_t frame, int slot, PUCCH_sche
     pucch->pucch_resource = acknack_resource;
     LOG_D(MAC, "frame %d slot %d pucch acknack payload %d\n", frame, slot, o_ACK);
   }
-  pucch->ack_payload = reverse_bits(o_ACK, number_harq_feedback);
+  // HARQ-ACK codebook bit o_i at bit i: the first UCI bit a_0 of PUCCH formats 2-4 and PUSCH (TS 38.212 6.3.1.1),
+  // b(0) of PUCCH format 1 (TS 38.211 6.3.2.4.1)
+  pucch->ack_payload = o_ACK;
   pucch->n_harq = number_harq_feedback;
 
   return (number_harq_feedback > 0);

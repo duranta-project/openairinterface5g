@@ -1496,8 +1496,8 @@ void handle_nr_uci_pucch_2_3_4(gNB_MAC_INST *nrmac,
   if ((uci_234->pduBitmap >> 1) & 0x01) {
     // iterate over received harq bits
     for (int harq_bit = 0; harq_bit < uci_234->harq.harq_bit_len; harq_bit++) {
-      int rev_bit = uci_234->harq.harq_bit_len - 1 - harq_bit;
-      const int acknack = ((uci_234->harq.harq_payload[rev_bit >> 3]) >> (rev_bit & 7)) & 0x01;
+      // HARQ-ACK codebook bit o_i is the UCI bit a_i (TS 38.212 6.3.1.1)
+      const int acknack = ((uci_234->harq.harq_payload[harq_bit >> 3]) >> (harq_bit & 7)) & 0x01;
       LOG_D(NR_MAC,"%4d.%2d bit %d pid %d ack/nack %d\n",frame, slot, harq_bit, sched_ctrl->feedback_dl_harq.head, acknack);
       // TCI state switch occurs at the first slot that is after slot n_+ T_HARQ + 3N_sf_slot (8.10.3 of 38.133)
       bool success = uci_234->harq.harq_crc != 1 && acknack;
@@ -1531,8 +1531,7 @@ void handle_nr_uci_pusch(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, frame_t fra
   if (IS_BIT_SET(pusch_pdu->pduBitmap, 1)) {
     const nfapi_nr_harq_pdu_2_3_4_t *harq_pdu = &pusch_pdu->harq;
     for (int harq_bit = 0; harq_bit < harq_pdu->harq_bit_len; harq_bit++) {
-      int rev_bit = harq_pdu->harq_bit_len - 1 - harq_bit;
-      const int acknack = ((harq_pdu->harq_payload[rev_bit >> 3]) >> (rev_bit & 7)) & 0x01;
+      const int acknack = ((harq_pdu->harq_payload[harq_bit >> 3]) >> (harq_bit & 7)) & 0x01;
       LOG_D(NR_MAC,"%4d.%2d bit %d pid %d ack/nack %d\n", frame, slot, harq_bit, sched_ctrl->feedback_dl_harq.head, acknack);
       bool success = harq_pdu->harq_crc != 1 && acknack;
       if (!process_harq(cell, UE, frame, slot, success))
