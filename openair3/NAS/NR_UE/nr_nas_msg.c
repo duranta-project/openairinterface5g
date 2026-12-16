@@ -2550,7 +2550,8 @@ static void process_guti(Guti5GSMobileIdentity_t *guti, nr_ue_nas_t *nas)
   AssertFatal(guti->typeofidentity == FGS_MOBILE_IDENTITY_5G_GUTI,
               "registration accept 5GS Mobile Identity is not GUTI, but %d\n",
               guti->typeofidentity);
-  nas->guti = malloc_or_fail(sizeof(*nas->guti));
+  if (!nas->guti)
+    nas->guti = malloc_or_fail(sizeof(*nas->guti));
   *nas->guti = *guti;
 }
 
@@ -2661,7 +2662,6 @@ static void handle_configuration_update_command(nr_ue_nas_t *nas,
     return;
   }
   if (msg.guti) {
-    free(nas->guti);
     process_guti(&msg.guti->guti, nas);
     send_nas_5gmm_ind(nas->UE_id, nas->guti);
   }
