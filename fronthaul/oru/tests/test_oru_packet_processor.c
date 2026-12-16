@@ -31,14 +31,7 @@ static const oru_eaxc_lists_t *ru_ports(int prach_eaxc_offset)
 configmodule_interface_t *uniqCfg = NULL;
 
 /* Global config for tests, matches processor init */
-struct xran_eaxcid_config g_eaxcid_config = {.mask_cuPortId = 0xF000,
-                                             .mask_bandSectorId = 0x0F00,
-                                             .mask_ccId = 0x00F0,
-                                             .mask_ruPortId = 0x000F,
-                                             .bit_cuPortId = 12,
-                                             .bit_bandSectorId = 8,
-                                             .bit_ccId = 4,
-                                             .bit_ruPortId = 0};
+struct xran_eaxcid_config g_eaxcid_config = XRAN_EAXCID_CONFIG_OAI;
 
 struct rte_mempool *mp = NULL;
 
