@@ -129,11 +129,11 @@ int MME_send_MBMS_SESSION_START_REQUEST(instance_t instance /*, sctp_assoc_t ass
   M3AP_TNL_Information_t * tnl_information = &ie->value.choice.TNL_Information;
   {
 	uint32_t gtp_dlteid = 1;
-	GTP_TEID_TO_ASN1(gtp_dlteid,&tnl_information->gTP_DLTEID);
+  PACK_OCTET_STRING(gtp_dlteid, &tnl_information->gTP_DLTEID, 4);
   uint32_t ip = (224U << 24) | (0) << 16 | (0) << 8 | (2);
-  INT32_TO_OCTET_STRING(ip, &tnl_information->iPMCAddress);
+  PACK_OCTET_STRING(ip, &tnl_information->iPMCAddress, 4);
   ip = (224U << 24) | (0) << 16 | (0) << 8 | (2);
-  INT32_TO_OCTET_STRING(ip, &tnl_information->iPSourceAddress);
+  PACK_OCTET_STRING(ip, &tnl_information->iPSourceAddress, 4);
   }
   asn1cSeqAdd(&out->protocolIEs.list, ie);
   /* optional */

@@ -4331,11 +4331,9 @@ uint8_t do_Paging(uint8_t Mod_id, uint8_t *buffer, size_t buffer_size,
   /* convert ue_paging_identity_t to PagingUE_Identity_t */
   if (ue_paging_identity.presenceMask == UE_PAGING_IDENTITY_s_tmsi) {
     paging_record_p->ue_Identity.present = LTE_PagingUE_Identity_PR_s_TMSI;
-    MME_CODE_TO_OCTET_STRING(ue_paging_identity.choice.s_tmsi.mme_code,
-                             &paging_record_p->ue_Identity.choice.s_TMSI.mmec);
+    PACK_OCTET_STRING(ue_paging_identity.choice.s_tmsi.mme_code, &paging_record_p->ue_Identity.choice.s_TMSI.mmec, 1);
     paging_record_p->ue_Identity.choice.s_TMSI.mmec.bits_unused = 0;
-    M_TMSI_TO_OCTET_STRING(ue_paging_identity.choice.s_tmsi.m_tmsi,
-                           &paging_record_p->ue_Identity.choice.s_TMSI.m_TMSI);
+    PACK_OCTET_STRING(ue_paging_identity.choice.s_tmsi.m_tmsi, &paging_record_p->ue_Identity.choice.s_TMSI.m_TMSI, 4);
     paging_record_p->ue_Identity.choice.s_TMSI.m_TMSI.bits_unused = 0;
   } else if (ue_paging_identity.presenceMask == UE_PAGING_IDENTITY_imsi) {
     paging_record_p->ue_Identity.present = LTE_PagingUE_Identity_PR_imsi;

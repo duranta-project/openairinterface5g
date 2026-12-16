@@ -394,9 +394,8 @@ int MCE_send_MBMS_SCHEDULING_INFORMATION(instance_t instance, /*sctp_assoc_t ass
             			  m2ap_mbms_scheduling_information->mbms_area_config_list[i].pmch_config_list[j].mbms_session_list[k].mnc_length
             			,&member->tmgi.pLMNidentity);
 
-		char buf[4];
-	        INT32_TO_BUFFER(m2ap_mbms_scheduling_information->mbms_area_config_list[i].pmch_config_list[j].mbms_session_list[k].service_id,buf);
-            	OCTET_STRING_fromBuf(&member->tmgi.serviceID,(const char*)&buf[1],3);
+		PACK_OCTET_STRING(m2ap_mbms_scheduling_information->mbms_area_config_list[i].pmch_config_list[j].mbms_session_list[k].service_id,
+				 &member->tmgi.serviceID, 3);
                 member->lcid = m2ap_mbms_scheduling_information->mbms_area_config_list[i].pmch_config_list[j].mbms_session_list[k].lcid;
 		
             	asn1cSeqAdd(&pmch_configuration_item->mbms_Session_List.list,member);

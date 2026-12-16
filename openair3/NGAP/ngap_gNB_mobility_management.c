@@ -433,7 +433,7 @@ NGAP_NGAP_PDU_t *encode_ng_handover_request_ack(ngap_handover_request_ack_t *msg
       NGAP_HandoverRequestAcknowledgeTransfer_t transfer = {0};
       transfer.dL_NGU_UP_TNLInformation.present = NGAP_UPTransportLayerInformation_PR_gTPTunnel;
       asn1cCalloc(transfer.dL_NGU_UP_TNLInformation.choice.gTPTunnel, tmp);
-      GTP_TEID_TO_ASN1(msg->pdusessions[pduSesIdx].ack_transfer.gtp_teid, &tmp->gTP_TEID);
+      PACK_OCTET_STRING(msg->pdusessions[pduSesIdx].ack_transfer.gtp_teid, &tmp->gTP_TEID, 4);
       tnl_to_bitstring(&tmp->transportLayerAddress, msg->pdusessions[pduSesIdx].ack_transfer.gNB_addr);
 
       for (int j = 0; j < msg->pdusessions[pduSesIdx].ack_transfer.nb_of_qos_flow; j++) {
@@ -596,7 +596,7 @@ NGAP_NGAP_PDU_t *encode_ng_handover_notify(const ngap_handover_notify_t *msg)
                     target->plmn_identity.mnc_digit_length,
                     &userinfo_nr_p->nR_CGI.pLMNIdentity);
     // TAI (M)
-    INT24_TO_OCTET_STRING(target->tac, &userinfo_nr_p->tAI.tAC);
+    PACK_OCTET_STRING(target->tac, &userinfo_nr_p->tAI.tAC, 3);
     MCC_MNC_TO_PLMNID(target->plmn_identity.mcc,
                       target->plmn_identity.mnc,
                       target->plmn_identity.mnc_digit_length,
@@ -780,7 +780,7 @@ NGAP_NGAP_PDU_t *encode_ng_path_switch_request(const ngap_path_switch_req_t *msg
                     target->plmn_identity.mnc_digit_length,
                     &userinfo_nr_p->nR_CGI.pLMNIdentity);
     // TAI (M)
-    INT24_TO_OCTET_STRING(target->tac, &userinfo_nr_p->tAI.tAC);
+    PACK_OCTET_STRING(target->tac, &userinfo_nr_p->tAI.tAC, 3);
     MCC_MNC_TO_PLMNID(target->plmn_identity.mcc,
                       target->plmn_identity.mnc,
                       target->plmn_identity.mnc_digit_length,
@@ -808,7 +808,7 @@ NGAP_NGAP_PDU_t *encode_ng_path_switch_request(const ngap_path_switch_req_t *msg
       NGAP_PathSwitchRequestTransfer_t transfer = {0};
       transfer.dL_NGU_UP_TNLInformation.present = NGAP_UPTransportLayerInformation_PR_gTPTunnel;
       asn1cCalloc(transfer.dL_NGU_UP_TNLInformation.choice.gTPTunnel, tmp);
-      GTP_TEID_TO_ASN1(pdu->n3_outgoing.teid, &tmp->gTP_TEID);
+      PACK_OCTET_STRING(pdu->n3_outgoing.teid, &tmp->gTP_TEID, 4);
       tnl_to_bitstring(&tmp->transportLayerAddress, pdu->n3_outgoing.addr);
       for (int j = 0; j < pdu->nb_of_qos_flow; j++) {
         asn1cSequenceAdd(transfer.qosFlowAcceptedList.list, NGAP_QosFlowAcceptedItem_t, qosItem);

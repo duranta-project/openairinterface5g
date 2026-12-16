@@ -13,6 +13,14 @@
 #include "assertions.h"
 #include "utils.h"
 
+/* Write the low n octets of x into buf[] most-significant first (n in [1..8]) */
+static inline void pack_be(uint64_t x, uint8_t *buf, size_t n)
+{
+  DevAssert(n >= 1 && n <= 8);
+  for (size_t i = 0; i < n; i++)
+    buf[i] = (x >> (8 * (n - 1 - i))) & 0xff;
+}
+
 # define ntoh_int32_buf(bUF)        \
     ((uint32_t)(*((uint8_t*)bUF)) << 24) | ((*((uint8_t*)bUF + 1)) << 16) | ((*((uint8_t*)bUF + 2)) << 8)   \
   | (*((uint8_t*)bUF + 3))
@@ -22,28 +30,11 @@
 
 #define BUFFER_TO_INT8(buf, x) (x = ((buf)[0]))
 
-#define INT8_TO_BUFFER(x, buf) ((buf)[0] = (x))
-
-/* Convert an integer on 16 bits to the given bUFFER */
-#define INT16_TO_BUFFER(x, buf) \
-do {                            \
-    (buf)[0] = ((x) >> 8) & 0xff; \
-    (buf)[1] = (x)      & 0xff; \
-} while(0)
-
 /* Convert an array of char containing vALUE to x */
 #define BUFFER_TO_INT16(buf, x) \
 do {                            \
     x = ((buf)[0] << 8)  |      \
         ((buf)[1]);             \
-} while(0)
-
-/* Convert an integer on 24 bits to the given bUFFER */
-#define INT24_TO_BUFFER(x, buf) \
-do {                            \
-    (buf)[0] = ((x) >> 16) & 0xff;\
-    (buf)[1] = ((x) >> 8) & 0xff; \
-    (buf)[2] = (x)      & 0xff; \
 } while(0)
 
 /* Convert an array of char containing vALUE to x */
@@ -52,16 +43,6 @@ do {                            \
     x = ((buf)[0] << 16)  |     \
         ((buf)[1] << 8  )   |   \
         ((buf)[2]);             \
-} while(0)
-
-
-/* Convert an integer on 32 bits to the given bUFFER */
-#define INT32_TO_BUFFER(x, buf) \
-do {                            \
-    (buf)[0] = ((x) >> 24) & 0xff;\
-    (buf)[1] = ((x) >> 16) & 0xff;\
-    (buf)[2] = ((x) >> 8) & 0xff; \
-    (buf)[3] = (x)      & 0xff; \
 } while(0)
 
 /* Convert an array of char containing vALUE to x */
@@ -82,99 +63,42 @@ do {                            \
        (((uint32_t)((buf)[3])));        \
   } while (0)
 
-/* Convert an integer on 32 bits to an octet string from aSN1c tool */
-#define INT32_TO_OCTET_STRING(x, aSN)           \
-do {                                            \
-    (aSN)->buf = calloc(4, sizeof(uint8_t));    \
-    INT32_TO_BUFFER(x, ((aSN)->buf));           \
-    (aSN)->size = 4;                            \
-} while(0)
+/* Pack an integer into asn1c OCTET STRING fields as n big-endian octets (n in [1..8]). */
+static inline void pack_octet_string(uint64_t x, uint8_t **buf, size_t *size, size_t n)
+{
+  DevAssert(buf != NULL && size != NULL);
+  DevAssert(*buf == NULL);
+  DevAssert(n >= 1 && n <= 8);
+  *buf = calloc_or_fail(n, sizeof(uint8_t));
+  pack_be(x, *buf, n);
+  *size = n;
+}
 
-#define INT32_TO_BIT_STRING(x, aSN) \
-do {                                \
-    INT32_TO_OCTET_STRING(x, aSN);  \
-    (aSN)->bits_unused = 0;         \
-} while(0)
+/* Pack an integer into an asn1c OCTET STRING as n big-endian octets (n in [1..8]) */
+#define PACK_OCTET_STRING(x, aSN, n) pack_octet_string((x), &(aSN)->buf, &(aSN)->size, (n))
 
-#define INT16_TO_OCTET_STRING(x, aSN)           \
-do {                                            \
-    (aSN)->buf = calloc(2, sizeof(uint8_t));    \
-    INT16_TO_BUFFER(x, ((aSN)->buf));           \
-    (aSN)->size = 2;                            \
-} while(0)
+/* Pack into asn1c BIT STRING (buf/size/bits_unused), MSB-aligned.
+ * Allocates ceil(bits / 8) octets: low `bits` of x shifted to the MSB side.
+ * bits_unused matches asn1c BIT STRING layout; bits in [1..63]. */
+static inline void pack_bit_string(uint64_t x, uint8_t **buf, size_t *size, int *bits_unused, unsigned bits)
+{
+  DevAssert(buf != NULL && size != NULL && bits_unused != NULL);
+  DevAssert(*buf == NULL);
+  DevAssert(bits >= 1 && bits <= 63);
+  const unsigned n = (bits + 7) / 8;
+  const unsigned u = (8 - (bits & 7)) & 7;
+  pack_octet_string((x & ((UINT64_C(1) << bits) - 1)) << u, buf, size, n);
+  *bits_unused = u;
+}
 
-#define INT16_TO_BIT_STRING(x, aSN) \
-do {                                \
-    INT16_TO_OCTET_STRING(x, aSN);  \
-    (aSN)->bits_unused = 0;         \
-} while(0)
+/* Pack an integer into an asn1c BIT STRING as n full octets (bits_unused = 0).
+ * n in [1..7]. Non-multiple-of-8 widths: PACK_BIT_STRING_BITS(..., bits). */
+#define PACK_BIT_STRING(x, aSN, n) \
+  pack_bit_string((x), &(aSN)->buf, &(aSN)->size, &(aSN)->bits_unused, 8u * (n))
 
-
-#define INT24_TO_OCTET_STRING(x, aSN)           \
-do {                                            \
-    (aSN)->buf = calloc(3, sizeof(uint8_t));    \
-    INT24_TO_BUFFER(x, ((aSN)->buf));           \
-    (aSN)->size = 3;                            \
-} while(0)
-
-#define INT24_TO_BIT_STRING(x, aSN) \
-do {                                \
-    INT24_TO_OCTET_STRING(x, aSN);  \
-    (aSN)->bits_unused = 0;         \
-} while(0)
-
-
-#define INT8_TO_OCTET_STRING(x, aSN)            \
-do {                                            \
-    (aSN)->buf = calloc(1, sizeof(uint8_t));    \
-    (aSN)->size = 1;                            \
-    INT8_TO_BUFFER(x, (aSN)->buf);              \
-} while(0)
-
-#define MME_CODE_TO_OCTET_STRING INT8_TO_OCTET_STRING
-#define M_TMSI_TO_OCTET_STRING   INT32_TO_OCTET_STRING
-#define MME_GID_TO_OCTET_STRING  INT16_TO_OCTET_STRING
-
-#define AMF_REGION_TO_BIT_STRING(x, aSN)      \
-  do {                                        \
-    INT8_TO_OCTET_STRING(x, aSN);             \
-    (aSN)->bits_unused = 0;                   \
-} while(0)
-
-#define AMF_SETID_TO_BIT_STRING(x, aSN)      \
-  do {                                       \
-    (aSN)->buf = calloc(2, sizeof(uint8_t)); \
-    (aSN)->buf[0] = ((x) >> 2) & 0xff;       \
-    (aSN)->buf[1] = ((x) & 0x03) << 6;       \
-    (aSN)->size = 2;                         \
-    (aSN)->bits_unused = 6;                  \
-  } while (0)
-
-#define AMF_POINTER_TO_BIT_STRING(x, aSN)    \
-  do {                                       \
-    (aSN)->buf = calloc(1, sizeof(uint8_t)); \
-    (aSN)->buf[0] = ((x) & 0x3f) << 2;       \
-    (aSN)->size = 1;                         \
-    (aSN)->bits_unused = 2;                  \
-  } while (0)
-
-#define ENCRALG_TO_BIT_STRING(encralg, bitstring)    \
-    do {                        \
-    (bitstring)->size=2;                \
-    (bitstring)->bits_unused=0;            \
-    (bitstring)->buf=calloc (2, sizeof (uint8_t));    \
-    (bitstring)->buf[0] = (encralg) >> 8;         \
-    (bitstring)->buf[1] = (encralg);        \
-    }while(0)
-
-#define INTPROTALG_TO_BIT_STRING(intprotalg, bitstring)    \
-do {                                \
-    (bitstring)->size=2;                    \
-    (bitstring)->bits_unused=0;                \
-    (bitstring)->buf=calloc (2, sizeof (uint8_t));        \
-    (bitstring)->buf[0] = (intprotalg) >> 8;         \
-    (bitstring)->buf[1] = (intprotalg);            \
-}while(0)
+/* Pack into an asn1c BIT STRING with an explicit bit width (bits in [1..63]). */
+#define PACK_BIT_STRING_BITS(x, aSN, bits) \
+  pack_bit_string((x), &(aSN)->buf, &(aSN)->size, &(aSN)->bits_unused, (bits))
 
 #define AS_KEY_STAR_TO_BIT_STRING(askeystar, bitstring)        \
   do {                                                         \
@@ -183,28 +107,6 @@ do {                                \
     (bitstring)->buf = calloc_or_fail(32, sizeof(uint8_t));    \
     memcpy((bitstring)->buf, askeystar, 32 * sizeof(uint8_t)); \
   } while (0)
-
-#define UEAGMAXBITRTD_TO_ASN_PRIMITIVES(uegmaxbitrtd, asnprimitives)        \
-do {                                         \
-    (asnprimitives)->size=5;                        \
-    (asnprimitives)->buf=calloc (5, sizeof (uint8_t));            \
-    (asnprimitives)->buf[0] = (uegmaxbitrtd) >> 32;                \
-    (asnprimitives)->buf[1] = (uegmaxbitrtd) >> 24;                \
-    (asnprimitives)->buf[2] = (uegmaxbitrtd) >> 16;                \
-    (asnprimitives)->buf[3] = (uegmaxbitrtd) >> 8;                \
-    (asnprimitives)->buf[4] = (uegmaxbitrtd);                \
- }while(0)
-
-#define UEAGMAXBITRTU_TO_ASN_PRIMITIVES(uegmaxbitrtu, asnprimitives)        \
-do {                                         \
-    (asnprimitives)->size=5;                        \
-    (asnprimitives)->buf=calloc (5, sizeof (uint8_t));            \
-    (asnprimitives)->buf[0] = (uegmaxbitrtu) >> 32;                \
-    (asnprimitives)->buf[1] = (uegmaxbitrtu) >> 24;                \
-    (asnprimitives)->buf[2] = (uegmaxbitrtu) >> 16;                \
-    (asnprimitives)->buf[3] = (uegmaxbitrtu) >> 8;                \
-    (asnprimitives)->buf[4] = (uegmaxbitrtu);                \
- }while(0)
 
 #define OCTET_STRING_TO_INT8(aSN, x)    \
 do {                                    \
@@ -234,13 +136,6 @@ do {                                    \
   do {                                             \
     DevCheck((aSN)->size == 4, (aSN)->size, 0, 0); \
     BUFFER_TO_UINT32((aSN)->buf, x);               \
-  } while (0)
-
-#define BIT_STRING_TO_NR_CELL_IDENTITY(aSN, vALUE)                                                                \
-  do {                                                                                                            \
-    DevCheck((aSN)->bits_unused == 4, (aSN)->bits_unused, 4, 0);                                                  \
-    (vALUE) = ((uint64_t)(aSN)->buf[0] << 28) | ((uint64_t)(aSN)->buf[1] << 20) | ((uint64_t)(aSN)->buf[2] << 12) \
-              | ((uint64_t)(aSN)->buf[3] << 4) | ((uint64_t)(aSN)->buf[4] >> 4);                                  \
   } while (0)
 
 #define MCC_HUNDREDS(vALUE) \
@@ -330,27 +225,14 @@ do {                                                                    \
 /* TS 38.473 v15.1.1 section 9.3.1.12:
  * NR CELL ID
  */
-#define NR_CELL_ID_TO_BIT_STRING(mACRO, bITsTRING)      \
-do {                                                    \
-    (bITsTRING)->buf = calloc(5, sizeof(uint8_t));      \
-    (bITsTRING)->buf[0] = ((mACRO) >> 28) & 0xff;       \
-    (bITsTRING)->buf[1] = ((mACRO) >> 20) & 0xff;       \
-    (bITsTRING)->buf[2] = ((mACRO) >> 12) & 0xff;       \
-    (bITsTRING)->buf[3] = ((mACRO) >> 4)  & 0xff;       \
-    (bITsTRING)->buf[4] = ((mACRO) & 0x0f) << 4;        \
-    (bITsTRING)->size = 5;                              \
-    (bITsTRING)->bits_unused = 4;                       \
-} while(0)
+#define NR_CELL_ID_TO_BIT_STRING(mACRO, bITsTRING) PACK_BIT_STRING_BITS((mACRO), bITsTRING, 36)
 
-
-#define NR_FIVEGS_TAC_ID_TO_BIT_STRING(x, aSN)      \
-do {                                                    \
-    (aSN)->buf = calloc(3, sizeof(uint8_t));    \
-    (aSN)->size = 3;              \
-    (aSN)->buf[0] = 0x00;		  \
-    (aSN)->buf[1] = (x) >> 8;        \
-    (aSN)->buf[2] = (x);             \
-} while(0)
+#define BIT_STRING_TO_NR_CELL_IDENTITY(aSN, vALUE)                                                                \
+  do {                                                                                                            \
+    DevCheck((aSN)->bits_unused == 4, (aSN)->bits_unused, 4, 0);                                                  \
+    (vALUE) = ((uint64_t)(aSN)->buf[0] << 28) | ((uint64_t)(aSN)->buf[1] << 20) | ((uint64_t)(aSN)->buf[2] << 12) \
+              | ((uint64_t)(aSN)->buf[3] << 4) | ((uint64_t)(aSN)->buf[4] >> 4);                                  \
+  } while (0)
 
 /* TS 36.413 v10.9.0 section 9.2.1.37:
  * Macro eNB ID:
@@ -359,27 +241,8 @@ do {                                                    \
  * IE (see subclause 9.2.1.38) of each cell
  * served by the eNB.
  */
-#define MACRO_ENB_ID_TO_BIT_STRING(mACRO, bITsTRING)    \
-do {                                                    \
-    (bITsTRING)->buf = calloc(3, sizeof(uint8_t));      \
-    (bITsTRING)->buf[0] = ((mACRO) >> 12);              \
-    (bITsTRING)->buf[1] = (mACRO) >> 4;                 \
-    (bITsTRING)->buf[2] = ((mACRO) & 0x0f) << 4;        \
-    (bITsTRING)->size = 3;                              \
-    (bITsTRING)->bits_unused = 4;                       \
-} while(0)
-
-
-#define MACRO_GNB_ID_TO_BIT_STRING(mACRO, bITsTRING)    \
-do {                                                    \
-    (bITsTRING)->buf = calloc(4, sizeof(uint8_t));      \
-    (bITsTRING)->buf[0] = ((mACRO) >> 20);              \
-    (bITsTRING)->buf[1] = (mACRO) >> 12;                \
-    (bITsTRING)->buf[2] = (mACRO) >> 4;                 \
-    (bITsTRING)->buf[3] = ((mACRO) & 0x0f) << 4;        \
-    (bITsTRING)->size = 4;                              \
-    (bITsTRING)->bits_unused = 4;                       \
-} while(0)
+#define MACRO_ENB_ID_TO_BIT_STRING(mACRO, bITsTRING) PACK_BIT_STRING_BITS((mACRO), bITsTRING, 20)
+#define MACRO_GNB_ID_TO_BIT_STRING(mACRO, bITsTRING) PACK_BIT_STRING_BITS((mACRO), bITsTRING, 28)
 
 #define MACRO_BIT_STRING_TO_GNB_ID(bITsTRING, oUT)          \
 do {                                                        \
@@ -419,42 +282,5 @@ do {                                                        \
     (bITsTRING)->size = 5;                                          \
     (bITsTRING)->bits_unused = 4;                                   \
   } while (0)
-
-#define UEIDENTITYINDEX_TO_BIT_STRING(mACRO, bITsTRING)          \
-do {                                                    \
-    (bITsTRING)->buf = calloc(2, sizeof(uint8_t));      \
-    (bITsTRING)->buf[0] = (mACRO) >> 2;                 \
-    (bITsTRING)->buf[1] = ((mACRO) & 0x03)<<6;            \
-    (bITsTRING)->size = 2;                              \
-    (bITsTRING)->bits_unused = 6;                       \
-} while(0)
-
-#define FIVEG_S_TMSI_TO_BIT_STRING(mACRO, bITsTRING)      \
-do {                                                    \
-    (bITsTRING)->buf = calloc(6, sizeof(uint8_t));      \
-    (bITsTRING)->buf[0] = ((mACRO) >> 40) & 0xff;       \
-    (bITsTRING)->buf[1] = ((mACRO) >> 32) & 0xff;       \
-    (bITsTRING)->buf[2] = ((mACRO) >> 24) & 0xff;       \
-    (bITsTRING)->buf[3] = ((mACRO) >> 16) & 0xff;       \
-    (bITsTRING)->buf[4] = ((mACRO) >> 8 ) & 0xff;       \
-    (bITsTRING)->buf[5] = ((mACRO) & 0xff);             \
-    (bITsTRING)->size = 6;                              \
-    (bITsTRING)->bits_unused = 0;                       \
-} while(0)
-
-#define IRNTI_TO_BIT_STRING(mACRO, bITsTRING)            \
-do {                                                     \
-    (bITsTRING)->buf = calloc(5, sizeof(uint8_t));       \
-    (bITsTRING)->buf[0] = ((mACRO) >> 32) & 0xff;        \
-    (bITsTRING)->buf[1] = ((mACRO) >> 24) & 0xff;        \
-    (bITsTRING)->buf[2] = ((mACRO) >> 16) & 0xff;        \
-    (bITsTRING)->buf[3] = ((mACRO) >> 8) & 0xff;         \
-    (bITsTRING)->buf[4] = ((mACRO) & 0xff);              \
-    (bITsTRING)->size = 5;                               \
-    (bITsTRING)->bits_unused = 0;                        \
-} while (0)
-
-#define TAC_TO_ASN1 INT16_TO_OCTET_STRING
-#define GTP_TEID_TO_ASN1 INT32_TO_OCTET_STRING
 
 #endif /* CONVERSIONS_H_ */

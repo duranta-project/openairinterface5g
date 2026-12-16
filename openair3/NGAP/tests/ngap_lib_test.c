@@ -103,9 +103,9 @@ static void test_ngap_guami_decode(void)
   for (size_t i = 0; i < sizeofArray(set_ids); i++) {
     NGAP_GUAMI_t guami = {0};
     MCC_MNC_TO_PLMNID(208, 95, 2, &guami.pLMNIdentity);
-    AMF_REGION_TO_BIT_STRING(0x80, &guami.aMFRegionID);
-    AMF_SETID_TO_BIT_STRING(set_ids[i], &guami.aMFSetID);
-    AMF_POINTER_TO_BIT_STRING(pointers[i], &guami.aMFPointer);
+    PACK_BIT_STRING(0x80, &guami.aMFRegionID, 1);
+    PACK_BIT_STRING_BITS(set_ids[i], &guami.aMFSetID, 10);
+    PACK_BIT_STRING_BITS(pointers[i], &guami.aMFPointer, 6);
 
     nr_guami_t decoded = decode_ngap_guami(&guami);
     AssertFatal(decoded.plmn.mcc == 208 && decoded.plmn.mnc == 95 && decoded.plmn.mnc_digit_length == 2, "PLMN mismatch\n");

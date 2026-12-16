@@ -671,7 +671,7 @@ static F1AP_UPTransportLayerInformation_t encode_up_tnl(const f1ap_up_tnl_t *tnl
   F1AP_UPTransportLayerInformation_t tnl_info = { .present = F1AP_UPTransportLayerInformation_PR_gTPTunnel, };
   asn1cCalloc(tnl_info.choice.gTPTunnel, gtp_tnl);
   TRANSPORT_LAYER_ADDRESS_IPv4_TO_BIT_STRING(tnl->tl_address, &gtp_tnl->transportLayerAddress);
-  INT32_TO_OCTET_STRING(tnl->teid, &gtp_tnl->gTP_TEID);
+  PACK_OCTET_STRING(tnl->teid, &gtp_tnl->gTP_TEID, 4);
   return tnl_info;
 }
 

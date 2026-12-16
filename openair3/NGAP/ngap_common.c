@@ -192,10 +192,10 @@ nssai_t decode_ngap_nssai(const NGAP_S_NSSAI_t *in)
 
 void encode_ngap_security_capabilities(NGAP_UESecurityCapabilities_t *out, const ngap_security_capabilities_t *in)
 {
-  ENCRALG_TO_BIT_STRING(in->nRencryption_algorithms, &out->nRencryptionAlgorithms);
-  ENCRALG_TO_BIT_STRING(in->eUTRAencryption_algorithms, &out->eUTRAencryptionAlgorithms);
-  INTPROTALG_TO_BIT_STRING(in->nRintegrity_algorithms, &out->nRintegrityProtectionAlgorithms);
-  INTPROTALG_TO_BIT_STRING(in->eUTRAintegrity_algorithms, &out->eUTRAintegrityProtectionAlgorithms);
+  PACK_BIT_STRING(in->nRencryption_algorithms, &out->nRencryptionAlgorithms, 2);
+  PACK_BIT_STRING(in->eUTRAencryption_algorithms, &out->eUTRAencryptionAlgorithms, 2);
+  PACK_BIT_STRING(in->nRintegrity_algorithms, &out->nRintegrityProtectionAlgorithms, 2);
+  PACK_BIT_STRING(in->eUTRAintegrity_algorithms, &out->eUTRAintegrityProtectionAlgorithms, 2);
 }
 
 ngap_security_capabilities_t decode_ngap_security_capabilities(const NGAP_UESecurityCapabilities_t *in)
@@ -230,7 +230,7 @@ void encode_ngap_target_id(NGAP_HandoverRequiredIEs_t *out, const target_ran_nod
   MACRO_GNB_ID_TO_BIT_STRING(in->targetgNBId, &globalGnbId->gNB_ID.choice.gNB_ID);
   MCC_MNC_TO_PLMNID(in->plmn_identity.mcc, in->plmn_identity.mnc, in->plmn_identity.mnc_digit_length, &globalGnbId->pLMNIdentity);
   // Selected TAI (M)
-  INT24_TO_OCTET_STRING(in->tac, &targetRan->selectedTAI.tAC);
+  PACK_OCTET_STRING(in->tac, &targetRan->selectedTAI.tAC, 3);
   MCC_MNC_TO_PLMNID(in->plmn_identity.mcc,
                     in->plmn_identity.mnc,
                     in->plmn_identity.mnc_digit_length,
@@ -390,7 +390,7 @@ byte_array_t encode_ngap_pdusession_setup_response_transfer(const pdusession_set
   // UP Transport Layer Information (Mandatory)
   dLQosFlowPerTNLInformation->uPTransportLayerInformation.present = NGAP_UPTransportLayerInformation_PR_gTPTunnel;
   asn1cCalloc(dLQosFlowPerTNLInformation->uPTransportLayerInformation.choice.gTPTunnel, gtp);
-  GTP_TEID_TO_ASN1(pdusession->n3_outgoing.teid, &gtp->gTP_TEID);
+  PACK_OCTET_STRING(pdusession->n3_outgoing.teid, &gtp->gTP_TEID, 4);
   tnl_to_bitstring(&gtp->transportLayerAddress, pdusession->n3_outgoing.addr);
   char ip_str[INET_ADDRSTRLEN] = {0};
   inet_ntop(AF_INET, gtp->transportLayerAddress.buf, ip_str, sizeof(ip_str));

@@ -191,7 +191,7 @@ int s1ap_eNB_handle_nas_first_req(
     ie->criticality = S1AP_Criticality_reject;
     ie->value.present = S1AP_InitialUEMessage_IEs__value_PR_TAI;
     /* Assuming TAI is the TAI from the cell */
-    INT16_TO_OCTET_STRING(instance_p->tac, &ie->value.choice.TAI.tAC);
+    PACK_OCTET_STRING(instance_p->tac, &ie->value.choice.TAI.tAC, 2);
     MCC_MNC_TO_PLMNID(instance_p->mcc[ue_desc_p->selected_plmn_identity],
                       instance_p->mnc[ue_desc_p->selected_plmn_identity],
                       instance_p->mnc_digit_length[ue_desc_p->selected_plmn_identity],
@@ -233,10 +233,8 @@ int s1ap_eNB_handle_nas_first_req(
         ie->id = S1AP_ProtocolIE_ID_id_S_TMSI;
         ie->criticality = S1AP_Criticality_reject;
         ie->value.present = S1AP_InitialUEMessage_IEs__value_PR_S_TMSI;
-        MME_CODE_TO_OCTET_STRING(s1ap_nas_first_req_p->ue_identity.s_tmsi.mme_code,
-                                 &ie->value.choice.S_TMSI.mMEC);
-        M_TMSI_TO_OCTET_STRING(s1ap_nas_first_req_p->ue_identity.s_tmsi.m_tmsi,
-                               &ie->value.choice.S_TMSI.m_TMSI);
+        PACK_OCTET_STRING(s1ap_nas_first_req_p->ue_identity.s_tmsi.mme_code, &ie->value.choice.S_TMSI.mMEC, 1);
+        PACK_OCTET_STRING(s1ap_nas_first_req_p->ue_identity.s_tmsi.m_tmsi, &ie->value.choice.S_TMSI.m_TMSI, 4);
         asn1cSeqAdd(&out->protocolIEs.list, ie);
     }
 
@@ -253,10 +251,8 @@ int s1ap_eNB_handle_nas_first_req(
             s1ap_nas_first_req_p->ue_identity.gummei.mnc,
             s1ap_nas_first_req_p->ue_identity.gummei.mnc_len,
             &ie->value.choice.GUMMEI.pLMN_Identity);
-        MME_GID_TO_OCTET_STRING(s1ap_nas_first_req_p->ue_identity.gummei.mme_group_id,
-                                &ie->value.choice.GUMMEI.mME_Group_ID);
-        MME_CODE_TO_OCTET_STRING(s1ap_nas_first_req_p->ue_identity.gummei.mme_code,
-                                 &ie->value.choice.GUMMEI.mME_Code);
+        PACK_OCTET_STRING(s1ap_nas_first_req_p->ue_identity.gummei.mme_group_id, &ie->value.choice.GUMMEI.mME_Group_ID, 2);
+        PACK_OCTET_STRING(s1ap_nas_first_req_p->ue_identity.gummei.mme_code, &ie->value.choice.GUMMEI.mME_Code, 1);
         asn1cSeqAdd(&out->protocolIEs.list, ie);
     }
 
@@ -476,7 +472,7 @@ int s1ap_eNB_nas_uplink(instance_t instance, s1ap_uplink_nas_t *s1ap_uplink_nas_
         s1ap_eNB_instance_p->mnc[ue_context_p->selected_plmn_identity],
         s1ap_eNB_instance_p->mnc_digit_length[ue_context_p->selected_plmn_identity],
         &ie->value.choice.TAI.pLMNidentity);
-    TAC_TO_ASN1(s1ap_eNB_instance_p->tac, &ie->value.choice.TAI.tAC);
+    PACK_OCTET_STRING(s1ap_eNB_instance_p->tac, &ie->value.choice.TAI.tAC, 2);
     asn1cSeqAdd(&out->protocolIEs.list, ie);
     /* optional */
 
@@ -643,7 +639,7 @@ int s1ap_eNB_initial_ctxt_resp(
         item->criticality = S1AP_Criticality_ignore;
         item->value.present = S1AP_E_RABSetupItemCtxtSUResIEs__value_PR_E_RABSetupItemCtxtSURes;
         item->value.choice.E_RABSetupItemCtxtSURes.e_RAB_ID = initial_ctxt_resp_p->e_rabs[i].e_rab_id;
-        GTP_TEID_TO_ASN1(initial_ctxt_resp_p->e_rabs[i].gtp_teid, &item->value.choice.E_RABSetupItemCtxtSURes.gTP_TEID);
+        PACK_OCTET_STRING(initial_ctxt_resp_p->e_rabs[i].gtp_teid, &item->value.choice.E_RABSetupItemCtxtSURes.gTP_TEID, 4);
         item->value.choice.E_RABSetupItemCtxtSURes.transportLayerAddress.buf = malloc(initial_ctxt_resp_p->e_rabs[i].eNB_addr.length);
         memcpy(item->value.choice.E_RABSetupItemCtxtSURes.transportLayerAddress.buf,
                initial_ctxt_resp_p->e_rabs[i].eNB_addr.buffer,
@@ -893,7 +889,7 @@ int s1ap_eNB_e_rab_setup_resp(instance_t instance,
             item->criticality = S1AP_Criticality_ignore;
             item->value.present = S1AP_E_RABSetupItemBearerSUResIEs__value_PR_E_RABSetupItemBearerSURes;
             item->value.choice.E_RABSetupItemBearerSURes.e_RAB_ID = e_rab_setup_resp_p->e_rabs[i].e_rab_id;
-            GTP_TEID_TO_ASN1(e_rab_setup_resp_p->e_rabs[i].gtp_teid, &item->value.choice.E_RABSetupItemBearerSURes.gTP_TEID);
+            PACK_OCTET_STRING(e_rab_setup_resp_p->e_rabs[i].gtp_teid, &item->value.choice.E_RABSetupItemBearerSURes.gTP_TEID, 4);
             item->value.choice.E_RABSetupItemBearerSURes.transportLayerAddress.buf = malloc(e_rab_setup_resp_p->e_rabs[i].eNB_addr.length);
             memcpy(item->value.choice.E_RABSetupItemBearerSURes.transportLayerAddress.buf,
                    e_rab_setup_resp_p->e_rabs[i].eNB_addr.buffer,
@@ -1405,7 +1401,7 @@ int s1ap_eNB_path_switch_req(instance_t instance,
 
       e_RABToBeSwitchedDLItem = &e_RABToBeSwitchedDLItemIEs->value.choice.E_RABToBeSwitchedDLItem;
       e_RABToBeSwitchedDLItem->e_RAB_ID = path_switch_req_p->e_rabs_tobeswitched[i].e_rab_id;
-      INT32_TO_OCTET_STRING(path_switch_req_p->e_rabs_tobeswitched[i].gtp_teid, &e_RABToBeSwitchedDLItem->gTP_TEID);
+      PACK_OCTET_STRING(path_switch_req_p->e_rabs_tobeswitched[i].gtp_teid, &e_RABToBeSwitchedDLItem->gTP_TEID, 4);
 
       e_RABToBeSwitchedDLItem->transportLayerAddress.size  = path_switch_req_p->e_rabs_tobeswitched[i].eNB_addr.length;
       e_RABToBeSwitchedDLItem->transportLayerAddress.bits_unused = 0;
@@ -1459,7 +1455,7 @@ int s1ap_eNB_path_switch_req(instance_t instance,
   ie->criticality = S1AP_Criticality_ignore;
   ie->value.present = S1AP_PathSwitchRequestIEs__value_PR_TAI;
   /* Assuming TAI is the TAI from the cell */
-  INT16_TO_OCTET_STRING(s1ap_eNB_instance_p->tac, &ie->value.choice.TAI.tAC);
+  PACK_OCTET_STRING(s1ap_eNB_instance_p->tac, &ie->value.choice.TAI.tAC, 2);
   MCC_MNC_TO_PLMNID(s1ap_eNB_instance_p->mcc[0],
                     s1ap_eNB_instance_p->mnc[0],
                     s1ap_eNB_instance_p->mnc_digit_length[0],
@@ -1471,10 +1467,10 @@ int s1ap_eNB_path_switch_req(instance_t instance,
   ie->id = S1AP_ProtocolIE_ID_id_UESecurityCapabilities;
   ie->criticality = S1AP_Criticality_ignore;
   ie->value.present = S1AP_PathSwitchRequestIEs__value_PR_UESecurityCapabilities;
-  ENCRALG_TO_BIT_STRING(path_switch_req_p->security_capabilities.encryption_algorithms,
-              &ie->value.choice.UESecurityCapabilities.encryptionAlgorithms);
-  INTPROTALG_TO_BIT_STRING(path_switch_req_p->security_capabilities.integrity_algorithms,
-              &ie->value.choice.UESecurityCapabilities.integrityProtectionAlgorithms);
+  PACK_BIT_STRING(path_switch_req_p->security_capabilities.encryption_algorithms,
+                  &ie->value.choice.UESecurityCapabilities.encryptionAlgorithms, 2);
+  PACK_BIT_STRING(path_switch_req_p->security_capabilities.integrity_algorithms,
+                  &ie->value.choice.UESecurityCapabilities.integrityProtectionAlgorithms, 2);
   asn1cSeqAdd(&out->protocolIEs.list, ie);
 
   if (s1ap_eNB_encode_pdu(&pdu, &buffer, &length) < 0) {
@@ -1601,7 +1597,8 @@ int s1ap_eNB_path_switch_req(instance_t instance,
 	  memcpy (E_RAB_ToBeModifiedItem_BearerModInd->transportLayerAddress.buf, e_rab_modification_ind->e_rabs_tobemodified[i].eNB_addr.buffer,
 			  E_RAB_ToBeModifiedItem_BearerModInd->transportLayerAddress.size);
 
-	  INT32_TO_OCTET_STRING(e_rab_modification_ind->e_rabs_tobemodified[i].gtp_teid, &E_RAB_ToBeModifiedItem_BearerModInd->dL_GTP_TEID);
+    PACK_OCTET_STRING(e_rab_modification_ind->e_rabs_tobemodified[i].gtp_teid, &E_RAB_ToBeModifiedItem_BearerModInd->dL_GTP_TEID,
+4);
 
 	  }
 	  asn1cSeqAdd(&ie->value.choice.E_RABToBeModifiedListBearerModInd.list, E_RAB_ToBeModifiedItem_BearerModInd_IEs);
@@ -1633,7 +1630,7 @@ int s1ap_eNB_path_switch_req(instance_t instance,
 			  memcpy (E_RAB_NotToBeModifiedItem_BearerModInd->transportLayerAddress.buf, e_rab_modification_ind->e_rabs_nottobemodified[i].eNB_addr.buffer,
 					  E_RAB_NotToBeModifiedItem_BearerModInd->transportLayerAddress.size);
 
-			  INT32_TO_OCTET_STRING(e_rab_modification_ind->e_rabs_nottobemodified[i].gtp_teid, &E_RAB_NotToBeModifiedItem_BearerModInd->dL_GTP_TEID);
+			  PACK_OCTET_STRING(e_rab_modification_ind->e_rabs_nottobemodified[i].gtp_teid, &E_RAB_NotToBeModifiedItem_BearerModInd->dL_GTP_TEID, 4);
 
 		  }
 		  asn1cSeqAdd(&ie->value.choice.E_RABNotToBeModifiedListBearerModInd.list, E_RAB_NotToBeModifiedItem_BearerModInd_IEs);
@@ -1653,7 +1650,7 @@ int s1ap_eNB_path_switch_req(instance_t instance,
   ie->criticality = S1AP_Criticality_reject;
   ie->value.present = S1AP_E_RABModificationIndicationIEs__value_PR_CSGMembershipInfo;
   ie->value.choice.CSGMembershipInfo.cSGMembershipStatus = S1AP_CSGMembershipStatus_member;
-  INT32_TO_BIT_STRING(CSG_id, &ie->value.choice.CSGMembershipInfo.cSG_Id);
+  PACK_BIT_STRING(CSG_id, &ie->value.choice.CSGMembershipInfo.cSG_Id, 4);
   asn1cSeqAdd(&out->protocolIEs.list, ie);
 
 
@@ -1755,7 +1752,7 @@ int s1ap_eNB_generate_E_RAB_Modification_Indication(
 	  memcpy (E_RAB_ToBeModifiedItem_BearerModInd->transportLayerAddress.buf, e_rab_modification_ind->e_rabs_tobemodified[i].eNB_addr.buffer,
 			  E_RAB_ToBeModifiedItem_BearerModInd->transportLayerAddress.size);
 
-	  INT32_TO_OCTET_STRING(e_rab_modification_ind->e_rabs_tobemodified[i].gtp_teid, &E_RAB_ToBeModifiedItem_BearerModInd->dL_GTP_TEID);
+	  PACK_OCTET_STRING(e_rab_modification_ind->e_rabs_tobemodified[i].gtp_teid, &E_RAB_ToBeModifiedItem_BearerModInd->dL_GTP_TEID, 4);
 
 	  }
 	  asn1cSeqAdd(&ie->value.choice.E_RABToBeModifiedListBearerModInd.list, E_RAB_ToBeModifiedItem_BearerModInd_IEs);
@@ -1787,8 +1784,7 @@ int s1ap_eNB_generate_E_RAB_Modification_Indication(
 			  memcpy (E_RAB_NotToBeModifiedItem_BearerModInd->transportLayerAddress.buf, e_rab_modification_ind->e_rabs_tobemodified[i].eNB_addr.buffer,
 					  E_RAB_NotToBeModifiedItem_BearerModInd->transportLayerAddress.size);
 
-			  //INT32_TO_OCTET_STRING(e_rab_modification_ind->e_rabs_tobemodified[i].gtp_teid, &E_RAB_NotToBeModifiedItem_BearerModInd->dL_GTP_TEID);
-			    INT32_TO_OCTET_STRING(pseudo_gtp_teid, &E_RAB_NotToBeModifiedItem_BearerModInd->dL_GTP_TEID);
+			    PACK_OCTET_STRING(pseudo_gtp_teid, &E_RAB_NotToBeModifiedItem_BearerModInd->dL_GTP_TEID, 4);
 
 		  }
 		  asn1cSeqAdd(&ie->value.choice.E_RABNotToBeModifiedListBearerModInd.list, E_RAB_NotToBeModifiedItem_BearerModInd_IEs);
@@ -1808,7 +1804,7 @@ int s1ap_eNB_generate_E_RAB_Modification_Indication(
   ie->criticality = S1AP_Criticality_reject;
   ie->value.present = S1AP_E_RABModificationIndicationIEs__value_PR_CSGMembershipInfo;
   ie->value.choice.CSGMembershipInfo.cSGMembershipStatus = S1AP_CSGMembershipStatus_member;
-  INT32_TO_BIT_STRING(CSG_id, &ie->value.choice.CSGMembershipInfo.cSG_Id);
+  PACK_BIT_STRING(CSG_id, &ie->value.choice.CSGMembershipInfo.cSG_Id, 4);
   ie->value.choice.CSGMembershipInfo.cSG_Id.bits_unused=5; 
   ie->value.choice.CSGMembershipInfo.cellAccessMode = S1AP_CellAccessMode_hybrid;
   asn1cSeqAdd(&out->protocolIEs.list, ie);*/

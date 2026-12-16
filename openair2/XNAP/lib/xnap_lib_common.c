@@ -68,9 +68,9 @@ XNAP_GUAMI_t encode_xnap_guami(const nr_guami_t *in)
 {
   XNAP_GUAMI_t out = {0};
   MCC_MNC_TO_PLMNID(in->plmn.mcc, in->plmn.mnc, in->plmn.mnc_digit_length, &out.plmn_ID);
-  AMF_REGION_TO_BIT_STRING(in->amf_region_id, &out.amf_region_id);
-  AMF_SETID_TO_BIT_STRING(in->amf_set_id, &out.amf_set_id);
-  AMF_POINTER_TO_BIT_STRING(in->amf_pointer, &out.amf_pointer);
+  PACK_BIT_STRING(in->amf_region_id, &out.amf_region_id, 1);
+  PACK_BIT_STRING_BITS(in->amf_set_id, &out.amf_set_id, 10);
+  PACK_BIT_STRING_BITS(in->amf_pointer, &out.amf_pointer, 6);
   return out;
 }
 
@@ -122,10 +122,10 @@ XNAP_S_NSSAI_t xnap_encode_snssai(const nssai_t *in)
   DevAssert(in != NULL);
 
   XNAP_S_NSSAI_t out = {0};
-  INT8_TO_OCTET_STRING(in->sst, &out.sst);
+  PACK_OCTET_STRING(in->sst, &out.sst, 1);
   if (in->sd) {
     asn1cCalloc(out.sd, sd);
-    INT24_TO_OCTET_STRING(in->sd, sd);
+    PACK_OCTET_STRING(in->sd, sd, 3);
   }
 
   return out;

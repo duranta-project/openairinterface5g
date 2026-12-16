@@ -1831,7 +1831,7 @@ static int s1ap_eNB_snd_s1_setup_request(
   ie->value.present = S1AP_S1SetupRequestIEs__value_PR_SupportedTAs;
   {
     ta = (S1AP_SupportedTAs_Item_t *)calloc(1, sizeof(S1AP_SupportedTAs_Item_t));
-    INT16_TO_OCTET_STRING(instance_p->tac, &ta->tAC);
+    PACK_OCTET_STRING(instance_p->tac, &ta->tAC, 2);
     {
       for (int i = 0; i < s1ap_mme_data_p->broadcast_plmn_num; ++i) {
         plmn = (S1AP_PLMNidentity_t *)calloc(1, sizeof(S1AP_PLMNidentity_t));

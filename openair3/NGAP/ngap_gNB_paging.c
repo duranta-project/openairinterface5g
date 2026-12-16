@@ -47,9 +47,9 @@ NGAP_NGAP_PDU_t *encode_ng_paging(const ngap_paging_ind_t *msg)
   ie->value.choice.UEPagingIdentity.present = NGAP_UEPagingIdentity_PR_fiveG_S_TMSI;
   asn1cCalloc(ie->value.choice.UEPagingIdentity.choice.fiveG_S_TMSI, fiveg_s_tmsi);
   const fiveg_s_tmsi_t *s_tmsi = &msg->ue_paging_identity.s_tmsi;
-  AMF_SETID_TO_BIT_STRING(s_tmsi->amf_set_id, &fiveg_s_tmsi->aMFSetID);
-  AMF_POINTER_TO_BIT_STRING(s_tmsi->amf_pointer, &fiveg_s_tmsi->aMFPointer);
-  M_TMSI_TO_OCTET_STRING(s_tmsi->m_tmsi, &fiveg_s_tmsi->fiveG_TMSI);
+  PACK_BIT_STRING_BITS(s_tmsi->amf_set_id, &fiveg_s_tmsi->aMFSetID, 10);
+  PACK_BIT_STRING_BITS(s_tmsi->amf_pointer, &fiveg_s_tmsi->aMFPointer, 6);
+  PACK_OCTET_STRING(s_tmsi->m_tmsi, &fiveg_s_tmsi->fiveG_TMSI, 4);
 
   // TAI List for Paging (M)
   asn1cSequenceAdd(container->protocolIEs.list, NGAP_PagingIEs_t, ie1);
@@ -62,7 +62,7 @@ NGAP_NGAP_PDU_t *encode_ng_paging(const ngap_paging_ind_t *msg)
     NGAP_TAI_t *tai = &item->tAI;
     const plmn_id_t *plmn = &msg->tai_list[i].plmn;
     MCC_MNC_TO_TBCD(plmn->mcc, plmn->mnc, plmn->mnc_digit_length, &tai->pLMNIdentity);
-    INT24_TO_OCTET_STRING(msg->tai_list[i].tac, &tai->tAC);
+    PACK_OCTET_STRING(msg->tai_list[i].tac, &tai->tAC, 3);
   }
 
   // Paging DRX (O)

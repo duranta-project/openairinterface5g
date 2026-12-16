@@ -101,11 +101,11 @@ uint8_t *cp_octet_string(const OCTET_STRING_t *os, int *len)
 F1AP_SNSSAI_t encode_nssai(const nssai_t *nssai)
 {
   F1AP_SNSSAI_t enc = {0};
-  INT8_TO_OCTET_STRING(nssai->sst, &enc.sST);
+  PACK_OCTET_STRING(nssai->sst, &enc.sST, 1);
   // see 23.003 sec. 28.4.2: 0xffffff means "no SD"
   if (nssai->sd != 0xffffff) {
     asn1cCalloc(enc.sD, tmp);
-    INT24_TO_OCTET_STRING(nssai->sd, tmp);
+    PACK_OCTET_STRING(nssai->sd, tmp, 3);
   }
   return enc;
 }

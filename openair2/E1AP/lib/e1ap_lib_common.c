@@ -70,10 +70,10 @@ bool e1_decode_cause_ie(const E1AP_Cause_t *ie, e1ap_cause_t *out)
 E1AP_SNSSAI_t e1_encode_snssai(const nssai_t *in)
 {
   E1AP_SNSSAI_t out = {0};
-  INT8_TO_OCTET_STRING(in->sst, &out.sST);
+  PACK_OCTET_STRING(in->sst, &out.sST, 1);
   if (in->sd != 0xffffff) {
     out.sD = malloc_or_fail(sizeof(*out.sD));
-    INT24_TO_OCTET_STRING(in->sd, out.sD);
+    PACK_OCTET_STRING(in->sd, out.sD, 3);
   }
   return out;
 }
