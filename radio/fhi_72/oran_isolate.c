@@ -45,21 +45,24 @@ static int trx_oran_start(oran_eth_state_t *s)
 {
   LOG_I(HW, "Initializing O-RAN 7.2 FH interface through xran library (compiled against headers of %s)\n", VERSIONX);
   s->oran_priv = oai_oran_initialize(&s->fh_init, s->fh_config);
-  AssertFatal(s->oran_priv != NULL, "can not initialize fronthaul");
+  if (s->oran_priv == NULL) {
+    LOG_E(HW, "Cannot initialize fronthaul\n");
+    return -1;
+  }
 
   printf("ORAN: %s\n", __FUNCTION__);
 
   // Start ORAN
   if (xran_timingsource_start() != 0) {
     printf("%s:%d:%s: Start timing source failed ... Exit\n", __FILE__, __LINE__, __FUNCTION__);
-    exit(1);
+    return -1;
   } else {
     printf("Start timing source. Done\n");
   }
 
   if (xran_start_worker_threads() != 0) {
     printf("%s:%d:%s: Start worker thread failed ... Exit\n", __FILE__, __LINE__, __FUNCTION__);
-    exit(1);
+    return -1;
   } else {
     printf("Start worker thread. Done\n");
   }
@@ -69,7 +72,7 @@ static int trx_oran_start(oran_eth_state_t *s)
   for (int32_t port_id = 0; port_id < s->fh_init.xran_ports; port_id++) {
     if (xran_start(((void **)s->oran_priv)[port_id]) != 0) {
       printf("%s:%d:%s: Start ORAN port ID %d failed ... Exit\n", __FILE__, __LINE__, __FUNCTION__, port_id);
-      exit(1);
+      return -1;
     }
   }
 
@@ -79,7 +82,7 @@ static int trx_oran_start(oran_eth_state_t *s)
     for (int32_t cc_id = 0; cc_id < s->fh_config[port_id].nCC; cc_id++) {
       if (xran_activate_cc(port_id, cc_id) != 0) {
         printf("%s:%d:%s: Activate CC failed ... Exit\n", __FILE__, __LINE__, __FUNCTION__);
-        exit(1);
+        return -1;
       } else {
         printf("Activate CC. Done\n");
       }
