@@ -345,7 +345,7 @@ bool is_ss_monitor_occasion(const int frame, const int slot, const int slots_per
 
 static bool search_space_monitoring_ocasion_other_si(NR_UE_MAC_INST_t *mac,
                                                      const NR_SearchSpace_t *ss,
-                                                     const int abs_slot,
+                                                     const int rel_slot,
                                                      const int frame,
                                                      const int slot,
                                                      const int slots_per_frame)
@@ -358,28 +358,12 @@ static bool search_space_monitoring_ocasion_other_si(NR_UE_MAC_INST_t *mac,
       int N = mac->ssb_list.nb_tx_ssb;
       int K = mac->ssb_list.nb_ssb_per_index[mac->mib_ssb];
       // numbering current frame and slot in terms of monitoring occasions in window
-      int rel_slot = abs_slot - mac->si_SchedInfo.si_window_start;
       int current_monitor_occasion = (rel_slot % period) + (duration * rel_slot / period);
       return current_monitor_occasion % N == K;
     }
   }
 
   return false;
-}
-
-static bool is_window_valid(NR_UE_MAC_INST_t *mac, int window_slots, int abs_slot, int slots_per_frame)
-{
-  if (mac->si_SchedInfo.si_window_start == -1) {
-    // out of window
-    return false;
-  } else if ((abs_slot - mac->si_SchedInfo.si_window_start + MAX_FRAME_NUMBER * slots_per_frame)
-                 % (MAX_FRAME_NUMBER * slots_per_frame)
-             >= window_slots) {
-    // window expired
-    mac->si_SchedInfo.si_window_start = -1;
-    return false;
-  }
-  return true;
 }
 
 static bool monitor_dci_for_other_SI(NR_UE_MAC_INST_t *mac,
@@ -389,21 +373,16 @@ static bool monitor_dci_for_other_SI(NR_UE_MAC_INST_t *mac,
                                      const int frame,
                                      const int slot)
 {
-  // according to 5.2.2.3.2 in 331
-  const int abs_slot = frame * slots_per_frame + slot;
+  // TS 38.331 5.2.2.3.2: each SI message has its own window within its broadcast period.
   const si_schedinfo_config_t *config = mac->si_SchedInfo.si_SchedInfo_list.array[si_idx];
   const int window_slots = 5 << mac->si_SchedInfo.si_WindowLength;
   const int x = (config->si_WindowPosition - 1) * window_slots;
   const int T = 8 << config->si_Periodicity; // radio frame periodicity
+  const int rel_slot = (frame % T) * slots_per_frame + slot - x;
+  if (rel_slot < 0 || rel_slot >= window_slots)
+    return false;
 
-  if (mac->si_SchedInfo.si_window_start == -1) {
-    if ((frame % T) == (x / slots_per_frame) && (slot == x % slots_per_frame))
-      mac->si_SchedInfo.si_window_start = abs_slot; // in terms of absolute slot number
-  }
-  if (is_window_valid(mac, window_slots, abs_slot, slots_per_frame))
-    return search_space_monitoring_ocasion_other_si(mac, ss, abs_slot, frame, slot, slots_per_frame);
-
-  return false;
+  return search_space_monitoring_ocasion_other_si(mac, ss, rel_slot, frame, slot, slots_per_frame);
 }
 
 /** @brief Per-TTI PF/PO check for paging DCI monitoring (TS 38.213 §10.1, TS 38.304 §7.1).
@@ -554,17 +533,18 @@ void ue_dci_configuration(NR_UE_MAC_INST_t *mac, fapi_nr_dl_config_request_t *dl
     }
   }
 
-  for (int i = 0; i < MAX_SI_GROUPS; i++) {
+  for (int i = 0; i < MAX_SI_GROUPS && i < mac->si_SchedInfo.si_SchedInfo_list.count; i++) {
     if (!mac->get_otherSI[i])
       continue;
     // If searchSpaceOtherSystemInformation is set to zero,
     // PDCCH monitoring occasions for SI message reception in SI-window
     // are same as PDCCH monitoring occasions for SIB1
     const NR_SearchSpace_t *ss = get_common_search_space(mac, pdcch_config->otherSI_SS_id == -1 ? 0 : pdcch_config->otherSI_SS_id);
-    // TODO configure SI-window
     if (monitor_dci_for_other_SI(mac, ss, i, slots_per_frame, frame, slot)) {
-      LOG_D(NR_MAC_DCI, "Monitoring DCI for other SIs in frame %d slot %d\n", frame, slot);
+      LOG_D(NR_MAC_DCI, "Monitoring DCI for SI message %d in frame %d slot %d\n", i, frame, slot);
       config_dci_pdu(mac, dl_config, TYPE_SI_RNTI_, slot, ss);
+      // SI windows do not overlap.
+      break;
     }
   }
   RA_config_t *ra = &mac->ra;

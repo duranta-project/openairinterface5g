@@ -749,7 +749,6 @@ typedef struct {
 } si_schedinfo_config_t;
 
 typedef struct {
-  int si_window_start;
   int si_WindowLength;
   A_SEQUENCE_OF(si_schedinfo_config_t) si_SchedInfo_list;
 } si_schedInfo_t;
