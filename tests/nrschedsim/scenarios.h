@@ -69,6 +69,9 @@ typedef struct {
 /* PUSCH SNR target of the gNB configuration, dB */
 #define SIM_PUSCH_TARGET_DB 20
 
+/* Power headroom of a UE whose scenario gives none, dB */
+#define SIM_DEFAULT_HEADROOM_DB 40.0
+
 typedef struct {
   sim_trace_t dl_snr;
   /* UL SNR of a PUSCH sent without closed-loop power control adjustment */
@@ -98,6 +101,9 @@ typedef struct sim_scenario {
   /* Bounds of the scenario's convergence or latency checks */
   int max_slots;
   int max_tbs;
+  /* Known failures of the scenario's checks, NULL if none */
+  const char *dl_xfail;
+  const char *ul_xfail;
   /* Report the scenario's checks on the results of a run. */
   void (*check)(const struct sim_scenario *s, const sim_result_t *r, sim_report_t *rep);
 } sim_scenario_t;

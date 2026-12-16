@@ -23,7 +23,8 @@ target_link_libraries(nr_schedsim PRIVATE
 if(ENABLE_TESTS)
   add_dependencies(tests nr_schedsim)
   foreach(scenario steady_hi steady_mid step_drop step_rise first_tx_loss
-                 ul_step_drop ul_first_tx_loss ul_power_limited ul_sr)
+                 ul_step_drop ul_first_tx_loss ul_power_limited ul_sr
+                 cell_edge multi_ue_pf bidir_vs_unidir)
     add_test(NAME nr_schedsim_${scenario} COMMAND nr_schedsim -s ${scenario})
   endforeach()
 endif()

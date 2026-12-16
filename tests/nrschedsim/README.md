@@ -166,7 +166,7 @@ Every scenario checks:
 | `no_unexpected_rrc` | the MAC sends no message to the RRC besides a UE context release request |
 | `no_ue_release` | the MAC requests no UE context release |
 
-The scenarios run 14000 slots with one UE:
+The single-UE scenarios run 14000 slots:
 
 | Scenario | Traffic and channel | Checks |
 |---|---|---|
@@ -179,6 +179,14 @@ The scenarios run 14000 slots with one UE:
 | `ul_first_tx_loss` | as `first_tx_loss`, in UL | as `first_tx_loss` |
 | `ul_power_limited` | UL full buffer, 10 dB, headroom 40 dB falling to 25 dB between slots 9000 and 11000 | UL steady state before; from slot 11000, at most 1 % of PUSCHs lack power, and the steady state checks at the SNR the UE reaches |
 | `ul_sr` | a 1000-byte UL packet every 20 slots, 20 dB | the UE sends SRs, every packet is sent within a bound of its arrival, less than 1 % of TBs lost |
+
+Scenarios with several UEs, or a moving one:
+
+| Scenario | Traffic and channel | Checks |
+|---|---|---|
+| `cell_edge` | DL and UL full buffer, DL 25 dB, UL 20 dB, headroom 28 dB; path loss 22 dB higher from slot 8000 to 12000, back from 14000 to 18000: DL SNR and headroom 22 dB lower, UL SNR without closed-loop adjustment unchanged (power control with alpha 1); 24000 slots | DL steady state before; both directions still served at the edge; the DL MCS within 2 of the oracle's on the way out and back, within 1 at the edge; the UL MCS and throughput follow the SNR the UE reaches at maximum power; no TB lost; the DL MCS reaches the oracle's within a bound back home; no release |
+| `multi_ue_pf` | 8 UEs, DL and UL full buffer, DL 4 to 25 dB, UL 20 dB with headroom 12 to 19 dB (short of power on the whole carrier) | from slot 7000 in both directions: every UE served every 1000 slots, Jain index of the UEs' REs at least 0.9, less than 1 % of TBs lost; in DL a UE with more SNR gets at least 95 % of the throughput of one with less, and at least 90 % of the oracle's efficiency |
+| `bidir_vs_unidir` | 3 UEs, DL 20 dB, UL 15 dB, full buffer: DL only, UL only, both | from slot 7000: the bidirectional UE gets the DL throughput of the DL-only UE and the UL throughput of the UL-only UE within 10 %; less than 1 % of TBs lost |
 
 The bounds are what the MAC needs with a margin of about 25 %. Its outer
 loop link adaptation (OLLA) lowers its SNR estimate by 0.2 dB per NACK and
@@ -195,6 +203,10 @@ Known failures, reported as `XFAIL`:
   power control restores the SNR, but the MAC does not use the PUSCH SNR for
   link adaptation: the estimate regains 0.02 dB per ACK, 122 TBs to the
   oracle's MCS.
+- `cell_edge`, UL at the edge: the UE lacks 4 dB of power on `min_grant_prb`
+  RBs. `nr_ul_check_phr()` then lowers the MCS to 0, although without
+  `deltaMCS` the MCS does not change the power the UE needs: at the 16 dB it
+  reaches on 5 RBs the UE could use MCS 21.
 - `ul_power_limited`, headroom and throughput: a retransmission moved to the
   mixed slot, which has fewer UL symbols, gets more RBs to keep its TBS
   (`check_ul_retx_feasibility()`), beyond the headroom. It fails in every
@@ -204,7 +216,7 @@ Known failures, reported as `XFAIL`:
 
 A scenario (`scenarios.c`) sets the number of slots, the seed, the UEs (SNR
 and headroom traces, traffic, forced failures), the metrics window, the bounds
-of its checks and a check function. The check function reads the
-per-transmission results (`results.h`) and reports with `sim_check()`, or
-`sim_check_xfail()` for a known failure with its reason. Add the scenario name
-to the `foreach` in `CMakeLists.txt` to run it in ctest.
+of its checks, its known failures and a check function. The check function
+reads the per-transmission results (`results.h`) and reports with
+`sim_check()`, or `sim_check_xfail()` for a known failure with its reason. Add
+the scenario name to the `foreach` in `CMakeLists.txt` to run it in ctest.

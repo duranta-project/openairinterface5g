@@ -28,7 +28,6 @@
 /* Full buffer: keep at least this much data queued. */
 #define SIM_FULL_BUFFER_BYTES (256 * 1024)
 /* Headroom when the scenario sets none: practically no power limit. */
-#define SIM_DEFAULT_HEADROOM_DB 40.0
 /* Pcmax reported in PHRs, dBm */
 #define SIM_PCMAX_DBM 23
 #define SIM_SDU_BYTES 1500
