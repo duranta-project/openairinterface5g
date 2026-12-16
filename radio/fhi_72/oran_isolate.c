@@ -115,6 +115,13 @@ static int trx_oran_stop(oran_eth_state_t *s)
 {
   printf("ORAN: %s\n", __FUNCTION__);
 
+#ifdef OAI_MPLANE
+  printf("[MPLANE] Stopping M-plane.\n");
+  disconnect_mplane(s->mplane_priv);
+  free(s->mplane_priv);
+  s->mplane_priv = NULL;
+#endif
+
   for (int32_t port_id = 0; port_id < s->fh_init.xran_ports; port_id++) {
     for (int32_t cc_id = 0; cc_id < s->fh_config[port_id].nCC; cc_id++) {
       xran_deactivate_cc(port_id, cc_id);
@@ -127,11 +134,6 @@ static int trx_oran_stop(oran_eth_state_t *s)
     xran_stop(((void **)s->oran_priv)[port_id]);
   }
 
-#ifdef OAI_MPLANE
-  printf("[MPLANE] Stopping M-plane.\n");
-  disconnect_mplane(s->mplane_priv);
-  free(s->mplane_priv);
-#endif
   return (0);
 }
 
