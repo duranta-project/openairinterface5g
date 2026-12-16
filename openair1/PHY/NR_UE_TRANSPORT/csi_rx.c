@@ -322,6 +322,14 @@ static bool nr_csi_rs_ri_pmi_sinr(const NR_DL_FRAME_PARMS *fp,
   const int num_h_vectors = nr_csi_rs_channel_covariance(fp, cfg, csi_mapping, csi_rs_generated_signal, rxdataF, ports, R);
   if (num_h_vectors == 0)
     return false;
+  // the CSI assumes a PDSCH EPRE of powerControlOffset (-8 to 15 dB) over the CSI-RS EPRE (TS 38.214 Section 5.2.2.3.1)
+  if (cfg->power_control_offset != 8 && cfg->power_control_offset <= 23) {
+    const double pc = pow(10, (cfg->power_control_offset - 8) / 10.0);
+    for (int i = 0; i < ports; i++) {
+      for (int j = i; j < ports; j++)
+        R[i][j] = (c64_t){.r = llround(R[i][j].r * pc), .i = llround(R[i][j].i * pc)};
+    }
+  }
 
   int rank = 1;
   int sinr_dB = 0;
