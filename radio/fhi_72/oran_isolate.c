@@ -273,9 +273,11 @@ static oran_eth_state_t *oran_fhi72_configure(split7_config_t *s7cfg)
 
   MPLANE_ASSERT_FATAL(all_ok, ru_session_list, "[MPLANE] Stopping M-plane.\n");
 
-  while (true) {
+  int remaining_s = MPLANE_SETUP_TIMEOUT_S;
+  bool all_rus_ready = false;
+  while (!all_rus_ready && remaining_s-- > 0) {
     sleep(1);
-    bool all_rus_ready = true;
+    all_rus_ready = true;
     for (int i = 0; i < ru_session_list->num_rus; i++) {
       if (ru_ready[i])
         continue;
@@ -292,10 +294,11 @@ static oran_eth_state_t *oran_fhi72_configure(split7_config_t *s7cfg)
         all_rus_ready = false;
       }
     }
-    if (all_rus_ready) {
-      break;
-    }
   }
+  MPLANE_ASSERT_FATAL(all_rus_ready,
+                      ru_session_list,
+                      "[MPLANE] Array carriers not READY on all RUs after %d s.\n",
+                      MPLANE_SETUP_TIMEOUT_S);
 
   eth->mplane_priv = ru_session_list;
 

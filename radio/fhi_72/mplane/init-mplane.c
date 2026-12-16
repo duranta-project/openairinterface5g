@@ -206,29 +206,40 @@ bool manage_ru(ru_session_t *ru_session, const split7_config_t *s7cfg, const siz
   success = load_yang_models(ru_session, operational_ds);
   AssertError(success, return false, "[MPLANE] Unable to load yang models.\n");
 
-  while (1) {
-    sleep(5);
-    if (!ru_session->ru_notif.ptp_state && !ru_session->ru_notif.hardware.oper_state && !ru_session->ru_notif.hardware.admin_state && !ru_session->ru_notif.hardware.avail_state) {
-      success = get_running_u_plane_config(ru_session);
-      AssertError(success, return false, "[MPLANE] Unable to get running U-plane configuration.\n");
-
-      char *content = NULL;
-      success = configure_ru_from_yang(ru_session, s7cfg, num_rus, &content);
-      AssertError(success, return false, "[MPLANE] Unable to create content for <edit-config> RPC for start-up procedure.\n");
-
-      success = edit_val_commmit_rpc(ru_session, content, NC_RPC_EDIT_DFLTOP_MERGE);
-      AssertError(success, return false, "[MPLANE] Unable to continue.\n");
-      free(content);
-
-      ru_mplane_config_t *ru_config = &ru_session->ru_mplane_config;
-      ru_config->num_tx_carriers = num_array_carriers(&ru_config->tx_carriers, s7cfg->num_tx_bb / num_rus);
-      ru_config->num_rx_carriers = num_array_carriers(&ru_config->rx_carriers, s7cfg->num_rx_bb / num_rus);
-      break;
-    }
-  }
-
   free(operational_ds);
   free(watchdog_answer);
+
+  const ru_notif_t *notif = &ru_session->ru_notif;
+  int remaining_s = MPLANE_SETUP_TIMEOUT_S;
+  bool ru_state_ok = false;
+  while (!ru_state_ok && remaining_s-- > 0) {
+    sleep(1);
+    ru_state_ok = !notif->ptp_state && !notif->hardware.oper_state && !notif->hardware.admin_state && !notif->hardware.avail_state;
+  }
+  AssertError(ru_state_ok,
+              return false,
+              "[MPLANE] RU \"%s\" not ready to be configured after %d s:%s%s%s%s\n",
+              ru_session->ru_ip_add,
+              MPLANE_SETUP_TIMEOUT_S,
+              notif->ptp_state != LOCKED_PTP ? " sync not LOCKED;" : "",
+              notif->hardware.oper_state != ENABLED_OPER ? " oper-state not enabled;" : "",
+              notif->hardware.admin_state != UNLOCKED_ADMIN ? " admin-state not unlocked;" : "",
+              notif->hardware.avail_state != NORMAL_AVAIL ? " availability-state not NORMAL;" : "");
+
+  success = get_running_u_plane_config(ru_session);
+  AssertError(success, return false, "[MPLANE] Unable to get running U-plane configuration.\n");
+
+  char *content = NULL;
+  success = configure_ru_from_yang(ru_session, s7cfg, num_rus, &content);
+  AssertError(success, return false, "[MPLANE] Unable to create content for <edit-config> RPC for start-up procedure.\n");
+
+  success = edit_val_commmit_rpc(ru_session, content, NC_RPC_EDIT_DFLTOP_MERGE);
+  AssertError(success, return false, "[MPLANE] Unable to continue.\n");
+  free(content);
+
+  ru_mplane_config_t *ru_config = &ru_session->ru_mplane_config;
+  ru_config->num_tx_carriers = num_array_carriers(&ru_config->tx_carriers, s7cfg->num_tx_bb / num_rus);
+  ru_config->num_rx_carriers = num_array_carriers(&ru_config->rx_carriers, s7cfg->num_rx_bb / num_rus);
 
   // O-RAN.WG4.MP.0 §15.3.2 Fig 15.3.2-0a
   success = set_carriers_active(ru_session, "ACTIVE");
