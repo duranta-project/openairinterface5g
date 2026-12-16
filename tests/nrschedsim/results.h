@@ -122,6 +122,7 @@ typedef struct {
   int max_mcs;
   int power_limited; /* transmissions that lacked more than 1 dB of power */
   int tx; /* all transmissions */
+  uint64_t payload_bytes; /* user data in TBs decoded */
 } sim_stats_t;
 
 sim_stats_t sim_stats(const sim_dir_result_t *d, int from, int to, int tol);

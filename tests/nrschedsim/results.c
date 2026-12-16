@@ -43,8 +43,10 @@ sim_stats_t sim_stats(const sim_dir_result_t *d, int from, int to, int tol)
     s.power_limited += t->power_lack_db > 1.0;
     s.oracle_eff += t->oracle_eff;
     s.lost += t->lost;
-    if (!t->fail)
+    if (!t->fail) {
       s.eff += sim_mcs_efficiency(t->table, t->mcs) * t->layers * t->rbs;
+      s.payload_bytes += t->payload_bytes;
+    }
     if (t->round != 0)
       continue;
     s.new_tbs++;
