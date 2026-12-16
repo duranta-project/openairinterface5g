@@ -161,6 +161,7 @@ class DeploymentOpt(NamedTuple):
 	yaml_path: str # directory of docker-compose.yml, relative to workspace
 	services: str = '' # space-separated list of services, empty for all
 	num_attempts: int = 1 # number of deployment attempts
+	wait_timeout: int = 120 # seconds for the services to become running/healthy, per attempt
 
 #-----------------------------------------------------------
 # Class Declaration
@@ -572,7 +573,7 @@ class Containerize():
 				raise ValueError(f'Invalid value for num_attempts: {num_attempts}, must be greater than 0')
 			for attempt in range(num_attempts):
 				logging.info(f'will start services {services}')
-				status = ssh.run(f'docker compose -f {wd_yaml} up -d --wait --wait-timeout 120 -- {services}')
+				status = ssh.run(f'docker compose -f {wd_yaml} up -d --wait --wait-timeout {opt.wait_timeout} -- {services}')
 				info = ssh.run(f"docker compose -f {wd_yaml} ps --all --format=\'table {{{{.Service}}}} [{{{{.Image}}}}] {{{{.Status}}}}\' -- {services} | column -t")
 				deployed = status.returncode == 0
 				if not deployed:
