@@ -5,6 +5,7 @@
 #ifndef CONVERSIONS_H_
 #define CONVERSIONS_H_
 
+#include <arpa/inet.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -188,30 +189,27 @@ do {                                                             \
         ((((tBCDsTRING)->buf[2]) & 0x0f) * 10);                  \
 } while(0)
 
-/* TS 38.473 v15.2.1 section 9.3.2.3:
- * TRANSPORT LAYER ADDRESS for IPv4 is 32bit (TS 38.414)
- */
-#define TRANSPORT_LAYER_ADDRESS_IPv4_TO_BIT_STRING(mACRO, bITsTRING)    \
-do {                                                    \
-    (bITsTRING)->buf = calloc(4, sizeof(uint8_t));      \
-    (bITsTRING)->buf[3] = (mACRO) >> 24 & 0xFF;         \
-    (bITsTRING)->buf[2] = (mACRO) >> 16 & 0xFF;         \
-    (bITsTRING)->buf[1] = (mACRO) >> 8 & 0xFF;          \
-    (bITsTRING)->buf[0] = (mACRO) &  0xFF;              \
-    (bITsTRING)->size = 4;                              \
-    (bITsTRING)->bits_unused = 0;                       \
-} while(0)
+/* TS 38.473 / 38.414: IPv4 transportLayerAddress is a BIT STRING of 4 octets
+ * in network byte order. mACRO is in_addr_t in that same layout.
+ * Encode and decode copy the four memory octets to/from the BIT STRING. */
+#define TRANSPORT_LAYER_ADDRESS_IPv4_TO_BIT_STRING(mACRO, bITsTRING) \
+  do {                                                               \
+    const in_addr_t _a = (mACRO);                                    \
+    (bITsTRING)->buf = calloc_or_fail(4, sizeof(uint8_t));           \
+    memcpy((bITsTRING)->buf, &_a, 4);                                \
+    (bITsTRING)->size = 4;                                           \
+    (bITsTRING)->bits_unused = 0;                                    \
+  } while (0)
 
-#define BIT_STRING_TO_TRANSPORT_LAYER_ADDRESS_IPv4(bITsTRING, mACRO)    \
-do {                                                                    \
-    DevCheck((bITsTRING)->size == 4, (bITsTRING)->size, 4, 0);          \
+#define BIT_STRING_TO_TRANSPORT_LAYER_ADDRESS_IPv4(bITsTRING, mACRO)         \
+  do {                                                                       \
+    DevCheck((bITsTRING)->size == 4, (bITsTRING)->size, 4, 0);               \
     DevCheck((bITsTRING)->bits_unused == 0, (bITsTRING)->bits_unused, 0, 0); \
-    mACRO = (((uint32_t) (bITsTRING)->buf[3]) << 24) +                               \
-            (((uint32_t) (bITsTRING)->buf[2]) << 16) +                               \
-            (((uint32_t) (bITsTRING)->buf[1]) << 8) +                                \
-            (((uint32_t) (bITsTRING)->buf[0]));                                      \
-} while (0)
-
+    DevCheck((bITsTRING)->buf != NULL, 0, 0, 0);                             \
+    in_addr_t _a;                                                            \
+    memcpy(&_a, (bITsTRING)->buf, 4);                                        \
+    (mACRO) = _a;                                                            \
+  } while (0)
 
 /* TS 38.473 v15.1.1 section 9.3.1.12:
  * NR CELL ID
