@@ -35,7 +35,7 @@ services:
              condition: service_completed_successfully
         healthcheck:
            test: /bin/bash -c "/opt/oai-gnb/bin/check-prach-io.sh"
-           start_period: 60s
+           start_period: 150s
            start_interval: 500ms
            interval: 5s
            timeout: 5s
