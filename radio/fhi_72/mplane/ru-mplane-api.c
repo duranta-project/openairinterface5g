@@ -150,8 +150,15 @@ static void free_match_list(char **match_list, size_t count)
   free(match_list);
 }
 
-static void fix_benetel_setting(xran_mplane_t *xran_mplane, const uint32_t interface_mtu, const int16_t first_iq_width, const int max_num_ant, const char *model_name)
+static void fix_benetel_setting(xran_mplane_t *xran_mplane,
+                                const uint32_t interface_mtu,
+                                const int16_t first_iq_width,
+                                const int num_tx_ant,
+                                const int num_rx_ant,
+                                const char *model_name)
 {
+  const int max_num_ant = max(num_tx_ant, num_rx_ant);
+
   if (interface_mtu == 1500) {
     MP_LOG_I("Interface MTU %d unreliable/not correctly reported by Benetel O-RU, hardcoding to 9216.\n", interface_mtu);
     xran_mplane->mtu = 9216;
@@ -170,6 +177,10 @@ static void fix_benetel_setting(xran_mplane_t *xran_mplane, const uint32_t inter
 
   xran_mplane->prach_offset = (max_num_ant == 2) ? 8 : max_num_ant;
 
+  // 2x2 mode requires 2 even (0+2) or 2 odd (1+3) endpoints
+  xran_mplane->tx_endpoint_step = (num_tx_ant == 2) ? 2 : 1;
+  xran_mplane->rx_endpoint_step = (num_rx_ant == 2) ? 2 : 1;
+
   if (strcasecmp(model_name, "RAN550") == 0) {
     xran_mplane->max_tx_gain = 24.0;
   } else if (strcasecmp(model_name, "RAN650") == 0) {
@@ -179,7 +190,7 @@ static void fix_benetel_setting(xran_mplane_t *xran_mplane, const uint32_t inter
   }
 }
 
-bool get_config_for_xran(const char *buffer, const int max_num_ant, xran_mplane_t *xran_mplane)
+bool get_config_for_xran(const char *buffer, const int num_tx_ant, const int num_rx_ant, xran_mplane_t *xran_mplane)
 {
   /* some O-RU vendors are not fully compliant as per M-plane specifications */
   char *ru_vendor = get_ru_xml_node(buffer, "mfg-name");
@@ -201,6 +212,10 @@ bool get_config_for_xran(const char *buffer, const int max_num_ant, xran_mplane_
 
   // PRACH offset
   // xran_mplane->prach_offset
+
+  // consecutive endpoints per channel, unless the vendor fix below says otherwise
+  xran_mplane->tx_endpoint_step = 1;
+  xran_mplane->rx_endpoint_step = 1;
 
   // DU port ID bitmask
   xran_mplane->du_port_bitmask = 0xf000;
@@ -241,7 +256,7 @@ bool get_config_for_xran(const char *buffer, const int max_num_ant, xran_mplane_
   char *model_name = get_ru_xml_node(buffer, "model-name");
 
   if (strcasecmp(ru_vendor, "BENETEL") == 0 /* || strcmp(ru_vendor, "VVDN-LPRU") == 0 || strcmp(ru_vendor, "Metanoia") == 0 */) {
-    fix_benetel_setting(xran_mplane, interface_mtu, first_iq_width, max_num_ant, model_name);
+    fix_benetel_setting(xran_mplane, interface_mtu, first_iq_width, num_tx_ant, num_rx_ant, model_name);
   } else {
     AssertError(false, return false, "[MPLANE] %s RU currently not supported.\n", ru_vendor);
   }
