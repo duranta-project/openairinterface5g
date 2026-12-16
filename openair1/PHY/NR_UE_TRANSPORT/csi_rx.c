@@ -165,8 +165,10 @@ static int nr_get_csi_rs_signal(const PHY_VARS_NR_UE *ue,
               - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
               - dB_fixed(fp->ofdm_symbol_size);
 
-  *noise_power =
-    sum_nr2 / n_count - (sum_nr / n_count) * (sum_nr / n_count) + sum_ni2 / n_count - (sum_ni / n_count) * (sum_ni / n_count);
+  // 0 when the CSI-RS leaves no subcarrier free between its REs (row 9 fills the RB)
+  *noise_power = n_count ? sum_nr2 / n_count - (sum_nr / n_count) * (sum_nr / n_count) + sum_ni2 / n_count
+                               - (sum_ni / n_count) * (sum_ni / n_count)
+                         : 0;
 
 #ifdef NR_CSIRS_DEBUG
   LOG_I(NR_PHY, "RSRP = %i (%i dBm)\n", *rsrp, *rsrp_dBm);
@@ -594,7 +596,12 @@ void nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
     }
   }
 
-  const uint32_t noise = csi_info->csi_im_meas_computed ? csi_info->interference_plus_noise_power : noise_power;
+  // noise per RE and RX antenna: CSI-IM, else between the CSI-RS REs, else at the SSB (summed over the RX antennas)
+  uint32_t noise = noise_power;
+  if (csi_info->csi_im_meas_computed)
+    noise = csi_info->interference_plus_noise_power;
+  else if (noise == 0)
+    noise = ue->measurements.n0_power_avg / frame_parms->nb_antennas_rx;
   uint8_t rank_indicator = 0;
   nr_csi_pmi_t pmi = {0};
   int32_t precoded_sinr_dB = 0;
