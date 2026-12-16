@@ -435,11 +435,11 @@ void nr_generate_pucch1(c16_t **txdataF,
   }
 }
 
-// Calculate number of DMRS symbols for PUCCH formats 3 and 4
-static uint8_t nr_pucch_get_dmrs_symbols(uint8_t nrofSymbols, uint8_t add_dmrs)
+// Calculate number of DMRS symbols for PUCCH formats 3 and 4, TS 38.211 Table 6.4.1.3.3.2-1
+static uint8_t nr_pucch_get_dmrs_symbols(uint8_t nrofSymbols, uint8_t add_dmrs, bool freq_hop)
 {
   if (nrofSymbols == 4) {
-    return 1;
+    return freq_hop ? 2 : 1;
   } else if (nrofSymbols > 4 && nrofSymbols <= 9) {
     return 2;
   } else if (nrofSymbols > 9) {
@@ -454,7 +454,8 @@ static uint16_t nr_pucch_output_sequence_length(uint8_t format_type,
                                                 uint16_t nrofPRB,
                                                 uint8_t n_SF_PUCCH_s,
                                                 uint8_t is_pi_over_2_bpsk_enabled,
-                                                uint8_t add_dmrs)
+                                                uint8_t add_dmrs,
+                                                bool freq_hop)
 {
   uint16_t M_bit = 0;
 
@@ -462,12 +463,12 @@ static uint16_t nr_pucch_output_sequence_length(uint8_t format_type,
     M_bit = 16 * nrofSymbols * nrofPRB;
   } else if (format_type == 3) {
     uint16_t E_init = (is_pi_over_2_bpsk_enabled == 0) ? 24 : 12;
-    uint8_t num_dmrs_symbols = nr_pucch_get_dmrs_symbols(nrofSymbols, add_dmrs);
+    uint8_t num_dmrs_symbols = nr_pucch_get_dmrs_symbols(nrofSymbols, add_dmrs, freq_hop);
     M_bit = E_init * (nrofSymbols - num_dmrs_symbols) * nrofPRB / n_SF_PUCCH_s;
   } else if (format_type == 4) {
     nrofPRB = 1;
     uint16_t E_init = (is_pi_over_2_bpsk_enabled == 0) ? 24 : 12;
-    uint8_t num_dmrs_symbols = nr_pucch_get_dmrs_symbols(nrofSymbols, add_dmrs);
+    uint8_t num_dmrs_symbols = nr_pucch_get_dmrs_symbols(nrofSymbols, add_dmrs, freq_hop);
     M_bit = E_init * (nrofSymbols - num_dmrs_symbols) * nrofPRB / n_SF_PUCCH_s;
   }
 
@@ -592,7 +593,8 @@ void nr_generate_pucch2(c16_t **txdataF,
   // b is the block of bits transmitted on the physical channel after payload coding
   uint64_t b[16] = {0}; // limit to 1024-bit encoded length
   // M_bit is the number of bits of block b (payload after encoding)
-  uint16_t M_bit = nr_pucch_output_sequence_length(pucch_pdu->format_type, pucch_pdu->nr_of_symbols, pucch_pdu->prb_size, 0, 0, 0);
+  uint16_t M_bit =
+      nr_pucch_output_sequence_length(pucch_pdu->format_type, pucch_pdu->nr_of_symbols, pucch_pdu->prb_size, 0, 0, 0, false);
   if (!pucch_uci_fits(pucch_pdu, M_bit))
     return;
   // QPSK (TS 38.211 6.3.2.5.2)
@@ -788,8 +790,10 @@ void nr_generate_pucch3_4(c16_t **txdataF,
                                           nrofPRB,
                                           n_SF_PUCCH_s,
                                           is_pi_over_2_bpsk_enabled,
-                                          add_dmrs);
+                                          add_dmrs,
+                                          intraSlotFrequencyHopping);
 
+  AssertFatal(M_bit <= sizeof(b) * 8, "PUCCH format %d with %d coded bits\n", pucch_pdu->format_type, M_bit);
   if (!pucch_uci_fits(pucch_pdu, M_bit))
     return;
   const uint8_t Qm = is_pi_over_2_bpsk_enabled ? 1 : 2;
@@ -810,7 +814,7 @@ void nr_generate_pucch3_4(c16_t **txdataF,
   memset(btilde, 0, sizeof(btilde));
   
   // rnti is given by the C-RNTI
-  uint16_t rnti=pucch_pdu->rnti, n_id=0;
+  uint16_t rnti = pucch_pdu->rnti, n_id = pucch_pdu->data_scrambling_id;
 #ifdef DEBUG_NR_PUCCH_TX
   printf("\t [nr_generate_pucch3_4] rnti = %d ,\n",rnti);
 #endif
@@ -818,6 +822,10 @@ void nr_generate_pucch3_4(c16_t **txdataF,
    * Implementing TS 38.211 Subclause 6.3.2.6.1 scrambling formats 3 and 4
    */
   nr_pucch2_3_4_scrambling(M_bit,rnti,n_id,&b[0],btilde);
+  // 1 bit on QPSK is coded [c0 y] (TS 38.212 Table 5.3.3.1-1): the placeholder y repeats the scrambled bit before it
+  if (pucch_pdu->n_bit == 1 && !is_pi_over_2_bpsk_enabled)
+    for (int i = 1; i < M_bit; i += 2)
+      btilde[i] = btilde[i - 1];
   /*
    * Implementing TS 38.211 Subclause 6.3.2.6.2 modulation formats 3 and 4
    *
@@ -1062,6 +1070,9 @@ void nr_generate_pucch3_4(c16_t **txdataF,
 
     pucch_GroupHopping_t pucch_GroupHopping = pucch_pdu->group_hop_flag + (pucch_pdu->sequence_hop_flag<<1);
     nr_group_sequence_hopping(pucch_GroupHopping,pucch_pdu->hopping_id,n_hop,nr_slot_tx,&u,&v); // calculating u and v value
+    // TS 38.211 6.3.2.2.1: sequence hopping applies from M_ZC = 6 * 12 only, shorter groups have a single base sequence
+    if (nrofPRB < 6)
+      v = 0;
 
     // (u,v) depend on n_hop only, so the base sequence changes at most at the hop boundary
     const bool regen_base = l == 0 || (intraSlotFrequencyHopping && l == nrofSymbols / 2);
@@ -1157,7 +1168,8 @@ void nr_generate_pucch3_4(c16_t **txdataF,
 #endif
         }
         if (table_6_4_1_3_3_2_1_dmrs_positions[nrofSymbols-4][l] == 1) { // mapping DM-RS signal according to TS38.211 subclause 6.4.1.3.2
-          const c16_t angle = {lround(32767 * cos(alpha * ((n + j) % N_ZC))), lround(32767 * sin(alpha * ((n + j) % N_ZC)))};
+          // the cyclic shift applies to the sequence index, not to the Zadoff-Chu index n mod N_ZC
+          const c16_t angle = {lround(32767 * cos(alpha * (n + j))), lround(32767 * sin(alpha * (n + j)))};
           txdataF[0][re_offset] = c16mulShift(angle, r_u_v_base[n + j], 15);
 #ifdef DEBUG_NR_PUCCH_TX
           printf(
