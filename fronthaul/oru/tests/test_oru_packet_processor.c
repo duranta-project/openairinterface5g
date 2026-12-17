@@ -2557,6 +2557,18 @@ void test_cplane_builders()
   assert(dl_section_id == 123);
   assert(dl_expected_iq == 20);
 
+  // A full carrier wider than 255 PRBs goes out as numPrbc 0, all PRBs
+  struct rte_mbuf *mbuf_dl_full = rte_pktmbuf_alloc(mp);
+  fill_cplane_section1(mbuf_dl_full, &g_eaxcid_config, XRAN_DIR_DL,
+                       frame, subframe, slot, start_symbol,
+                       0, udComp, 0, 3, 12,
+                       124, 45, 1,
+                       0, 273, 0xFFF, 0, 0);
+  handle_cplane_packet(ctx, mbuf_dl_full);
+  test_get_dl_cplane_info(ctx, target_sym, 3, &dl_cplane_received, &dl_section_id, &dl_expected_iq);
+  assert(dl_section_id == 124);
+  assert(dl_expected_iq == 273);
+
   // UL Section 1
   struct rte_mbuf *mbuf_ul = rte_pktmbuf_alloc(mp);
   fill_cplane_section1(mbuf_ul, &g_eaxcid_config, XRAN_DIR_UL,
