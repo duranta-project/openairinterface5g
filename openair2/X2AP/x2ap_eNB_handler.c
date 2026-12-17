@@ -800,10 +800,12 @@ static int x2ap_eNB_handle_handover_preparation(instance_t instance, sctp_assoc_
 
   X2AP_HANDOVER_REQ(msg).target_assoc_id = assoc_id;
 
-  X2AP_HANDOVER_REQ(msg).security_capabilities.encryption_algorithms =
-    BIT_STRING_to_uint16(&ie->value.choice.UE_ContextInformation.uESecurityCapabilities.encryptionAlgorithms);
-  X2AP_HANDOVER_REQ(msg).security_capabilities.integrity_algorithms =
-    BIT_STRING_to_uint16(&ie->value.choice.UE_ContextInformation.uESecurityCapabilities.integrityProtectionAlgorithms);
+  UNPACK_BIT_STRING(&ie->value.choice.UE_ContextInformation.uESecurityCapabilities.encryptionAlgorithms,
+                    X2AP_HANDOVER_REQ(msg).security_capabilities.encryption_algorithms,
+                    2);
+  UNPACK_BIT_STRING(&ie->value.choice.UE_ContextInformation.uESecurityCapabilities.integrityProtectionAlgorithms,
+                    X2AP_HANDOVER_REQ(msg).security_capabilities.integrity_algorithms,
+                    2);
 
   //X2AP_HANDOVER_REQ(msg).ue_ambr=ue_context_pP->ue_context.ue_ambr;
 
@@ -1257,10 +1259,12 @@ static int x2ap_eNB_handle_senb_addition_request(instance_t instance, sctp_assoc
   }
 
 
-  X2AP_SENB_ADDITION_REQ(msg).UE_security_capabilities.encryption_algorithms =
-  		  BIT_STRING_to_uint16(&ie->value.choice.UESecurityCapabilities.encryptionAlgorithms);
-  X2AP_SENB_ADDITION_REQ(msg).UE_security_capabilities.integrity_algorithms =
-  		  BIT_STRING_to_uint16(&ie->value.choice.UESecurityCapabilities.integrityProtectionAlgorithms);
+  UNPACK_BIT_STRING(&ie->value.choice.UESecurityCapabilities.encryptionAlgorithms,
+                    X2AP_SENB_ADDITION_REQ(msg).UE_security_capabilities.encryption_algorithms,
+                    2);
+  UNPACK_BIT_STRING(&ie->value.choice.UESecurityCapabilities.integrityProtectionAlgorithms,
+                    X2AP_SENB_ADDITION_REQ(msg).UE_security_capabilities.integrity_algorithms,
+                    2);
 
 
   /* SeNBSecurityKey is specific to SCGBearerOption.*/
@@ -1732,11 +1736,12 @@ static int x2ap_gNB_handle_ENDC_sGNB_addition_request(instance_t instance,
   X2AP_FIND_PROTOCOLIE_BY_ID(X2AP_SgNBAdditionRequest_IEs_t, ie, x2SgNBAdditionRequest,
 		  X2AP_ProtocolIE_ID_id_NRUESecurityCapabilities, true);
 
-  X2AP_ENDC_SGNB_ADDITION_REQ(msg).security_capabilities.encryption_algorithms =
-		  BIT_STRING_to_uint16(&ie->value.choice.NRUESecurityCapabilities.nRencryptionAlgorithms);
-
-  X2AP_ENDC_SGNB_ADDITION_REQ(msg).security_capabilities.integrity_algorithms =
-  		  BIT_STRING_to_uint16(&ie->value.choice.NRUESecurityCapabilities.nRintegrityProtectionAlgorithms);
+  UNPACK_BIT_STRING(&ie->value.choice.NRUESecurityCapabilities.nRencryptionAlgorithms,
+                    X2AP_ENDC_SGNB_ADDITION_REQ(msg).security_capabilities.encryption_algorithms,
+                    2);
+  UNPACK_BIT_STRING(&ie->value.choice.NRUESecurityCapabilities.nRintegrityProtectionAlgorithms,
+                    X2AP_ENDC_SGNB_ADDITION_REQ(msg).security_capabilities.integrity_algorithms,
+                    2);
 
   /* X2AP_ProtocolIE_ID_id_SgNBSecurityKey */
   X2AP_FIND_PROTOCOLIE_BY_ID(X2AP_SgNBAdditionRequest_IEs_t, ie, x2SgNBAdditionRequest,

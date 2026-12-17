@@ -7,6 +7,7 @@
  */
 #define RRC_ENB
 #include "oai_asn1.h"
+#include "conversions.h"
 #include <asn_application.h>
 #include "uper_encoder.h"
 #include "uper_decoder.h"
@@ -5620,7 +5621,7 @@ rrc_eNB_decode_ccch(
             break;
           }
 
-          c_rnti = BIT_STRING_to_uint16(&rrcConnectionReestablishmentRequest->ue_Identity.c_RNTI);
+          UNPACK_BIT_STRING(&rrcConnectionReestablishmentRequest->ue_Identity.c_RNTI, c_rnti, 2);
           LOG_I(RRC, "reestablishment, previous c_rnti is %x (new is %lx)\n", c_rnti, ctxt_pP->rntiMaybeUEid);
           ue_context_p = rrc_eNB_get_ue_context(RC.rrc[ctxt_pP->module_id], c_rnti);
 
@@ -5837,8 +5838,10 @@ rrc_eNB_decode_ccch(
             } else if (LTE_InitialUE_Identity_PR_s_TMSI == rrcConnectionRequest->ue_Identity.present) {
               /* Save s-TMSI */
               LTE_S_TMSI_t   s_TMSI = rrcConnectionRequest->ue_Identity.choice.s_TMSI;
-              mme_code_t mme_code = BIT_STRING_to_uint8(&s_TMSI.mmec);
-              m_tmsi_t   m_tmsi   = BIT_STRING_to_uint32(&s_TMSI.m_TMSI);
+              mme_code_t mme_code;
+              m_tmsi_t m_tmsi;
+              UNPACK_BIT_STRING(&s_TMSI.mmec, mme_code, 1);
+              UNPACK_BIT_STRING(&s_TMSI.m_TMSI, m_tmsi, 4);
               random_value = (((uint64_t)mme_code) << 32) | m_tmsi;
 
               if ((ue_context_p = rrc_eNB_ue_context_stmsi_exist(ctxt_pP, mme_code, m_tmsi))) {

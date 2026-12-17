@@ -164,9 +164,9 @@ nr_guami_t decode_ngap_guami(const NGAP_GUAMI_t *in)
 {
   nr_guami_t out = {0};
   TBCD_TO_MCC_MNC(&in->pLMNIdentity, out.plmn.mcc, out.plmn.mnc, out.plmn.mnc_digit_length);
-  out.amf_region_id = BIT_STRING_to_uint8(&in->aMFRegionID);
-  out.amf_set_id = BIT_STRING_to_uint16(&in->aMFSetID);
-  out.amf_pointer = BIT_STRING_to_uint8(&in->aMFPointer);
+  UNPACK_BIT_STRING(&in->aMFRegionID, out.amf_region_id, 1);
+  UNPACK_BIT_STRING_BITS(&in->aMFSetID, out.amf_set_id, 10);
+  UNPACK_BIT_STRING_BITS(&in->aMFPointer, out.amf_pointer, 6);
   return out;
 }
 
@@ -201,10 +201,10 @@ void encode_ngap_security_capabilities(NGAP_UESecurityCapabilities_t *out, const
 ngap_security_capabilities_t decode_ngap_security_capabilities(const NGAP_UESecurityCapabilities_t *in)
 {
   ngap_security_capabilities_t out = {0};
-  out.nRencryption_algorithms = BIT_STRING_to_uint16(&in->nRencryptionAlgorithms);
-  out.nRintegrity_algorithms = BIT_STRING_to_uint16(&in->nRintegrityProtectionAlgorithms);
-  out.eUTRAencryption_algorithms = BIT_STRING_to_uint16(&in->eUTRAencryptionAlgorithms);
-  out.eUTRAintegrity_algorithms = BIT_STRING_to_uint16(&in->eUTRAintegrityProtectionAlgorithms);
+  UNPACK_BIT_STRING(&in->nRencryptionAlgorithms, out.nRencryption_algorithms, 2);
+  UNPACK_BIT_STRING(&in->nRintegrityProtectionAlgorithms, out.nRintegrity_algorithms, 2);
+  UNPACK_BIT_STRING(&in->eUTRAencryptionAlgorithms, out.eUTRAencryption_algorithms, 2);
+  UNPACK_BIT_STRING(&in->eUTRAintegrityProtectionAlgorithms, out.eUTRAintegrity_algorithms, 2);
   return out;
 }
 

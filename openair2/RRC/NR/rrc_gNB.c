@@ -52,6 +52,7 @@
 #include "LAYER2/nr_pdcp/nr_pdcp_oai_api.h"
 #include "nr_rrc_defs.h"
 #include "oai_asn1.h"
+#include "conversions.h"
 #include "openair2/F1AP/f1ap_common.h"
 #include "openair2/F1AP/f1ap_ids.h"
 #include "openair2/F1AP/lib/f1ap_rrc_message_transfer.h"
@@ -1476,7 +1477,8 @@ static void rrc_handle_RRCSetupRequest(gNB_RRC_INST *rrc,
       return;
     }
 
-    uint64_t s_tmsi_part1 = BIT_STRING_to_uint64(&rrcSetupRequest->ue_Identity.choice.ng_5G_S_TMSI_Part1);
+    uint64_t s_tmsi_part1;
+    UNPACK_BIT_STRING_BITS(&rrcSetupRequest->ue_Identity.choice.ng_5G_S_TMSI_Part1, s_tmsi_part1, 39);
     LOG_I(NR_RRC, "Received UE 5G-S-TMSI-Part1 %ld\n", s_tmsi_part1);
 
     ue_context_p = rrc_gNB_create_ue_context(assoc_id, msg->crnti, rrc, s_tmsi_part1, msg->gNB_DU_ue_id);
@@ -2250,7 +2252,8 @@ static void handle_rrcSetupComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const N
       }
 
       if (UE->Initialue_identity_5g_s_TMSI.presence) {
-        uint16_t stmsi_part2 = BIT_STRING_to_uint16(part2);
+        uint16_t stmsi_part2;
+        UNPACK_BIT_STRING_BITS(part2, stmsi_part2, 9);
         LOG_I(RRC, "s_tmsi part2 %d (%02x %02x)\n", stmsi_part2, part2->buf[0], part2->buf[1]);
         // Part2 is leftmost 9, Part1 is rightmost 39 bits of 5G-S-TMSI
         fiveg_s_TMSI = nr_build_full_5g_s_tmsi(UE->ng_5G_S_TMSI_Part1, stmsi_part2);
@@ -2265,7 +2268,7 @@ static void handle_rrcSetupComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const N
         return;
       }
 
-      fiveg_s_TMSI = BIT_STRING_to_uint64(bs_stmsi);
+      UNPACK_BIT_STRING(bs_stmsi, fiveg_s_TMSI, 6);
       UE->Initialue_identity_5g_s_TMSI.presence = true;
     }
 

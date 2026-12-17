@@ -78,9 +78,9 @@ nr_guami_t decode_xnap_guami(const XNAP_GUAMI_t *in)
 {
   nr_guami_t out = {0};
   PLMNID_TO_MCC_MNC(&in->plmn_ID, out.plmn.mcc, out.plmn.mnc, out.plmn.mnc_digit_length);
-  out.amf_region_id = BIT_STRING_to_uint8(&in->amf_region_id);
-  out.amf_set_id = BIT_STRING_to_uint16(&in->amf_set_id);
-  out.amf_pointer = BIT_STRING_to_uint8(&in->amf_pointer);
+  UNPACK_BIT_STRING(&in->amf_region_id, out.amf_region_id, 1);
+  UNPACK_BIT_STRING_BITS(&in->amf_set_id, out.amf_set_id, 10);
+  UNPACK_BIT_STRING_BITS(&in->amf_pointer, out.amf_pointer, 6);
   return out;
 }
 

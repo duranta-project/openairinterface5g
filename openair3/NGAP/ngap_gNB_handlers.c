@@ -534,7 +534,7 @@ static int ngap_gNB_handle_initial_context_request(sctp_assoc_t assoc_id, uint16
   if (ie != NULL) {
     NGAP_CoreNetworkAssistanceInformationForInactive_t *cn = &ie->value.choice.CoreNetworkAssistanceInformationForInactive;
     if (cn->uEIdentityIndexValue.present == NGAP_UEIdentityIndexValue_PR_indexLength10) {
-      msg->ue_identity_index = BIT_STRING_to_uint16(&cn->uEIdentityIndexValue.choice.indexLength10);
+      UNPACK_BIT_STRING_BITS(&cn->uEIdentityIndexValue.choice.indexLength10, msg->ue_identity_index, 10);
       msg->has_ue_identity_index = true;
     }
     if (cn->uESpecificDRX != NULL) {

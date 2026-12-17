@@ -149,8 +149,8 @@ int decode_ng_paging(ngap_paging_ind_t *out, const NGAP_NGAP_PDU_t *pdu)
 
   if (ie->value.choice.UEPagingIdentity.present == NGAP_UEPagingIdentity_PR_fiveG_S_TMSI) {
     const struct NGAP_FiveG_S_TMSI *fiveG_S_TMSI = ie->value.choice.UEPagingIdentity.choice.fiveG_S_TMSI;
-    s_tmsi->amf_set_id = BIT_STRING_to_uint16(&fiveG_S_TMSI->aMFSetID);
-    s_tmsi->amf_pointer = BIT_STRING_to_uint8(&fiveG_S_TMSI->aMFPointer);
+    UNPACK_BIT_STRING_BITS(&fiveG_S_TMSI->aMFSetID, s_tmsi->amf_set_id, 10);
+    UNPACK_BIT_STRING_BITS(&fiveG_S_TMSI->aMFPointer, s_tmsi->amf_pointer, 6);
     UNPACK_OCTET_STRING(&fiveG_S_TMSI->fiveG_TMSI, s_tmsi->m_tmsi, 4);
   } else {
     NGAP_ERROR("Unsupported UE Paging Identity type\n");

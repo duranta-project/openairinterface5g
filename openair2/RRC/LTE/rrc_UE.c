@@ -15,6 +15,7 @@
 #include "assertions.h"
 #include "ds/hashtable.h"
 #include "oai_asn1.h"
+#include "conversions.h"
 #include "rrc_defs.h"
 #include "rrc_extern.h"
 #include "RRC/L2_INTERFACE/openair_rrc_L2_interface.h"
@@ -2581,19 +2582,19 @@ int decode_SIB1_MBMS( const protocol_ctxt_t *const ctxt_pP, const uint8_t eNB_in
     LOG_I( RRC, "Found Unknown operator (no entry in internal table)\n" );
   }
   */
-  LOG_I( RRC, "cellAccessRelatedInfo.cellIdentity         : raw:%"PRIu32" decoded:%02x.%02x.%02x.%02x\n",
-         BIT_STRING_to_uint32( &sib1_MBMS->cellAccessRelatedInfo_r14.cellIdentity_r14 ),
-         sib1_MBMS->cellAccessRelatedInfo_r14.cellIdentity_r14.buf[0],
-         sib1_MBMS->cellAccessRelatedInfo_r14.cellIdentity_r14.buf[1],
-         sib1_MBMS->cellAccessRelatedInfo_r14.cellIdentity_r14.buf[2],
-         sib1_MBMS->cellAccessRelatedInfo_r14.cellIdentity_r14.buf[3] >> sib1_MBMS->cellAccessRelatedInfo_r14.cellIdentity_r14.bits_unused);
+  {
+    uint32_t cell_id;
+    UNPACK_BIT_STRING_BITS(&sib1_MBMS->cellAccessRelatedInfo_r14.cellIdentity_r14, cell_id, 28);
+    LOG_I( RRC, "cellAccessRelatedInfo.cellIdentity         : raw:%"PRIu32" decoded:%02x.%02x.%02x.%02x\n",
+           cell_id,
+           sib1_MBMS->cellAccessRelatedInfo_r14.cellIdentity_r14.buf[0],
+           sib1_MBMS->cellAccessRelatedInfo_r14.cellIdentity_r14.buf[1],
+           sib1_MBMS->cellAccessRelatedInfo_r14.cellIdentity_r14.buf[2],
+           sib1_MBMS->cellAccessRelatedInfo_r14.cellIdentity_r14.buf[3] >> sib1_MBMS->cellAccessRelatedInfo_r14.cellIdentity_r14.bits_unused);
+  }
   //LOG_I( RRC, "cellAccessRelatedInfo.cellBarred           : raw:%ld decoded:%s\n", sib1_MBMS->cellAccessRelatedInfo_r14.cellBarred, SIBbarred(sib1_MBMS->cellAccessRelatedInfo_r14.cellBarred) );
   //LOG_I( RRC, "cellAccessRelatedInfo.intraFreqReselection : raw:%ld decoded:%s\n", sib1->cellAccessRelatedInfo.intraFreqReselection, SIBallowed(sib1->cellAccessRelatedInfo.intraFreqReselection) );
   //LOG_I( RRC, "cellAccessRelatedInfo.csg_Indication       : %d\n", sib1->cellAccessRelatedInfo.csg_Indication );
-  //if (sib1->cellAccessRelatedInfo.csg_Identity)
-  //LOG_I( RRC, "cellAccessRelatedInfo.csg_Identity         : %"PRIu32"\n", BIT_STRING_to_uint32(sib1->cellAccessRelatedInfo.csg_Identity) );
-  //else
-  //LOG_I( RRC, "cellAccessRelatedInfo.csg_Identity         : not defined\n" );
   //
   //LOG_I( RRC, "cellSelectionInfo.q_RxLevMin               : %ld\n", sib1->cellSelectionInfo.q_RxLevMin );
   //if (sib1->cellSelectionInfo.q_RxLevMinOffset)
@@ -2718,19 +2719,25 @@ int decode_SIB1( const protocol_ctxt_t *const ctxt_pP, const uint8_t eNB_index, 
   LOG_I( RRC, "cellReservedForOperatorUse                 : raw:%ld decoded:%s\n", sib1->cellAccessRelatedInfo.plmn_IdentityList.list.array[0]->cellReservedForOperatorUse,
          SIBreserved(sib1->cellAccessRelatedInfo.plmn_IdentityList.list.array[0]->cellReservedForOperatorUse) );
 
-  LOG_I( RRC, "cellAccessRelatedInfo.cellIdentity         : raw:%"PRIu32" decoded:%02x.%02x.%02x.%02x\n",
-         BIT_STRING_to_uint32( &sib1->cellAccessRelatedInfo.cellIdentity ),
-         sib1->cellAccessRelatedInfo.cellIdentity.buf[0],
-         sib1->cellAccessRelatedInfo.cellIdentity.buf[1],
-         sib1->cellAccessRelatedInfo.cellIdentity.buf[2],
-         sib1->cellAccessRelatedInfo.cellIdentity.buf[3] >> sib1->cellAccessRelatedInfo.cellIdentity.bits_unused);
+  {
+    uint32_t cell_id;
+    UNPACK_BIT_STRING_BITS(&sib1->cellAccessRelatedInfo.cellIdentity, cell_id, 28);
+    LOG_I( RRC, "cellAccessRelatedInfo.cellIdentity         : raw:%"PRIu32" decoded:%02x.%02x.%02x.%02x\n",
+           cell_id,
+           sib1->cellAccessRelatedInfo.cellIdentity.buf[0],
+           sib1->cellAccessRelatedInfo.cellIdentity.buf[1],
+           sib1->cellAccessRelatedInfo.cellIdentity.buf[2],
+           sib1->cellAccessRelatedInfo.cellIdentity.buf[3] >> sib1->cellAccessRelatedInfo.cellIdentity.bits_unused);
+  }
   LOG_I( RRC, "cellAccessRelatedInfo.cellBarred           : raw:%ld decoded:%s\n", sib1->cellAccessRelatedInfo.cellBarred, SIBbarred(sib1->cellAccessRelatedInfo.cellBarred) );
   LOG_I( RRC, "cellAccessRelatedInfo.intraFreqReselection : raw:%ld decoded:%s\n", sib1->cellAccessRelatedInfo.intraFreqReselection, SIBallowed(sib1->cellAccessRelatedInfo.intraFreqReselection) );
   LOG_I( RRC, "cellAccessRelatedInfo.csg_Indication       : %d\n", sib1->cellAccessRelatedInfo.csg_Indication );
 
-  if (sib1->cellAccessRelatedInfo.csg_Identity)
-    LOG_I( RRC, "cellAccessRelatedInfo.csg_Identity         : %"PRIu32"\n", BIT_STRING_to_uint32(sib1->cellAccessRelatedInfo.csg_Identity) );
-  else
+  if (sib1->cellAccessRelatedInfo.csg_Identity) {
+    uint32_t csg_id;
+    UNPACK_BIT_STRING_BITS(sib1->cellAccessRelatedInfo.csg_Identity, csg_id, 27);
+    LOG_I( RRC, "cellAccessRelatedInfo.csg_Identity         : %"PRIu32"\n", csg_id );
+  } else
     LOG_I( RRC, "cellAccessRelatedInfo.csg_Identity         : not defined\n" );
 
   LOG_I( RRC, "cellSelectionInfo.q_RxLevMin               : %ld\n", sib1->cellSelectionInfo.q_RxLevMin );
@@ -2853,8 +2860,8 @@ int decode_SIB1( const protocol_ctxt_t *const ctxt_pP, const uint8_t eNB_index, 
           MessageDef  *msg_p;
           msg_p = itti_alloc_new_message(TASK_RRC_UE, 0, NAS_CELL_SELECTION_CNF);
           NAS_CELL_SELECTION_CNF (msg_p).errCode = AS_SUCCESS;
-          NAS_CELL_SELECTION_CNF (msg_p).cellID = BIT_STRING_to_uint32(&sib1->cellAccessRelatedInfo.cellIdentity);
-          NAS_CELL_SELECTION_CNF (msg_p).tac = BIT_STRING_to_uint16(&sib1->cellAccessRelatedInfo.trackingAreaCode);
+          UNPACK_BIT_STRING_BITS(&sib1->cellAccessRelatedInfo.cellIdentity, NAS_CELL_SELECTION_CNF(msg_p).cellID, 28);
+          UNPACK_BIT_STRING(&sib1->cellAccessRelatedInfo.trackingAreaCode, NAS_CELL_SELECTION_CNF(msg_p).tac, 2);
           NAS_CELL_SELECTION_CNF (msg_p).rat = 0xFF;
           NAS_CELL_SELECTION_CNF (msg_p).rsrq = rsrq;
           NAS_CELL_SELECTION_CNF (msg_p).rsrp = rsrp;
@@ -2883,8 +2890,11 @@ void dump_sib2( LTE_SystemInformationBlockType2_t *sib2 ) {
              sib2->ac_BarringInfo->ac_BarringForMO_Signalling->ac_BarringFactor );
       LOG_I( RRC, "ac_BarringInfo->ac_BarringForMO_Signalling->ac_BarringTime         : %ld\n",
              sib2->ac_BarringInfo->ac_BarringForMO_Signalling->ac_BarringTime );
-      LOG_I( RRC, "ac_BarringInfo->ac_BarringForMO_Signalling->ac_BarringForSpecialAC : %"PRIu32"\n",
-             BIT_STRING_to_uint32(&sib2->ac_BarringInfo->ac_BarringForMO_Signalling->ac_BarringForSpecialAC) );
+      {
+        uint32_t special_ac;
+        UNPACK_BIT_STRING_BITS(&sib2->ac_BarringInfo->ac_BarringForMO_Signalling->ac_BarringForSpecialAC, special_ac, 5);
+        LOG_I( RRC, "ac_BarringInfo->ac_BarringForMO_Signalling->ac_BarringForSpecialAC : %"PRIu32"\n", special_ac );
+      }
     } else
       LOG_I( RRC, "ac_BarringInfo->ac_BarringForMO_Signalling : not defined\n" );
 
@@ -2893,8 +2903,11 @@ void dump_sib2( LTE_SystemInformationBlockType2_t *sib2 ) {
              sib2->ac_BarringInfo->ac_BarringForMO_Data->ac_BarringFactor );
       LOG_I( RRC, "ac_BarringInfo->ac_BarringForMO_Data->ac_BarringTime         : %ld\n",
              sib2->ac_BarringInfo->ac_BarringForMO_Data->ac_BarringTime );
-      LOG_I( RRC, "ac_BarringInfo->ac_BarringForMO_Data->ac_BarringForSpecialAC : %"PRIu32"\n",
-             BIT_STRING_to_uint32(&sib2->ac_BarringInfo->ac_BarringForMO_Data->ac_BarringForSpecialAC) );
+      {
+        uint32_t special_ac;
+        UNPACK_BIT_STRING_BITS(&sib2->ac_BarringInfo->ac_BarringForMO_Data->ac_BarringForSpecialAC, special_ac, 5);
+        LOG_I( RRC, "ac_BarringInfo->ac_BarringForMO_Data->ac_BarringForSpecialAC : %"PRIu32"\n", special_ac );
+      }
     } else
       LOG_I( RRC, "ac_BarringInfo->ac_BarringForMO_Data : not defined\n" );
   } else
@@ -3064,8 +3077,11 @@ void dump_sib2( LTE_SystemInformationBlockType2_t *sib2 ) {
            sib2->ext1->ssac_BarringForMMTEL_Voice_r9->ac_BarringFactor );
     LOG_I( RRC, "ssac_BarringForMMTEL_Voice_r9->ac_BarringTime         : %ld\n",
            sib2->ext1->ssac_BarringForMMTEL_Voice_r9->ac_BarringTime );
-    LOG_I( RRC, "ssac_BarringForMMTEL_Voice_r9->ac_BarringForSpecialAC : %"PRIu32"\n",
-           BIT_STRING_to_uint32(&sib2->ext1->ssac_BarringForMMTEL_Voice_r9->ac_BarringForSpecialAC) );
+    {
+      uint32_t special_ac;
+      UNPACK_BIT_STRING_BITS(&sib2->ext1->ssac_BarringForMMTEL_Voice_r9->ac_BarringForSpecialAC, special_ac, 5);
+      LOG_I( RRC, "ssac_BarringForMMTEL_Voice_r9->ac_BarringForSpecialAC : %"PRIu32"\n", special_ac );
+    }
   } else
     LOG_I( RRC, "ssac_BarringForMMTEL_Voice_r9 : not defined\n" );
 
@@ -3074,8 +3090,11 @@ void dump_sib2( LTE_SystemInformationBlockType2_t *sib2 ) {
            sib2->ext1->ssac_BarringForMMTEL_Video_r9->ac_BarringFactor );
     LOG_I( RRC, "ssac_BarringForMMTEL_Video_r9->ac_BarringTime         : %ld\n",
            sib2->ext1->ssac_BarringForMMTEL_Video_r9->ac_BarringTime );
-    LOG_I( RRC, "ssac_BarringForMMTEL_Video_r9->ac_BarringForSpecialAC : %"PRIu32"\n",
-           BIT_STRING_to_uint32(&sib2->ext1->ssac_BarringForMMTEL_Video_r9->ac_BarringForSpecialAC) );
+    {
+      uint32_t special_ac;
+      UNPACK_BIT_STRING_BITS(&sib2->ext1->ssac_BarringForMMTEL_Video_r9->ac_BarringForSpecialAC, special_ac, 5);
+      LOG_I( RRC, "ssac_BarringForMMTEL_Video_r9->ac_BarringForSpecialAC : %"PRIu32"\n", special_ac );
+    }
   } else
     LOG_I( RRC, "ssac_BarringForMMTEL_Video_r9 : not defined\n" );
 
@@ -3084,8 +3103,11 @@ void dump_sib2( LTE_SystemInformationBlockType2_t *sib2 ) {
            sib2->ext2->ac_BarringForCSFB_r10->ac_BarringFactor );
     LOG_I( RRC, "ac_BarringForCSFB_r10->ac_BarringTime         : %ld\n",
            sib2->ext2->ac_BarringForCSFB_r10->ac_BarringTime );
-    LOG_I( RRC, "ac_BarringForCSFB_r10->ac_BarringForSpecialAC : %"PRIu32"\n",
-           BIT_STRING_to_uint32(&sib2->ext2->ac_BarringForCSFB_r10->ac_BarringForSpecialAC) );
+    {
+      uint32_t special_ac;
+      UNPACK_BIT_STRING_BITS(&sib2->ext2->ac_BarringForCSFB_r10->ac_BarringForSpecialAC, special_ac, 5);
+      LOG_I( RRC, "ac_BarringForCSFB_r10->ac_BarringForSpecialAC : %"PRIu32"\n", special_ac );
+    }
   } else
     LOG_I( RRC, "ac_BarringForCSFB_r10 : not defined\n" );
 }
@@ -3146,7 +3168,11 @@ void dump_sib3( LTE_SystemInformationBlockType3_t *sib3 ) {
   }
 
   LOG_I( RRC, "intraFreqCellReselectionInfo.presenceAntennaPort1 : %d\n", sib3->intraFreqCellReselectionInfo.presenceAntennaPort1 );
-  LOG_I( RRC, "intraFreqCellReselectionInfo.neighCellConfig : %"PRIu8"\n", BIT_STRING_to_uint8( &(sib3->intraFreqCellReselectionInfo.neighCellConfig) ) );
+  {
+    uint8_t neigh_cfg;
+    UNPACK_BIT_STRING_BITS(&sib3->intraFreqCellReselectionInfo.neighCellConfig, neigh_cfg, 2);
+    LOG_I( RRC, "intraFreqCellReselectionInfo.neighCellConfig : %"PRIu8"\n", neigh_cfg );
+  }
   LOG_I( RRC, "intraFreqCellReselectionInfo.t_ReselectionEUTRA : %ld\n", sib3->intraFreqCellReselectionInfo.t_ReselectionEUTRA );
 
   if (sib3->intraFreqCellReselectionInfo.t_ReselectionEUTRA_SF) {

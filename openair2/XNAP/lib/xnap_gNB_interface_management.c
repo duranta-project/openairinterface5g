@@ -165,7 +165,7 @@ bool decode_xn_setup_request(xnap_setup_req_t *out, const XNAP_XnAP_PDU_t *pdu)
                             out->amf_region_info[a].plmn.mcc,
                             out->amf_region_info[a].plmn.mnc,
                             out->amf_region_info[a].plmn.mnc_digit_length);
-          out->amf_region_info[a].amf_region_id = BIT_STRING_to_uint8(&amf->amf_region_id);
+          UNPACK_BIT_STRING(&amf->amf_region_id, out->amf_region_info[a].amf_region_id, 1);
         }
       } break;
 

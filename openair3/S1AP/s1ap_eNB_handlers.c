@@ -881,10 +881,12 @@ static int s1ap_eNB_handle_initial_context_request(sctp_assoc_t assoc_id, uint32
                              S1AP_ProtocolIE_ID_id_UESecurityCapabilities, true);
 
   if (ie != NULL) { /* checked by macro but cppcheck doesn't see it */
-    S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).security_capabilities.encryption_algorithms =
-      BIT_STRING_to_uint16(&ie->value.choice.UESecurityCapabilities.encryptionAlgorithms);
-    S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).security_capabilities.integrity_algorithms =
-      BIT_STRING_to_uint16(&ie->value.choice.UESecurityCapabilities.integrityProtectionAlgorithms);
+    UNPACK_BIT_STRING(&ie->value.choice.UESecurityCapabilities.encryptionAlgorithms,
+                      S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).security_capabilities.encryption_algorithms,
+                      2);
+    UNPACK_BIT_STRING(&ie->value.choice.UESecurityCapabilities.integrityProtectionAlgorithms,
+                      S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).security_capabilities.integrity_algorithms,
+                      2);
   } else {/* ie != NULL */
     itti_free(ITTI_MSG_ORIGIN_ID(message_p), message_p);
     return -1;
@@ -906,10 +908,12 @@ static int s1ap_eNB_handle_initial_context_request(sctp_assoc_t assoc_id, uint32
   S1AP_FIND_PROTOCOLIE_BY_ID(S1AP_InitialContextSetupRequestIEs_t, ie, container,
                              S1AP_ProtocolIE_ID_id_NRUESecurityCapabilities, false);
   if (ie != NULL) {
-    S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).nr_security_capabilities.encryption_algorithms =
-      BIT_STRING_to_uint16(&ie->value.choice.NRUESecurityCapabilities.nRencryptionAlgorithms);
-    S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).nr_security_capabilities.integrity_algorithms =
-      BIT_STRING_to_uint16(&ie->value.choice.NRUESecurityCapabilities.nRintegrityProtectionAlgorithms);
+    UNPACK_BIT_STRING(&ie->value.choice.NRUESecurityCapabilities.nRencryptionAlgorithms,
+                      S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).nr_security_capabilities.encryption_algorithms,
+                      2);
+    UNPACK_BIT_STRING(&ie->value.choice.NRUESecurityCapabilities.nRintegrityProtectionAlgorithms,
+                      S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).nr_security_capabilities.integrity_algorithms,
+                      2);
   } else {
     S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).nr_security_capabilities.encryption_algorithms = 0;
     S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).nr_security_capabilities.integrity_algorithms = 0;
@@ -1164,7 +1168,9 @@ static int s1ap_eNB_handle_paging(sctp_assoc_t assoc_id, uint32_t stream, S1AP_S
                              S1AP_ProtocolIE_ID_id_UEIdentityIndexValue, true);
 
   if (ie != NULL) { /* checked by macro but cppcheck doesn't see it */
-    S1AP_PAGING_IND(message_p).ue_index_value  = BIT_STRING_to_uint32(&ie->value.choice.UEIdentityIndexValue);
+    uint32_t ue_index_value;
+    UNPACK_BIT_STRING_BITS(&ie->value.choice.UEIdentityIndexValue, ue_index_value, 10);
+    S1AP_PAGING_IND(message_p).ue_index_value = ue_index_value;
     S1AP_DEBUG("[SCTP %u] Received Paging ue_index_value (%u)\n",
                assoc_id,(uint32_t)S1AP_PAGING_IND(message_p).ue_index_value);
     S1AP_PAGING_IND(message_p).ue_paging_identity.choice.s_tmsi.mme_code = 0;

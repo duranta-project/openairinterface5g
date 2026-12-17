@@ -254,7 +254,8 @@ void rrc_gNB_send_NGAP_NAS_FIRST_REQ(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, NR_RRC
      * as specified in TS 23.003 [21], clause 2.10.1. */
     NR_RegisteredAMF_t *r_amf = rrcSetupComplete->registeredAMF;
     req->ue_identity.presenceMask |= NGAP_UE_IDENTITIES_guami;
-    uint32_t amf_Id = BIT_STRING_to_uint32(&r_amf->amf_Identifier);
+    uint32_t amf_Id;
+    UNPACK_BIT_STRING(&r_amf->amf_Identifier, amf_Id, 3);
     UE->ue_guami = req->ue_identity.guami = get_guami(amf_Id, req->plmn);
     LOG_I(NGAP,
           "GUAMI in NGAP_NAS_FIRST_REQ (UE %04x): AMF Set ID %u, Region ID %u, Pointer %u\n",

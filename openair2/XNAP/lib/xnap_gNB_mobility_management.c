@@ -33,10 +33,10 @@ static bool decode_xnap_ue_security_capabilities(const XNAP_UESecurityCapabiliti
   DevAssert(in != NULL);
   DevAssert(out != NULL);
 
-  out->nRencryption_algorithms = BIT_STRING_to_uint16(&in->nr_EncyptionAlgorithms);
-  out->nRintegrity_algorithms = BIT_STRING_to_uint16(&in->nr_IntegrityProtectionAlgorithms);
-  out->eUTRAencryption_algorithms = BIT_STRING_to_uint16(&in->e_utra_EncyptionAlgorithms);
-  out->eUTRAintegrity_algorithms = BIT_STRING_to_uint16(&in->e_utra_IntegrityProtectionAlgorithms);
+  UNPACK_BIT_STRING(&in->nr_EncyptionAlgorithms, out->nRencryption_algorithms, 2);
+  UNPACK_BIT_STRING(&in->nr_IntegrityProtectionAlgorithms, out->nRintegrity_algorithms, 2);
+  UNPACK_BIT_STRING(&in->e_utra_EncyptionAlgorithms, out->eUTRAencryption_algorithms, 2);
+  UNPACK_BIT_STRING(&in->e_utra_IntegrityProtectionAlgorithms, out->eUTRAintegrity_algorithms, 2);
 
   return true;
 }
@@ -1632,7 +1632,7 @@ bool decode_xnap_ran_paging(xnap_ran_paging_t *out, const XNAP_XnAP_PDU_t *pdu)
         const XNAP_UEIdentityIndexValue_t *ue_idx = &ie->value.choice.UEIdentityIndexValue;
         if (ue_idx->present != XNAP_UEIdentityIndexValue_PR_indexLength10)
           return false;
-        out->ue_identity_index_value = BIT_STRING_to_uint16(&ue_idx->choice.indexLength10);
+        UNPACK_BIT_STRING_BITS(&ue_idx->choice.indexLength10, out->ue_identity_index_value, 10);
       } break;
 
       case XNAP_ProtocolIE_ID_id_UERANPagingIdentity: {
@@ -1640,7 +1640,7 @@ bool decode_xnap_ran_paging(xnap_ran_paging_t *out, const XNAP_XnAP_PDU_t *pdu)
         const XNAP_UERANPagingIdentity_t *ue_paging_id = &ie->value.choice.UERANPagingIdentity;
         if (ue_paging_id->present != XNAP_UERANPagingIdentity_PR_i_RNTI_full)
           return false;
-        out->ue_ran_paging_identity = BIT_STRING_to_uint64(&ue_paging_id->choice.i_RNTI_full);
+        UNPACK_BIT_STRING(&ue_paging_id->choice.i_RNTI_full, out->ue_ran_paging_identity, 5);
       } break;
 
       case XNAP_ProtocolIE_ID_id_PagingDRX: {
@@ -1842,17 +1842,17 @@ static bool decode_xnap_ue_context_id(const XNAP_UEContextID_t *in, xnap_ue_cont
       switch (resume->i_rnti.present) {
         case XNAP_I_RNTI_PR_i_RNTI_full:
           out->rrc_resume.i_rnti_type = XNAP_I_RNTI_FULL;
-          out->rrc_resume.i_rnti = BIT_STRING_to_uint64(&resume->i_rnti.choice.i_RNTI_full);
+          UNPACK_BIT_STRING(&resume->i_rnti.choice.i_RNTI_full, out->rrc_resume.i_rnti, 5);
           break;
         case XNAP_I_RNTI_PR_i_RNTI_short:
           out->rrc_resume.i_rnti_type = XNAP_I_RNTI_SHORT;
-          out->rrc_resume.i_rnti = BIT_STRING_to_uint64(&resume->i_rnti.choice.i_RNTI_short);
+          UNPACK_BIT_STRING(&resume->i_rnti.choice.i_RNTI_short, out->rrc_resume.i_rnti, 3);
           break;
         default:
           PRINT_ERROR("Unsupported I-RNTI choice %d\n", resume->i_rnti.present);
           return false;
       }
-      out->rrc_resume.allocated_c_rnti = BIT_STRING_to_uint16(&resume->allocated_c_rnti);
+      UNPACK_BIT_STRING(&resume->allocated_c_rnti, out->rrc_resume.allocated_c_rnti, 2);
       if (resume->accessPCI.present != XNAP_NG_RAN_CellPCI_PR_nr) {
         PRINT_ERROR("Unsupported NG-RAN-CellPCI choice %d (only NR is supported, E-UTRA is not)\n", resume->accessPCI.present);
         return false;
@@ -1864,7 +1864,7 @@ static bool decode_xnap_ue_context_id(const XNAP_UEContextID_t *in, xnap_ue_cont
       const XNAP_UEContextIDforRRCReestablishment_t *reest = in->choice.rRRCReestablishment;
       DevAssert(reest != NULL);
       out->choice = XNAP_UE_CONTEXT_ID_RRC_REESTABLISHMENT;
-      out->rrc_reest.c_rnti = BIT_STRING_to_uint16(&reest->c_rnti);
+      UNPACK_BIT_STRING(&reest->c_rnti, out->rrc_reest.c_rnti, 2);
       if (reest->failureCellPCI.present != XNAP_NG_RAN_CellPCI_PR_nr) {
         PRINT_ERROR("Unsupported NG-RAN-CellPCI choice %d (only NR is supported, E-UTRA is not)\n",
                     reest->failureCellPCI.present);
@@ -1979,7 +1979,7 @@ bool decode_xnap_retrieve_ue_context_request(xnap_retrieve_ue_context_request_t 
 
       case XNAP_ProtocolIE_ID_id_MAC_I: {
         _EQ_CHECK_INT(ie->value.present, XNAP_RetrieveUEContextRequest_IEs__value_PR_MAC_I);
-        out->integrity_protection = BIT_STRING_to_uint16(&ie->value.choice.MAC_I);
+        UNPACK_BIT_STRING(&ie->value.choice.MAC_I, out->integrity_protection, 2);
       } break;
 
       case XNAP_ProtocolIE_ID_id_new_NG_RAN_Cell_Identity: {

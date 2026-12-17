@@ -1716,7 +1716,7 @@ int nr_pcch_decode(const byte_array_t pcch, nr_paging_params_t *out_params, int 
     if (record->ue_Identity.present == NR_PagingUE_Identity_PR_ng_5G_S_TMSI) {
       const BIT_STRING_t *ng_5g_s_tmsi = &record->ue_Identity.choice.ng_5G_S_TMSI;
       DevAssert(ng_5g_s_tmsi->size >= 6);
-      p->ue_identity.fiveg_s_tmsi = BIT_STRING_to_uint64(ng_5g_s_tmsi) & ((1ULL << 48) - 1);
+      UNPACK_BIT_STRING(ng_5g_s_tmsi, p->ue_identity.fiveg_s_tmsi, 6);
     } else if (record->ue_Identity.present == NR_PagingUE_Identity_PR_fullI_RNTI) {
       BIT_STRING_t *i_rnti = &record->ue_Identity.choice.fullI_RNTI;
       DevAssert(i_rnti->size == NR_PAGING_FULL_I_RNTI_SIZE);
