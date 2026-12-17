@@ -329,14 +329,21 @@ error:
 
 static security_state_t nas_security_rx_process(nr_ue_nas_t *nas, byte_array_t buffer)
 {
-  if (nas->security_container == NULL)
-    return NAS_SECURITY_NO_SECURITY_CONTEXT;
-
   if (buffer.len < sizeof(fgmm_msg_header_t)) {
     LOG_E(NAS, "Invalid buffer length = %ld: must hold at least a plain 5GMM header\n", buffer.len);
     return NAS_SECURITY_BAD_INPUT;
   }
-  int security_type = buffer.buf[1];
+  const uint8_t security_type = buffer.buf[1] & 0x0f;
+  /* Security header type 3 is reserved for Security Mode Command (TS 24.501, table 9.3.1) */
+  if (security_type == INTEGRITY_PROTECTED_WITH_NEW_SECU_CTX) {
+    const size_t off = SECURITY_PROTECTED_5GS_NAS_MESSAGE_HEADER_LENGTH;
+    if (buffer.len < off + sizeof(fgmm_msg_header_t) || buffer.buf[off + 2] != FGS_SECURITY_MODE_COMMAND)
+      return NAS_SECURITY_BAD_INPUT;
+  }
+
+  if (nas->security_container == NULL)
+    return NAS_SECURITY_NO_SECURITY_CONTEXT;
+
   LOG_D(NAS, "Security type is: %s\n", print_info(security_type, security_header_type_s, sizeofArray(security_header_type_s)));
 
   switch (security_type) {
