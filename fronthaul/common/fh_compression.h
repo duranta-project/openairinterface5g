@@ -19,6 +19,12 @@ typedef enum {
 
 #define FH_COMP_NUM_METHODS 4
 
+// Presence of the udCompHdr in the U-Plane sections
+typedef enum {
+  FH_COMP_HDR_DYNAMIC = 0,
+  FH_COMP_HDR_STATIC = 1,
+} fh_comp_hdr_type_t;
+
 typedef struct {
   fh_comp_method_t method;
   int iq_width;

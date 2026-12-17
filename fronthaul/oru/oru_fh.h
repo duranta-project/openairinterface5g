@@ -12,12 +12,6 @@
 #include "fh_compression.h"
 #include "oru_packet_processor.h"
 
-// Presence of the udCompHdr in the U-Plane sections
-typedef enum {
-  FH_COMP_HDR_DYNAMIC = 0,
-  FH_COMP_HDR_STATIC = 1,
-} fh_comp_hdr_type_t;
-
 typedef struct {
   fh_comp_method_t comp_method;
   fh_comp_hdr_type_t comp_hdr_type;
