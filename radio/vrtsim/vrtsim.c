@@ -67,7 +67,7 @@ typedef enum { ROLE_SERVER = 1, ROLE_CLIENT } role;
   "calls run in between. 0: one call per write.\n"
 #define RX_HELPER_CORES_HLP                                                                                          \
   "Server only: comma-separated CPU cores of busy-polling helper threads. The reading thread and its helpers split " \
-  "each read's antennas, and each sums the UEs for its antennas. Empty: the reading thread reads all antennas.\n"
+  "each read's samples, and each sums the UEs for its samples. Empty: the reading thread reads all antennas.\n"
 #define VRTSIM_MAX_RX_HELPERS 7
 
 // clang-format off
@@ -147,7 +147,7 @@ typedef struct {
   _Alignas(64) _Atomic uint64_t seq;
 } vrtsim_seq_t;
 
-// One server read, split by antenna: the reading thread posts it with a new sequence number and copies chunk 0;
+// One server read, split by samples: the reading thread posts it with a new sequence number and copies chunk 0;
 // helper h copies chunk h + 1 and reports the sequence it finished. Each sequence number on its own cache line.
 typedef struct {
   ShmTDIQChannel *channel;
@@ -1113,28 +1113,33 @@ static inline void vrtsim_spin_pause(void)
 #endif
 }
 
-// Reads antennas [chunk * nb_ant / num_chunks, (chunk + 1) * nb_ant / num_chunks) of the posted read, summed over the
-// UEs (stream u * nb_ant + aarx) with saturation, as the air sums them. A stream that cannot be read adds nothing.
-// Returns the status of UE 0 on the chunk's first antenna.
+// Reads samples [n0, n1) of the posted read on all antennas, summed over the UEs (stream u * nb_ant + aarx) with
+// saturation, as the air sums them. A stream that cannot be read adds nothing. Splitting by samples, not antennas, lets
+// more helpers than antennas share the read. Bounds are multiples of 16 samples (64 B). Returns the status of UE 0 on
+// antenna 0.
 static IQChannelErrorType vrtsim_rx_chunk(const vrtsim_rx_split_t *s, int chunk)
 {
-  const int a0 = chunk * s->nb_ant / s->num_chunks;
-  const int a1 = (chunk + 1) * s->nb_ant / s->num_chunks;
+  const int n0 = (int)((int64_t)chunk * s->nsamps / s->num_chunks) & ~15;
+  const int n1 = chunk == s->num_chunks - 1 ? s->nsamps : (int)((int64_t)(chunk + 1) * s->nsamps / s->num_chunks) & ~15;
   IQChannelErrorType first = CHANNEL_NO_ERROR;
-  for (int aarx = a0; aarx < a1; aarx++) {
-    sample_t *out = s->samples[aarx];
-    IQChannelErrorType ret = shm_td_iq_channel_rx(s->channel, s->timestamp, s->nsamps, aarx, out);
-    if (aarx == a0)
+  if (n1 <= n0)
+    return first;
+  const int n = n1 - n0;
+  const uint64_t ts = s->timestamp + n0;
+  for (int aarx = 0; aarx < s->nb_ant; aarx++) {
+    sample_t *out = (sample_t *)s->samples[aarx] + n0;
+    IQChannelErrorType ret = shm_td_iq_channel_rx(s->channel, ts, n, aarx, out);
+    if (aarx == 0)
       first = ret;
     if (s->num_ues > 1 && ret != CHANNEL_NO_ERROR)
-      memset(out, 0, s->nsamps * sizeof(sample_t));
+      memset(out, 0, n * sizeof(sample_t));
     for (int u = 1; u < s->num_ues; u++) {
-      sample_t buffer[s->nsamps];
-      if (shm_td_iq_channel_rx(s->channel, s->timestamp, s->nsamps, u * s->nb_ant + aarx, buffer) != CHANNEL_NO_ERROR)
+      sample_t buffer[n];
+      if (shm_td_iq_channel_rx(s->channel, ts, n, u * s->nb_ant + aarx, buffer) != CHANNEL_NO_ERROR)
         continue;
       int16_t *o = (int16_t *)out;
       const int16_t *in = (const int16_t *)buffer;
-      for (int i = 0; i < s->nsamps * 2; i++) {
+      for (int i = 0; i < n * 2; i++) {
         const int32_t sum = (int32_t)o[i] + (int32_t)in[i];
         o[i] = (int16_t)((sum > 32767) ? 32767 : (sum < -32768) ? -32768 : sum);
       }
@@ -1272,7 +1277,7 @@ static int vrtsim_read(openair0_device_t *device, openair0_timestamp_t *ptimesta
   }
   if (vrtsim_state->role == ROLE_SERVER) {
     if (vrtsim_state->rx_split) {
-      /* Server UL read, split by antenna over the RX helpers; each sums the UEs for its antennas */
+      /* Server UL read, split by samples over the RX helpers; each sums the UEs for its samples */
       IQChannelErrorType ret = vrtsim_rx_split_read(vrtsim_state->rx_split,
                                                     vrtsim_state->last_received_sample,
                                                     nsamps,
