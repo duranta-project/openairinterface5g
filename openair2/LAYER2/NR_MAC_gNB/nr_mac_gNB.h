@@ -996,6 +996,7 @@ struct nr_dl_candidate {
   uint32_t pending_bytes_per_lcid[NR_MAX_NUM_LCID]; ///< per-LCID bytes waiting in RLC buffers
   float avg_throughput; ///< EWMA goodput in bps (dl_thr_ue)
   int snrx10;
+  float bler; ///< current BLER estimate
   int current_mcs; ///< current MCS state (retx: from HARQ, new tx: from BLER tracker)
   int max_mcs; ///< max allowed MCS (config + UE capability)
   int mcs_table; ///< MCS table index (from BWP config)
@@ -1109,6 +1110,7 @@ struct nr_ul_candidate {
   uint32_t pending_bytes;
   float avg_throughput;
   int snrx10;
+  float bler;
   int current_mcs;
   int max_mcs;
   int mcs_table;

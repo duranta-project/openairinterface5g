@@ -2838,6 +2838,7 @@ static int collect_ul_candidates(gNB_MAC_INST *mac,
       cand.retx_harq_pid = ul_harq_pid;
       cand.retx_rbSize = retInfo->rbSize;
       cand.current_mcs = retInfo->mcs;
+      cand.bler = olla_get_current_bler(&sched_ctrl->ul_olla_stats);
       candidates[numUE++] = cand;
       continue;
     }
@@ -2876,6 +2877,7 @@ static int collect_ul_candidates(gNB_MAC_INST *mac,
     cand.retx_harq_pid = -1;
     cand.sched_long_inactivity = long_inactivity;
     cand.pending_bytes = B;
+    cand.bler = olla_get_current_bler(&sched_ctrl->ul_olla_stats);
     cand.current_mcs = min(UE->mac_stats.ul.mcs, max_mcs_table);
     cand.max_mcs = max_mcs;
     cand.snrx10 = olla_get_snrx10(&sched_ctrl->ul_olla_stats);
