@@ -9,7 +9,6 @@
 #include "PHY/MODULATION/nr_modulation.h"
 #include "PHY/NR_UE_TRANSPORT/nr_transport_ue.h"
 #include "PHY/NR_UE_TRANSPORT/nr_transport_proto_ue.h"
-#include "PHY/NR_TRANSPORT/nr_ulsch.h"
 #include "PHY/NR_REFSIG/pss_nr.h"
 #include "PHY/NR_REFSIG/ul_ref_seq_nr.h"
 #include "PHY/NR_REFSIG/sl_refsig_defs.h"
@@ -275,6 +274,34 @@ int init_nr_ue_signal(PHY_VARS_NR_UE *ue, int nb_connected_gNB)
   return 0;
 }
 
+static void sl_slsch_free_buffers(nr_slsch_rx_harq_t *harq)
+{
+  free_and_zero(harq->b);
+#ifdef LDPC_CUDA
+  gpuFreeHost(harq->c);
+  gpuFreeHost(harq->d);
+#else
+  free_and_zero(harq->c);
+  free_and_zero(harq->d);
+#endif
+}
+
+static void sl_slsch_alloc_buffers(nr_slsch_rx_harq_t *harq, uint16_t n_rb)
+{
+  uint16_t segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * NR_MAX_NB_LAYERS;
+  if (n_rb != 273)
+    segments = segments * n_rb / 273 + 1;
+
+  harq->b = malloc16_clear(segments * 1056 * sizeof(*harq->b));
+#ifdef LDPC_CUDA
+  harq->c = gpuHostAlloc_or_fail(segments * NR_MAX_BLOCK_LENGTH * sizeof(*harq->c), gpuHostAllocMapped);
+  harq->d = gpuHostAlloc_or_fail(segments * 64 * 384 * sizeof(*harq->d), gpuHostAllocMapped);
+#else
+  harq->c = malloc16_clear(segments * NR_MAX_BLOCK_LENGTH * sizeof(*harq->c));
+  harq->d = malloc16_clear(segments * 68 * 384 * sizeof(*harq->d));
+#endif
+}
+
 static void sl_ue_free(PHY_VARS_NR_UE *UE)
 {
   if (!UE->sl)
@@ -282,22 +309,22 @@ static void sl_ue_free(PHY_VARS_NR_UE *UE)
   const NR_DL_FRAME_PARMS *sl_fp = &UE->sl->phy.sl_frame_params;
   if (UE->sl->slsch) {
     for (int i = 0; i < UE->sl->max_nb_slsch; i++)
-      free_gNB_ulsch(&UE->sl->slsch[i], sl_fp->N_RB_UL);
+      sl_slsch_free_buffers(&UE->sl->slsch[i].harq_process);
     free_and_zero(UE->sl->slsch);
   }
   UE->sl->max_nb_slsch = 0;
 
   if (UE->sl->pssch_vars) {
     for (int actor = 0; actor < UE->sl->pssch_num_actors; actor++) {
-      NR_gNB_PUSCH *pssch = &UE->sl->pssch_vars[actor];
+      nr_pssch_rx_t *pssch = &UE->sl->pssch_vars[actor];
       for (int i = 0; i < 2 * sl_fp->nb_antennas_rx; i++) {
-        free_and_zero(pssch->ul_ch_estimates[i]);
+        free_and_zero(pssch->ch_estimates[i]);
         free_and_zero(pssch->rxdataF_comp[i]);
       }
-      free_and_zero(pssch->ul_ch_estimates);
+      free_and_zero(pssch->ch_estimates);
       free_and_zero(pssch->rxdataF_comp);
-      free_and_zero(pssch->ulsch_llrs);
-      free_and_zero(pssch->ul_valid_re_per_slot);
+      free_and_zero(pssch->slsch_llrs);
+      free_and_zero(pssch->valid_re_per_slot);
     }
     free_and_zero(UE->sl->pssch_vars);
   }
@@ -685,31 +712,34 @@ void sl_ue_phy_init(PHY_VARS_NR_UE *UE)
 
   // SLSCH allocation
   UE->sl->max_nb_slsch = NR_SLSCH_RX_MAX;
-  UE->sl->slsch = (NR_gNB_ULSCH_t *)malloc16(UE->sl->max_nb_slsch * sizeof(NR_gNB_ULSCH_t));
+  UE->sl->slsch = malloc16_clear(UE->sl->max_nb_slsch * sizeof(*UE->sl->slsch));
   for (int i = 0; i < UE->sl->max_nb_slsch; i++) {
     LOG_I(PHY, "Allocating Transport Channel Buffers for SLSCH %d/%d\n", i, UE->sl->max_nb_slsch);
-    UE->sl->slsch[i] = new_gNB_ulsch(UE->max_ldpc_iterations, sl_fp->N_RB_UL);
+    nr_slsch_rx_t *slsch = &UE->sl->slsch[i];
+    slsch->max_ldpc_iterations = UE->max_ldpc_iterations;
+    init_abort(&slsch->harq_process.abort_decode);
+    sl_slsch_alloc_buffers(&slsch->harq_process, sl_fp->N_RB_UL);
   }
 
   // PSSCH vars allocation
   int Prx = sl_fp->nb_antennas_rx;
   int N_RB_UL = sl_fp->N_RB_UL;
   int n_buf = 2 * Prx;
-  int nb_re_pusch = N_RB_UL * NR_NB_SC_PER_RB;
-  int nb_re_pusch2 = nb_re_pusch + (nb_re_pusch & 7);
+  int nb_re_pssch = N_RB_UL * NR_NB_SC_PER_RB;
+  int nb_re_pssch2 = nb_re_pssch + (nb_re_pssch & 7);
   UE->sl->pssch_thres = 10;
   UE->sl->pssch_num_actors = get_nrUE_params()->num_dl_actors > 0 ? get_nrUE_params()->num_dl_actors : 1;
-  UE->sl->pssch_vars = (NR_gNB_PUSCH *)malloc16_clear(UE->sl->pssch_num_actors * sizeof(NR_gNB_PUSCH));
+  UE->sl->pssch_vars = malloc16_clear(UE->sl->pssch_num_actors * sizeof(*UE->sl->pssch_vars));
   for (int actor = 0; actor < UE->sl->pssch_num_actors; actor++) {
-    NR_gNB_PUSCH *pssch = &UE->sl->pssch_vars[actor];
-    pssch->ul_ch_estimates = malloc16(n_buf * sizeof(int32_t *));
+    nr_pssch_rx_t *pssch = &UE->sl->pssch_vars[actor];
+    pssch->ch_estimates = malloc16(n_buf * sizeof(int32_t *));
     pssch->rxdataF_comp = malloc16(n_buf * sizeof(int32_t *));
     for (int i = 0; i < n_buf; i++) {
-      pssch->ul_ch_estimates[i] = malloc16_clear(sizeof(int32_t) * sl_fp->ofdm_symbol_size * sl_fp->symbols_per_slot);
-      pssch->rxdataF_comp[i] = malloc16_clear(sizeof(int32_t) * nb_re_pusch2 * sl_fp->symbols_per_slot);
+      pssch->ch_estimates[i] = malloc16_clear(sizeof(int32_t) * sl_fp->ofdm_symbol_size * sl_fp->symbols_per_slot);
+      pssch->rxdataF_comp[i] = malloc16_clear(sizeof(int32_t) * nb_re_pssch2 * sl_fp->symbols_per_slot);
     }
-    pssch->ulsch_llrs = malloc16_clear(nr_max_coded_bits(N_RB_UL, sl_fp->symbols_per_slot, NR_MAX_NB_LAYERS) * sizeof(int16_t));
-    pssch->ul_valid_re_per_slot = malloc16_clear(sizeof(int16_t) * sl_fp->symbols_per_slot);
+    pssch->slsch_llrs = malloc16_clear(nr_max_coded_bits(N_RB_UL, sl_fp->symbols_per_slot, NR_MAX_NB_LAYERS) * sizeof(int16_t));
+    pssch->valid_re_per_slot = malloc16_clear(sizeof(int16_t) * sl_fp->symbols_per_slot);
   }
 
   init_delay_table(sl_fp->ofdm_symbol_size, MAX_DELAY_COMP, NR_MAX_OFDM_SYMBOL_SIZE, sl_fp->delay_table);

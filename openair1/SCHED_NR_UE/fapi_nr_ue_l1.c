@@ -441,7 +441,7 @@ void sl_handle_scheduled_response(nr_scheduled_response_t *scheduled_response)
           phy_data->sl_rx_action = 0;
           break;
         }
-        NR_gNB_ULSCH_t *slsch = &ue->sl->slsch[harq_pid];
+        nr_slsch_rx_t *slsch = &ue->sl->slsch[harq_pid];
         slsch->frame = sl_rx_config->sfn;
         slsch->slot = sl_rx_config->slot;
         slsch->active = true;
