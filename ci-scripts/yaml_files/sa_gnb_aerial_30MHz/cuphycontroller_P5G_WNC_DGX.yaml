@@ -196,10 +196,10 @@ cuphydriver_config:
       dl_iq_data_fmt: {comp_meth: 1, bit_width: 9}
       ul_iq_data_fmt: {comp_meth: 1, bit_width: 9}
       section_3_time_offset: 484
-      fs_offset_dl: 10
+      fs_offset_dl: 0
       exponent_dl: 4
       ref_dl: 0
-      fs_offset_ul: -5
+      fs_offset_ul: 0
       exponent_ul: 4
       max_amp_ul: 65504
       mu: 1
