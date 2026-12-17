@@ -81,6 +81,12 @@ int fh_timer_init(fh_timer_t *timer, int numerology);
 void fh_timer_set_timebase(fh_timer_t *timer, fh_clock_timebase_t timebase);
 
 /**
+ * Reseeds symbol timing from the clock, so that the first fh_timer_tick() after it delivers the
+ * next symbol instead of every symbol since the timer was seeded. Call it before ticking starts.
+ */
+void fh_timer_restart(fh_timer_t *timer);
+
+/**
  * @brief Register a callback to be executed every symbol.
  *
  * @param timer Pointer to timer handle

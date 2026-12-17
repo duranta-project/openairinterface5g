@@ -110,6 +110,11 @@ void fh_timer_set_timebase(fh_timer_t *timer, fh_clock_timebase_t timebase)
   fh_timer_seed_from_now(timer);
 }
 
+void fh_timer_restart(fh_timer_t *timer)
+{
+  fh_timer_seed_from_now(timer);
+}
+
 int fh_timer_register_cb(fh_timer_t *timer, fh_timer_cb cb, void *user_data)
 {
   if (timer->num_cbs >= MAX_FH_TIMER_CBS)
