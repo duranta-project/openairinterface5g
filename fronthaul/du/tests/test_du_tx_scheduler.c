@@ -89,7 +89,7 @@ void free_txdata(uint32_t **txdataF, int nb_tx) {
 void test_basic_scheduling() {
   printf("test_basic_scheduling...\n");
   struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
-  void *ctx = init_du_tx_scheduler(0 /* mu */, 106 /* num_prb */, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL);
+  void *ctx = init_du_tx_scheduler(0 /* mu */, 106 /* num_prb */, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
   assert(ctx != NULL);
   
   uint32_t **txdataF = allocate_txdata(1, 106);
@@ -125,7 +125,7 @@ void test_basic_scheduling() {
 void test_wire_format() {
   printf("test_wire_format...\n");
   struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
-  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL);
+  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
   
   uint32_t **txdataF = allocate_txdata(1, 106);
   // Distinct marker per int16 slot so a wrong source offset (e.g. reading from the
@@ -182,7 +182,7 @@ void test_wire_format() {
 void test_multi_section() {
   printf("test_multi_section...\n");
   struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
-  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL);
+  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
   
   uint32_t **txdataF = allocate_txdata(1, 106);
   du_tx_dl_section_t sections[2] = {
@@ -209,7 +209,7 @@ void test_mtu_fragmentation() {
   size_t max_prb = 10;
   size_t test_mtu = overhead + prb_size * max_prb;
   
-  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, test_mtu, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL);
+  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, test_mtu, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
   
   uint32_t **txdataF = allocate_txdata(1, 106);
   // Distinct marker per int16 slot -- catches a source pointer that drifts wrong
@@ -268,7 +268,7 @@ void test_wide_carrier_prb_counts() {
 
   // 266 PRBs per packet: the first packet is cut to 255, not sent as numPrbu 0
   void *ctx = init_du_tx_scheduler(0, num_prb, 200, 300, 100, 400, 100, 500, overhead + 266 * prb_bytes, FH_COMP_BFP, 2, eaxc,
-                                   mock_alloc_func, mock_send_func, NULL);
+                                   mock_alloc_func, mock_send_func, NULL, NULL, NULL);
   du_tx_dl_section_t full = {.start_prb = 0, .num_prb = num_prb, .section_id = 1};
   du_tx_handle_absolute_symbol_tick(ctx, 10);
   assert(du_tx_schedule_dl(ctx, txdataF, 1, 20, &full, 1));
@@ -295,7 +295,7 @@ void test_wide_carrier_prb_counts() {
 
   // Room for the whole carrier: one packet, numPrbu 0
   ctx = init_du_tx_scheduler(0, num_prb, 200, 300, 100, 400, 100, 500, overhead + num_prb * prb_bytes, FH_COMP_BFP, 2, eaxc,
-                             mock_alloc_func, mock_send_func, NULL);
+                             mock_alloc_func, mock_send_func, NULL, NULL, NULL);
   du_tx_handle_absolute_symbol_tick(ctx, 10);
   assert(du_tx_schedule_dl(ctx, txdataF, 1, 20, &full, 1));
   du_tx_handle_absolute_symbol_tick(ctx, 17);
@@ -311,7 +311,7 @@ void test_wide_carrier_prb_counts() {
 void test_late_enqueue() {
   printf("test_late_enqueue...\n");
   struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
-  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL);
+  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
   
   uint32_t **txdataF = allocate_txdata(1, 106);
   du_tx_dl_section_t sections[1] = {{.beam_id = 0, .start_prb = 0, .num_prb = 10, .section_id = 1}};
@@ -333,7 +333,7 @@ void test_late_enqueue() {
 void test_compression() {
   printf("test_compression...\n");
   struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
-  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_BFP, 9, eaxc, mock_alloc_func, mock_send_func, NULL);
+  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_BFP, 9, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
   
   uint32_t **txdataF = allocate_txdata(1, 106);
   du_tx_dl_section_t sections[1] = {{.beam_id = 0, .start_prb = 0, .num_prb = 10, .section_id = 1}};
@@ -376,7 +376,7 @@ void test_compression() {
 void test_dl_cplane_auto_scheduling() {
   printf("test_dl_cplane_auto_scheduling...\n");
   struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
-  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL);
+  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
   
   uint32_t **txdataF = allocate_txdata(1, 106);
   du_tx_dl_section_t sections[1] = {{.beam_id = 7, .start_prb = 0, .num_prb = 10, .section_id = 1}};
@@ -418,7 +418,7 @@ void test_dl_cplane_auto_scheduling() {
 void test_ul_grant_scheduling() {
   printf("test_ul_grant_scheduling...\n");
   struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
-  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL);
+  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
   
   du_tx_dl_section_t sections[1] = {{.beam_id = 9, .start_prb = 0, .num_prb = 20, .section_id = 2}};
   
@@ -450,7 +450,7 @@ void test_ul_grant_scheduling() {
 void test_dl_cplane_too_late() {
   printf("test_dl_cplane_too_late...\n");
   struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
-  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL);
+  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
   
   uint32_t **txdataF = allocate_txdata(1, 106);
   du_tx_dl_section_t sections[1] = {{.beam_id = 7, .start_prb = 0, .num_prb = 10, .section_id = 1}};
@@ -479,7 +479,7 @@ void test_cplane_dl_wire_fields() {
   struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
   int mu = 1; // slots_per_subframe=2, so a non-trivial slot value exercises the
               // subframe/slotId split (invisible at mu=0, where it's always 0/N).
-  void *ctx = init_du_tx_scheduler(mu, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL);
+  void *ctx = init_du_tx_scheduler(mu, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
 
   uint32_t **txdataF = allocate_txdata(1, 106);
   du_tx_dl_section_t sections[1] = {{.beam_id = 11, .start_prb = 8, .num_prb = 15, .section_id = 99}};
@@ -537,7 +537,7 @@ void test_cplane_dl_wire_fields() {
 void test_too_far_ahead() {
   printf("test_too_far_ahead...\n");
   struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
-  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL);
+  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
 
   du_tx_dl_section_t sections[1] = {{.beam_id = 0, .start_prb = 0, .num_prb = 10, .section_id = 1}};
   du_tx_handle_absolute_symbol_tick(ctx, 10);
@@ -561,7 +561,7 @@ void test_too_far_ahead() {
 void test_seq_id_follows_send_order() {
   printf("test_seq_id_follows_send_order...\n");
   struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
-  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL);
+  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
 
   du_tx_dl_section_t sections[1] = {{.beam_id = 0, .start_prb = 0, .num_prb = 10, .section_id = 1}};
   du_tx_handle_absolute_symbol_tick(ctx, 2);
@@ -588,7 +588,7 @@ void test_seq_id_follows_send_order() {
 void test_send_on_catch_up() {
   printf("test_send_on_catch_up...\n");
   struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
-  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL);
+  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
   du_tx_dl_section_t sections[1] = {{.beam_id = 0, .start_prb = 0, .num_prb = 10, .section_id = 1}};
 
   // OTA 23 is sent at 23 - 6 = 17
@@ -661,7 +661,7 @@ static void *race_producer(void *ctx)
 void test_producer_races_tick() {
   printf("test_producer_races_tick...\n");
   struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
-  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, race_send_func, NULL);
+  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, race_send_func, NULL, NULL, NULL);
   unsigned free_mbufs = rte_mempool_avail_count(mbuf_pool);
 
   atomic_store(&race_tick, 10);
@@ -704,7 +704,7 @@ void test_producer_races_tick() {
 void test_uplane_after_cplane_same_symbol() {
   printf("test_uplane_after_cplane_same_symbol...\n");
   struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
-  void *ctx = init_du_tx_scheduler(0, 106, 200, 400, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL);
+  void *ctx = init_du_tx_scheduler(0, 106, 200, 400, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
   uint32_t **txdataF = allocate_txdata(2, 106);
   du_tx_dl_section_t sections[1] = {{.beam_id = 0, .start_prb = 0, .num_prb = 50, .section_id = 1}};
 
@@ -723,6 +723,69 @@ void test_uplane_after_cplane_same_symbol() {
 
   clear_captured_mbufs();
   free_txdata(txdataF, 2);
+  cleanup_du_tx_scheduler(ctx);
+}
+
+// A DL symbol whose C-Plane cannot be sent (its bucket is full) loses its U-Plane too, even though
+// the U-Plane's own bucket has room.
+void test_uplane_dropped_with_cplane() {
+  printf("test_uplane_dropped_with_cplane...\n");
+  struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
+  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
+  uint32_t **txdataF = allocate_txdata(1, 106);
+  du_tx_dl_section_t sections[1] = {{.beam_id = 0, .start_prb = 0, .num_prb = 10, .section_id = 1}};
+
+  du_tx_handle_absolute_symbol_tick(ctx, 10);
+  // 64 UL grants for OTA 40 fill the bucket of send symbol 40 - 6 = 34
+  for (int i = 0; i < 64; i++)
+    assert(du_tx_schedule_ul(ctx, 40, i % 4, sections, 1));
+  // DL OTA 38: C-Plane at 38 - 4 = 34 (full), U-Plane at 38 - 3 = 35
+  assert(du_tx_schedule_dl(ctx, txdataF, 1, 38, sections, 1));
+  for (uint64_t s = 11; s <= 40; s++)
+    du_tx_handle_absolute_symbol_tick(ctx, s);
+
+  du_tx_scheduler_stats_t stats;
+  du_tx_get_stats(ctx, &stats);
+  assert(stats.send_queue_full == 1);
+  assert(stats.uplane_without_cplane == 1);
+  assert(test_num_cp_mbufs_captured == 64);
+  assert(test_num_mbufs_captured == 0);
+
+  clear_captured_mbufs();
+  free_txdata(txdataF, 1);
+  cleanup_du_tx_scheduler(ctx);
+}
+
+static int cplane_reports;
+static uint32_t cplane_sent_before_report;
+static void count_cplane_sent(void *user_data, const struct rte_mbuf *cplane)
+{
+  assert(user_data == &cplane_reports);
+  const struct xran_ecpri_hdr *ecpri = rte_pktmbuf_mtod(cplane, const struct xran_ecpri_hdr *);
+  assert(ecpri->cmnhdr.bits.ecpri_mesg_type == ECPRI_RT_CONTROL_DATA);
+  cplane_reports++;
+  cplane_sent_before_report = test_num_cp_mbufs_captured;
+}
+
+// The UL C-Plane messages, and only those, are reported before they go.
+void test_ul_cplane_reported() {
+  printf("test_ul_cplane_reported...\n");
+  struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
+  void *ctx = init_du_tx_scheduler(0, 106, 200, 300, 100, 400, 100, 500, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, count_cplane_sent, &cplane_reports);
+  uint32_t **txdataF = allocate_txdata(1, 106);
+  du_tx_dl_section_t sections[1] = {{.beam_id = 0, .start_prb = 0, .num_prb = 10, .section_id = 1}};
+
+  du_tx_handle_absolute_symbol_tick(ctx, 10);
+  assert(du_tx_schedule_dl(ctx, txdataF, 1, 30, sections, 1));
+  assert(du_tx_schedule_ul(ctx, 40, 0, sections, 1));
+  for (uint64_t s = 11; s <= 34; s++)
+    du_tx_handle_absolute_symbol_tick(ctx, s);
+  assert(cplane_reports == 1); // the UL grant, not the DL C-Plane
+  assert(cplane_sent_before_report == 1); // reported before it was sent
+  assert(test_num_cp_mbufs_captured == 2);
+
+  clear_captured_mbufs();
+  free_txdata(txdataF, 1);
   cleanup_du_tx_scheduler(ctx);
 }
 
@@ -746,6 +809,8 @@ int main(int argc, char **argv) {
   test_ul_grant_scheduling();
   test_dl_cplane_too_late();
   test_uplane_after_cplane_same_symbol();
+  test_uplane_dropped_with_cplane();
+  test_ul_cplane_reported();
   test_cplane_dl_wire_fields();
   test_send_on_catch_up();
   test_producer_races_tick();

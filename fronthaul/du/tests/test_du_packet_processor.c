@@ -775,6 +775,78 @@ void test_truncated_and_extra_packets()
   printf("Truncated and extra packets passed!\n");
 }
 
+// The expectations come from the UL C-Plane messages as sent: a section type 1 message announces its
+// symbols, eAxC and PRBs, a section type 3 message its PRACH occasion. A DL message announces nothing.
+void test_expect_from_sent_cplane()
+{
+  printf("Testing expectations from sent C-Plane...\n");
+  const int mu = 1, prach_offset = 4, kbar = 2;
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, prach_offset, kbar, g_eaxcid_config);
+  const int symbols_per_frame = 280;
+  uint64_t target = 1030; // slot 73 of the 5-slot TDD period: a UL slot
+  du_packet_processor_handle_absolute_symbol_tick(ctx, target - 12);
+
+  int frame = (target / symbols_per_frame) % 256, slot = (target % symbols_per_frame) / 14, sym = target % 14;
+  struct xran_radioapp_udComp_header udComp = {.udCompMeth = FH_COMP_NONE, .udIqWidth = 0};
+  // UL grant: eAxC 1, PRBs 10..13, two symbols
+  struct rte_mbuf *cp = rte_pktmbuf_alloc(mp);
+  fill_cplane_section1(cp, &g_eaxcid_config, XRAN_DIR_UL, frame, slot / 2, slot % 2, sym, 0, udComp, 0, 1, 0, 7, 0, 2, 10, 4, 0xfff, 0, 0);
+  du_packet_processor_handle_sent_cplane(ctx, cp);
+  rte_pktmbuf_free(cp);
+  // A DL message for eAxC 0 of the same symbol announces no UL
+  cp = rte_pktmbuf_alloc(mp);
+  fill_cplane_section1(cp, &g_eaxcid_config, XRAN_DIR_DL, frame, slot / 2, slot % 2, sym, 0, udComp, 0, 0, 0, 7, 0, 1, 0, 273, 0xfff, 0, 0);
+  du_packet_processor_handle_sent_cplane(ctx, cp);
+  rte_pktmbuf_free(cp);
+  // PRACH occasion on the PRACH eAxC of antenna 1
+  cp = rte_pktmbuf_alloc(mp);
+  fill_cplane_section3(cp, &g_eaxcid_config, frame, slot / 2, slot % 2, sym, 0, 0, 0, 0, 0, udComp, 0, prach_offset + 1, 0, 3, 0, 1, 0, 12, 0);
+  du_packet_processor_handle_sent_cplane(ctx, cp);
+  rte_pktmbuf_free(cp);
+
+  du_packet_processor_handle_absolute_symbol_tick(ctx, target + 3);
+  du_packet_processor_handle_uplane_packet(ctx, ul_uplane(mu, target, 0, 7, 0, 4, 0x0BAD)); // not announced: dropped
+  du_packet_processor_handle_uplane_packet(ctx, ul_uplane(mu, target, 1, 7, 10, 4, 0x1111));
+  du_packet_processor_stats_t stats;
+  du_packet_processor_get_stats(ctx, &stats);
+  assert(stats.uplane_not_announced == 1);
+  du_packet_processor_handle_absolute_symbol_tick(ctx, target + 4);
+  du_packet_processor_handle_uplane_packet(ctx, ul_uplane(mu, target + 1, 1, 7, 10, 4, 0x2222));
+
+  uint32_t iq0[273 * 12], iq1[273 * 12];
+  uint32_t *rxdataF[2] = {iq0, iq1};
+  // Both announced symbols are complete: released before their Ta3 window closes
+  for (uint64_t expected = target; expected <= target + 1; expected++) {
+    bool found = false;
+    while (!found && du_packet_processor_get_ready_ul_job_count(ctx) > 0) {
+      uint64_t hf;
+      int f, sl, sy;
+      du_packet_processor_read_ul_iq(ctx, rxdataF, 2, &hf, &f, &sl, &sy);
+      found = fh_absolute_symbol(mu, hf, f, sl, sy) == expected;
+    }
+    assert(found);
+    assert(((uint16_t *)iq0)[0] == 0); // eAxC 0 was not announced
+    assert(((uint16_t *)iq1)[10 * 12 * 2] == (expected == target ? 0x1111 : 0x2222)); // at PRB 10
+  }
+
+  // PRACH: the occasion announced for antenna 1, sectionId 3
+  struct rte_mbuf *pu = ul_uplane(mu, target, prach_offset + 1, 3, 0, 12, 0);
+  uint16_t *iq = rte_pktmbuf_mtod_offset(pu, uint16_t *, sizeof(struct xran_ecpri_hdr) + sizeof(struct radio_app_common_hdr) + sizeof(struct data_section_hdr));
+  iq[kbar] = rte_cpu_to_be_16(0x3333); // the read starts kbar values in, as in test_prach_basic
+  du_packet_processor_handle_prach_uplane_packet(ctx, pu);
+  du_packet_processor_handle_absolute_symbol_tick(ctx, target + 12);
+  assert(du_packet_processor_get_ready_prach_job_count(ctx) == 1);
+  int16_t prach_iq[139 * 2];
+  uint64_t hf;
+  int f, sl, ant, section_id;
+  du_packet_processor_read_prach_iq(ctx, prach_iq, &hf, &f, &sl, &ant, &section_id);
+  assert(fh_absolute_symbol(mu, hf, f, sl, 0) + sym == target && ant == 1 && section_id == 3);
+  assert((uint16_t)prach_iq[0] == 0x3333);
+
+  cleanup_du_packet_processor(ctx);
+  printf("Expectations from sent C-Plane passed!\n");
+}
+
 int main(int argc, char **argv)
 {
   setup_dpdk(argc, argv);
@@ -794,6 +866,7 @@ int main(int argc, char **argv)
   test_prach_multi_symbol();
   test_prach_missing_symbol();
   test_prach_compressed();
+  test_expect_from_sent_cplane();
   
   printf("All DU Packet Processor tests passed!\n");
   return 0;

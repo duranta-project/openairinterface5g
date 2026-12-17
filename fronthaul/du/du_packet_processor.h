@@ -111,6 +111,14 @@ void du_packet_processor_get_stats(void *context, du_packet_processor_stats_t *o
 // Logs the stats and the receive timing histograms, then clears the histograms.
 void du_packet_processor_print_stats(void *context);
 
+// Registers what a UL C-Plane message about to be sent announces: the UL symbols of a section type
+// 1 message (du_packet_processor_expect_ul_symbol()), or the PRACH occasion of a section type 3
+// message (du_packet_processor_expect_prach_occasion()). The U-Plane received is then matched
+// against the C-Plane actually sent. Only the first section of the message is read, as the TX
+// scheduler sends one section per message. Call it from the thread that handles the U-Plane
+// packets and the symbol tick.
+void du_packet_processor_handle_sent_cplane(void *context, const struct rte_mbuf *cplane);
+
 #ifdef __cplusplus
 }
 #endif

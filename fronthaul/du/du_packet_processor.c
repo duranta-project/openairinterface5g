@@ -727,3 +727,62 @@ void du_packet_processor_print_stats(void *context)
   fh_histogram_print("UL U-Plane", &ctx->stats.ul_uplane_hist, ctx->Ta3_min_sym_diff, ctx->Ta3_max_sym_diff);
   fh_histogram_print("PRACH U-Plane", &ctx->stats.prach_uplane_hist, ctx->Ta3_min_sym_diff, ctx->Ta3_max_sym_diff);
 }
+
+void du_packet_processor_handle_sent_cplane(void *context, const struct rte_mbuf *cplane)
+{
+  du_packet_processor_context_t *ctx = (du_packet_processor_context_t *)context;
+  const size_t min_len = sizeof(struct xran_ecpri_hdr) + sizeof(struct xran_cp_radioapp_section1_header) + sizeof(struct xran_cp_radioapp_section1);
+  if (rte_pktmbuf_data_len(cplane) < min_len)
+    return;
+  const struct xran_ecpri_hdr *ecpri = rte_pktmbuf_mtod(cplane, const struct xran_ecpri_hdr *);
+  uint8_t ru_port;
+  xran_decompose_cid(ecpri->ecpri_xtc_id, &ctx->eaxcid_config, NULL, NULL, NULL, &ru_port);
+
+  // The common header and the section header are big endian on the wire: read copies
+  const struct xran_cp_radioapp_common_header *wire_cmn = (const struct xran_cp_radioapp_common_header *)(ecpri + 1);
+  struct xran_cp_radioapp_common_header cmn = *wire_cmn;
+  cmn.field.all_bits = rte_be_to_cpu_32(wire_cmn->field.all_bits);
+  if (cmn.field.dataDirection != XRAN_DIR_UL)
+    return;
+
+  struct xran_radioapp_udComp_header udComp;
+  const void *wire_section;
+  if (cmn.sectionType == XRAN_CP_SECTIONTYPE_1) {
+    const struct xran_cp_radioapp_section1_header *hdr = (const struct xran_cp_radioapp_section1_header *)wire_cmn;
+    udComp = hdr->udComp;
+    wire_section = hdr + 1;
+  } else if (cmn.sectionType == XRAN_CP_SECTIONTYPE_3) {
+    const struct xran_cp_radioapp_section3_header *hdr = (const struct xran_cp_radioapp_section3_header *)wire_cmn;
+    if (rte_pktmbuf_data_len(cplane) < sizeof(*ecpri) + sizeof(*hdr) + sizeof(struct xran_cp_radioapp_section3))
+      return;
+    udComp = hdr->udComp;
+    wire_section = hdr + 1;
+  } else {
+    return;
+  }
+  struct xran_cp_radioapp_section1 section; // the first 8 bytes are common to section types 1 and 3
+  memcpy(&section, wire_section, 8);
+  xran_swap_be64_inplace(&section);
+  const fh_comp_method_t comp_method = (fh_comp_method_t)udComp.udCompMeth;
+  const uint8_t iq_width = udComp.udIqWidth == 0 ? 16 : udComp.udIqWidth;
+  const int num_prb = section.hdr.u1.common.numPrbc == 0 ? ctx->num_prb : section.hdr.u1.common.numPrbc;
+  const int num_symbols = section.hdr.u.s1.numSymbol;
+
+  int32_t diff = fh_header_symbol_diff(ctx->numerology,
+                                       ctx->current_absolute_symbol,
+                                       cmn.field.frameId,
+                                       cmn.field.subframeId,
+                                       cmn.field.slotId,
+                                       cmn.field.startSymbolId);
+  uint64_t start_symbol = ctx->current_absolute_symbol + diff;
+  if (cmn.sectionType == XRAN_CP_SECTIONTYPE_1) {
+    for (int sym = 0; sym < num_symbols; sym++)
+      du_packet_processor_expect_ul_symbol(ctx, start_symbol + sym, ru_port, section.hdr.u1.common.sectionId,
+                                           section.hdr.u1.common.startPrbc, num_prb, comp_method, iq_width);
+  } else {
+    int slot_in_frame = cmn.field.slotId + cmn.field.subframeId * (1 << ctx->numerology);
+    du_packet_processor_expect_prach_occasion(ctx, start_symbol, num_symbols, slot_in_frame, ru_port - ctx->prach_eaxc_offset,
+                                              section.hdr.u1.common.sectionId, section.hdr.u1.common.startPrbc, num_prb,
+                                              comp_method, iq_width);
+  }
+}

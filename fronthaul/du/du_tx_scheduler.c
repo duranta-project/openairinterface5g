@@ -13,8 +13,9 @@
 // each bucket on its symbol.
 //
 // The packets of one call form a batch, queued whole or not at all: the C-Plane messages first,
-// then the U-Plane packets they announce. A U-Plane packet's send symbol is never before its
-// C-Plane's, and in the same bucket it is filed after it.
+// then the U-Plane packets they announce. A U-Plane packet goes only after the C-Plane of its eAxC
+// in the batch: its send symbol is never before the C-Plane's, in the same bucket it is filed after
+// it, and the tick drops it if that C-Plane was dropped.
 #define WINDOW_DEPTH DU_TX_WINDOW_SYMBOLS
 // Packets one send symbol can hold
 #define BUCKET_SIZE 64
@@ -23,9 +24,14 @@
 #define MAX_SECTIONS_PER_CALL 64
 #define MAX_TX_BURST 64
 
+#define TX_ENTRY_BATCH_START 1 // first packet of a call
+#define TX_ENTRY_UPLANE 2 // a U-Plane packet; the batch's C-Plane of the same eAxC precedes it
+
 typedef struct {
   uint64_t send_symbol;
   struct rte_mbuf *mbuf;
+  uint8_t flags;
+  uint8_t ru_port;
 } tx_intake_entry_t;
 
 typedef struct {
@@ -41,6 +47,7 @@ typedef struct {
 
   uint64_t current_absolute_symbol; // written by the tick, read by the callers
   uint64_t window_tail_symbol; // next symbol to send
+  uint32_t batch_cplane_dropped; // owned by the tick: RU ports whose C-Plane in the batch it takes was dropped
 
   int numerology;
   int num_prb;
@@ -55,6 +62,8 @@ typedef struct {
   du_tx_alloc_func_t alloc_func;
   du_tx_send_func_t send_func;
   void *io_controller;
+  du_tx_cplane_sent_func_t cplane_sent_func;
+  void *cplane_sent_user_data;
 
   // eCPRI sequence numbers per eAxC, assigned when a packet is sent so they follow wire order
   uint8_t uplane_seq_id[XRAN_NUM_RU_PORT_IDS];
@@ -77,7 +86,9 @@ void *init_du_tx_scheduler(int numerology,
                            struct xran_eaxcid_config eaxcid_config,
                            du_tx_alloc_func_t alloc_func,
                            du_tx_send_func_t send_func,
-                           void *io_controller)
+                           void *io_controller,
+                           du_tx_cplane_sent_func_t cplane_sent_func,
+                           void *cplane_sent_user_data)
 {
   du_tx_scheduler_context_t *ctx = calloc(1, sizeof(*ctx));
   ctx->numerology = numerology;
@@ -89,6 +100,8 @@ void *init_du_tx_scheduler(int numerology,
   ctx->alloc_func = alloc_func;
   ctx->send_func = send_func;
   ctx->io_controller = io_controller;
+  ctx->cplane_sent_func = cplane_sent_func;
+  ctx->cplane_sent_user_data = cplane_sent_user_data;
 
   ctx->T1a_up_max_sym_diff = fh_us_to_symbols(numerology, T1a_up_max_uS);
   ctx->T1a_cp_dl_max_sym_diff = fh_us_to_symbols(numerology, T1a_cp_dl_max_uS);
@@ -143,6 +156,7 @@ static bool queue_batch(du_tx_scheduler_context_t *ctx, tx_intake_entry_t *entri
 {
   if (num_entries == 0)
     return false;
+  entries[0].flags |= TX_ENTRY_BATCH_START;
   if (rte_ring_enqueue_bulk_elem(ctx->intake, entries, sizeof(entries[0]), num_entries, NULL) == num_entries)
     return true;
   for (uint32_t i = 0; i < num_entries; i++)
@@ -151,10 +165,10 @@ static bool queue_batch(du_tx_scheduler_context_t *ctx, tx_intake_entry_t *entri
   return false;
 }
 
-static void add_entries(tx_intake_entry_t *entries, uint32_t *num_entries, uint64_t send_symbol, struct rte_mbuf **mbufs, uint32_t num_mbufs)
+static void add_entries(tx_intake_entry_t *entries, uint32_t *num_entries, uint64_t send_symbol, struct rte_mbuf **mbufs, uint32_t num_mbufs, uint8_t flags, uint8_t ru_port)
 {
   for (uint32_t i = 0; i < num_mbufs; i++)
-    entries[(*num_entries)++] = (tx_intake_entry_t){.send_symbol = send_symbol, .mbuf = mbufs[i]};
+    entries[(*num_entries)++] = (tx_intake_entry_t){.send_symbol = send_symbol, .mbuf = mbufs[i], .flags = flags, .ru_port = ru_port};
 }
 
 static void free_entries(tx_intake_entry_t *entries, uint32_t num_entries)
@@ -333,7 +347,7 @@ bool du_tx_schedule_dl(void *context,
       free_entries(entries, num_entries);
       return false;
     }
-    add_entries(entries, &num_entries, cp_send_at, mbufs, n);
+    add_entries(entries, &num_entries, cp_send_at, mbufs, n, 0, ant);
   }
   for (int ant = 0; ant < nb_tx; ant++) {
     uint32_t n = build_dl_uplane(ctx, mbufs, BUCKET_SIZE, txdataF[ant], ota_symbol, ant, sections, num_sections);
@@ -341,7 +355,7 @@ bool du_tx_schedule_dl(void *context,
       free_entries(entries, num_entries);
       return false;
     }
-    add_entries(entries, &num_entries, up_send_at, mbufs, n);
+    add_entries(entries, &num_entries, up_send_at, mbufs, n, TX_ENTRY_UPLANE, ant);
   }
   if (!queue_batch(ctx, entries, num_entries))
     return false;
@@ -369,7 +383,7 @@ bool du_tx_schedule_ul(void *context, uint64_t ota_symbol, int ru_port, const du
   uint32_t n = build_cplane_section1(ctx, mbufs, XRAN_DIR_UL, ota_symbol, ru_port, sections, num_sections);
   tx_intake_entry_t entries[MAX_SECTIONS_PER_CALL];
   uint32_t num_entries = 0;
-  add_entries(entries, &num_entries, cp_send_at, mbufs, n);
+  add_entries(entries, &num_entries, cp_send_at, mbufs, n, 0, ru_port);
   return queue_batch(ctx, entries, num_entries);
 }
 
@@ -386,10 +400,14 @@ static void stamp_packet(du_tx_scheduler_context_t *ctx, struct rte_mbuf *m)
   } else {
     ecpri->ecpri_seq_id.bits.seq_id = ctx->cplane_seq_id[ru_port_id]++;
     struct radio_app_common_hdr *app = (struct radio_app_common_hdr *)(ecpri + 1);
-    if (app->data_feature.data_direction == XRAN_DIR_DL)
+    if (app->data_feature.data_direction == XRAN_DIR_DL) {
       ctx->stats.total_cplane_dl_sent++;
-    else
+    } else {
       ctx->stats.total_cplane_ul_sent++;
+      // The receive side expects what is sent: let it read the message before it leaves
+      if (ctx->cplane_sent_func)
+        ctx->cplane_sent_func(ctx->cplane_sent_user_data, m);
+    }
   }
 }
 
@@ -404,12 +422,23 @@ static void send_packets(du_tx_scheduler_context_t *ctx, struct rte_mbuf **pkts,
 }
 
 // Files one intake entry: a packet whose bucket was sent on an earlier tick is late, one due by
-// now goes to due[], a later one on the wheel.
+// now goes to due[], a later one on the wheel. A U-Plane packet whose C-Plane was dropped is dropped.
 static void take_entry(du_tx_scheduler_context_t *ctx, tx_intake_entry_t *e, uint64_t first_due, uint64_t now, struct rte_mbuf **due, uint32_t *num_due)
 {
+  if (e->flags & TX_ENTRY_BATCH_START)
+    ctx->batch_cplane_dropped = 0;
+  uint32_t port_bit = 1u << (e->ru_port % XRAN_NUM_RU_PORT_IDS);
+  bool uplane = e->flags & TX_ENTRY_UPLANE;
+  if (uplane && (ctx->batch_cplane_dropped & port_bit)) {
+    rte_pktmbuf_free(e->mbuf);
+    ctx->stats.uplane_without_cplane++;
+    return;
+  }
+  bool taken = true;
   if (e->send_symbol < first_due) {
     rte_pktmbuf_free(e->mbuf);
     ctx->stats.tx_late++;
+    taken = false;
   } else if (e->send_symbol <= now) {
     due[(*num_due)++] = e->mbuf;
   } else {
@@ -419,10 +448,13 @@ static void take_entry(du_tx_scheduler_context_t *ctx, tx_intake_entry_t *e, uin
     if (bucket->count == BUCKET_SIZE) {
       rte_pktmbuf_free(e->mbuf);
       ctx->stats.send_queue_full++;
+      taken = false;
     } else {
       bucket->pkts[bucket->count++] = e->mbuf;
     }
   }
+  if (!taken && !uplane)
+    ctx->batch_cplane_dropped |= port_bit;
 }
 
 // Sends the buckets due by absolute_symbol, then takes the intake: a packet whose bucket was sent
@@ -481,6 +513,8 @@ void du_tx_print_stats(void *context)
     LOG_I(HW, "  Send Bucket Full Drops: %lu\n", ctx->stats.send_queue_full);
   if (ctx->stats.intake_full > 0)
     LOG_I(HW, "  Intake Full Drops: %lu\n", ctx->stats.intake_full);
+  if (ctx->stats.uplane_without_cplane > 0)
+    LOG_I(HW, "  U-Plane Dropped With Its C-Plane: %lu\n", ctx->stats.uplane_without_cplane);
   if (ctx->stats.invalid_request > 0)
     LOG_I(HW, "  Invalid Requests (RU Port Or PRBs): %lu\n", ctx->stats.invalid_request);
   if (ctx->stats.out_of_mbufs > 0)
