@@ -1055,8 +1055,8 @@ nr_srs_info_t nr_srs_rx_procedures(PHY_VARS_gNB *gNB,
         T_INT(0),
         T_BUFFER(snr_per_prg, max((int)srs_pdu->beamforming.num_prgs, 1) * sizeof(int16_t)));
     } else {
-      const int noise_power_avg_dB = max(gNB->measurements.n0_subband_power_avg_dB, 0) - dB_fixed(nb_antennas_rx);
-      *snr = dB_fixed(signal_power) - noise_power_avg_dB;
+      const int noise_dB_x10 = max(gNB->measurements.n0_subband_power_avg_dB_x10, 0) - dB_fixed_x10(nb_antennas_rx);
+      *snr = dB_x10_to_dB(dB_fixed_x10(signal_power) - noise_dB_x10);
     }
 
     LOG_D(NR_PHY, "SRS-WIDEBAND-SNR: rnti %04x, snr %d dB\n", srs_pdu->rnti, *snr);
