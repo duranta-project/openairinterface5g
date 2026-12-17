@@ -1915,7 +1915,7 @@ static void rrc_ue_decode_dcch(const protocol_ctxt_t *const ctxt_pP,
   uint8_t target_eNB_index=0xFF;
   MessageDef *msg_p;
 
-  if (Srb_id != 1) {
+  if (Srb_id != 1 && Srb_id != 2) {
     LOG_E(RRC,"[UE %d] Frame %d: Received message on DL-DCCH (SRB%ld), should not have ...\n",
           ctxt_pP->module_id, ctxt_pP->frame, Srb_id);
     return;
