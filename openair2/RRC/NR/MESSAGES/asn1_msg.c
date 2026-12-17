@@ -733,15 +733,9 @@ int do_RRCSetupRequest(uint8_t *buffer, size_t buffer_size, uint8_t *rv, uint64_
      * BIT STRING (SIZE (39)) - 3GPP TS 38.331 */
     LOG_D(NR_RRC, "5G-S-TMSI: %lu, set the ue-Identity to ng-5G-S-TMSI-Part1 %lu\n", fiveG_S_TMSI, fiveG_S_TMSI_part1);
     rrcSetupRequest->rrcSetupRequest.ue_Identity.present = NR_InitialUE_Identity_PR_ng_5G_S_TMSI_Part1;
-    BIT_STRING_t *str = &rrcSetupRequest->rrcSetupRequest.ue_Identity.choice.ng_5G_S_TMSI_Part1;
-    str->size = 5;
-    str->bits_unused = 1;
-    str->buf = calloc_or_fail(str->size, sizeof(str->buf[0]));
-    str->buf[0] = (fiveG_S_TMSI_part1 >> 31) & 0xff;
-    str->buf[1] = (fiveG_S_TMSI_part1 >> 23) & 0xff;
-    str->buf[2] = (fiveG_S_TMSI_part1 >> 15) & 0xff;
-    str->buf[3] = (fiveG_S_TMSI_part1 >> 7) & 0xff;
-    str->buf[4] = (fiveG_S_TMSI_part1 << 1) & 0xff;
+    PACK_BIT_STRING_BITS(fiveG_S_TMSI_part1,
+                         &rrcSetupRequest->rrcSetupRequest.ue_Identity.choice.ng_5G_S_TMSI_Part1,
+                         39);
   }
 
   rrcSetupRequest->rrcSetupRequest.establishmentCause = NR_EstablishmentCause_mo_Signalling; //EstablishmentCause_mo_Data;
@@ -847,13 +841,8 @@ int do_RRCSetupComplete(uint8_t *buffer,
     if (is_rrc_connection_setup) {
       ies->ng_5G_S_TMSI_Value = calloc_or_fail(1, sizeof(*ies->ng_5G_S_TMSI_Value));
       ies->ng_5G_S_TMSI_Value->present = NR_RRCSetupComplete_IEs__ng_5G_S_TMSI_Value_PR_ng_5G_S_TMSI_Part2;
-      BIT_STRING_t *str = &ies->ng_5G_S_TMSI_Value->choice.ng_5G_S_TMSI_Part2;
-      str->size = 2;
-      str->bits_unused = 7;
-      str->buf = calloc_or_fail(str->size, sizeof(str->buf[0]));
       uint16_t fiveG_s_tmsi_part2 = nr_extract_5g_s_tmsi_part2(fiveG_s_tmsi);
-      str->buf[0] = (fiveG_s_tmsi_part2 >> (8 - str->bits_unused)) & 0xFF;
-      str->buf[1] = (fiveG_s_tmsi_part2 << str->bits_unused) & 0xFF;
+      PACK_BIT_STRING_BITS(fiveG_s_tmsi_part2, &ies->ng_5G_S_TMSI_Value->choice.ng_5G_S_TMSI_Part2, 9);
       LOG_D(NR_RRC, "5G-S-TMSI part 2 %d in RRCSetupComplete (5G-S-TMSI %ld)\n", fiveG_s_tmsi_part2, fiveG_s_tmsi);
     } else {
       ies->ng_5G_S_TMSI_Value = CALLOC(1, sizeof(struct NR_RRCSetupComplete_IEs__ng_5G_S_TMSI_Value));

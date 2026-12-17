@@ -462,9 +462,8 @@ static F1AP_Served_Cell_Information_t encode_served_cell_info(const f1ap_served_
   scell_info.nRPCI = c->nr_pci; // int 0..1007
   // 5GS TAC (O)
   if (c->tac != NULL) {
-    uint32_t tac = htonl(*c->tac);
-    asn1cCalloc(scell_info.fiveGS_TAC, netOrder);
-    OCTET_STRING_fromBuf(netOrder, ((char *)&tac) + 1, 3);
+    asn1cCalloc(scell_info.fiveGS_TAC, tac);
+    PACK_OCTET_STRING(*c->tac, tac, 3);
   }
   // Served PLMNs 1..<maxnoofBPLMNs>
   asn1cSequenceAdd(scell_info.servedPLMNs.list, F1AP_ServedPLMNs_Item_t, servedPLMN_item);

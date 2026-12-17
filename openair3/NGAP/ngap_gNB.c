@@ -827,11 +827,7 @@ static int ngap_gNB_generate_ng_setup_request(
           const uint32_t sd = plmn_req->s_nssai[si].sd;
           if (sd != 0xffffff) {
             ssi->s_NSSAI.sD = calloc_or_fail(1, sizeof(NGAP_SD_t));
-            ssi->s_NSSAI.sD->buf = calloc_or_fail(3, sizeof(uint8_t));
-            ssi->s_NSSAI.sD->size = 3;
-            ssi->s_NSSAI.sD->buf[0] = (sd & 0xff0000) >> 16;
-            ssi->s_NSSAI.sD->buf[1] = (sd & 0x00ff00) >> 8;
-            ssi->s_NSSAI.sD->buf[2] = (sd & 0x0000ff);
+            PACK_OCTET_STRING(sd, ssi->s_NSSAI.sD, 3);
           }
 
           asn1cSeqAdd(&plmn->tAISliceSupportList.list, ssi);
