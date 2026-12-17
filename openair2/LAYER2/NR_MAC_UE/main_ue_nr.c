@@ -79,7 +79,6 @@ void nr_ue_init_mac(NR_UE_MAC_INST_t *mac)
   for (int i = 0; i < MAX_SI_GROUPS; i++)
     mac->get_otherSI[i] = false;
   memset(&mac->phy_config, 0, sizeof(mac->phy_config));
-  mac->si_SchedInfo.si_window_start = -1;
   mac->servCellIndex = 0;
   mac->harq_ACK_SpatialBundlingPUCCH = false;
   mac->harq_ACK_SpatialBundlingPUSCH = false;
