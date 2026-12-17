@@ -63,7 +63,6 @@ typedef struct {
   uint16_t mtus[FH_IO_MAX_PORTS];
   struct rte_mempool *rx_pool;
   struct rte_mempool *tx_pool;
-  uint16_t mbuf_size;
   fh_io_flow_t flows[FH_IO_MAX_FLOWS];
   int num_flows;
 } fh_io_t;
