@@ -732,6 +732,67 @@ TEST(gtp, error_indication_encode)
   EXPECT_EQ(memcmp(ie, ie_rt, encoded), 0);
 }
 
+static int recv_count_rb[8];
+static bool recv_by_rb(protocol_ctxt_t *,
+                       const srb_flag_t,
+                       const rb_id_t rb_id,
+                       const mui_t,
+                       const confirm_t,
+                       const sdu_size_t,
+                       unsigned char *const,
+                       const pdcp_transmission_mode_t,
+                       const uint32_t *,
+                       const uint32_t *,
+                       bool)
+{
+  recv_count_rb[rb_id]++;
+  return true;
+}
+/* Re-creating a bearer must keep the UE's other bearers and release the replaced incoming TEID */
+TEST(gtp, recreate_tunnel_keeps_other_bearers)
+{
+  const char *ip1 = "127.0.0.1";
+  const char *ip2 = "127.0.0.2";
+  uint16_t port = 4567;
+  uint32_t ue_id = 40;
+  instance_t ep1 = init_gtp(ip1, port);
+  ASSERT_GE(ep1, 1);
+  instance_t ep2 = init_gtp(ip2, port);
+  ASSERT_GE(ep2, 1);
+  transport_layer_addr_t null_addr = {.length = 32};
+  transport_layer_addr_t tl_addr1 = get_tl_addr(AF_INET, ip1);
+  teid_t t5 = newGtpuCreateTunnel(ep1, ue_id, 5, 5, -1, null_addr, recv_by_rb, NULL, NULL, NULL);
+  teid_t t6 = newGtpuCreateTunnel(ep1, ue_id, 6, 6, -1, null_addr, recv_by_rb, NULL, NULL, NULL);
+  newGtpuCreateTunnel(ep2, ue_id, 5, 5, t5, tl_addr1, NULL, NULL, NULL, NULL);
+  newGtpuCreateTunnel(ep2, ue_id, 6, 6, t6, tl_addr1, NULL, NULL, NULL, NULL);
+  /* re-create bearer 6 on both ends, ep2 still sending to the replaced TEID */
+  newGtpuCreateTunnel(ep1, ue_id, 6, 6, -1, null_addr, recv_by_rb, NULL, NULL, NULL);
+  newGtpuCreateTunnel(ep2, ue_id, 6, 6, t6, tl_addr1, NULL, NULL, NULL, NULL);
+  uint8_t data[3] = {1, 2, 3};
+  gtpv1uSendDirect(ep2, ue_id, 5, data, sizeof(data), false, false, false, 0);
+  gtpv1uSendDirect(ep2, ue_id, 6, data, sizeof(data), false, false, false, 0);
+  usleep(100 * 1000);
+  EXPECT_EQ(recv_count_rb[5], 1);
+  EXPECT_EQ(recv_count_rb[6], 0);
+  EXPECT_EQ(newGtpuDeleteAllTunnels(ep1, ue_id), 0);
+  EXPECT_EQ(newGtpuDeleteAllTunnels(ep2, ue_id), 0);
+  EXPECT_EQ(gtpv1Term(ep1), 0);
+  EXPECT_EQ(gtpv1Term(ep2), 0);
+}
+
+/* Deleting the last S1-U bearer must also remove the UE: a second delete finds nothing */
+TEST(gtp, delete_s1u_tunnel_erases_bearer)
+{
+  instance_t ep = init_gtp("127.0.0.1", 0);
+  ASSERT_GE(ep, 1);
+  transport_layer_addr_t null_addr = {.length = 32};
+  newGtpuCreateTunnel(ep, 41, 5, 5, -1, null_addr, NULL, NULL, NULL, NULL);
+  gtpv1u_enb_delete_tunnel_req_t del = {.rnti = 41, .num_erab = 1, .eps_bearer_id = {5}};
+  EXPECT_EQ(gtpv1u_delete_s1u_tunnel(ep, &del), 0);
+  EXPECT_EQ(gtpv1u_delete_s1u_tunnel(ep, &del), -1);
+  EXPECT_EQ(gtpv1Term(ep), 0);
+}
+
 /* ideas for tests:
  * - share IP addresses among two instances (e.g., F1-U/NG-U on same IP/port)
  * - support of IPv6
