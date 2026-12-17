@@ -1716,6 +1716,9 @@ Edit the sample OAI gNB configuration file and check following parameters:
     * `prach_config`: PRACH-specific configuration
       * `eAxC_offset`:  PRACH antenna offset; if not set, default value of `N = max(Nrx,Ntx)` is used
       * `kbar`: the PRACH guard interval, provided in RU
+    * `srs_config`: SRS-specific configuration; optional and only relevant when `do_SRS` = "periodic" | "aperiodic"
+      * `num_ant_elem`: number of SRS eAxC IDs; if 0 (default), SRS is received on the PUSCH eAxC IDs; otherwise, it must equal `Nrx`
+      * `srs_eAxC_offset`: SRS antenna offset; if not set, default value of `N = prach_config.eAxC_offset + Nrx` is used; must not overlap the PUSCH and PRACH ranges
   * `app_id`: `DU` or `RU`. Sets the application `id` value in xRAN. Use the default value: `DU`.
 
 Layer mapping (eAxC offsets) happens as follows:
