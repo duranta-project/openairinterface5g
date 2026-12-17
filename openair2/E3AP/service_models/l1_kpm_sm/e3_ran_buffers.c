@@ -26,15 +26,6 @@
 #include <immintrin.h> /* SIMD int16 -> FP16 spans in the rxdataF copy */
 #endif
 
-/* Buffer shape [ant][sym][prb][sc]. The writer checks
- * PHY's runtime PRB count fits within E3_RB_N_PRBS_LAYOUT and zero-fills the
- * rest, so a dApp always gets a buffer of this shape. */
-#define E3_RB_N_ANTS 4
-#define E3_RB_N_SYMBOLS 14
-#define E3_RB_N_PRBS_LAYOUT 273
-#define E3_RB_N_SC_PER_PRB 12
-#define E3_RB_N_SC_PER_SLOT (E3_RB_N_PRBS_LAYOUT * E3_RB_N_SC_PER_PRB) /* 3276 */
-
 /* Scale applied to PHY int16 IQ before the FP16 conversion below. It is a
  * per-front-end calibration constant, hence selected with the radio the build
  * targets:
@@ -57,24 +48,6 @@
 
 /* Bytes per IQ pair on the wire: 2× FP16. Stored as a uint16 pair. */
 #define E3_RB_BYTES_PER_SAMPLE (2u * sizeof(uint16_t))
-
-/* Slot footprint = ANTS * SYMBOLS * SC_PER_SLOT * (FP16,FP16) */
-#define E3_RB_BYTES_PER_SLOT ((size_t)E3_RB_N_ANTS * E3_RB_N_SYMBOLS * E3_RB_N_SC_PER_SLOT * E3_RB_BYTES_PER_SAMPLE)
-
-/* Two buffers of 16 rows each. The reader gets (buffer, row) in an indication
- * and mmaps that row while the producer keeps writing newer slots; the depth
- * gives ~64 ms before the producer wraps onto a row a reader may still hold.
- */
-#define E3_RB_NUM_FH_ROWS 16
-#define E3_RB_NUM_BUFFERS 2
-
-/* PUSCH and HEST regions exist for cuBB-header parity but the producer never
- * writes them (dApps subscribe only to IQ/sfn/slot/timestamp). Kept small. */
-#define E3_RB_PUSCH_ROW_BYTES 80000u
-#define E3_RB_NUM_PUSCH_ROWS 1u
-#define E3_RB_HEST_SAMPLES 1024u
-#define E3_RB_NUM_HEST_ROWS 1u
-#define E3_RB_BYTES_PER_HEST 8u /* mirror cuFloatComplex on cuBB side */
 
 /* ---- IEEE 754 FP32->FP16 conversion (round-to-nearest-even) ----
  * Use the hardware cast where _Float16 is available, otherwise a pure-C
@@ -182,9 +155,7 @@ static void convert_span_fp16(uint16_t *dst, const int16_t *src, size_t n, float
 static const e3_shm_region_desc_t g_rb_desc = {
     .name = E3_RB_SHM_NAME,
     .log_tag = "E3RB",
-    .size = sizeof(e3_ran_buffers_header_t) + 2 * (E3_RB_BYTES_PER_SLOT * E3_RB_NUM_FH_ROWS)
-            + 2 * ((size_t)E3_RB_PUSCH_ROW_BYTES * E3_RB_NUM_PUSCH_ROWS)
-            + 2 * ((size_t)E3_RB_HEST_SAMPLES * E3_RB_NUM_HEST_ROWS * E3_RB_BYTES_PER_HEST),
+    .size = sizeof(e3_ran_buffers_header_t) + E3_RB_NUM_BUFFERS * E3_RB_FH_BUFFER_BYTES,
 };
 
 static struct {
@@ -232,22 +203,16 @@ int e3_ran_buffers_init_from_phy(const PHY_VARS_gNB *gNB)
   if (e3_shm_region_create(&g_state.region, &g_rb_desc) != 0)
     return -1;
 
-  const size_t fh_buffer_size = E3_RB_BYTES_PER_SLOT * E3_RB_NUM_FH_ROWS;
-  const size_t pusch_buffer_sz = (size_t)E3_RB_PUSCH_ROW_BYTES * E3_RB_NUM_PUSCH_ROWS;
-  const size_t hest_buffer_sz = (size_t)E3_RB_HEST_SAMPLES * E3_RB_NUM_HEST_ROWS * E3_RB_BYTES_PER_HEST;
+  const size_t fh_buffer_size = E3_RB_FH_BUFFER_BYTES;
 
-  /* Populate header. The wire-visible struct must match cuBB byte-for-byte. */
+  /* Header of E3SM-L1-KPM Annex A.3. Only the IQ stream (ID 1) is written, so
+   * the buffer sizes and row counts of the other streams stay 0 ("no buffer"). */
   e3_ran_buffers_header_t *header = (e3_ran_buffers_header_t *)g_state.region.base;
   memset(header, 0, sizeof(*header));
-  header->version = 1;
+  header->version = E3_RB_HEADER_VERSION;
   header->fh_buffer_size = (uint32_t)fh_buffer_size;
-  header->pusch_buffer_size = (uint32_t)pusch_buffer_sz;
-  header->hest_buffer_size = (uint32_t)hest_buffer_sz;
   header->num_fh_samples = (uint32_t)(E3_RB_BYTES_PER_SLOT / sizeof(uint16_t));
   header->num_fh_rows = E3_RB_NUM_FH_ROWS;
-  header->num_pusch_rows = E3_RB_NUM_PUSCH_ROWS;
-  header->num_hest_rows = E3_RB_NUM_HEST_ROWS;
-  header->max_hest_samples_per_row = E3_RB_HEST_SAMPLES;
 
   uint8_t *cursor = (uint8_t *)(header + 1);
   g_state.fh_buf[0] = cursor;
@@ -268,13 +233,13 @@ int e3_ran_buffers_init_from_phy(const PHY_VARS_gNB *gNB)
   atomic_store(&g_ready, true);
 
   E3RB_LOG_I(
-      "shm '%s' ready: total=%zu B (FH %zu×2, PUSCH %zu×2, HEST %zu×2), "
+      "shm '%s' ready: total=%zu B (header %zu, FH %zu×2), version 0x%08x, "
       "layout [ant=%d][sym=%d][prb=%d][sc=%d] FP16, %d rows/buf\n",
       E3_RB_SHM_NAME,
       g_state.region.size,
+      sizeof(e3_ran_buffers_header_t),
       fh_buffer_size,
-      pusch_buffer_sz,
-      hest_buffer_sz,
+      (unsigned)E3_RB_HEADER_VERSION,
       E3_RB_N_ANTS,
       E3_RB_N_SYMBOLS,
       E3_RB_N_PRBS_LAYOUT,
@@ -385,7 +350,7 @@ void e3_ran_buffers_push_rxdataF(const PHY_VARS_gNB *gNB, int frame_rx, int slot
       .timestamp_ns = producer_ts_ns,
       .sfn = (uint16_t)frame_rx,
       .slot = (uint16_t)slot_rx,
-      .cell_id = 0,
+      .cell_id = (uint16_t)gNB->gNB_config.cell_config.phy_cell_id.value,
       .n_rx_ant = (uint16_t)ants,
       .valid_symbol_mask = valid_symbol_mask,
       .valid = true,
