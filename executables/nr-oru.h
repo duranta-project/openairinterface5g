@@ -42,6 +42,10 @@ typedef struct {
   /// number of UL symbols
   int num_UL_symbols;
   int numerology;
+  /// UL thermal noise: standard deviation of each of I and Q, in dB relative to int16 full scale; 0 = none
+  double ul_noise_dBFS;
+  /// adds the UL thermal noise to every received sample; NULL when ul_noise_dBFS is 0
+  struct noise_device_s *ul_noise;
 
   int north_cores[MAX_DL_READ_THREADS]; ///< affinity for DL reader i (-1 = unpinned); length sets num_dl_read_threads
   int south_core;
