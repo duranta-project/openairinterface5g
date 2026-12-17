@@ -189,6 +189,7 @@ struct VRTSIMMultiTestCase {
   int server_rx;
   int num_ues;
   std::vector<std::string> ue_antennas;
+  std::string rx_helper_cores = ""; // server RX helpers ("-1": not pinned); empty: none
 };
 
 class VRTSIMMultiUETest : public ::testing::TestWithParam<VRTSIMMultiTestCase> {
@@ -225,6 +226,10 @@ class VRTSIMMultiUETest : public ::testing::TestWithParam<VRTSIMMultiTestCase> {
     for (int i = 0; i < param.num_ues; i++) {
       server_args_store.push_back("--vrtsim.ue_config.[" + std::to_string(i) + "].antennas");
       server_args_store.push_back(param.ue_antennas[i]);
+    }
+    if (!param.rx_helper_cores.empty()) {
+      server_args_store.push_back("--vrtsim.rx_helper_cores");
+      server_args_store.push_back(param.rx_helper_cores);
     }
 
     std::vector<const char *> server_argv;
@@ -400,7 +405,9 @@ TEST_P(VRTSIMMultiUETest, TransparentChannel)
 INSTANTIATE_TEST_SUITE_P(MultiUEVariations,
                          VRTSIMMultiUETest,
                          ::testing::Values(VRTSIMMultiTestCase{2, 2, 2, {"2x2", "1x2"}},
-                                           VRTSIMMultiTestCase{2, 2, 2, {"1x2", "1x2"}}));
+                                           VRTSIMMultiTestCase{2, 2, 2, {"1x2", "1x2"}},
+                                           VRTSIMMultiTestCase{2, 2, 2, {"2x2", "1x2"}, "-1"},
+                                           VRTSIMMultiTestCase{4, 4, 3, {"4x4", "2x4", "1x4"}, "-1,-1,-1"}));
 
 // The server read sleeps to samples_to_ts(n), so the wake must never be before sample n is due.
 TEST(VRTSIMTime, WakeTimeCoversSample)
