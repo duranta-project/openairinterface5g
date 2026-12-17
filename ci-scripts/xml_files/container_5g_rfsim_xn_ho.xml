@@ -290,6 +290,74 @@
     <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.180 9090 | grep "1234"</command>
   </testCase>
 
+  <!-- Idle -> SR/Accept: MT (CN paging / Network Triggered) then MO (UE Triggered) -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>AN release via rrc ctx_rel_req (toward CM-IDLE)</desc>
+    <node>localhost</node>
+    <command>echo rrc ctx_rel_req 1 | ncat -w 2 192.168.71.180 9090 | grep -q "Sent NGAP UE Context Release Request"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>Wait until UE 5GMM-IDLE (FGS_IDLE)</desc>
+    <node>localhost</node>
+    <command><![CDATA[for i in $(seq 1 30); do echo ciUE nas_mode | ncat -w 2 192.168.71.190 8091 | grep -q 'UE NAS mode = FGS_IDLE' && exit 0; sleep 1; done; exit 1]]></command>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>Ping NR-UE from ext-dn (MT data / Network Triggered SR)</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 30 -i 0.5 -w40</ping_args>
+    <ping_packetloss_threshold>80</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>UE NAS SERVICE ACCEPT received (Network Triggered SR)</desc>
+    <node>localhost</node>
+    <command><![CDATA[docker logs rfsim5g-oai-nr-ue --since 1m 2>&1 | grep -q "Received NAS Service Accept message"]]></command>
+  </testCase>
+
+  <!-- MO: UE Triggered Service Request (UL data in 5GMM-IDLE) -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>AN release via rrc ctx_rel_req (toward CM-IDLE, MO)</desc>
+    <node>localhost</node>
+    <command>echo rrc ctx_rel_req 1 | ncat -w 2 192.168.71.180 9090 | grep -q "Sent NGAP UE Context Release Request"</command>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>Wait until UE 5GMM-IDLE (FGS_IDLE, MO)</desc>
+    <node>localhost</node>
+    <command><![CDATA[for i in $(seq 1 30); do echo ciUE nas_mode | ncat -w 2 192.168.71.190 8091 | grep -q 'UE NAS mode = FGS_IDLE' && exit 0; sleep 1; done; exit 1]]></command>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>Ping ext-dn from NR-UE (MO UL / UE Triggered SR)</desc>
+    <id>rfsim5g_ue</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ext_dn</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 30 -i 0.5 -w40</ping_args>
+    <ping_packetloss_threshold>80</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>UE NAS SERVICE ACCEPT received (UE Triggered SR)</desc>
+    <node>localhost</node>
+    <command><![CDATA[docker logs rfsim5g-oai-nr-ue --since 1m 2>&1 | grep -q "Received NAS Service Accept message"]]></command>
+  </testCase>
+
   <testCase>
     <class>Undeploy_Object</class>
     <always_exec>true</always_exec>
