@@ -180,7 +180,6 @@ int fh_io_init(fh_io_t *io, fh_io_config_t *conf)
       fprintf(stderr, "Failed to create mbuf pool %s: %s\n", pool_name, rte_strerror(rte_errno));
       return -1;
     }
-    io->mbuf_size = conf->mbuf_data_room; // Record data size for fragmentation awareness
   }
 
   // 2. Configure Ports
