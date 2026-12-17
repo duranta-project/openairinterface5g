@@ -107,8 +107,11 @@ void nr_rrc_SI_timers(NR_UE_RRC_SI_INFO *SInfo)
 
 void handle_meas_timers(NR_UE_RRC_INST_t *rrc)
 {
-  // Defer pending reports until re-establishment restores SRB1 security and submits Complete.
-  if (nr_timer_is_active(&rrc->timers_and_constants.T311) || rrc->ra_trigger == RRC_CONNECTION_REESTABLISHMENT)
+  // Defer pending reports until re-establishment restores SRB1 security and submits Complete, and during a
+  // reconfigurationWithSync (T304): sent before the RRCReconfigurationComplete, a report would take the first SRB1 PDCP
+  // COUNT after the re-establishment, and be lost in the source cell.
+  if (nr_timer_is_active(&rrc->timers_and_constants.T311) || nr_timer_is_active(&rrc->timers_and_constants.T304)
+      || rrc->ra_trigger == RRC_CONNECTION_REESTABLISHMENT)
     return;
 
   for (int i = 0; i < NB_CNX_UE; i++) {

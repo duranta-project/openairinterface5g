@@ -729,7 +729,7 @@ int main(int argc, char **argv){
                 prach_config->num_prach_fd_occasions_list[fd_occasion].num_root_sequences.value);
         rx_prach_out_t out = rx_nr_prach(in, prachOccasion);
 
-        if (out.max_preamble != preamble_tx)
+        if (out.max_preamble != preamble_tx || !out.is_peak)
           prach_errors++;
         else
           delay_avg += (double)out.max_preamble_delay;
