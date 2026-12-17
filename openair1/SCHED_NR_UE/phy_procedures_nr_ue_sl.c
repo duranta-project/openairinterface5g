@@ -66,15 +66,19 @@ void nr_fill_sl_rx_indication(sl_nr_rx_indication_t *rx_ind,
   rx_ind->number_pdus = n_pdus;
 }
 
+// TS 38.331 section 6.3.5, SL-ResourcePool: at most 27 subchannels and a PSFCH period of 4.
+#define PSFCH_MAX_RESULTS (4 * 27)
+
 static sl_nr_psfch_pdu_t nr_decode_psfch(
     PHY_VARS_NR_UE *ue,
     const UE_nr_rxtx_proc_t *proc,
     nr_phy_data_t *phy_data,
-    c16_t rxdataF[][ue->sl->phy.sl_frame_params.samples_per_slot_wCP])
+    c16_t rxdataF[][ue->sl->phy.sl_frame_params.samples_per_slot_wCP],
+    sl_nr_psfch_result_t *results)
 {
   NR_DL_FRAME_PARMS *fp = &ue->sl->phy.sl_frame_params;
-  sl_nr_psfch_pdu_t rx_psfch = {.num_results = phy_data->num_psfch_pdus};
-  rx_psfch.results = calloc(rx_psfch.num_results, sizeof(*rx_psfch.results));
+  AssertFatal(phy_data->num_psfch_pdus <= PSFCH_MAX_RESULTS, "Too many PSFCH results: %u\n", phy_data->num_psfch_pdus);
+  sl_nr_psfch_pdu_t rx_psfch = {.num_results = phy_data->num_psfch_pdus, .results = results};
   bool symbol_demodulated[NR_SYMBOLS_PER_SLOT] = {false};
 
   LOG_D(NR_PHY,
@@ -578,13 +582,13 @@ void psfch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
   const uint32_t rxdataF_sz = fp->samples_per_slot_wCP;
   __attribute__((aligned(32))) c16_t rxdataF[fp->nb_antennas_rx][rxdataF_sz];
 
-  sl_nr_psfch_pdu_t decoded_psfch = nr_decode_psfch(ue, proc, phy_data, rxdataF);
-    free(phy_data->psfch_pdu_list);
-    phy_data->psfch_pdu_list = NULL;
-    phy_data->num_psfch_pdus = 0;
-    nr_indicate_psfch(ue, proc, phy_data, &decoded_psfch);
-    free(decoded_psfch.results);
-  }
+  sl_nr_psfch_result_t results[PSFCH_MAX_RESULTS];
+  sl_nr_psfch_pdu_t decoded_psfch = nr_decode_psfch(ue, proc, phy_data, rxdataF, results);
+  free(phy_data->psfch_pdu_list);
+  phy_data->psfch_pdu_list = NULL;
+  phy_data->num_psfch_pdus = 0;
+  nr_indicate_psfch(ue, proc, phy_data, &decoded_psfch);
+}
 
 /* Absolute slot (slot + frame * slots_per_frame) of the PSFCH occasion that
  * answers the PSSCH of this slot, or -1 when none has to be held for.  The TX
@@ -621,6 +625,7 @@ void pssch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
   bool decoded_combined_psfch = false;
   bool psfch_bundled_with_slsch = false;
   sl_nr_psfch_pdu_t decoded_psfch = {0};
+  sl_nr_psfch_result_t psfch_results[PSFCH_MAX_RESULTS];
 
     LOG_D(NR_PHY,
           "%4d.%2d RX_PSSCH=1 RX_PSFCH=%d\n",
@@ -710,7 +715,7 @@ void pssch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
       /* Decode now while the slot samples are available, but defer the MAC
        * callback until SLSCH processing has completed.  The callback runs the
        * scheduler on this same phy_data object and can replace sl_rx_action. */
-      decoded_psfch = nr_decode_psfch(ue, proc, phy_data, rxdataF);
+      decoded_psfch = nr_decode_psfch(ue, proc, phy_data, rxdataF, psfch_results);
       decoded_combined_psfch = true;
       free(phy_data->psfch_pdu_list);
       phy_data->psfch_pdu_list = NULL;
@@ -777,7 +782,6 @@ void pssch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
   if (decoded_combined_psfch && !psfch_bundled_with_slsch) {
     nr_indicate_psfch(ue, proc, phy_data, &decoded_psfch);
   }
-  free(decoded_psfch.results);
   UEscopeCopy(ue, commonRxdataF, rxdataF, sizeof(int32_t), fp->nb_antennas_rx, rxdataF_sz, 0);
 
   /* DLSCH-style release of the TX actor that has to answer this PSSCH with
