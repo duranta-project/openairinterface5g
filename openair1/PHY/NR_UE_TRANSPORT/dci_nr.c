@@ -224,10 +224,7 @@ static void nr_pdcch_extract_rbs_single(uint32_t rxdataF_sz,
     const int start = apply_coreset_bitmap ? rb_offset / 6 : rb_offset;
     const int size = apply_coreset_bitmap ? coreset_nbr_rb / 6 : coreset_nbr_rb;
     for (int rb_group = start; rb_group < start + size; rb_group++) {
-      /* A DL CORESET uses the 45-bit frequencyDomainResources bitmap from
-       * TS 38.331.  PSCCH currently reaches this shared extractor through a
-       * compatibility structure whose first two bytes carry start-RB and
-       * number-of-RBs directly, so bitmap filtering applies only to PDCCH. */
+      /* Only PDCCH uses the CORESET bitmap. PSCCH occupies contiguous RBs. */
       if (apply_coreset_bitmap && (coreset_freq_dom[rb_group / 8] & (1 << (7 - (rb_group & 7)))) == 0) {
         continue;
       }
@@ -292,12 +289,11 @@ static void nr_rx_pdcch_symbol(PHY_VARS_NR_UE *ue,
   fapi_nr_coreset_t *coreset = &phy_pdcch_config->pdcch_config[ss_idx].coreset;
   int32_t pdcch_est_size = ceil_mod(fp->ofdm_symbol_size + LTE_CE_FILTER_LENGTH, 16);
   __attribute__((aligned(16))) c16_t pdcch_dl_ch_estimates[fp->nb_antennas_rx][pdcch_est_size];
-  int n_rb, cset_start;
-  if (pscch_processing == 0) get_coreset_rballoc(coreset->frequency_domain_resource,&n_rb,&cset_start);
-  else {
-   cset_start = coreset->frequency_domain_resource[0];
-   n_rb = coreset->frequency_domain_resource[1];
-  }
+  int n_rb, cset_start = 0;
+  if (pscch_processing)
+    n_rb = coreset->frequency_domain_resource[1];
+  else
+    get_coreset_rballoc(coreset->frequency_domain_resource, &n_rb, &cset_start);
   int rb_offset = cset_start + coreset->rb_offset;
   unsigned short scrambling_id = coreset->pdcch_dmrs_scrambling_id;
   int dmrs_ref = 0;
@@ -675,7 +671,6 @@ void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
     if (!sci_indication) {
       get_coreset_rballoc(rel15->coreset.frequency_domain_resource, &n_rb, &cset_start);
     } else {
-      cset_start = rel15->coreset.frequency_domain_resource[0]; // DIAG: was swapped (n_rb<-[0])
       n_rb = rel15->coreset.frequency_domain_resource[1];
     }
     for (int m = 0; m < num_monitoring_occ; m++) {
