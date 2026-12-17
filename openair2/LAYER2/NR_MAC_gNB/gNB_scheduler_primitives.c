@@ -2917,6 +2917,7 @@ NR_UE_info_t *get_new_nr_ue_inst(uid_allocator_t *uia, rnti_t rnti, NR_CellGroup
   // initialize LCID structure
   seq_arr_init(&sched_ctrl->lc_config, sizeof(nr_lc_config_t));
 
+  nr_rlc_create_ue(UE->rnti);
   // Register gNB-side RLF handler for UE context release on persistent link failure
   nr_rlc_set_rlf_handler(UE->rnti, gnb_rlf_handler);
   return UE;

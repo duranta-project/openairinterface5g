@@ -40,7 +40,10 @@ int nr_rlc_manager_get_gnb_flag(nr_rlc_ue_manager_t *m);
 void nr_rlc_manager_lock(nr_rlc_ue_manager_t *m);
 void nr_rlc_manager_unlock(nr_rlc_ue_manager_t *m);
 
+/* Returns the UE with ID ue_id, or NULL if it does not exist. */
 nr_rlc_ue_t *nr_rlc_manager_get_ue(nr_rlc_ue_manager_t *m, int ue_id);
+/* Creates the UE with ID ue_id (returns the existing one if already there). */
+nr_rlc_ue_t *nr_rlc_manager_new_ue(nr_rlc_ue_manager_t *m, int ue_id);
 void nr_rlc_manager_remove_ue(nr_rlc_ue_manager_t *m, int ue_id);
 
 /***********************************************************************/

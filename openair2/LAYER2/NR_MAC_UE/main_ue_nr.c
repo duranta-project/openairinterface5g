@@ -178,6 +178,7 @@ NR_UE_MAC_INST_t *nr_l2_init_ue(int instance_id, int numerology, int rx2tx_capab
     initialized = true;
   }
 
+  nr_rlc_create_ue(instance_id);
   nr_rlc_activate_srb0(instance_id, NULL, send_srb0_rrc);
 
   return nr_ue_mac_inst[instance_id];
