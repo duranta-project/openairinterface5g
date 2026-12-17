@@ -1,25 +1,8 @@
 /*
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
 */
-//#include "PHY/defs.h"
-#include "PHY/impl_defs_nr.h"
-#include "PHY/defs_nr_common.h"
 #include "PHY/defs_nr_UE.h"
-//#include "PHY/extern.h"
-#include "PHY/NR_UE_TRANSPORT/pucch_nr.h"
 #include "PHY/NR_UE_TRANSPORT/nr_transport_proto_ue.h"
-#include <openair1/PHY/CODING/nrSmallBlock/nr_small_block_defs.h>
-#include "common/utils/LOG/log.h"
-#include "common/utils/LOG/vcd_signal_dumper.h"
-
-#include "T.h"
-
-uint32_t nr_generate_dci(void *gNB, PHY_VARS_NR_UE *ue,
-                         nfapi_nr_dl_tti_pdcch_pdu_rel15_t *pdcch_pdu_rel15,
-                         int32_t *txdataF,
-                         int16_t amp,
-                         NR_DL_FRAME_PARMS *frame_parms,
-                         int slot);
 
 uint32_t nr_generate_sci1(const PHY_VARS_NR_UE *ue,
                           c16_t *txdataF,
