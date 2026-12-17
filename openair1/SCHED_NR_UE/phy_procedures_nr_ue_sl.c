@@ -29,25 +29,19 @@ void nr_fill_sl_rx_indication(sl_nr_rx_indication_t *rx_ind,
     LOG_E(NR_PHY, "In %s: multiple number of SL PDUs not supported yet...\n", __FUNCTION__);
   }
 
-  sl_nr_ue_phy_params_t *sl_phy_params = &ue->SL_UE_PHY_PARAMS;
+  sl_nr_ue_phy_params_t *sl_phy_params = &ue->sl->phy;
 
   switch (pdu_type) {
     case SL_NR_RX_PDU_TYPE_SLSCH:
     case SL_NR_RX_PDU_TYPE_SLSCH_PSFCH: {
-        sl_nr_slsch_pdu_t *rx_slsch_pdu = &rx_ind->rx_indication_body[n_pdus - 1].rx_slsch_pdu;
-        slsch_status_t *slsch_status = (slsch_status_t *)typeSpecific;
-        rx_slsch_pdu->pdu        = slsch_status->b;
-        rx_slsch_pdu->pdu_length = slsch_status->TBS;
-        rx_slsch_pdu->harq_pid   = slsch_status->harq_pid;
-        rx_slsch_pdu->ack_nack   = (slsch_status->rxok==true) ? 1 : 0;
-
-        if (!rx_slsch_pdu->ack_nack )
-          LOG_E(NR_MAC, "%4d.%2d Received Incorrect SLSCH (NACK)\n", rx_ind->sfn, rx_ind->slot);
-        if (slsch_status->rxok==true) ue->SL_UE_PHY_PARAMS.pssch.rx_ok++;
-        else                          ue->SL_UE_PHY_PARAMS.pssch.rx_errors[0]++;
+      const sl_nr_slsch_pdu_t *rx_slsch = &rx_ind->rx_indication_body[n_pdus - 1].rx_slsch_pdu;
+      if (rx_slsch->ack_nack)
+        ue->sl->phy.pssch.rx_ok++;
+      else {
+        LOG_E(NR_MAC, "%4d.%2d Received Incorrect SLSCH (NACK)\n", rx_ind->sfn, rx_ind->slot);
+        ue->sl->phy.pssch.rx_errors[0]++;
       }
-      break;	    
-      break;
+    } break;
     case FAPI_NR_RX_PDU_TYPE_SSB: {
       sl_nr_ssb_pdu_t *ssb_pdu = &rx_ind->rx_indication_body[n_pdus - 1].ssb_pdu;
       if (typeSpecific) {
@@ -72,15 +66,19 @@ void nr_fill_sl_rx_indication(sl_nr_rx_indication_t *rx_ind,
   rx_ind->number_pdus = n_pdus;
 }
 
+// TS 38.331 section 6.3.5, SL-ResourcePool: at most 27 subchannels and a PSFCH period of 4.
+#define PSFCH_MAX_RESULTS (4 * 27)
+
 static sl_nr_psfch_pdu_t nr_decode_psfch(
     PHY_VARS_NR_UE *ue,
     const UE_nr_rxtx_proc_t *proc,
     nr_phy_data_t *phy_data,
-    c16_t rxdataF[][ue->SL_UE_PHY_PARAMS.sl_frame_params.samples_per_slot_wCP])
+    c16_t rxdataF[][ue->sl->phy.sl_frame_params.samples_per_slot_wCP],
+    sl_nr_psfch_result_t *results)
 {
-  NR_DL_FRAME_PARMS *fp = &ue->SL_UE_PHY_PARAMS.sl_frame_params;
-  sl_nr_psfch_pdu_t rx_psfch = {.num_results = phy_data->num_psfch_pdus};
-  rx_psfch.results = calloc(rx_psfch.num_results, sizeof(*rx_psfch.results));
+  NR_DL_FRAME_PARMS *fp = &ue->sl->phy.sl_frame_params;
+  AssertFatal(phy_data->num_psfch_pdus <= PSFCH_MAX_RESULTS, "Too many PSFCH results: %u\n", phy_data->num_psfch_pdus);
+  sl_nr_psfch_pdu_t rx_psfch = {.num_results = phy_data->num_psfch_pdus, .results = results};
   bool symbol_demodulated[NR_SYMBOLS_PER_SLOT] = {false};
 
   LOG_D(NR_PHY,
@@ -158,7 +156,7 @@ static void nr_psbch_symbol_process(PHY_VARS_NR_UE *ue,
                                     int16_t psbch_unClipped[SL_NR_POLAR_PSBCH_E_NORMAL_CP + 2],
                                     c16_t dl_ch_estimates_time[ue->frame_parms.nb_antennas_rx][ue->frame_parms.ofdm_symbol_size])
 {
-  sl_nr_ue_phy_params_t *sl_phy_params = &ue->SL_UE_PHY_PARAMS;
+  sl_nr_ue_phy_params_t *sl_phy_params = &ue->sl->phy;
   NR_DL_FRAME_PARMS *fp = &sl_phy_params->sl_frame_params;
   int slss_id = sl_phy_params->sl_config.sl_sync_source.rx_slss_id;
 
@@ -166,7 +164,7 @@ static void nr_psbch_symbol_process(PHY_VARS_NR_UE *ue,
   start_meas(&sl_phy_params->channel_estimation_stats);
   for (int aarx = 0; aarx < fp->nb_antennas_rx; aarx++) {
     nr_pbch_channel_estimation(fp,
-                               &ue->SL_UE_PHY_PARAMS,
+                               &ue->sl->phy,
                                dl_ch_estimates[aarx],
                                proc,
                                symbol,
@@ -222,7 +220,7 @@ static int nr_psbch_process(PHY_VARS_NR_UE *ue,
                             int16_t psbch_unClipped[SL_NR_POLAR_PSBCH_E_NORMAL_CP + 2],
                             c16_t dl_ch_estimates_time[ue->frame_parms.nb_antennas_rx][ue->frame_parms.ofdm_symbol_size])
 {
-  sl_nr_ue_phy_params_t *sl_phy_params = &ue->SL_UE_PHY_PARAMS;
+  sl_nr_ue_phy_params_t *sl_phy_params = &ue->sl->phy;
   NR_DL_FRAME_PARMS *fp = &sl_phy_params->sl_frame_params;
   const unsigned int numsymb = (fp->Ncp) ? SL_NR_NUM_SYMBOLS_SSB_EXT_CP : SL_NR_NUM_SYMBOLS_SSB_NORMAL_CP;
   const unsigned int symbol_bitmap = get_psbch_symbol_bitmap(numsymb);
@@ -269,20 +267,20 @@ int nr_slsch_procedures(PHY_VARS_NR_UE *ue,
   sl_nr_rx_config_pssch_pdu_t *slsch_pdu = &phy_data->nr_sl_pssch_pdu;
     sl_nr_rx_config_pssch_sci_pdu_t *pssch_pdu = &phy_data->nr_sl_pssch_sci_pdu;
 
-  if (slsch_pdu->harq_pid >= ue->max_nb_slsch) {
+  if (slsch_pdu->harq_pid >= ue->sl->max_nb_slsch) {
     LOG_W(NR_PHY, "Ignoring SLSCH with out-of-range sidelink process ID %u\n", slsch_pdu->harq_pid);
     return 0;
   }
 
   const int SLSCH_id = slsch_pdu->harq_pid;
-  NR_gNB_ULSCH_t *slsch = &ue->slsch[SLSCH_id];
+  nr_slsch_rx_t *slsch = &ue->sl->slsch[SLSCH_id];
   if (!slsch->active || slsch->frame != frame_rx || slsch->slot != slot_rx)
     return 0;
   int harq_pid = slsch_pdu->harq_pid;
   uint16_t nb_re_dmrs;
   uint16_t start_symbol = 1;
   uint16_t number_symbols = pssch_pdu->pssch_numsym;
-  NR_UL_gNB_HARQ_t *harq_process = ue->slsch[SLSCH_id].harq_process;
+  nr_slsch_rx_harq_t *harq_process = &slsch->harq_process;
   if (slsch_pdu->new_data_indicator) {
     harq_process->harq_to_be_cleared = true;
     harq_process->processedSegments = 0;
@@ -355,26 +353,6 @@ int nr_slsch_procedures(PHY_VARS_NR_UE *ue,
   //----------------------------------------------------------
 
 
-  nfapi_nr_pusch_pdu_t pusch_pdu;
-
-  pusch_pdu.rb_size = rb_size;
-  pusch_pdu.qam_mod_order = pssch_pdu->mod_order;
-  pusch_pdu.mcs_index = slsch_pdu->mcs;
-  pusch_pdu.nrOfLayers = pssch_pdu->num_layers;
-  pusch_pdu.pusch_data.tb_size=slsch_pdu->tb_size;
-  uint32_t A = slsch_pdu->tb_size<<3;
-  pusch_pdu.target_code_rate=slsch_pdu->target_coderate;
-  float Coderate = (float) (slsch_pdu->target_coderate) / 10240.0f;
-  pusch_pdu.pusch_data.rv_index=slsch_pdu->rv_index;
-  
-  if ((A <=292) || ((A<=3824) && (Coderate <= 0.6667)) || Coderate <= 0.25){
-    pusch_pdu.maintenance_parms_v3.ldpcBaseGraph=2;
-  }
-  else{
-    pusch_pdu.maintenance_parms_v3.ldpcBaseGraph=1;
-  }
-  pusch_pdu.maintenance_parms_v3.tbSizeLbrmBytes = slsch_pdu->tbslbrm;
-
   LOG_D(NR_PHY, "%4d.%2d Calling nr_slsch_decoding\n", frame_rx, slot_rx);
   // Avoid another LDPC decode when this HARQ process and NDI have already
   // produced a valid TB. MAC applies the TS 38.321 receiving-process rules to
@@ -383,8 +361,9 @@ int nr_slsch_procedures(PHY_VARS_NR_UE *ue,
   if (!previously_decoded && !dtx) {
     nbDecode = nr_slsch_decoding(ue,
                                  SLSCH_id,
-                                 ue->pssch_vars[proc->nr_slot_rx % ue->pssch_num_actors].ulsch_llrs,
-                                 &pusch_pdu,
+                                 ue->sl->pssch_vars[proc->nr_slot_rx % ue->sl->pssch_num_actors].slsch_llrs,
+                                 slsch_pdu,
+                                 pssch_pdu,
                                  frame_rx,
                                  slot_rx,
                                  harq_pid,
@@ -396,13 +375,8 @@ int nr_slsch_procedures(PHY_VARS_NR_UE *ue,
     harq_process->round = 0;
 
   sl_nr_rx_indication_t sl_rx_indication = {0};
-  slsch_status_t slsch_status;
   if (decode_ok && slsch->frame == frame_rx && slsch->slot == slot_rx)
     slsch->active = false;
-  slsch_status.b = harq_process->b;
-  slsch_status.TBS = slsch_pdu->tb_size;
-  slsch_status.harq_pid =  harq_pid;
-  slsch_status.rxok = decode_ok;
   LOG_D(NR_PHY,
         "%4d.%2d SLSCH %sreceived ok%s\n",
         proc->frame_rx,
@@ -411,12 +385,12 @@ int nr_slsch_procedures(PHY_VARS_NR_UE *ue,
         previously_decoded ? " (previously decoded HARQ TB)" : "");
   sl_rx_indication.sfn = proc->frame_rx;
   sl_rx_indication.slot = proc->nr_slot_rx;
-  /* PSFCH has its own indication and must not be correlated through this
-   * received SL-SCH PDU's source ID. */
-  uint8_t pdu_type = SL_NR_RX_PDU_TYPE_SLSCH;
-
-  nr_fill_sl_rx_indication(&sl_rx_indication, pdu_type, ue, 1, (void*)&slsch_status, 0);
   sl_nr_slsch_pdu_t *rx_slsch = &sl_rx_indication.rx_indication_body[0].rx_slsch_pdu;
+  rx_slsch->pdu = harq_process->b;
+  rx_slsch->pdu_length = slsch_pdu->tb_size;
+  rx_slsch->harq_pid = harq_pid;
+  rx_slsch->ack_nack = decode_ok ? 1 : 0;
+  nr_fill_sl_rx_indication(&sl_rx_indication, SL_NR_RX_PDU_TYPE_SLSCH, ue, 1, NULL, 0);
   /* Bind SCI-2 identity and feedback request to this decoded transport block.
    * MAC must not consult mutable last-SCI state when it later schedules PSFCH. */
   rx_slsch->source_id = slsch_pdu->source_id;
@@ -452,7 +426,7 @@ int nr_slsch_procedures(PHY_VARS_NR_UE *ue,
  * the normal UE MAC statistics, so the counters are read in one place. */
 void nr_sl_print_phy_stats(PHY_VARS_NR_UE *ue, int frame_rx, int nr_slot_rx, bool *stats_printed)
 {
-  sl_nr_ue_phy_params_t *sl_phy_params = &ue->SL_UE_PHY_PARAMS;
+  sl_nr_ue_phy_params_t *sl_phy_params = &ue->sl->phy;
 
   if ((frame_rx & 127) != 0) {
     *stats_printed = false;
@@ -504,7 +478,7 @@ int psbch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_d
   int sampleShift = INT_MAX;
   const int frame_rx = proc->frame_rx;
   const int nr_slot_rx = proc->nr_slot_rx;
-  NR_DL_FRAME_PARMS *fp = &ue->SL_UE_PHY_PARAMS.sl_frame_params;
+  NR_DL_FRAME_PARMS *fp = &ue->sl->phy.sl_frame_params;
   const uint32_t rxdataF_sz = fp->samples_per_slot_wCP;
   __attribute__((aligned(32))) c16_t rxdataF[fp->nb_antennas_rx][rxdataF_sz];
 
@@ -543,7 +517,7 @@ void pscch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
       && phy_data->sl_rx_action != SL_NR_CONFIG_TYPE_RX_PSCCH_PSFCH)
     return;
 
-  NR_DL_FRAME_PARMS *fp = &ue->SL_UE_PHY_PARAMS.sl_frame_params;
+  NR_DL_FRAME_PARMS *fp = &ue->sl->phy.sl_frame_params;
 
     const sl_nr_rx_config_pscch_pdu_t *pscch_pdu = &phy_data->nr_sl_pscch_pdu;
     LOG_D(NR_PHY,"pscch_numsym = %d\n",phy_data->nr_sl_pscch_pdu.pscch_numsym);
@@ -604,17 +578,17 @@ void psfch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
   if (phy_data->psfch_pdu_list == NULL || phy_data->num_psfch_pdus == 0)
     return;
 
-  NR_DL_FRAME_PARMS *fp = &ue->SL_UE_PHY_PARAMS.sl_frame_params;
+  NR_DL_FRAME_PARMS *fp = &ue->sl->phy.sl_frame_params;
   const uint32_t rxdataF_sz = fp->samples_per_slot_wCP;
   __attribute__((aligned(32))) c16_t rxdataF[fp->nb_antennas_rx][rxdataF_sz];
 
-  sl_nr_psfch_pdu_t decoded_psfch = nr_decode_psfch(ue, proc, phy_data, rxdataF);
-    free(phy_data->psfch_pdu_list);
-    phy_data->psfch_pdu_list = NULL;
-    phy_data->num_psfch_pdus = 0;
-    nr_indicate_psfch(ue, proc, phy_data, &decoded_psfch);
-    free(decoded_psfch.results);
-  }
+  sl_nr_psfch_result_t results[PSFCH_MAX_RESULTS];
+  sl_nr_psfch_pdu_t decoded_psfch = nr_decode_psfch(ue, proc, phy_data, rxdataF, results);
+  free(phy_data->psfch_pdu_list);
+  phy_data->psfch_pdu_list = NULL;
+  phy_data->num_psfch_pdus = 0;
+  nr_indicate_psfch(ue, proc, phy_data, &decoded_psfch);
+}
 
 /* Absolute slot (slot + frame * slots_per_frame) of the PSFCH occasion that
  * answers the PSSCH of this slot, or -1 when none has to be held for.  The TX
@@ -641,9 +615,9 @@ void pssch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
 
   const int frame_rx = proc->frame_rx;
   const int nr_slot_rx = proc->nr_slot_rx;
-  NR_DL_FRAME_PARMS *fp = &ue->SL_UE_PHY_PARAMS.sl_frame_params;
-  const int pssch_id = nr_slot_rx % ue->pssch_num_actors;
-  NR_gNB_PUSCH *pssch_vars = &ue->pssch_vars[pssch_id];
+  NR_DL_FRAME_PARMS *fp = &ue->sl->phy.sl_frame_params;
+  const int pssch_id = nr_slot_rx % ue->sl->pssch_num_actors;
+  nr_pssch_rx_t *pssch_vars = &ue->sl->pssch_vars[pssch_id];
   const uint32_t rxdataF_sz = fp->samples_per_slot_wCP;
   __attribute__((aligned(32))) c16_t rxdataF[fp->nb_antennas_rx][rxdataF_sz];
   /* Latch PSFCH presence when it is actually decoded, not from the action
@@ -651,6 +625,7 @@ void pssch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
   bool decoded_combined_psfch = false;
   bool psfch_bundled_with_slsch = false;
   sl_nr_psfch_pdu_t decoded_psfch = {0};
+  sl_nr_psfch_result_t psfch_results[PSFCH_MAX_RESULTS];
 
     LOG_D(NR_PHY,
           "%4d.%2d RX_PSSCH=1 RX_PSFCH=%d\n",
@@ -728,7 +703,7 @@ void pssch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
                 phy_data,
                 rxdataF_sz,
                 rxdataF,
-		pssch_vars->ulsch_llrs,
+		pssch_vars->slsch_llrs,
                 pssch_id,
                 frame_rx,
                 nr_slot_rx,
@@ -740,7 +715,7 @@ void pssch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
       /* Decode now while the slot samples are available, but defer the MAC
        * callback until SLSCH processing has completed.  The callback runs the
        * scheduler on this same phy_data object and can replace sl_rx_action. */
-      decoded_psfch = nr_decode_psfch(ue, proc, phy_data, rxdataF);
+      decoded_psfch = nr_decode_psfch(ue, proc, phy_data, rxdataF, psfch_results);
       decoded_combined_psfch = true;
       free(phy_data->psfch_pdu_list);
       phy_data->psfch_pdu_list = NULL;
@@ -749,24 +724,24 @@ void pssch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
       LOG_D(NR_PHY, "%4d.%2d PSFCH: not present in this slot\n", frame_rx, nr_slot_rx);
     }
     if (pssch_pdu->pssch_numsym > 0) {
-    pssch_vars->ulsch_power_tot = 0;
-    pssch_vars->ulsch_noise_power_tot = 0;
+    pssch_vars->pssch_power_tot = 0;
+    pssch_vars->pssch_noise_power_tot = 0;
     for (int aarx = 0; aarx < fp->nb_antennas_rx; aarx++) {
-      pssch_vars->ulsch_power[aarx] /= num_dmrs;
-      pssch_vars->ulsch_power_tot += pssch_vars->ulsch_power[aarx];
-      pssch_vars->ulsch_noise_power[aarx] /= num_dmrs;
-      pssch_vars->ulsch_noise_power_tot += pssch_vars->ulsch_noise_power[aarx];
+      pssch_vars->pssch_power[aarx] /= num_dmrs;
+      pssch_vars->pssch_power_tot += pssch_vars->pssch_power[aarx];
+      pssch_vars->pssch_noise_power[aarx] /= num_dmrs;
+      pssch_vars->pssch_noise_power_tot += pssch_vars->pssch_noise_power[aarx];
     }
-    if (dB_fixed_x10(pssch_vars->ulsch_power_tot) < dB_fixed_x10(pssch_vars->ulsch_noise_power_tot) + ue->pssch_thres) {
+    if (dB_fixed_x10(pssch_vars->pssch_power_tot) < dB_fixed_x10(pssch_vars->pssch_noise_power_tot) + ue->sl->pssch_thres) {
 
       LOG_D(NR_PHY,
             "PSSCH not detected in %d.%d (%d,%d,%d)\n",
             frame_rx,
             nr_slot_rx,
-            dB_fixed_x10(pssch_vars->ulsch_power_tot),
-            dB_fixed_x10(pssch_vars->ulsch_noise_power_tot),
-            ue->pssch_thres);
-      pssch_vars->ulsch_power_tot = pssch_vars->ulsch_noise_power_tot;
+            dB_fixed_x10(pssch_vars->pssch_power_tot),
+            dB_fixed_x10(pssch_vars->pssch_noise_power_tot),
+            ue->sl->pssch_thres);
+      pssch_vars->pssch_power_tot = pssch_vars->pssch_noise_power_tot;
       pssch_vars->DTX = 1;
       //  stats->ulsch_stats.DTX++;
       //pssch_DTX++;
@@ -799,15 +774,14 @@ void pssch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
             totalDecode,
             frame_rx,
             nr_slot_rx,
-            dB_fixed_x10(pssch_vars->ulsch_power_tot),
-            dB_fixed_x10(pssch_vars->ulsch_noise_power_tot),
-            ue->pssch_thres);
+            dB_fixed_x10(pssch_vars->pssch_power_tot),
+            dB_fixed_x10(pssch_vars->pssch_noise_power_tot),
+            ue->sl->pssch_thres);
   }
 
   if (decoded_combined_psfch && !psfch_bundled_with_slsch) {
     nr_indicate_psfch(ue, proc, phy_data, &decoded_psfch);
   }
-  free(decoded_psfch.results);
   UEscopeCopy(ue, commonRxdataF, rxdataF, sizeof(int32_t), fp->nb_antennas_rx, rxdataF_sz, 0);
 
   /* DLSCH-style release of the TX actor that has to answer this PSSCH with
@@ -824,7 +798,7 @@ void phy_procedures_nrUE_SL_TX(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc
   bool was_symbol_used[NR_SYMBOLS_PER_SLOT] = {false};
   const char *sl_tx_actions[] = {"PSBCH", "PSCCH_PSSCH", "PSCCH_PSSCH_PSFCH", "PSFCH"};
 
-  sl_nr_ue_phy_params_t *sl_phy_params = &ue->SL_UE_PHY_PARAMS;
+  sl_nr_ue_phy_params_t *sl_phy_params = &ue->sl->phy;
   NR_DL_FRAME_PARMS *fp = &sl_phy_params->sl_frame_params;
 
   const int samplesF_per_slot = NR_SYMBOLS_PER_SLOT * fp->ofdm_symbol_size;
@@ -848,7 +822,7 @@ void phy_procedures_nrUE_SL_TX(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc
   }
   else if (phy_data->sl_tx_action == SL_NR_CONFIG_TYPE_TX_PSCCH_PSSCH ||
            phy_data->sl_tx_action == SL_NR_CONFIG_TYPE_TX_PSCCH_PSSCH_PSFCH) {
-    phy_data->pscch_Nid = nr_generate_sci1(ue, txdataF[0], fp, AMP, slot_tx, &phy_data->nr_sl_pssch_pscch_pdu) &0xFFFF;
+    phy_data->pscch_Nid = nr_generate_sci(&phy_data->nr_sl_pssch_pscch_pdu, txdataF[0], AMP, fp, slot_tx) &0xFFFF;
       LOG_D(NR_PHY, "(%d.%d) Sending %s, pscch_NID %d\n", frame_tx, slot_tx, sl_tx_actions[phy_data->sl_tx_action - SL_NR_CONFIG_TYPE_TX_PSBCH], phy_data->pscch_Nid);
     {
       const sl_nr_tx_config_pscch_pssch_pdu_t *t = &phy_data->nr_sl_pssch_pscch_pdu;

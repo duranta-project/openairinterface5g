@@ -12,7 +12,6 @@
 #include "PHY/CODING/nrLDPC_coding/nrLDPC_coding_interface.h"
 #include "PHY/NR_UE_TRANSPORT/nr_transport_ue.h"
 #include "executables/nr-uesoftmodem.h"
-#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 
 int nr_slsch_encoding(PHY_VARS_NR_UE *ue,
                       const sl_nr_tx_config_pscch_pssch_pdu_t *pscch_pssch_pdu,
@@ -23,7 +22,7 @@ int nr_slsch_encoding(PHY_VARS_NR_UE *ue,
 {
   start_meas_nr_ue_phy(ue, ULSCH_ENCODING_STATS);
 
-  NR_UL_UE_HARQ_t *harq_process = &ue->sl_harq_processes[harq_pid];
+  NR_UL_UE_HARQ_t *harq_process = &ue->sl->sl_harq_processes[harq_pid];
   DevAssert(harq_process->C > 0);
   nrLDPC_segment_encoding_parameters_t segments[harq_process->C];
   memset(segments, 0, sizeof(segments));

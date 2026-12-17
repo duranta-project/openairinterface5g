@@ -81,9 +81,9 @@ void nr_ue_slsch_procedures(PHY_VARS_NR_UE *UE,
   uint16_t number_dmrs_symbols = 0;
 
   sl_nr_tx_config_pscch_pssch_pdu_t *pscch_pssch_pdu = &phy_data->nr_sl_pssch_pscch_pdu;
-  NR_UL_UE_HARQ_t *harq_process_ul_ue = &UE->sl_harq_processes[harq_pid]; 
+  NR_UL_UE_HARQ_t *harq_process_ul_ue = &UE->sl->sl_harq_processes[harq_pid];
 
-  NR_DL_FRAME_PARMS *frame_parms = pscch_pssch_pdu == NULL ? &UE->frame_parms : &UE->SL_UE_PHY_PARAMS.sl_frame_params;
+  NR_DL_FRAME_PARMS *frame_parms = pscch_pssch_pdu == NULL ? &UE->frame_parms : &UE->sl->phy.sl_frame_params;
   int start_symbol          = (1+pscch_pssch_pdu->pssch_startsym);
   uint16_t ul_dmrs_symb_pos = pscch_pssch_pdu->dmrs_symbol_position;
   uint8_t number_of_symbols = pscch_pssch_pdu->pssch_numsym;

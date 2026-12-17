@@ -377,7 +377,7 @@ void nr_ue_synch_request(nr_synch_request_t *synch_request)
 void nr_ue_sl_phy_config_request(nr_sl_phy_config_t *phy_config)
 {
   PHY_VARS_NR_UE *phy = nrPHY_vars_UE_g[phy_config->Mod_id][phy_config->CC_id];
-  sl_nr_phy_config_request_t *sl_config = &phy->SL_UE_PHY_PARAMS.sl_config;
+  sl_nr_phy_config_request_t *sl_config = &phy->sl->phy.sl_config;
   if (phy_config != NULL) {
     phy->received_config_request = true;
     memcpy(sl_config, &phy_config->sl_config_req, sizeof(sl_nr_phy_config_request_t));
@@ -399,9 +399,6 @@ void sl_handle_scheduled_response(nr_scheduled_response_t *scheduled_response)
   if (scheduled_response->sl_rx_config != NULL) {
     sl_nr_rx_config_request_t *sl_rx_config = scheduled_response->sl_rx_config;
     nr_phy_data_t *phy_data = (nr_phy_data_t *)scheduled_response->phy_data;
-    AssertFatal(sl_rx_config->number_pdus == SL_NR_RX_CONFIG_LIST_NUM,
-                                      "sl_rx_config->number_pdus incorrect\n");
-
     AssertFatal(sl_rx_config->number_pdus == SL_NR_RX_CONFIG_LIST_NUM, "sl_rx_config->number_pdus incorrect\n");
 
     switch (sl_rx_config->sl_rx_config_list[0].pdu_type) {
@@ -437,11 +434,11 @@ void sl_handle_scheduled_response(nr_scheduled_response_t *scheduled_response)
         phy_data->nr_sl_pssch_pdu = sl_rx_config->sl_rx_config_list[0].rx_pssch_config_pdu;
         PHY_VARS_NR_UE *ue = nrPHY_vars_UE_g[module_id][0];
         const unsigned int harq_pid = phy_data->nr_sl_pssch_pdu.harq_pid;
-        if (harq_pid >= ue->max_nb_slsch) {
+        if (harq_pid >= ue->sl->max_nb_slsch) {
           phy_data->sl_rx_action = 0;
           break;
         }
-        NR_gNB_ULSCH_t *slsch = &ue->slsch[harq_pid];
+        nr_slsch_rx_t *slsch = &ue->sl->slsch[harq_pid];
         slsch->frame = sl_rx_config->sfn;
         slsch->slot = sl_rx_config->slot;
         slsch->active = true;
@@ -528,7 +525,7 @@ void sl_handle_scheduled_response(nr_scheduled_response_t *scheduled_response)
           // buffer is reused (re-encoded) for the retransmission.
           if (phy_data_tx->sl_tx_action != SL_NR_CONFIG_TYPE_TX_PSFCH && tx_config_pdu->slsch_payload != NULL
               && tx_config_pdu->slsch_payload_length > 0) {
-            NR_UL_UE_HARQ_t *harq_process = &nrPHY_vars_UE_g[module_id][0]->sl_harq_processes[tx_config_pdu->harq_pid];
+            NR_UL_UE_HARQ_t *harq_process = &nrPHY_vars_UE_g[module_id][0]->sl->sl_harq_processes[tx_config_pdu->harq_pid];
             if (tx_config_pdu->slsch_payload_length + 3 <= harq_process->payload_AB_size)
               memcpy(harq_process->payload_AB, tx_config_pdu->slsch_payload, tx_config_pdu->slsch_payload_length);
             else

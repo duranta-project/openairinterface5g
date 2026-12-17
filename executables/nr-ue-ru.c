@@ -271,7 +271,7 @@ void nrue_init_openair0(void)
         LOG_W(PHY, "Skipping initialization of RU %d because it is not used by any UE!\n", ru_id);
         continue;
       }
-      frame_parms = &nrPHY_vars_UE_g[UE_id][0]->SL_UE_PHY_PARAMS.sl_frame_params;
+      frame_parms = &nrPHY_vars_UE_g[UE_id][0]->sl->phy.sl_frame_params;
     }
 
     openair0_config_t *cfg = &openair0_cfg_g[ru_id];
