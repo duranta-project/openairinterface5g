@@ -526,12 +526,12 @@ static void test_e1_cuup_setup_response(void)
   orig.tnla_info->num_addresses_to_add = 1;
   orig.tnla_info->num_addresses_to_remove = 1;
   orig.tnla_info->addresses_to_add[0].num_gtp_tl_addresses = 1;
-  orig.tnla_info->addresses_to_add[0].ipsec_tl_address = 0xC0A80001;
-  orig.tnla_info->addresses_to_add[0].gtp_tl_addresses[0] = 0xC0A80002;
+  orig.tnla_info->addresses_to_add[0].ipsec_tl_address = htonl(0xC0A80001); /* 192.168.0.1 */
+  orig.tnla_info->addresses_to_add[0].gtp_tl_addresses[0] = htonl(0xC0A80002); /* 192.168.0.2 */
   orig.tnla_info->num_addresses_to_remove = 1;
   orig.tnla_info->addresses_to_remove[0].num_gtp_tl_addresses = 1;
-  orig.tnla_info->addresses_to_remove[0].ipsec_tl_address = 0xC0A80003;
-  orig.tnla_info->addresses_to_remove[0].gtp_tl_addresses[0] = 0xC0A80004;
+  orig.tnla_info->addresses_to_remove[0].ipsec_tl_address = htonl(0xC0A80003); /* 192.168.0.3 */
+  orig.tnla_info->addresses_to_remove[0].gtp_tl_addresses[0] = htonl(0xC0A80004); /* 192.168.0.4 */
 
   E1AP_E1AP_PDU_t *encoded = encode_e1ap_cuup_setup_response(&orig);
   E1AP_E1AP_PDU_t *decoded_msg = e1ap_encode_decode(encoded);
@@ -681,14 +681,14 @@ static void test_bearer_context_modification_request(void)
   pdusession_setup_item.nssai.sd = 0x01;
   pdusession_setup_item.nssai.sst = 0x01;
   pdusession_setup_item.UP_TL_information.teId = 0x12345;
-  pdusession_setup_item.UP_TL_information.tlAddress = 167772161;
+  pdusession_setup_item.UP_TL_information.tlAddress = htonl(0x0A000001); /* 10.0.0.1 */
   pdusession_setup_item.DRBnGRanList[0] = drb_to_setup;
 
   pdu_session_to_setup_t pdusession_setup_item_2 = pdu_session_to_setup_modreq_template(2);
   pdusession_setup_item_2.nssai.sd = 0x02;
   pdusession_setup_item_2.nssai.sst = 0x02;
   pdusession_setup_item_2.UP_TL_information.teId = 0x22345;
-  pdusession_setup_item_2.UP_TL_information.tlAddress = 167772162;
+  pdusession_setup_item_2.UP_TL_information.tlAddress = htonl(0x0A000002); /* 10.0.0.2 */
   pdusession_setup_item_2.DRBnGRanList[0] = drb_to_setup_2;
 
   pdu_session_to_remove_t pdu_session_to_remove = {

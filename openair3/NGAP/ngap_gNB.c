@@ -812,7 +812,7 @@ static int ngap_gNB_generate_ng_setup_request(
   ie->value.present = NGAP_NGSetupRequestIEs__value_PR_SupportedTAList;
   {
     ta = (NGAP_SupportedTAItem_t *)calloc_or_fail(1, sizeof(NGAP_SupportedTAItem_t));
-    INT24_TO_OCTET_STRING(instance_p->tac, &ta->tAC);
+    PACK_OCTET_STRING(instance_p->tac, &ta->tAC, 3);
     {
       for (int i = 0; i < ngap_amf_data_p->broadcast_plmn_num; ++i) {
         plmn = (NGAP_BroadcastPLMNItem_t *)calloc_or_fail(1, sizeof(NGAP_BroadcastPLMNItem_t));
@@ -822,16 +822,12 @@ static int ngap_gNB_generate_ng_setup_request(
 
         for (int si = 0; si < plmn_req->num_nssai; si++) {
           ssi = (NGAP_SliceSupportItem_t *)calloc_or_fail(1, sizeof(NGAP_SliceSupportItem_t));
-          INT8_TO_OCTET_STRING(plmn_req->s_nssai[si].sst, &ssi->s_NSSAI.sST);
+          PACK_OCTET_STRING(plmn_req->s_nssai[si].sst, &ssi->s_NSSAI.sST, 1);
 
           const uint32_t sd = plmn_req->s_nssai[si].sd;
           if (sd != 0xffffff) {
             ssi->s_NSSAI.sD = calloc_or_fail(1, sizeof(NGAP_SD_t));
-            ssi->s_NSSAI.sD->buf = calloc_or_fail(3, sizeof(uint8_t));
-            ssi->s_NSSAI.sD->size = 3;
-            ssi->s_NSSAI.sD->buf[0] = (sd & 0xff0000) >> 16;
-            ssi->s_NSSAI.sD->buf[1] = (sd & 0x00ff00) >> 8;
-            ssi->s_NSSAI.sD->buf[2] = (sd & 0x0000ff);
+            PACK_OCTET_STRING(sd, ssi->s_NSSAI.sD, 3);
           }
 
           asn1cSeqAdd(&plmn->tAISliceSupportList.list, ssi);

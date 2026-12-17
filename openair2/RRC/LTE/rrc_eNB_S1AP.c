@@ -21,6 +21,7 @@
 #include "s1ap_eNB_management_procedures.h"
 #include "s1ap_eNB_ue_context.h"
 #include "oai_asn1.h"
+#include "conversions.h"
 #include "intertask_interface.h"
 #include "openair2/LAYER2/PDCP_v10.1.0/pdcp.h"
 #include "openair2/LAYER2/PDCP_v10.1.0/pdcp_primitives.h"
@@ -779,8 +780,8 @@ rrc_eNB_send_S1AP_NAS_FIRST_REQ(
           S1AP_NAS_FIRST_REQ(message_p).ue_identity.gummei.mnc_len = rrc->configuration.mnc_digit_length[selected_plmn_identity];
         } // end else (plmn_Identity == NULL)
 
-        S1AP_NAS_FIRST_REQ (message_p).ue_identity.gummei.mme_code     = BIT_STRING_to_uint8 (&r_mme->mmec);
-        S1AP_NAS_FIRST_REQ (message_p).ue_identity.gummei.mme_group_id = BIT_STRING_to_uint16 (&r_mme->mmegi);
+        UNPACK_BIT_STRING(&r_mme->mmec, S1AP_NAS_FIRST_REQ(message_p).ue_identity.gummei.mme_code, 1);
+        UNPACK_BIT_STRING(&r_mme->mmegi, S1AP_NAS_FIRST_REQ(message_p).ue_identity.gummei.mme_group_id, 2);
         ue_context_pP->ue_context.ue_gummei.mcc = S1AP_NAS_FIRST_REQ (message_p).ue_identity.gummei.mcc;
         ue_context_pP->ue_context.ue_gummei.mnc = S1AP_NAS_FIRST_REQ (message_p).ue_identity.gummei.mnc;
         ue_context_pP->ue_context.ue_gummei.mnc_len = S1AP_NAS_FIRST_REQ (message_p).ue_identity.gummei.mnc_len;

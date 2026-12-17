@@ -433,7 +433,7 @@ NGAP_NGAP_PDU_t *encode_ng_handover_request_ack(ngap_handover_request_ack_t *msg
       NGAP_HandoverRequestAcknowledgeTransfer_t transfer = {0};
       transfer.dL_NGU_UP_TNLInformation.present = NGAP_UPTransportLayerInformation_PR_gTPTunnel;
       asn1cCalloc(transfer.dL_NGU_UP_TNLInformation.choice.gTPTunnel, tmp);
-      GTP_TEID_TO_ASN1(msg->pdusessions[pduSesIdx].ack_transfer.gtp_teid, &tmp->gTP_TEID);
+      PACK_OCTET_STRING(msg->pdusessions[pduSesIdx].ack_transfer.gtp_teid, &tmp->gTP_TEID, 4);
       tnl_to_bitstring(&tmp->transportLayerAddress, msg->pdusessions[pduSesIdx].ack_transfer.gNB_addr);
 
       for (int j = 0; j < msg->pdusessions[pduSesIdx].ack_transfer.nb_of_qos_flow; j++) {
@@ -510,7 +510,7 @@ int decode_ng_handover_command(ngap_handover_command_t *msg, NGAP_NGAP_PDU_t *pd
       if (hoCommandTransfer->dLForwardingUP_TNLInformation) {
         NGAP_UPTransportLayerInformation_t *up_tnl = hoCommandTransfer->dLForwardingUP_TNLInformation;
         if (hoCommandTransfer->dLForwardingUP_TNLInformation->present == NGAP_UPTransportLayerInformation_PR_gTPTunnel) {
-          OCTET_STRING_TO_INT32(&(up_tnl->choice.gTPTunnel->gTP_TEID), msg->pdu_sessions[i].ho_command_transfer.gtp_teid);
+          UNPACK_OCTET_STRING(&(up_tnl->choice.gTPTunnel->gTP_TEID), msg->pdu_sessions[i].ho_command_transfer.gtp_teid, 4);
           bitstring_to_tnl(&msg->pdu_sessions[i].ho_command_transfer.gNB_addr, up_tnl->choice.gTPTunnel->transportLayerAddress);
         } else {
           NGAP_WARN("Missing DL Forwarding UP TNL Information\n");
@@ -596,7 +596,7 @@ NGAP_NGAP_PDU_t *encode_ng_handover_notify(const ngap_handover_notify_t *msg)
                     target->plmn_identity.mnc_digit_length,
                     &userinfo_nr_p->nR_CGI.pLMNIdentity);
     // TAI (M)
-    INT24_TO_OCTET_STRING(target->tac, &userinfo_nr_p->tAI.tAC);
+    PACK_OCTET_STRING(target->tac, &userinfo_nr_p->tAI.tAC, 3);
     MCC_MNC_TO_PLMNID(target->plmn_identity.mcc,
                       target->plmn_identity.mnc,
                       target->plmn_identity.mnc_digit_length,
@@ -780,7 +780,7 @@ NGAP_NGAP_PDU_t *encode_ng_path_switch_request(const ngap_path_switch_req_t *msg
                     target->plmn_identity.mnc_digit_length,
                     &userinfo_nr_p->nR_CGI.pLMNIdentity);
     // TAI (M)
-    INT24_TO_OCTET_STRING(target->tac, &userinfo_nr_p->tAI.tAC);
+    PACK_OCTET_STRING(target->tac, &userinfo_nr_p->tAI.tAC, 3);
     MCC_MNC_TO_PLMNID(target->plmn_identity.mcc,
                       target->plmn_identity.mnc,
                       target->plmn_identity.mnc_digit_length,
@@ -808,7 +808,7 @@ NGAP_NGAP_PDU_t *encode_ng_path_switch_request(const ngap_path_switch_req_t *msg
       NGAP_PathSwitchRequestTransfer_t transfer = {0};
       transfer.dL_NGU_UP_TNLInformation.present = NGAP_UPTransportLayerInformation_PR_gTPTunnel;
       asn1cCalloc(transfer.dL_NGU_UP_TNLInformation.choice.gTPTunnel, tmp);
-      GTP_TEID_TO_ASN1(pdu->n3_outgoing.teid, &tmp->gTP_TEID);
+      PACK_OCTET_STRING(pdu->n3_outgoing.teid, &tmp->gTP_TEID, 4);
       tnl_to_bitstring(&tmp->transportLayerAddress, pdu->n3_outgoing.addr);
       for (int j = 0; j < pdu->nb_of_qos_flow; j++) {
         asn1cSequenceAdd(transfer.qosFlowAcceptedList.list, NGAP_QosFlowAcceptedItem_t, qosItem);
@@ -890,7 +890,7 @@ int decode_ng_path_switch_request_acknowledge(ngap_path_switch_req_ack_t *msg, N
       NGAP_UPTransportLayerInformation_t *up_tnl = psrAckTransfer->uL_NGU_UP_TNLInformation;
       if (up_tnl->present == NGAP_UPTransportLayerInformation_PR_gTPTunnel && up_tnl->choice.gTPTunnel != NULL) {
         switched->pathSwitchReqAckTransfer.n3_incoming = calloc_or_fail(1, sizeof(*switched->pathSwitchReqAckTransfer.n3_incoming));
-        OCTET_STRING_TO_INT32(&(up_tnl->choice.gTPTunnel->gTP_TEID), switched->pathSwitchReqAckTransfer.n3_incoming->teid);
+        UNPACK_OCTET_STRING(&(up_tnl->choice.gTPTunnel->gTP_TEID), switched->pathSwitchReqAckTransfer.n3_incoming->teid, 4);
         bitstring_to_tnl(&switched->pathSwitchReqAckTransfer.n3_incoming->addr, up_tnl->choice.gTPTunnel->transportLayerAddress);
       }
     }

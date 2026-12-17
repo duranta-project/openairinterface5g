@@ -68,9 +68,9 @@ XNAP_GUAMI_t encode_xnap_guami(const nr_guami_t *in)
 {
   XNAP_GUAMI_t out = {0};
   MCC_MNC_TO_PLMNID(in->plmn.mcc, in->plmn.mnc, in->plmn.mnc_digit_length, &out.plmn_ID);
-  AMF_REGION_TO_BIT_STRING(in->amf_region_id, &out.amf_region_id);
-  AMF_SETID_TO_BIT_STRING(in->amf_set_id, &out.amf_set_id);
-  AMF_POINTER_TO_BIT_STRING(in->amf_pointer, &out.amf_pointer);
+  PACK_BIT_STRING(in->amf_region_id, &out.amf_region_id, 1);
+  PACK_BIT_STRING_BITS(in->amf_set_id, &out.amf_set_id, 10);
+  PACK_BIT_STRING_BITS(in->amf_pointer, &out.amf_pointer, 6);
   return out;
 }
 
@@ -78,9 +78,9 @@ nr_guami_t decode_xnap_guami(const XNAP_GUAMI_t *in)
 {
   nr_guami_t out = {0};
   PLMNID_TO_MCC_MNC(&in->plmn_ID, out.plmn.mcc, out.plmn.mnc, out.plmn.mnc_digit_length);
-  out.amf_region_id = BIT_STRING_to_uint8(&in->amf_region_id);
-  out.amf_set_id = BIT_STRING_to_uint16(&in->amf_set_id);
-  out.amf_pointer = BIT_STRING_to_uint8(&in->amf_pointer);
+  UNPACK_BIT_STRING(&in->amf_region_id, out.amf_region_id, 1);
+  UNPACK_BIT_STRING_BITS(&in->amf_set_id, out.amf_set_id, 10);
+  UNPACK_BIT_STRING_BITS(&in->amf_pointer, out.amf_pointer, 6);
   return out;
 }
 
@@ -122,10 +122,10 @@ XNAP_S_NSSAI_t xnap_encode_snssai(const nssai_t *in)
   DevAssert(in != NULL);
 
   XNAP_S_NSSAI_t out = {0};
-  INT8_TO_OCTET_STRING(in->sst, &out.sst);
+  PACK_OCTET_STRING(in->sst, &out.sst, 1);
   if (in->sd) {
     asn1cCalloc(out.sd, sd);
-    INT24_TO_OCTET_STRING(in->sd, sd);
+    PACK_OCTET_STRING(in->sd, sd, 3);
   }
 
   return out;
@@ -137,9 +137,9 @@ bool decode_xnap_snssai(const XNAP_S_NSSAI_t *in, nssai_t *out)
   DevAssert(out != NULL);
 
   memset(out, 0, sizeof(*out));
-  OCTET_STRING_TO_INT8(&in->sst, out->sst);
+  UNPACK_OCTET_STRING(&in->sst, out->sst, 1);
   if (in->sd)
-    OCTET_STRING_TO_INT24(in->sd, out->sd);
+    UNPACK_OCTET_STRING(in->sd, out->sd, 3);
 
   return true;
 }

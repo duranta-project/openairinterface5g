@@ -110,7 +110,7 @@ bool decode_nrup_dl_user_data(const uint8_t *pdu, int pdu_len, nrup_dl_user_data
   out->assistance_info_report_polling = hdr.assistance_info_report_polling;
   out->retransmission = hdr.retransmission;
 
-  out->nru_sequence_number = ntoh_int24_buf(&pdu[2]);
+  out->nru_sequence_number = unpack_be(&pdu[2], 3);
 
   nrup_pdu_reader_t r = {
       .pdu = pdu,
@@ -129,7 +129,7 @@ bool decode_nrup_dl_user_data(const uint8_t *pdu, int pdu_len, nrup_dl_user_data
       return false;
     }
     out->dl_flush = true;
-    out->dl_discard_nr_pdcp_pdu_sn = ntoh_int24_buf(&r.pdu[r.pos]);
+    out->dl_discard_nr_pdcp_pdu_sn = unpack_be(&r.pdu[r.pos], 3);
     r.pos += NRUP_DL_USER_DATA_DL_DISCARD_SN_LEN;
   }
 
@@ -159,7 +159,7 @@ bool decode_nrup_dl_user_data(const uint8_t *pdu, int pdu_len, nrup_dl_user_data
     out->n_dl_discard_blocks = n_blocks;
     r.pos += NRUP_DL_USER_DATA_DISCARD_NUM_BLOCKS_LEN;
     for (uint8_t i = 0; i < n_blocks; i++) {
-      out->dl_discard_blocks[i].dl_discard_nr_pdcp_pdu_sn_start = ntoh_int24_buf(&r.pdu[r.pos]);
+      out->dl_discard_blocks[i].dl_discard_nr_pdcp_pdu_sn_start = unpack_be(&r.pdu[r.pos], 3);
       out->dl_discard_blocks[i].discarded_block_size = r.pdu[r.pos + 3];
       r.pos += NRUP_DL_USER_DATA_DISCARD_BLOCK_LEN;
     }
@@ -174,7 +174,7 @@ bool decode_nrup_dl_user_data(const uint8_t *pdu, int pdu_len, nrup_dl_user_data
       return false;
     }
     out->report_delivered = true;
-    out->nr_pdcp_pdu_sn = ntoh_int24_buf(&r.pdu[r.pos]);
+    out->nr_pdcp_pdu_sn = unpack_be(&r.pdu[r.pos], 3);
     r.pos += NRUP_DL_USER_DATA_REPORT_SN_LEN;
   }
 

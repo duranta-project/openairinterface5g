@@ -164,9 +164,9 @@ nr_guami_t decode_ngap_guami(const NGAP_GUAMI_t *in)
 {
   nr_guami_t out = {0};
   TBCD_TO_MCC_MNC(&in->pLMNIdentity, out.plmn.mcc, out.plmn.mnc, out.plmn.mnc_digit_length);
-  out.amf_region_id = BIT_STRING_to_uint8(&in->aMFRegionID);
-  out.amf_set_id = BIT_STRING_to_uint16(&in->aMFSetID);
-  out.amf_pointer = BIT_STRING_to_uint8(&in->aMFPointer);
+  UNPACK_BIT_STRING(&in->aMFRegionID, out.amf_region_id, 1);
+  UNPACK_BIT_STRING_BITS(&in->aMFSetID, out.amf_set_id, 10);
+  UNPACK_BIT_STRING_BITS(&in->aMFPointer, out.amf_pointer, 6);
   return out;
 }
 
@@ -181,9 +181,9 @@ ngap_ambr_t decode_ngap_UEAggregateMaximumBitRate(const NGAP_UEAggregateMaximumB
 nssai_t decode_ngap_nssai(const NGAP_S_NSSAI_t *in)
 {
   nssai_t nssai = {0};
-  OCTET_STRING_TO_INT8(&in->sST, nssai.sst);
+  UNPACK_OCTET_STRING(&in->sST, nssai.sst, 1);
   if (in->sD != NULL) {
-    BUFFER_TO_INT24(in->sD->buf, nssai.sd);
+    UNPACK_OCTET_STRING(in->sD, nssai.sd, 3);
   } else {
     nssai.sd = 0xffffff;
   }
@@ -192,19 +192,19 @@ nssai_t decode_ngap_nssai(const NGAP_S_NSSAI_t *in)
 
 void encode_ngap_security_capabilities(NGAP_UESecurityCapabilities_t *out, const ngap_security_capabilities_t *in)
 {
-  ENCRALG_TO_BIT_STRING(in->nRencryption_algorithms, &out->nRencryptionAlgorithms);
-  ENCRALG_TO_BIT_STRING(in->eUTRAencryption_algorithms, &out->eUTRAencryptionAlgorithms);
-  INTPROTALG_TO_BIT_STRING(in->nRintegrity_algorithms, &out->nRintegrityProtectionAlgorithms);
-  INTPROTALG_TO_BIT_STRING(in->eUTRAintegrity_algorithms, &out->eUTRAintegrityProtectionAlgorithms);
+  PACK_BIT_STRING(in->nRencryption_algorithms, &out->nRencryptionAlgorithms, 2);
+  PACK_BIT_STRING(in->eUTRAencryption_algorithms, &out->eUTRAencryptionAlgorithms, 2);
+  PACK_BIT_STRING(in->nRintegrity_algorithms, &out->nRintegrityProtectionAlgorithms, 2);
+  PACK_BIT_STRING(in->eUTRAintegrity_algorithms, &out->eUTRAintegrityProtectionAlgorithms, 2);
 }
 
 ngap_security_capabilities_t decode_ngap_security_capabilities(const NGAP_UESecurityCapabilities_t *in)
 {
   ngap_security_capabilities_t out = {0};
-  out.nRencryption_algorithms = BIT_STRING_to_uint16(&in->nRencryptionAlgorithms);
-  out.nRintegrity_algorithms = BIT_STRING_to_uint16(&in->nRintegrityProtectionAlgorithms);
-  out.eUTRAencryption_algorithms = BIT_STRING_to_uint16(&in->eUTRAencryptionAlgorithms);
-  out.eUTRAintegrity_algorithms = BIT_STRING_to_uint16(&in->eUTRAintegrityProtectionAlgorithms);
+  UNPACK_BIT_STRING(&in->nRencryptionAlgorithms, out.nRencryption_algorithms, 2);
+  UNPACK_BIT_STRING(&in->nRintegrityProtectionAlgorithms, out.nRintegrity_algorithms, 2);
+  UNPACK_BIT_STRING(&in->eUTRAencryptionAlgorithms, out.eUTRAencryption_algorithms, 2);
+  UNPACK_BIT_STRING(&in->eUTRAintegrityProtectionAlgorithms, out.eUTRAintegrity_algorithms, 2);
   return out;
 }
 
@@ -230,7 +230,7 @@ void encode_ngap_target_id(NGAP_HandoverRequiredIEs_t *out, const target_ran_nod
   MACRO_GNB_ID_TO_BIT_STRING(in->targetgNBId, &globalGnbId->gNB_ID.choice.gNB_ID);
   MCC_MNC_TO_PLMNID(in->plmn_identity.mcc, in->plmn_identity.mnc, in->plmn_identity.mnc_digit_length, &globalGnbId->pLMNIdentity);
   // Selected TAI (M)
-  INT24_TO_OCTET_STRING(in->tac, &targetRan->selectedTAI.tAC);
+  PACK_OCTET_STRING(in->tac, &targetRan->selectedTAI.tAC, 3);
   MCC_MNC_TO_PLMNID(in->plmn_identity.mcc,
                     in->plmn_identity.mnc,
                     in->plmn_identity.mnc_digit_length,
@@ -321,7 +321,7 @@ static gtpu_tunnel_t decode_TNLInformation(const NGAP_GTPTunnel_t *gTPTunnel_p)
   memcpy(out.addr.buffer, gTPTunnel_p->transportLayerAddress.buf, gTPTunnel_p->transportLayerAddress.size);
   out.addr.length = gTPTunnel_p->transportLayerAddress.size - gTPTunnel_p->transportLayerAddress.bits_unused;
   // GTP tunnel endpoint ID
-  OCTET_STRING_TO_INT32(&gTPTunnel_p->gTP_TEID, out.teid);
+  UNPACK_OCTET_STRING(&gTPTunnel_p->gTP_TEID, out.teid, 4);
   return out;
 }
 
@@ -390,7 +390,7 @@ byte_array_t encode_ngap_pdusession_setup_response_transfer(const pdusession_set
   // UP Transport Layer Information (Mandatory)
   dLQosFlowPerTNLInformation->uPTransportLayerInformation.present = NGAP_UPTransportLayerInformation_PR_gTPTunnel;
   asn1cCalloc(dLQosFlowPerTNLInformation->uPTransportLayerInformation.choice.gTPTunnel, gtp);
-  GTP_TEID_TO_ASN1(pdusession->n3_outgoing.teid, &gtp->gTP_TEID);
+  PACK_OCTET_STRING(pdusession->n3_outgoing.teid, &gtp->gTP_TEID, 4);
   tnl_to_bitstring(&gtp->transportLayerAddress, pdusession->n3_outgoing.addr);
   char ip_str[INET_ADDRSTRLEN] = {0};
   inet_ntop(AF_INET, gtp->transportLayerAddress.buf, ip_str, sizeof(ip_str));

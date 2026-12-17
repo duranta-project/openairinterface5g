@@ -268,7 +268,7 @@ static int ngap_gNB_handle_ng_setup_response(sctp_assoc_t assoc_id, uint16_t str
       NGAP_SliceSupportItem_t *slice_support_item_p = plmn_support_item_p->sliceSupportList.list.array[j];
       uint8_t sst;
       uint8_t sd[3] = {0};
-      OCTET_STRING_TO_INT8(&slice_support_item_p->s_NSSAI.sST, sst);
+      UNPACK_OCTET_STRING(&slice_support_item_p->s_NSSAI.sST, sst, 1);
 
       if (slice_support_item_p->s_NSSAI.sD != NULL) {
         memcpy(sd, slice_support_item_p->s_NSSAI.sD->buf, sizeof(sd));
@@ -534,7 +534,7 @@ static int ngap_gNB_handle_initial_context_request(sctp_assoc_t assoc_id, uint16
   if (ie != NULL) {
     NGAP_CoreNetworkAssistanceInformationForInactive_t *cn = &ie->value.choice.CoreNetworkAssistanceInformationForInactive;
     if (cn->uEIdentityIndexValue.present == NGAP_UEIdentityIndexValue_PR_indexLength10) {
-      msg->ue_identity_index = BIT_STRING_to_uint16(&cn->uEIdentityIndexValue.choice.indexLength10);
+      UNPACK_BIT_STRING_BITS(&cn->uEIdentityIndexValue.choice.indexLength10, msg->ue_identity_index, 10);
       msg->has_ue_identity_index = true;
     }
     if (cn->uESpecificDRX != NULL) {

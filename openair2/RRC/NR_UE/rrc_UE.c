@@ -532,7 +532,7 @@ static bool nr_rrc_process_sib1(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *SI_inf
 
   /* Extract 36-bit NR Cell Identity */
   const NR_CellIdentity_t *ci = &plmn_info->cellIdentity;
-  rrc->cell_identity = BIT_STRING_to_uint64(ci);
+  BIT_STRING_TO_NR_CELL_IDENTITY(ci, rrc->cell_identity);
 
   nr_timer_start(&SI_info->sib1_timer);
   SI_info->sib1_validity = true;

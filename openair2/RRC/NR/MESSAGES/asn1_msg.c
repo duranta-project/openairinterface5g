@@ -733,15 +733,9 @@ int do_RRCSetupRequest(uint8_t *buffer, size_t buffer_size, uint8_t *rv, uint64_
      * BIT STRING (SIZE (39)) - 3GPP TS 38.331 */
     LOG_D(NR_RRC, "5G-S-TMSI: %lu, set the ue-Identity to ng-5G-S-TMSI-Part1 %lu\n", fiveG_S_TMSI, fiveG_S_TMSI_part1);
     rrcSetupRequest->rrcSetupRequest.ue_Identity.present = NR_InitialUE_Identity_PR_ng_5G_S_TMSI_Part1;
-    BIT_STRING_t *str = &rrcSetupRequest->rrcSetupRequest.ue_Identity.choice.ng_5G_S_TMSI_Part1;
-    str->size = 5;
-    str->bits_unused = 1;
-    str->buf = calloc_or_fail(str->size, sizeof(str->buf[0]));
-    str->buf[0] = (fiveG_S_TMSI_part1 >> 31) & 0xff;
-    str->buf[1] = (fiveG_S_TMSI_part1 >> 23) & 0xff;
-    str->buf[2] = (fiveG_S_TMSI_part1 >> 15) & 0xff;
-    str->buf[3] = (fiveG_S_TMSI_part1 >> 7) & 0xff;
-    str->buf[4] = (fiveG_S_TMSI_part1 << 1) & 0xff;
+    PACK_BIT_STRING_BITS(fiveG_S_TMSI_part1,
+                         &rrcSetupRequest->rrcSetupRequest.ue_Identity.choice.ng_5G_S_TMSI_Part1,
+                         39);
   }
 
   rrcSetupRequest->rrcSetupRequest.establishmentCause = NR_EstablishmentCause_mo_Signalling; //EstablishmentCause_mo_Data;
@@ -847,18 +841,13 @@ int do_RRCSetupComplete(uint8_t *buffer,
     if (is_rrc_connection_setup) {
       ies->ng_5G_S_TMSI_Value = calloc_or_fail(1, sizeof(*ies->ng_5G_S_TMSI_Value));
       ies->ng_5G_S_TMSI_Value->present = NR_RRCSetupComplete_IEs__ng_5G_S_TMSI_Value_PR_ng_5G_S_TMSI_Part2;
-      BIT_STRING_t *str = &ies->ng_5G_S_TMSI_Value->choice.ng_5G_S_TMSI_Part2;
-      str->size = 2;
-      str->bits_unused = 7;
-      str->buf = calloc_or_fail(str->size, sizeof(str->buf[0]));
       uint16_t fiveG_s_tmsi_part2 = nr_extract_5g_s_tmsi_part2(fiveG_s_tmsi);
-      str->buf[0] = (fiveG_s_tmsi_part2 >> (8 - str->bits_unused)) & 0xFF;
-      str->buf[1] = (fiveG_s_tmsi_part2 << str->bits_unused) & 0xFF;
+      PACK_BIT_STRING_BITS(fiveG_s_tmsi_part2, &ies->ng_5G_S_TMSI_Value->choice.ng_5G_S_TMSI_Part2, 9);
       LOG_D(NR_RRC, "5G-S-TMSI part 2 %d in RRCSetupComplete (5G-S-TMSI %ld)\n", fiveG_s_tmsi_part2, fiveG_s_tmsi);
     } else {
       ies->ng_5G_S_TMSI_Value = CALLOC(1, sizeof(struct NR_RRCSetupComplete_IEs__ng_5G_S_TMSI_Value));
       ies->ng_5G_S_TMSI_Value->present = NR_RRCSetupComplete_IEs__ng_5G_S_TMSI_Value_PR_ng_5G_S_TMSI;
-      FIVEG_S_TMSI_TO_BIT_STRING(fiveG_s_tmsi, &ies->ng_5G_S_TMSI_Value->choice.ng_5G_S_TMSI);
+      PACK_BIT_STRING(fiveG_s_tmsi, &ies->ng_5G_S_TMSI_Value->choice.ng_5G_S_TMSI, 6);
       LOG_D(NR_RRC, "5G-S-TMSI %lu in RRCSetupComplete\n", fiveG_s_tmsi);
     }
   } else {
@@ -1609,7 +1598,7 @@ byte_array_t do_NR_Paging(int count, const nr_paging_params_t *params)
     if (p->ue_identity_type == NR_PagingUE_Identity_PR_ng_5G_S_TMSI) {
       /* ng-5G-S-TMSI: BIT STRING (SIZE(48)) - AMF Set ID, AMF Pointer, 5G-TMSI (TS 38.331 / 23.003) */
       BIT_STRING_t *tmsi_bs = &paging_record_p->ue_Identity.choice.ng_5G_S_TMSI;
-      FIVEG_S_TMSI_TO_BIT_STRING(p->ue_identity.fiveg_s_tmsi, tmsi_bs);
+      PACK_BIT_STRING(p->ue_identity.fiveg_s_tmsi, tmsi_bs, 6);
     } else {
       /* fullI-RNTI: I-RNTI-Value BIT STRING (SIZE(40)) for RAN-initiated paging (RRC_INACTIVE). */
       BIT_STRING_t *i_rnti_bs = &paging_record_p->ue_Identity.choice.fullI_RNTI;
@@ -1716,7 +1705,7 @@ int nr_pcch_decode(const byte_array_t pcch, nr_paging_params_t *out_params, int 
     if (record->ue_Identity.present == NR_PagingUE_Identity_PR_ng_5G_S_TMSI) {
       const BIT_STRING_t *ng_5g_s_tmsi = &record->ue_Identity.choice.ng_5G_S_TMSI;
       DevAssert(ng_5g_s_tmsi->size >= 6);
-      p->ue_identity.fiveg_s_tmsi = BIT_STRING_to_uint64(ng_5g_s_tmsi) & ((1ULL << 48) - 1);
+      UNPACK_BIT_STRING(ng_5g_s_tmsi, p->ue_identity.fiveg_s_tmsi, 6);
     } else if (record->ue_Identity.present == NR_PagingUE_Identity_PR_fullI_RNTI) {
       BIT_STRING_t *i_rnti = &record->ue_Identity.choice.fullI_RNTI;
       DevAssert(i_rnti->size == NR_PAGING_FULL_I_RNTI_SIZE);

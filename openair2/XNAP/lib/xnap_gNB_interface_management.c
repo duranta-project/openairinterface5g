@@ -47,7 +47,7 @@ XNAP_XnAP_PDU_t *encode_xn_setup_request(const xnap_setup_req_t *msg)
 
   for (int i = 0; i < msg->num_tai; i++) {
     asn1cSequenceAdd(ieC2->value.choice.TAISupport_List.list, XNAP_TAISupport_Item_t, taiItem);
-    INT24_TO_OCTET_STRING(msg->tai_support[i].tac, &taiItem->tac);
+    PACK_OCTET_STRING(msg->tai_support[i].tac, &taiItem->tac, 3);
 
     for (int j = 0; j < msg->tai_support[i].num_plmn; j++) {
       const xnap_plmn_support_t *plmn = &msg->tai_support[i].plmn_support[j];
@@ -56,8 +56,11 @@ XNAP_XnAP_PDU_t *encode_xn_setup_request(const xnap_setup_req_t *msg)
 
       for (int k = 0; k < plmn->num_nssai; k++) {
         asn1cSequenceAdd(plmnItem->tAISliceSupport_List.list, XNAP_S_NSSAI_t, nssai);
-        INT8_TO_OCTET_STRING(plmn->nssai[k].sst, &nssai->sst);
-        if (plmn->nssai[k].sd) { asn1cCalloc(nssai->sd, sd); INT24_TO_OCTET_STRING(plmn->nssai[k].sd, sd); }
+        PACK_OCTET_STRING(plmn->nssai[k].sst, &nssai->sst, 1);
+        if (plmn->nssai[k].sd) {
+          asn1cCalloc(nssai->sd, sd);
+          PACK_OCTET_STRING(plmn->nssai[k].sd, sd, 3);
+        }
       }
     }
   }
@@ -72,7 +75,7 @@ XNAP_XnAP_PDU_t *encode_xn_setup_request(const xnap_setup_req_t *msg)
     const xnap_amf_region_info_t *amf = &msg->amf_region_info[i];
     asn1cSequenceAdd(ieC3->value.choice.AMF_Region_Information.list, XNAP_GlobalAMF_Region_Information_t, amfItem);
     MCC_MNC_TO_PLMNID(amf->plmn.mcc, amf->plmn.mnc, amf->plmn.mnc_digit_length, &amfItem->plmn_ID);
-    AMF_REGION_TO_BIT_STRING(amf->amf_region_id, &amfItem->amf_region_id);
+    PACK_BIT_STRING(amf->amf_region_id, &amfItem->amf_region_id, 1);
   }
 
   return pdu;
@@ -127,7 +130,7 @@ bool decode_xn_setup_request(xnap_setup_req_t *out, const XNAP_XnAP_PDU_t *pdu)
         for (int m = 0; m < tai_count; m++) {
           XNAP_TAISupport_Item_t *tai_item = ie->value.choice.TAISupport_List.list.array[m];
           /* TAC */
-          OCTET_STRING_TO_INT24(&tai_item->tac, out->tai_support[m].tac);
+          UNPACK_OCTET_STRING(&tai_item->tac, out->tai_support[m].tac, 3);
           /* PLMN list */
           out->tai_support[m].num_plmn = tai_item->broadcastPLMNs.list.count;
           out->tai_support[m].plmn_support = calloc_or_fail(out->tai_support[m].num_plmn, sizeof(*out->tai_support[m].plmn_support));
@@ -142,9 +145,9 @@ bool decode_xn_setup_request(xnap_setup_req_t *out, const XNAP_XnAP_PDU_t *pdu)
             plmn->num_nssai = plmn_item->tAISliceSupport_List.list.count;
             plmn->nssai = calloc_or_fail(plmn->num_nssai, sizeof(*plmn->nssai));
             for (int k = 0; k < plmn->num_nssai; k++) {
-              OCTET_STRING_TO_INT8(&plmn_item->tAISliceSupport_List.list.array[k]->sst, plmn->nssai[k].sst);
+              UNPACK_OCTET_STRING(&plmn_item->tAISliceSupport_List.list.array[k]->sst, plmn->nssai[k].sst, 1);
               if (plmn_item->tAISliceSupport_List.list.array[k]->sd) {
-                OCTET_STRING_TO_INT24(plmn_item->tAISliceSupport_List.list.array[k]->sd, plmn->nssai[k].sd);
+                UNPACK_OCTET_STRING(plmn_item->tAISliceSupport_List.list.array[k]->sd, plmn->nssai[k].sd, 3);
               }
             }
           }
@@ -162,7 +165,7 @@ bool decode_xn_setup_request(xnap_setup_req_t *out, const XNAP_XnAP_PDU_t *pdu)
                             out->amf_region_info[a].plmn.mcc,
                             out->amf_region_info[a].plmn.mnc,
                             out->amf_region_info[a].plmn.mnc_digit_length);
-          out->amf_region_info[a].amf_region_id = BIT_STRING_to_uint8(&amf->amf_region_id);
+          UNPACK_BIT_STRING(&amf->amf_region_id, out->amf_region_info[a].amf_region_id, 1);
         }
       } break;
 
@@ -265,7 +268,7 @@ XNAP_XnAP_PDU_t *encode_xn_setup_response(const xnap_setup_resp_t *resp)
 
   for (int i = 0; i < resp->num_tai; i++) {
     asn1cSequenceAdd(ie2->value.choice.TAISupport_List.list, XNAP_TAISupport_Item_t, taiItem);
-    INT24_TO_OCTET_STRING(resp->tai_support[i].tac, &taiItem->tac);
+    PACK_OCTET_STRING(resp->tai_support[i].tac, &taiItem->tac, 3);
 
     for (int j = 0; j < resp->tai_support[i].num_plmn; j++) {
       const xnap_plmn_support_t *plmn = &resp->tai_support[i].plmn_support[j];
@@ -274,8 +277,11 @@ XNAP_XnAP_PDU_t *encode_xn_setup_response(const xnap_setup_resp_t *resp)
 
       for (int k = 0; k < plmn->num_nssai; k++) {
         asn1cSequenceAdd(plmnItem->tAISliceSupport_List.list, XNAP_S_NSSAI_t, nssai);
-        INT8_TO_OCTET_STRING(plmn->nssai[k].sst, &nssai->sst);
-        if (plmn->nssai[k].sd) { asn1cCalloc(nssai->sd, sd); INT24_TO_OCTET_STRING(plmn->nssai[k].sd, sd); }
+        PACK_OCTET_STRING(plmn->nssai[k].sst, &nssai->sst, 1);
+        if (plmn->nssai[k].sd) {
+          asn1cCalloc(nssai->sd, sd);
+          PACK_OCTET_STRING(plmn->nssai[k].sd, sd, 3);
+        }
       }
     }
   }
@@ -327,7 +333,7 @@ bool decode_xn_setup_response(xnap_setup_resp_t *out, const XNAP_XnAP_PDU_t *pdu
 
         for (int m = 0; m < out->num_tai; m++) {
           XNAP_TAISupport_Item_t *tai = ie->value.choice.TAISupport_List.list.array[m];
-          OCTET_STRING_TO_INT24(&tai->tac, out->tai_support[m].tac);
+          UNPACK_OCTET_STRING(&tai->tac, out->tai_support[m].tac, 3);
 
           out->tai_support[m].num_plmn = tai->broadcastPLMNs.list.count;
           out->tai_support[m].plmn_support = calloc_or_fail(out->tai_support[m].num_plmn, sizeof(*out->tai_support[m].plmn_support));
@@ -342,9 +348,9 @@ bool decode_xn_setup_response(xnap_setup_resp_t *out, const XNAP_XnAP_PDU_t *pdu
             plmn->nssai = calloc_or_fail(plmn->num_nssai, sizeof(*plmn->nssai));
 
             for (int k = 0; k < plmn->num_nssai; k++) {
-              OCTET_STRING_TO_INT8(&plmn_item->tAISliceSupport_List.list.array[k]->sst, plmn->nssai[k].sst);
+              UNPACK_OCTET_STRING(&plmn_item->tAISliceSupport_List.list.array[k]->sst, plmn->nssai[k].sst, 1);
               if (plmn_item->tAISliceSupport_List.list.array[k]->sd) {
-                OCTET_STRING_TO_INT24(plmn_item->tAISliceSupport_List.list.array[k]->sd, plmn->nssai[k].sd);
+                UNPACK_OCTET_STRING(plmn_item->tAISliceSupport_List.list.array[k]->sd, plmn->nssai[k].sd, 3);
               }
             }
           }

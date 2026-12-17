@@ -86,7 +86,7 @@ static int decode_nssai_ie(nr_nas_msg_snssai_t *nssai, uint8_t *num_slices, cons
       case 4:
         item->sst = *buf++;
         item->sd = malloc_or_fail(sizeof(*item->sd));
-        *item->sd = 0xffffff & ntoh_int24_buf(buf);
+        *item->sd = unpack_be(buf, 3);
         buf += 3;
         nssai_cnt++;
         break;
@@ -94,7 +94,7 @@ static int decode_nssai_ie(nr_nas_msg_snssai_t *nssai, uint8_t *num_slices, cons
       case 5:
         item->sst = *buf++;
         item->sd = malloc_or_fail(sizeof(*item->sd));
-        *item->sd = 0xffffff & ntoh_int24_buf(buf);
+        *item->sd = unpack_be(buf, 3);
         buf += 3;
         item->hplmn_sst = malloc_or_fail(sizeof(*item->hplmn_sst));
         *item->hplmn_sst = *buf++;
@@ -104,12 +104,12 @@ static int decode_nssai_ie(nr_nas_msg_snssai_t *nssai, uint8_t *num_slices, cons
       case 8:
         item->sst = *buf++;
         item->sd = malloc_or_fail(sizeof(*item->sd));
-        *item->sd = 0xffffff & ntoh_int24_buf(buf);
+        *item->sd = unpack_be(buf, 3);
         buf += 3;
         item->hplmn_sst = malloc_or_fail(sizeof(*item->hplmn_sst));
         *item->hplmn_sst = *buf++;
         item->hplmn_sd = malloc_or_fail(sizeof(*item->hplmn_sd));
-        *item->hplmn_sd = 0xffffff & ntoh_int24_buf(buf);
+        *item->hplmn_sd = unpack_be(buf, 3);
         buf += 3;
         nssai_cnt++;
         break;

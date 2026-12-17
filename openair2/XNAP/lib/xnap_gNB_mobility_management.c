@@ -17,10 +17,10 @@ static XNAP_UESecurityCapabilities_t xnap_encode_security_capabilities(const xna
   DevAssert(in != NULL);
 
   XNAP_UESecurityCapabilities_t out = {0};
-  ENCRALG_TO_BIT_STRING(in->nRencryption_algorithms, &out.nr_EncyptionAlgorithms);
-  INTPROTALG_TO_BIT_STRING(in->nRintegrity_algorithms, &out.nr_IntegrityProtectionAlgorithms);
-  ENCRALG_TO_BIT_STRING(in->eUTRAencryption_algorithms, &out.e_utra_EncyptionAlgorithms);
-  INTPROTALG_TO_BIT_STRING(in->eUTRAintegrity_algorithms, &out.e_utra_IntegrityProtectionAlgorithms);
+  PACK_BIT_STRING(in->nRencryption_algorithms, &out.nr_EncyptionAlgorithms, 2);
+  PACK_BIT_STRING(in->nRintegrity_algorithms, &out.nr_IntegrityProtectionAlgorithms, 2);
+  PACK_BIT_STRING(in->eUTRAencryption_algorithms, &out.e_utra_EncyptionAlgorithms, 2);
+  PACK_BIT_STRING(in->eUTRAintegrity_algorithms, &out.e_utra_IntegrityProtectionAlgorithms, 2);
 
   return out;
 }
@@ -33,10 +33,10 @@ static bool decode_xnap_ue_security_capabilities(const XNAP_UESecurityCapabiliti
   DevAssert(in != NULL);
   DevAssert(out != NULL);
 
-  out->nRencryption_algorithms = BIT_STRING_to_uint16(&in->nr_EncyptionAlgorithms);
-  out->nRintegrity_algorithms = BIT_STRING_to_uint16(&in->nr_IntegrityProtectionAlgorithms);
-  out->eUTRAencryption_algorithms = BIT_STRING_to_uint16(&in->e_utra_EncyptionAlgorithms);
-  out->eUTRAintegrity_algorithms = BIT_STRING_to_uint16(&in->e_utra_IntegrityProtectionAlgorithms);
+  UNPACK_BIT_STRING(&in->nr_EncyptionAlgorithms, out->nRencryption_algorithms, 2);
+  UNPACK_BIT_STRING(&in->nr_IntegrityProtectionAlgorithms, out->nRintegrity_algorithms, 2);
+  UNPACK_BIT_STRING(&in->e_utra_EncyptionAlgorithms, out->eUTRAencryption_algorithms, 2);
+  UNPACK_BIT_STRING(&in->e_utra_IntegrityProtectionAlgorithms, out->eUTRAintegrity_algorithms, 2);
 
   return true;
 }
@@ -54,7 +54,7 @@ static XNAP_UPTransportLayerInformation_t xnap_encode_ul_ngu_tnl_info(const gtpu
   uint32_t addr = 0;
   memcpy(&addr, in->addr.buffer, sizeof(addr));
   TRANSPORT_LAYER_ADDRESS_IPv4_TO_BIT_STRING(addr, &gtp->tnl_address);
-  INT32_TO_OCTET_STRING(in->teid, &gtp->gtp_teid);
+  PACK_OCTET_STRING(in->teid, &gtp->gtp_teid, 4);
 
   return out;
 }
@@ -74,7 +74,7 @@ static bool decode_xnap_ul_ngu_tnl_info(const XNAP_UPTransportLayerInformation_t
   BIT_STRING_TO_TRANSPORT_LAYER_ADDRESS_IPv4(&gtp->tnl_address, addr);
   memcpy(out->addr.buffer, &addr, sizeof(addr));
   out->addr.length = 4;
-  OCTET_STRING_TO_INT32(&gtp->gtp_teid, out->teid);
+  UNPACK_OCTET_STRING(&gtp->gtp_teid, out->teid, 4);
 
   return true;
 }
@@ -341,8 +341,8 @@ XNAP_XnAP_PDU_t *encode_xnap_handover_request(const xnap_handover_req_t *req)
   OCTET_STRING_fromBuf(&ctx->rrc_Context, (const char *)req->ue_context.rrc_context.buf, req->ue_context.rrc_context.len);
 
   /* UE Aggregate Maximum Bit Rate */
-  UEAGMAXBITRTD_TO_ASN_PRIMITIVES(req->ue_context.ue_ambr.br_dl, &ctx->ue_AMBR.dl_UE_AMBR);
-  UEAGMAXBITRTU_TO_ASN_PRIMITIVES(req->ue_context.ue_ambr.br_ul, &ctx->ue_AMBR.ul_UE_AMBR);
+  PACK_OCTET_STRING(req->ue_context.ue_ambr.br_dl, &ctx->ue_AMBR.dl_UE_AMBR, 5);
+  PACK_OCTET_STRING(req->ue_context.ue_ambr.br_ul, &ctx->ue_AMBR.ul_UE_AMBR, 5);
 
   /* PDU Session Resources To Be Setup List */
   xnap_encode_pdusession_resources_to_be_setup_list(req->ue_context.pdusession_resources_tobe_setup_list,
@@ -1516,8 +1516,7 @@ XNAP_XnAP_PDU_t *encode_xnap_ran_paging(const xnap_ran_paging_t *msg)
   ie1->value.present = XNAP_RANPaging_IEs__value_PR_UEIdentityIndexValue;
   XNAP_UEIdentityIndexValue_t *ue_idx = &ie1->value.choice.UEIdentityIndexValue;
   ue_idx->present = XNAP_UEIdentityIndexValue_PR_indexLength10;
-  BIT_STRING_t *idx_bs = &ue_idx->choice.indexLength10;
-  UEIDENTITYINDEX_TO_BIT_STRING(msg->ue_identity_index_value, idx_bs);
+  PACK_BIT_STRING_BITS(msg->ue_identity_index_value, &ue_idx->choice.indexLength10, 10);
 
   /* UE RAN Paging Identity (M) – I-RNTI, 40-bit BIT STRING */
   asn1cSequenceAdd(out->protocolIEs.list, XNAP_RANPaging_IEs_t, ie2);
@@ -1527,7 +1526,7 @@ XNAP_XnAP_PDU_t *encode_xnap_ran_paging(const xnap_ran_paging_t *msg)
   XNAP_UERANPagingIdentity_t *ue_paging_id = &ie2->value.choice.UERANPagingIdentity;
   ue_paging_id->present = XNAP_UERANPagingIdentity_PR_i_RNTI_full;
   BIT_STRING_t *rnti_bs = &ue_paging_id->choice.i_RNTI_full;
-  IRNTI_TO_BIT_STRING(msg->ue_ran_paging_identity, rnti_bs);
+  PACK_BIT_STRING(msg->ue_ran_paging_identity, rnti_bs, 5);
 
   /* Paging DRX (M) */
   asn1cSequenceAdd(out->protocolIEs.list, XNAP_RANPaging_IEs_t, ie3);
@@ -1560,7 +1559,7 @@ XNAP_XnAP_PDU_t *encode_xnap_ran_paging(const xnap_ran_paging_t *msg)
     for (int i = 0; i < msg->ran_paging_area.num_ran_area_ids; i++) {
       const xnap_ran_area_id_t *src = &msg->ran_paging_area.ran_area_ids[i];
       asn1cSequenceAdd(ran_area_list->list, XNAP_RANAreaID_t, ran_area_item);
-      INT24_TO_OCTET_STRING(src->tac, &ran_area_item->tAC);
+      PACK_OCTET_STRING(src->tac, &ran_area_item->tAC, 3);
       if (src->ranac_present) {
         ran_area_item->rANAC = calloc_or_fail(1, sizeof(*ran_area_item->rANAC));
         *ran_area_item->rANAC = src->ranac;
@@ -1633,7 +1632,7 @@ bool decode_xnap_ran_paging(xnap_ran_paging_t *out, const XNAP_XnAP_PDU_t *pdu)
         const XNAP_UEIdentityIndexValue_t *ue_idx = &ie->value.choice.UEIdentityIndexValue;
         if (ue_idx->present != XNAP_UEIdentityIndexValue_PR_indexLength10)
           return false;
-        out->ue_identity_index_value = BIT_STRING_to_uint16(&ue_idx->choice.indexLength10);
+        UNPACK_BIT_STRING_BITS(&ue_idx->choice.indexLength10, out->ue_identity_index_value, 10);
       } break;
 
       case XNAP_ProtocolIE_ID_id_UERANPagingIdentity: {
@@ -1641,7 +1640,7 @@ bool decode_xnap_ran_paging(xnap_ran_paging_t *out, const XNAP_XnAP_PDU_t *pdu)
         const XNAP_UERANPagingIdentity_t *ue_paging_id = &ie->value.choice.UERANPagingIdentity;
         if (ue_paging_id->present != XNAP_UERANPagingIdentity_PR_i_RNTI_full)
           return false;
-        out->ue_ran_paging_identity = BIT_STRING_to_uint64(&ue_paging_id->choice.i_RNTI_full);
+        UNPACK_BIT_STRING(&ue_paging_id->choice.i_RNTI_full, out->ue_ran_paging_identity, 5);
       } break;
 
       case XNAP_ProtocolIE_ID_id_PagingDRX: {
@@ -1677,7 +1676,7 @@ bool decode_xnap_ran_paging(xnap_ran_paging_t *out, const XNAP_XnAP_PDU_t *pdu)
             for (int j = 0; j < ran_area_list->list.count; j++) {
               const XNAP_RANAreaID_t *ran_area = ran_area_list->list.array[j];
               xnap_ran_area_id_t *dst = &out->ran_paging_area.ran_area_ids[j];
-              OCTET_STRING_TO_INT24(&ran_area->tAC, dst->tac);
+              UNPACK_OCTET_STRING(&ran_area->tAC, dst->tac, 3);
               if (ran_area->rANAC) {
                 dst->ranac_present = true;
                 dst->ranac = *ran_area->rANAC;
@@ -1804,19 +1803,19 @@ static XNAP_UEContextID_t xnap_encode_ue_context_id(const xnap_ue_context_id_t *
     asn1cCalloc(out.choice.rRCResume, resume);
     if (in->rrc_resume.i_rnti_type == XNAP_I_RNTI_SHORT) {
       resume->i_rnti.present = XNAP_I_RNTI_PR_i_RNTI_short;
-      INT24_TO_BIT_STRING(in->rrc_resume.i_rnti, &resume->i_rnti.choice.i_RNTI_short);
+      PACK_BIT_STRING(in->rrc_resume.i_rnti, &resume->i_rnti.choice.i_RNTI_short, 3);
     } else {
       resume->i_rnti.present = XNAP_I_RNTI_PR_i_RNTI_full;
-      IRNTI_TO_BIT_STRING(in->rrc_resume.i_rnti, &resume->i_rnti.choice.i_RNTI_full);
+      PACK_BIT_STRING(in->rrc_resume.i_rnti, &resume->i_rnti.choice.i_RNTI_full, 5);
     }
-    INT16_TO_BIT_STRING(in->rrc_resume.allocated_c_rnti, &resume->allocated_c_rnti);
+    PACK_BIT_STRING(in->rrc_resume.allocated_c_rnti, &resume->allocated_c_rnti, 2);
     /* Only the NR branch of NG-RAN-CellPCI is supported (E-UTRA is not). */
     resume->accessPCI.present = XNAP_NG_RAN_CellPCI_PR_nr;
     resume->accessPCI.choice.nr = in->rrc_resume.access_pci;
   } else if (in->choice == XNAP_UE_CONTEXT_ID_RRC_REESTABLISHMENT) {
     out.present = XNAP_UEContextID_PR_rRRCReestablishment;
     asn1cCalloc(out.choice.rRRCReestablishment, reest);
-    INT16_TO_BIT_STRING(in->rrc_reest.c_rnti, &reest->c_rnti);
+    PACK_BIT_STRING(in->rrc_reest.c_rnti, &reest->c_rnti, 2);
     /* Only the NR branch of NG-RAN-CellPCI is supported (E-UTRA is not). */
     reest->failureCellPCI.present = XNAP_NG_RAN_CellPCI_PR_nr;
     reest->failureCellPCI.choice.nr = in->rrc_reest.failure_cell_pci;
@@ -1843,17 +1842,17 @@ static bool decode_xnap_ue_context_id(const XNAP_UEContextID_t *in, xnap_ue_cont
       switch (resume->i_rnti.present) {
         case XNAP_I_RNTI_PR_i_RNTI_full:
           out->rrc_resume.i_rnti_type = XNAP_I_RNTI_FULL;
-          out->rrc_resume.i_rnti = BIT_STRING_to_uint64(&resume->i_rnti.choice.i_RNTI_full);
+          UNPACK_BIT_STRING(&resume->i_rnti.choice.i_RNTI_full, out->rrc_resume.i_rnti, 5);
           break;
         case XNAP_I_RNTI_PR_i_RNTI_short:
           out->rrc_resume.i_rnti_type = XNAP_I_RNTI_SHORT;
-          out->rrc_resume.i_rnti = BIT_STRING_to_uint64(&resume->i_rnti.choice.i_RNTI_short);
+          UNPACK_BIT_STRING(&resume->i_rnti.choice.i_RNTI_short, out->rrc_resume.i_rnti, 3);
           break;
         default:
           PRINT_ERROR("Unsupported I-RNTI choice %d\n", resume->i_rnti.present);
           return false;
       }
-      out->rrc_resume.allocated_c_rnti = BIT_STRING_to_uint16(&resume->allocated_c_rnti);
+      UNPACK_BIT_STRING(&resume->allocated_c_rnti, out->rrc_resume.allocated_c_rnti, 2);
       if (resume->accessPCI.present != XNAP_NG_RAN_CellPCI_PR_nr) {
         PRINT_ERROR("Unsupported NG-RAN-CellPCI choice %d (only NR is supported, E-UTRA is not)\n", resume->accessPCI.present);
         return false;
@@ -1865,7 +1864,7 @@ static bool decode_xnap_ue_context_id(const XNAP_UEContextID_t *in, xnap_ue_cont
       const XNAP_UEContextIDforRRCReestablishment_t *reest = in->choice.rRRCReestablishment;
       DevAssert(reest != NULL);
       out->choice = XNAP_UE_CONTEXT_ID_RRC_REESTABLISHMENT;
-      out->rrc_reest.c_rnti = BIT_STRING_to_uint16(&reest->c_rnti);
+      UNPACK_BIT_STRING(&reest->c_rnti, out->rrc_reest.c_rnti, 2);
       if (reest->failureCellPCI.present != XNAP_NG_RAN_CellPCI_PR_nr) {
         PRINT_ERROR("Unsupported NG-RAN-CellPCI choice %d (only NR is supported, E-UTRA is not)\n",
                     reest->failureCellPCI.present);
@@ -1931,7 +1930,7 @@ XNAP_XnAP_PDU_t *encode_xnap_retrieve_ue_context_request(const xnap_retrieve_ue_
   ie3->id = XNAP_ProtocolIE_ID_id_MAC_I;
   ie3->criticality = XNAP_Criticality_reject;
   ie3->value.present = XNAP_RetrieveUEContextRequest_IEs__value_PR_MAC_I;
-  INT16_TO_BIT_STRING(msg->integrity_protection, &ie3->value.choice.MAC_I);
+  PACK_BIT_STRING(msg->integrity_protection, &ie3->value.choice.MAC_I, 2);
 
   /* New NG-RAN Cell Identity (M) 9.2.2.9 – NR branch only */
   asn1cSequenceAdd(out->protocolIEs.list, XNAP_RetrieveUEContextRequest_IEs_t, ie4);
@@ -1980,7 +1979,7 @@ bool decode_xnap_retrieve_ue_context_request(xnap_retrieve_ue_context_request_t 
 
       case XNAP_ProtocolIE_ID_id_MAC_I: {
         _EQ_CHECK_INT(ie->value.present, XNAP_RetrieveUEContextRequest_IEs__value_PR_MAC_I);
-        out->integrity_protection = BIT_STRING_to_uint16(&ie->value.choice.MAC_I);
+        UNPACK_BIT_STRING(&ie->value.choice.MAC_I, out->integrity_protection, 2);
       } break;
 
       case XNAP_ProtocolIE_ID_id_new_NG_RAN_Cell_Identity: {
@@ -2056,8 +2055,8 @@ static void xnap_encode_ue_ctx_info_retr(const xnap_ue_context_info_t *in, XNAP_
   out->securityInformation.ncc = in->as_security_ncc;
 
   /* UE Aggregate Maximum Bit Rate (M) 9.2.3.17 */
-  UEAGMAXBITRTD_TO_ASN_PRIMITIVES(in->ue_ambr.br_dl, &out->ue_AMBR.dl_UE_AMBR);
-  UEAGMAXBITRTU_TO_ASN_PRIMITIVES(in->ue_ambr.br_ul, &out->ue_AMBR.ul_UE_AMBR);
+  PACK_OCTET_STRING(in->ue_ambr.br_dl, &out->ue_AMBR.dl_UE_AMBR, 5);
+  PACK_OCTET_STRING(in->ue_ambr.br_ul, &out->ue_AMBR.ul_UE_AMBR, 5);
 
   /* PDU Session Resources To Be Setup List (M) 9.2.1.1 */
   xnap_encode_pdusession_resources_to_be_setup_list(in->pdusession_resources_tobe_setup_list,

@@ -379,7 +379,7 @@ static int s1ap_eNB_handle_s1_setup_response(sctp_assoc_t assoc_id, uint32_t str
       struct served_group_id_s *new_group_id_p;
       mme_group_id_p = gummei_item_p->servedGroupIDs.list.array[j];
       new_group_id_p = calloc(1, sizeof(struct served_group_id_s));
-      OCTET_STRING_TO_INT16(mme_group_id_p, new_group_id_p->mme_group_id);
+      UNPACK_OCTET_STRING(mme_group_id_p, new_group_id_p->mme_group_id, 2);
       STAILQ_INSERT_TAIL(&new_gummei_p->served_group_ids, new_group_id_p, next);
       new_gummei_p->nb_group_id++;
     }
@@ -389,7 +389,7 @@ static int s1ap_eNB_handle_s1_setup_response(sctp_assoc_t assoc_id, uint32_t str
       struct mme_code_s *new_mme_code_p;
       mme_code_p = gummei_item_p->servedMMECs.list.array[j];
       new_mme_code_p = calloc(1, sizeof(struct mme_code_s));
-      OCTET_STRING_TO_INT8(mme_code_p, new_mme_code_p->mme_code);
+      UNPACK_OCTET_STRING(mme_code_p, new_mme_code_p->mme_code, 1);
       STAILQ_INSERT_TAIL(&new_gummei_p->mme_codes, new_mme_code_p, next);
       new_gummei_p->nb_mme_code++;
     }
@@ -861,7 +861,7 @@ static int s1ap_eNB_handle_initial_context_request(sctp_assoc_t assoc_id, uint32
       S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).e_rab_param[i].sgw_addr.length =
         item_p->transportLayerAddress.size * 8 - item_p->transportLayerAddress.bits_unused;
       /* GTP tunnel endpoint ID */
-      OCTET_STRING_TO_INT32(&item_p->gTP_TEID, S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).e_rab_param[i].gtp_teid);
+      UNPACK_OCTET_STRING(&item_p->gTP_TEID, S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).e_rab_param[i].gtp_teid, 4);
       /* Set the QOS informations */
       S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).e_rab_param[i].qos.qci = item_p->e_RABlevelQoSParameters.qCI;
       S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).e_rab_param[i].qos.allocation_retention_priority.priority_level =
@@ -881,10 +881,12 @@ static int s1ap_eNB_handle_initial_context_request(sctp_assoc_t assoc_id, uint32
                              S1AP_ProtocolIE_ID_id_UESecurityCapabilities, true);
 
   if (ie != NULL) { /* checked by macro but cppcheck doesn't see it */
-    S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).security_capabilities.encryption_algorithms =
-      BIT_STRING_to_uint16(&ie->value.choice.UESecurityCapabilities.encryptionAlgorithms);
-    S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).security_capabilities.integrity_algorithms =
-      BIT_STRING_to_uint16(&ie->value.choice.UESecurityCapabilities.integrityProtectionAlgorithms);
+    UNPACK_BIT_STRING(&ie->value.choice.UESecurityCapabilities.encryptionAlgorithms,
+                      S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).security_capabilities.encryption_algorithms,
+                      2);
+    UNPACK_BIT_STRING(&ie->value.choice.UESecurityCapabilities.integrityProtectionAlgorithms,
+                      S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).security_capabilities.integrity_algorithms,
+                      2);
   } else {/* ie != NULL */
     itti_free(ITTI_MSG_ORIGIN_ID(message_p), message_p);
     return -1;
@@ -906,10 +908,12 @@ static int s1ap_eNB_handle_initial_context_request(sctp_assoc_t assoc_id, uint32
   S1AP_FIND_PROTOCOLIE_BY_ID(S1AP_InitialContextSetupRequestIEs_t, ie, container,
                              S1AP_ProtocolIE_ID_id_NRUESecurityCapabilities, false);
   if (ie != NULL) {
-    S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).nr_security_capabilities.encryption_algorithms =
-      BIT_STRING_to_uint16(&ie->value.choice.NRUESecurityCapabilities.nRencryptionAlgorithms);
-    S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).nr_security_capabilities.integrity_algorithms =
-      BIT_STRING_to_uint16(&ie->value.choice.NRUESecurityCapabilities.nRintegrityProtectionAlgorithms);
+    UNPACK_BIT_STRING(&ie->value.choice.NRUESecurityCapabilities.nRencryptionAlgorithms,
+                      S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).nr_security_capabilities.encryption_algorithms,
+                      2);
+    UNPACK_BIT_STRING(&ie->value.choice.NRUESecurityCapabilities.nRintegrityProtectionAlgorithms,
+                      S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).nr_security_capabilities.integrity_algorithms,
+                      2);
   } else {
     S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).nr_security_capabilities.encryption_algorithms = 0;
     S1AP_INITIAL_CONTEXT_SETUP_REQ(message_p).nr_security_capabilities.integrity_algorithms = 0;
@@ -1111,7 +1115,7 @@ static int s1ap_eNB_handle_e_rab_setup_request(sctp_assoc_t assoc_id, uint32_t s
                    item_p->transportLayerAddress.size, i);
       */
       /* GTP tunnel endpoint ID */
-      OCTET_STRING_TO_INT32(&item_p->gTP_TEID, S1AP_E_RAB_SETUP_REQ(message_p).e_rab_setup_params[i].gtp_teid);
+      UNPACK_OCTET_STRING(&item_p->gTP_TEID, S1AP_E_RAB_SETUP_REQ(message_p).e_rab_setup_params[i].gtp_teid, 4);
       /* Set the QOS informations */
       S1AP_E_RAB_SETUP_REQ(message_p).e_rab_setup_params[i].qos.qci = item_p->e_RABlevelQoSParameters.qCI;
       S1AP_E_RAB_SETUP_REQ(message_p).e_rab_setup_params[i].qos.allocation_retention_priority.priority_level =
@@ -1164,7 +1168,9 @@ static int s1ap_eNB_handle_paging(sctp_assoc_t assoc_id, uint32_t stream, S1AP_S
                              S1AP_ProtocolIE_ID_id_UEIdentityIndexValue, true);
 
   if (ie != NULL) { /* checked by macro but cppcheck doesn't see it */
-    S1AP_PAGING_IND(message_p).ue_index_value  = BIT_STRING_to_uint32(&ie->value.choice.UEIdentityIndexValue);
+    uint32_t ue_index_value;
+    UNPACK_BIT_STRING_BITS(&ie->value.choice.UEIdentityIndexValue, ue_index_value, 10);
+    S1AP_PAGING_IND(message_p).ue_index_value = ue_index_value;
     S1AP_DEBUG("[SCTP %u] Received Paging ue_index_value (%u)\n",
                assoc_id,(uint32_t)S1AP_PAGING_IND(message_p).ue_index_value);
     S1AP_PAGING_IND(message_p).ue_paging_identity.choice.s_tmsi.mme_code = 0;
@@ -1182,8 +1188,12 @@ static int s1ap_eNB_handle_paging(sctp_assoc_t assoc_id, uint32_t stream, S1AP_S
     /* convert UE Paging Identity */
     if (ie->value.choice.UEPagingID.present == S1AP_UEPagingID_PR_s_TMSI) {
       S1AP_PAGING_IND(message_p).ue_paging_identity.presenceMask = UE_PAGING_IDENTITY_s_tmsi;
-      OCTET_STRING_TO_INT8(&ie->value.choice.UEPagingID.choice.s_TMSI.mMEC, S1AP_PAGING_IND(message_p).ue_paging_identity.choice.s_tmsi.mme_code);
-      OCTET_STRING_TO_INT32(&ie->value.choice.UEPagingID.choice.s_TMSI.m_TMSI, S1AP_PAGING_IND(message_p).ue_paging_identity.choice.s_tmsi.m_tmsi);
+      UNPACK_OCTET_STRING(&ie->value.choice.UEPagingID.choice.s_TMSI.mMEC,
+                          S1AP_PAGING_IND(message_p).ue_paging_identity.choice.s_tmsi.mme_code,
+                          1);
+      UNPACK_OCTET_STRING(&ie->value.choice.UEPagingID.choice.s_TMSI.m_TMSI,
+                          S1AP_PAGING_IND(message_p).ue_paging_identity.choice.s_tmsi.m_tmsi,
+                          4);
     } else if (ie->value.choice.UEPagingID.present == S1AP_UEPagingID_PR_iMSI) {
       S1AP_PAGING_IND(message_p).ue_paging_identity.presenceMask = UE_PAGING_IDENTITY_imsi;
       S1AP_PAGING_IND(message_p).ue_paging_identity.choice.imsi.length = 0;
@@ -1272,7 +1282,7 @@ static int s1ap_eNB_handle_paging(sctp_assoc_t assoc_id, uint32_t stream, S1AP_S
       TBCD_TO_MCC_MNC(&(item_p->tAI.pLMNidentity), S1AP_PAGING_IND(message_p).plmn_identity[i].mcc,
                       S1AP_PAGING_IND(message_p).plmn_identity[i].mnc,
                       S1AP_PAGING_IND(message_p).plmn_identity[i].mnc_digit_length);
-      OCTET_STRING_TO_INT16(&(item_p->tAI.tAC), S1AP_PAGING_IND(message_p).tac[i]);
+      UNPACK_OCTET_STRING(&(item_p->tAI.tAC), S1AP_PAGING_IND(message_p).tac[i], 2);
       S1AP_PAGING_IND(message_p).tai_size++;
       S1AP_DEBUG("[SCTP %u] Received Paging: MCC %d, MNC %d, TAC %d\n", assoc_id,
                  S1AP_PAGING_IND(message_p).plmn_identity[i].mcc,
@@ -1649,8 +1659,9 @@ static int s1ap_eNB_handle_s1_path_switch_request_ack(sctp_assoc_t assoc_id, uin
              s1ap_E_RABToBeSwitchedULItem->transportLayerAddress.buf, s1ap_E_RABToBeSwitchedULItem->transportLayerAddress.size);
       S1AP_PATH_SWITCH_REQ_ACK (message_p).e_rabs_tobeswitched[i].sgw_addr.length =
         s1ap_E_RABToBeSwitchedULItem->transportLayerAddress.size * 8 - s1ap_E_RABToBeSwitchedULItem->transportLayerAddress.bits_unused;
-      OCTET_STRING_TO_INT32(&s1ap_E_RABToBeSwitchedULItem->gTP_TEID,
-                            S1AP_PATH_SWITCH_REQ_ACK (message_p).e_rabs_tobeswitched[i].gtp_teid);
+      UNPACK_OCTET_STRING(&s1ap_E_RABToBeSwitchedULItem->gTP_TEID,
+                          S1AP_PATH_SWITCH_REQ_ACK(message_p).e_rabs_tobeswitched[i].gtp_teid,
+                          4);
     }
   } else {
     S1AP_WARN("E_RABToBeSwitchedULList not supported\n");
@@ -1831,7 +1842,7 @@ static int s1ap_eNB_snd_s1_setup_request(
   ie->value.present = S1AP_S1SetupRequestIEs__value_PR_SupportedTAs;
   {
     ta = (S1AP_SupportedTAs_Item_t *)calloc(1, sizeof(S1AP_SupportedTAs_Item_t));
-    INT16_TO_OCTET_STRING(instance_p->tac, &ta->tAC);
+    PACK_OCTET_STRING(instance_p->tac, &ta->tAC, 2);
     {
       for (int i = 0; i < s1ap_mme_data_p->broadcast_plmn_num; ++i) {
         plmn = (S1AP_PLMNidentity_t *)calloc(1, sizeof(S1AP_PLMNidentity_t));

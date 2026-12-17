@@ -18,7 +18,6 @@ extern "C" {
 
 #include "common/platform_types.h"
 #include "common/utils/system.h"
-#include <openair3/UTILS/conversions.h>
 #include "common/utils/LOG/log.h"
 #include <common/utils/ocp_itti/intertask_interface.h>
 #include "sim.h"
@@ -289,9 +288,10 @@ static int gtpv1uCreateAndSendMsg(gtpv1u_bearer_t *bearer,
   // Fix me: add IPv6 support
   DevAssert(bearer->ip.ss_family == AF_INET);
   struct sockaddr_in *to = (struct sockaddr_in *)&bearer->ip;
+  char peer_ip[INET_ADDRSTRLEN];
   LOG_D(GTPU,
-        "Peer IP:" IPV4_ADDR " port:%u outgoing TEID:0x%x\n",
-        IPV4_ADDR_FORMAT(to->sin_addr.s_addr),
+        "Peer IP:%s port:%u outgoing TEID:0x%x\n",
+        inet_ntop(AF_INET, &to->sin_addr, peer_ip, sizeof(peer_ip)),
         htons(to->sin_port),
         bearer->teid_outgoing);
 
@@ -577,7 +577,12 @@ static void gtpv1uEndTunnel(instance_t instance, gtpv1u_enb_end_marker_req_t *re
   DevAssert(instance == tmp.sock_fd);
   DevAssert(tmp.ip.ss_family == AF_INET);
   struct sockaddr_in *to = (struct sockaddr_in *)&tmp.ip;
-  LOG_D(GTPU, "[%ld] sending end packet to " IPV4_ADDR " port %d\n", instance, IPV4_ADDR_FORMAT(to->sin_addr.s_addr), htons(to->sin_port));
+  char peer_ip[INET_ADDRSTRLEN];
+  LOG_D(GTPU,
+        "[%ld] sending end packet to %s port %d\n",
+        instance,
+        inet_ntop(AF_INET, &to->sin_addr, peer_ip, sizeof(peer_ip)),
+        htons(to->sin_port));
 
   ssize_t ret = sendto(tmp.sock_fd, &msgHdr, sizeof(msgHdr), 0, (struct sockaddr *)to, sizeof(*to));
   if (ret != sizeof(msgHdr)) {
@@ -1292,11 +1297,12 @@ static int gtpv1uSendErrorIndication(int h, const struct sockaddr_in *dst, teid_
   gtpv1u_bearer_t bearer = create_bearer(h, dst, 0, 0);
   const int rc = gtpv1uCreateAndSendMsg(&bearer, GTP_ERROR_INDICATION, ie_body, ie_len, true, false, NULL, 0);
   if (rc == 0) {
+    char peer_ip[INET_ADDRSTRLEN];
     LOG_W(GTPU,
-          "[%d] Sent GTP Error Indication TEID-I 0x%x to " IPV4_ADDR ":%u\n",
+          "[%d] Sent GTP Error Indication TEID-I 0x%x to %s:%u\n",
           h,
           teid_in_error,
-          IPV4_ADDR_FORMAT(dst->sin_addr.s_addr),
+          inet_ntop(AF_INET, &dst->sin_addr, peer_ip, sizeof(peer_ip)),
           ntohs(dst->sin_port));
   }
   return rc;
@@ -1330,14 +1336,15 @@ static int Gtpv1uHandleError(int h, uint8_t *msgBuf, uint32_t msgBufLen, const s
   }
 
   char peer_str[INET6_ADDRSTRLEN] = {0};
+  char source_ip[INET_ADDRSTRLEN];
   const int peer_family = (indication.gtpu_peer_address.length == GTPU_PEER_ADDRESS_IPV6_OCTETS * 8) ? AF_INET6 : AF_INET;
   inet_ntop(peer_family, indication.gtpu_peer_address.buffer, peer_str, sizeof peer_str);
   LOG_W(GTPU,
-        "[%d] GTP Error Indication TEID-I 0x%x GTP-U Peer Address %s UDP-from " IPV4_ADDR "\n",
+        "[%d] GTP Error Indication TEID-I 0x%x GTP-U Peer Address %s UDP-from %s\n",
         h,
         indication.teid_i,
         peer_str,
-        IPV4_ADDR_FORMAT(addr->sin_addr.s_addr));
+        inet_ntop(AF_INET, &addr->sin_addr, source_ip, sizeof(source_ip)));
 
   /* Invoke per-tunnel callback when TEID-I maps to te2ue_mapping
    * TEID-I is the triggering UL G-PDU TEID (= local outgoing_teid) (TS 23.527 clause 5.3.3.1) */

@@ -462,9 +462,8 @@ static F1AP_Served_Cell_Information_t encode_served_cell_info(const f1ap_served_
   scell_info.nRPCI = c->nr_pci; // int 0..1007
   // 5GS TAC (O)
   if (c->tac != NULL) {
-    uint32_t tac = htonl(*c->tac);
-    asn1cCalloc(scell_info.fiveGS_TAC, netOrder);
-    OCTET_STRING_fromBuf(netOrder, ((char *)&tac) + 1, 3);
+    asn1cCalloc(scell_info.fiveGS_TAC, tac);
+    PACK_OCTET_STRING(*c->tac, tac, 3);
   }
   // Served PLMNs 1..<maxnoofBPLMNs>
   asn1cSequenceAdd(scell_info.servedPLMNs.list, F1AP_ServedPLMNs_Item_t, servedPLMN_item);
@@ -509,7 +508,7 @@ static bool decode_served_cell_info(const F1AP_Served_Cell_Information_t *in, f1
   // 5GS TAC (O)
   if (in->fiveGS_TAC) {
     info->tac = malloc_or_fail(sizeof(*info->tac));
-    OCTET_STRING_TO_INT24(in->fiveGS_TAC, *info->tac);
+    UNPACK_OCTET_STRING(in->fiveGS_TAC, *info->tac, 3);
   }
   // NR CGI (M)
   PLMNID_TO_MCC_MNC(&(in->nRCGI.pLMN_Identity), info->plmn.mcc, info->plmn.mnc, info->plmn.mnc_digit_length);

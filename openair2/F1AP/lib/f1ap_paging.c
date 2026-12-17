@@ -74,7 +74,7 @@ F1AP_F1AP_PDU_t *encode_f1ap_paging(const f1ap_paging_t *msg)
     ie->value.present = F1AP_PagingIEs__value_PR_UEIdentityIndexValue;
     F1AP_UEIdentityIndexValue_t *ue_identity_index = &ie->value.choice.UEIdentityIndexValue;
     ue_identity_index->present = F1AP_UEIdentityIndexValue_PR_indexLength10;
-    UEIDENTITYINDEX_TO_BIT_STRING(msg->ue_identity_index_value, &ue_identity_index->choice.indexLength10);
+    PACK_BIT_STRING_BITS(msg->ue_identity_index_value, &ue_identity_index->choice.indexLength10, 10);
   }
 
   /* PagingIdentity (Mandatory) */
@@ -92,13 +92,13 @@ F1AP_F1AP_PDU_t *encode_f1ap_paging(const f1ap_paging_t *msg)
       paging_identity->present = F1AP_PagingIdentity_PR_cNUEPagingIdentity;
       asn1cCalloc(paging_identity->choice.cNUEPagingIdentity, id);
       id->present = F1AP_CNUEPagingIdentity_PR_fiveG_S_TMSI;
-      FIVEG_S_TMSI_TO_BIT_STRING(paging_id->cn_ue_paging_identity, &id->choice.fiveG_S_TMSI);
+      PACK_BIT_STRING(paging_id->cn_ue_paging_identity, &id->choice.fiveG_S_TMSI, 6);
     } else {
       // RAN UE Paging Identity (I-RNTI)
       paging_identity->present = F1AP_PagingIdentity_PR_rANUEPagingIdentity;
       asn1cCalloc(paging_identity->choice.rANUEPagingIdentity, ran_id);
       // I-RNTI is 40 bits, stored in 5 bytes
-      IRNTI_TO_BIT_STRING(paging_id->ran_ue_paging_identity, &ran_id->iRNTI);
+      PACK_BIT_STRING(paging_id->ran_ue_paging_identity, &ran_id->iRNTI, 5);
     }
   }
 
@@ -189,7 +189,9 @@ bool decode_f1ap_paging(f1ap_paging_t *out, const F1AP_F1AP_PDU_t *pdu)
       case F1AP_ProtocolIE_ID_id_UEIdentityIndexValue:
         // (M) UE Identity Index Value
         _EQ_CHECK_INT(ie->value.present, F1AP_PagingIEs__value_PR_UEIdentityIndexValue);
-        out->ue_identity_index_value = BIT_STRING_to_uint32(&ie->value.choice.UEIdentityIndexValue.choice.indexLength10);
+        UNPACK_BIT_STRING_BITS(&ie->value.choice.UEIdentityIndexValue.choice.indexLength10,
+                               out->ue_identity_index_value,
+                               10);
         break;
 
       case F1AP_ProtocolIE_ID_id_PagingIdentity:
@@ -199,12 +201,12 @@ bool decode_f1ap_paging(f1ap_paging_t *out, const F1AP_F1AP_PDU_t *pdu)
           // CN UE Paging Identity (5G-S-TMSI)
           out->identity_type = F1AP_PAGING_IDENTITY_CN_UE;
           BIT_STRING_t *fiveg_tmsi = &ie->value.choice.PagingIdentity.choice.cNUEPagingIdentity->choice.fiveG_S_TMSI;
-          out->identity.cn_ue_paging_identity = BIT_STRING_to_uint64(fiveg_tmsi);
+          UNPACK_BIT_STRING(fiveg_tmsi, out->identity.cn_ue_paging_identity, 6);
         } else if (ie->value.choice.PagingIdentity.present == F1AP_PagingIdentity_PR_rANUEPagingIdentity) {
           // RAN UE Paging Identity (I-RNTI)
           out->identity_type = F1AP_PAGING_IDENTITY_RAN_UE;
           BIT_STRING_t *irnti = &ie->value.choice.PagingIdentity.choice.rANUEPagingIdentity->iRNTI;
-          out->identity.ran_ue_paging_identity = BIT_STRING_to_uint64(irnti);
+          UNPACK_BIT_STRING(irnti, out->identity.ran_ue_paging_identity, 5);
         } else {
           PRINT_ERROR("Unknown PagingIdentity type: %d\n", ie->value.choice.PagingIdentity.present);
           return false;
