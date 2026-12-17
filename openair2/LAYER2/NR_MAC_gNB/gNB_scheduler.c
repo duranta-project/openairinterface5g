@@ -138,6 +138,14 @@ void gNB_dlsch_ulsch_scheduler(gNB_MAC_INST *gNB, nr_cell_sched_t *cell, frame_t
 
   gNB->frame = frame;
 
+  // Use the scheduled TX SFN/slot, which already includes the PHY scheduling advance.
+  const fsn_t current = {frame, slot, *scc->ssbSubcarrierSpacing};
+  const bool hsfn_initialized = cell->hsfn.initialized;
+  const int previous_hsfn = cell->hsfn.value;
+  const int hsfn = hsfn_update(&cell->hsfn, current);
+  if (hsfn >= 0 && (!hsfn_initialized || hsfn != previous_hsfn))
+    LOG_I(NR_MAC, "H-SFN=%d cell=%lu SFN=%u slot=%u\n", hsfn, cell->nr_cellid, frame, slot);
+
   int num_beams = 1;
   if (cell->beam_info.config.bf_method != BF_METHOD_STRAIGHT_WIRE)
     num_beams = cell->beam_info.config.beams_per_period;
@@ -182,6 +190,7 @@ void gNB_dlsch_ulsch_scheduler(gNB_MAC_INST *gNB, nr_cell_sched_t *cell, frame_t
     // This schedules SIB1
     // SIB19 will be scheduled if ntn_Config_r17 is initialized
     if (IS_SA_MODE(get_softmodem_params())) {
+      nr_mac_update_sib1_hsfn(cell, hsfn);
       schedule_nr_sib1(cell, frame, slot, &sched_info->DL_req, &sched_info->TX_req);
       schedule_nr_other_sib(cell, frame, slot, &sched_info->DL_req, &sched_info->TX_req);
       schedule_nr_pcch(gNB, cell, frame, slot, &sched_info->DL_req, &sched_info->TX_req);

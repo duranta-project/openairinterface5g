@@ -53,3 +53,28 @@ bool fsn_in_the_past(fsn_t old, fsn_t new)
   int diff = fsn_get_diff(old, new);
   return diff < 0;
 }
+
+int hsfn_update(hsfn_t *state, fsn_t current)
+{
+  //Validate the incoming SFN/slot reference
+  if (current.mu >= sizeof(num_slots) / sizeof(num_slots[0]) || current.f >= 1024 || current.s >= num_slots[current.mu])
+    return -1;
+  //Initialize H-SFN
+  if (!state->initialized) {
+    *state = (hsfn_t){.last = current, .value = 0, .initialized = true};
+    return state->value;
+  }
+  //Check numerology continuity
+  if (current.mu != state->last.mu)
+    return -1;
+  //check whether SFN is progressing forward
+  const int diff = fsn_get_diff(current, state->last);
+  if (diff < 0 || diff >= 512 * num_slots[current.mu])
+    return -1;
+
+  // A forward progression crossing SFN zero completes one hyperframe.
+  if (diff > 0 && current.f < state->last.f)
+    state->value = (state->value + 1) % 1024;
+  state->last = current;
+  return state->value;
+}

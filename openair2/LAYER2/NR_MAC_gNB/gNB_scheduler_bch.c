@@ -483,8 +483,14 @@ void schedule_nr_sib1(nr_cell_sched_t *cell,
       const int ntx_req = TX_req->Number_of_PDUs;
       nfapi_nr_pdu_t *tx_req = &TX_req->pdu_list[ntx_req];
 
-      // Data to be transmitted
-      memcpy(tx_req->TLVs[0].value.direct, cc->sib1_bcch_pdu, tb_size);
+      // Only the encoded SIB1 bytes are present in the source buffer; pad the allocated TB.
+      AssertFatal(tb_size >= cc->sib1_bcch_length && (size_t)tb_size <= sizeof(tx_req->TLVs[0].value.direct),
+                  "Invalid SIB1 transport block size %d for %d encoded bytes\n",
+                  tb_size,
+                  cc->sib1_bcch_length);
+      uint8_t *payload = (uint8_t *)tx_req->TLVs[0].value.direct;
+      memcpy(payload, cc->sib1_bcch_pdu, cc->sib1_bcch_length);
+      memset(payload + cc->sib1_bcch_length, 0, tb_size - cc->sib1_bcch_length);
 
       tx_req->PDU_index  = pdu_index;
       tx_req->num_TLV = 1;
