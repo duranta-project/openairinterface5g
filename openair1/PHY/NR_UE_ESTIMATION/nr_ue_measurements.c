@@ -233,9 +233,128 @@ static void reset_neighboring_cell_info(fapi_nr_neighboring_cell_t *neighbor_cel
   neighboring_cell_info->ssb_slot = -1;
   neighboring_cell_info->valid_meas = false;
   neighboring_cell_info->consec_fail = 0;
+  neighboring_cell_info->last_meas_slot = -1;
   neighbor_cell->is_candidate = false;
   if (!neighbor_cell->Nid_cell_was_configured)
     neighbor_cell->Nid_cell = -1;
+}
+
+#define PSS_SEARCH_HALF_WINDOW 64
+// Normalized PBCH DM-RS correlation threshold for neighbor cell detection.
+// Coherent sums over 12 pilots yield ~(S + N/12) / (S + N), so 0.25 corresponds
+// to a DM-RS SINR of ~-6.5 dB (counting the serving cell as interference);
+// neighbors more than ~6 dB below the serving cell are not detected.
+#define NR_PBCH_DMRS_NORM_METRIC_FLOOR 0.25
+
+static inline void update_pss_search_window(neighboring_cell_info_t *cell_info,
+                                            int pss_abs_pos,
+                                            int samples_per_slot,
+                                            int ofdm_symbol_size)
+{
+  int pss_start = (pss_abs_pos > PSS_SEARCH_HALF_WINDOW) ? (pss_abs_pos - PSS_SEARCH_HALF_WINDOW) : 0;
+  int pss_end =
+      (pss_abs_pos + PSS_SEARCH_HALF_WINDOW < samples_per_slot) ? (pss_abs_pos + PSS_SEARCH_HALF_WINDOW) : samples_per_slot;
+  cell_info->pss_search_start = pss_start;
+  cell_info->pss_search_length = (pss_end - pss_start) + ofdm_symbol_size;
+}
+
+static double nr_compute_normalized_dmrs(const NR_DL_FRAME_PARMS *frame_parms,
+                                         int nid_cell,
+                                         int ssb_start_subcarrier,
+                                         const uint32_t *gold,
+                                         c16_t rxdataF[][frame_parms->nb_antennas_rx][frame_parms->ofdm_symbol_size])
+{
+  const int k = nid_cell % 4;
+  double total_corr_energy = 0;
+  double total_norm_energy = 0;
+  c16_t pilot[200] __attribute__((aligned(16)));
+
+  for (int s = 0; s < 3; s++) {
+    int symb = s + 1; // PBCH is at symbols 1, 2, 3 of SSB
+    nr_pbch_dmrs_rx(s, gold, pilot, false);
+
+    // Symbol 0: 60 pilots -> 5 blocks of 12
+    // Symbol 1: 24 pilots -> 2 blocks of 12 (12 left of SSS, 12 right of SSS)
+    // Symbol 2: 60 pilots -> 5 blocks of 12
+    int num_blocks = (s == 1) ? 2 : 5;
+
+    for (int b = 0; b < num_blocks; b++) {
+      int p_start = b * 12;
+      for (int aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++) {
+        cd_t corr = {0};
+        double p_energy = 0;
+        double rx_energy = 0;
+        for (int p = 0; p < 12; p++) {
+          int pil_idx = p_start + p;
+          int re_offset;
+          if (s == 1 && b == 1) {
+            // Second block of symbol 1 (symbol 2 in SSB) is on right side of SSS, shifted by 144 REs
+            re_offset = ssb_start_subcarrier + k + 144 + 4 * pil_idx;
+          } else {
+            re_offset = ssb_start_subcarrier + k + 4 * pil_idx;
+          }
+          c16_t pil = pilot[pil_idx];
+          c16_t rx = rxdataF[symb][aarx][re_offset];
+          // pil is already complex conjugate of transmitted DMRS
+          corr.r += (double)pil.r * rx.r - (double)pil.i * rx.i;
+          corr.i += (double)pil.r * rx.i + (double)pil.i * rx.r;
+          p_energy += (double)pil.r * pil.r + (double)pil.i * pil.i;
+          rx_energy += (double)rx.r * rx.r + (double)rx.i * rx.i;
+        }
+        total_corr_energy += corr.r * corr.r + corr.i * corr.i;
+        total_norm_energy += p_energy * rx_energy;
+      }
+    }
+  }
+
+  return (total_norm_energy > 0) ? (total_corr_energy / total_norm_energy) : 0.0;
+}
+
+// Rejects PSS/SSS candidates without a matching PBCH DM-RS: with the serving PCI excluded, SSS detection on the
+// serving cell's PSS still returns its best remaining N_ID1, i.e. a false PCI
+static bool neighbor_pbch_dmrs_check(const nr_ssb_search_params_t *params, void *arg)
+{
+  const NR_DL_FRAME_PARMS *frame_parms = arg;
+  c16_t(*rxdataF)[frame_parms->nb_antennas_rx][frame_parms->ofdm_symbol_size] = params->rxdataF;
+  const int nid_cell = params->sss_res.nid_cell;
+  const int pbch_initial_symbol = 1;
+  const int N_L = (frame_parms->Lmax == 4) ? 4 : 8;
+  const int N_hf = (frame_parms->Lmax == 4) ? 2 : 1;
+  double metric = 0;
+  const uint32_t *best_gold = NULL;
+  // loops over possible pbch dmrs cases to retrieve best estimated i_ssb (and n_hf for Lmax=4) for multiple ssb detection
+  for (int hf = 0; hf < N_hf; hf++) {
+    for (int l = 0; l < N_L; l++) {
+      // computing correlation between received DMRS symbols and transmitted sequence for current i_ssb and n_hf
+      cd_t cumul = {0};
+      const uint32_t *gold = nr_gold_pbch(frame_parms->Lmax, nid_cell, hf, l);
+      for (int i = pbch_initial_symbol; i < pbch_initial_symbol + 3; i++) {
+        c32_t meas = nr_pbch_dmrs_correlation(frame_parms,
+                                              i,
+                                              i - pbch_initial_symbol,
+                                              nid_cell,
+                                              params->ssb_start_subcarrier,
+                                              gold,
+                                              rxdataF[i]);
+        csum(cumul, cumul, meas);
+      }
+      double tmp = squaredMod(cumul);
+      if (metric < tmp) {
+        metric = tmp;
+        best_gold = gold;
+      }
+    }
+  }
+  double norm_dmrs = 0;
+  if (metric > NR_PBCH_DMRS_METRIC_FLOOR && best_gold != NULL)
+    norm_dmrs = nr_compute_normalized_dmrs(frame_parms, nid_cell, params->ssb_start_subcarrier, best_gold, rxdataF);
+  LOG_D(NR_PHY,
+        "Neighbor candidate PCI %d (PSS pos %d): PBCH DM-RS metric %g, normalized %g\n",
+        nid_cell,
+        params->pss_res.pos,
+        metric,
+        norm_dmrs);
+  return norm_dmrs > NR_PBCH_DMRS_NORM_METRIC_FLOOR;
 }
 
 static bool search_neighboring_cell(UE_nr_rxtx_proc_t *proc,
@@ -274,37 +393,11 @@ static bool search_neighboring_cell(UE_nr_rxtx_proc_t *proc,
       .fo_flag = false,
       .rxdataF = rxdataF,
       .pssTime = pssTime,
+      .validate_candidate = neighbor_pbch_dmrs_check,
+      .validate_arg = frame_parms,
   };
 
-  bool cell_detected = false;
-  if (nr_search_ssb_common(&search_params)) {
-    int pbch_initial_symbol = 1;
-    const int N_L = (frame_parms->Lmax == 4) ? 4 : 8;
-    const int N_hf = (frame_parms->Lmax == 4) ? 2 : 1;
-    double metric = 0;
-    // loops over possible pbch dmrs cases to retrieve best estimated i_ssb (and n_hf for Lmax=4) for multiple ssb detection
-    for (int hf = 0; hf < N_hf; hf++) {
-      for (int l = 0; l < N_L; l++) {
-        // computing correlation between received DMRS symbols and transmitted sequence for current i_ssb and n_hf
-        cd_t cumul = {0};
-        for (int i = pbch_initial_symbol; i < pbch_initial_symbol + 3; i++) {
-          c32_t meas = nr_pbch_dmrs_correlation(frame_parms,
-                                                i,
-                                                i - pbch_initial_symbol,
-                                                search_params.sss_res.nid_cell,
-                                                search_params.ssb_start_subcarrier,
-                                                nr_gold_pbch(frame_parms->Lmax, search_params.sss_res.nid_cell, hf, l),
-                                                rxdataF[i]);
-          csum(cumul, cumul, meas);
-        }
-        double tmp = squaredMod(cumul);
-        if (metric < tmp) {
-          metric = tmp;
-        }
-      }
-    }
-    cell_detected = metric > NR_PBCH_DMRS_METRIC_FLOOR ? true : false;
-  }
+  bool cell_detected = nr_search_ssb_common(&search_params);
 
   if (cell_detected) {
     nr_neighboring_cell->Nid_cell = search_params.sss_res.nid_cell;
@@ -317,8 +410,10 @@ static bool search_neighboring_cell(UE_nr_rxtx_proc_t *proc,
           search_params.pss_res.avg);
 
     // Update search window
-    neighboring_cell_info->pss_search_start = search_params.pss_res.pos - 16;
-    neighboring_cell_info->pss_search_length = 32 + frame_parms->ofdm_symbol_size;
+    update_pss_search_window(neighboring_cell_info,
+                             search_params.pss_res.pos,
+                             frame_parms->samples_per_slot_wCP,
+                             frame_parms->ofdm_symbol_size);
     neighboring_cell_info->ssb_slot = proc->nr_slot_rx;
   }
 
@@ -375,16 +470,15 @@ static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
   }
 
   __attribute__((aligned(32))) c16_t rxdataF_tmp[frame_parms->nb_antennas_rx][frame_parms->samples_per_slot_wCP];
-  uint8_t sss_symbol = SSS_SYMBOL_NB - PSS_SYMBOL_NB;
-  nr_slot_fep(NULL, frame_parms, 0, 0, 0, rxdataF_tmp, link_type_dl, ssb_time_offset, (c16_t **)rxdata);
-  nr_slot_fep(NULL, frame_parms, 0, 0, sss_symbol, rxdataF_tmp, link_type_dl, ssb_time_offset, (c16_t **)rxdata);
-  /* TODO: Once symbol based PDSCH proc is implemented, nr_slot_fep() will use
-  the new rxdataF buffer format so the following memcpy can be removed. */
-  for (int aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++) {
-    memcpy(rxdataF[0][aarx], &rxdataF_tmp[aarx][0], sizeof(c16_t) * frame_parms->ofdm_symbol_size);
-    memcpy(rxdataF[sss_symbol][aarx],
-           &rxdataF_tmp[aarx][sss_symbol * frame_parms->ofdm_symbol_size],
-           sizeof(c16_t) * frame_parms->ofdm_symbol_size);
+  // All SSB symbols: PBCH (1..3) is needed for the DM-RS check below
+  for (int symb = 0; symb < NR_N_SYMBOLS_SSB; symb++) {
+    nr_slot_fep(NULL, frame_parms, 0, 0, symb, rxdataF_tmp, link_type_dl, ssb_time_offset, (c16_t **)rxdata);
+    /* TODO: Once symbol based PDSCH proc is implemented, nr_slot_fep() will use
+    the new rxdataF buffer format so the following memcpy can be removed. */
+    for (int aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++)
+      memcpy(rxdataF[symb][aarx],
+             &rxdataF_tmp[aarx][symb * frame_parms->ofdm_symbol_size],
+             sizeof(c16_t) * frame_parms->ofdm_symbol_size);
   }
 
   nr_sss_params_t p_sss = (nr_sss_params_t){.nb_antennas_rx = frame_parms->nb_antennas_rx,
@@ -403,12 +497,24 @@ static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
     return false;
   }
 
+  // PSS/SSS of a known PCI also match on another cell's SSB (e.g. the serving one) when that PCI is absent
+  const nr_ssb_search_params_t dmrs_params = {.ssb_start_subcarrier = frame_parms->ssb_start_subcarrier,
+                                              .rxdataF = rxdataF,
+                                              .pss_res = pss_res,
+                                              .sss_res = res};
+  if (!neighbor_pbch_dmrs_check(&dmrs_params, frame_parms)) {
+    if (neighboring_cell_info->valid_meas)
+      neighboring_cell_info->consec_fail++;
+    LOG_D(NR_PHY, "Known PCI PBCH DM-RS check failed for PCI=%d, consec_fail=%d\n", known_pci, neighboring_cell_info->consec_fail);
+    return false;
+  }
+
   LOG_D(NR_PHY, "Known PCI validation completed for PCI=%d\n", known_pci);
   nr_neighboring_cell->is_candidate = false;
   neighboring_cell_info->consec_fail = 0;
   neighboring_cell_info->valid_meas = true;
-  neighboring_cell_info->pss_search_start += pss_res.pos - 16;
-  neighboring_cell_info->pss_search_length = 32 + frame_parms->ofdm_symbol_size;
+  int pss_abs_pos = neighboring_cell_info->pss_search_start + pss_res.pos;
+  update_pss_search_window(neighboring_cell_info, pss_abs_pos, frame_parms->samples_per_slot_wCP, frame_parms->ofdm_symbol_size);
   neighboring_cell_info->ssb_slot = slot;
 
   return true;
@@ -498,6 +604,24 @@ static void search_new_neighboring_cell(UE_nr_rxtx_proc_t *proc, PHY_VARS_NR_UE 
   }
 }
 
+// A known neighbor is due for measurement in its SSB slot once its own measurement period has elapsed. The period is per
+// cell: neighbors have SSBs in different slots, and a period shared by all would keep landing on the same slot.
+bool nr_neighbor_meas_due(const PHY_VARS_NR_UE *ue, int cell_idx, int frame, int slot)
+{
+  const fapi_nr_neighboring_cell_t *cell = &ue->nrUE_config.meas_config.nr_neighboring_cell[cell_idx];
+  if (cell->active == 0 || cell->Nid_cell == (uint16_t)-1 || cell->Nid_cell == ue->frame_parms.Nid_cell)
+    return false;
+  const neighboring_cell_info_t *info = &ue->measurements.neighboring_cell_info[cell_idx];
+  if (info->pss_search_length != 0 && info->ssb_slot != -1 && info->ssb_slot != slot)
+    return false;
+  if (info->last_meas_slot < 0)
+    return true;
+  const int spf = ue->frame_parms.slots_per_frame;
+  const int cycle = 1024 * spf;
+  const int now = frame * spf + slot;
+  return (now - info->last_meas_slot + cycle) % cycle >= NR_UE_MEAS_PERIOD_MS * spf / 10;
+}
+
 static void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_NR_UE *ue, c16_t **rxdata)
 {
   // Generate PSS time-domain sequences once for all neighbor cells
@@ -514,6 +638,7 @@ static void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_N
   const uint32_t rxdataF_sz = frame_parms->ofdm_symbol_size;
   __attribute__((aligned(32))) c16_t rxdataF[NR_N_SYMBOLS_SSB][frame_parms->nb_antennas_rx][rxdataF_sz];
 
+  const int now = proc->frame_rx * frame_parms->slots_per_frame + proc->nr_slot_rx;
   for (int cell_idx = 0; cell_idx < NUMBER_OF_NEIGHBORING_CELLS_MAX; cell_idx++) {
     fapi_nr_neighboring_cell_t *neighbor_cell = &ue->nrUE_config.meas_config.nr_neighboring_cell[cell_idx];
     if (neighbor_cell->active == 0 || neighbor_cell->Nid_cell == (uint16_t)-1 || neighbor_cell->Nid_cell == frame_parms->Nid_cell) {
@@ -526,10 +651,14 @@ static void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_N
       neighboring_cell_info->ssb_slot = -1;
     }
 
-    if (neighboring_cell_info->ssb_slot != -1 && neighboring_cell_info->ssb_slot != proc->nr_slot_rx)
+    if (!nr_neighbor_meas_due(ue, cell_idx, proc->frame_rx, proc->nr_slot_rx))
       continue;
 
     if (!validate_known_pci(frame_parms, neighbor_cell, neighboring_cell_info, rxdata, rxdataF, pssTime, proc->nr_slot_rx)) {
+      // An unconfirmed candidate may have been tried in a frame without its SSB (SSB period > 10 ms): retry in its next
+      // SSB slot instead of after a whole period, which would land on the same frame parity again
+      if (neighboring_cell_info->valid_meas)
+        neighboring_cell_info->last_meas_slot = now;
       if (neighboring_cell_info->consec_fail >= NEIGHBOR_CELL_MAX_CONSECUTIVE_FAILURES) {
         if (neighbor_cell->is_candidate) {
           LOG_D(NR_PHY, "Neighbor cell confirmation failed for candidate with PCI=%d\n", neighbor_cell->Nid_cell);
@@ -555,6 +684,7 @@ static void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_N
 
     // Send SS measurements to RRC directly
     send_neighbor_cell_meas(ue, proc, neighbor_cell->Nid_cell, neighboring_cell_info->ssb_rsrp_dBm);
+    neighboring_cell_info->last_meas_slot = now;
   }
 }
 
