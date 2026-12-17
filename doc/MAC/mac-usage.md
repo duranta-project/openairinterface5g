@@ -32,7 +32,7 @@ The current policies infer the MCS to be used from an SNR via
 `get_mcs_from_SINRx10()`, where SNR is estimated based on a measured SNR and a
 SNR offset (`delta_olla`) based on HARQ and computed through the outer-loop
 link adaptation (OLLA) algorithm. OLLA considers a target block error rate for
-HARQ retransmissions. For an ACK (NACK), the SNR offset is increased (reduced)
+the first HARQ round. For an ACK (NACK) of a first round, the SNR offset is increased (reduced)
 where the increase/decrease ratio is governed by the target BLER. Simply put,
 the measured SNR might not truly reflect achievable MCS, such that many ACKs
 (NACKs) will increase (decrease) the SNR offset such that the MCS from SNR+SNR
@@ -277,8 +277,8 @@ In the `MACRLCs` section of the gNB/DU configuration file:
 * `pusch_FailureThres` (default 10): number of DTX on PUSCH after which
   scheduler declares UE in radio link failure and moves it to "out-of-sync
   state"
-* `dl_bler_target` (default 0.1): target for BLER (number of retransmissions
-  over all [initial, retx] transmissions) to steer MCS selection
+* `dl_bler_target` (default 0.1): target for the BLER of the first
+  transmission (retransmissions are not counted) to steer MCS selection
 * `dl_bler_step` (default 0.2): OLLA step size in dB: the SNR offset is reduced
   by this value on each NACK, and increased by
   `dl_bler_step * dl_bler_target / (1 - dl_bler_target)` on each ACK

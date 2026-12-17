@@ -748,19 +748,19 @@ static void handle_nr_ul_harq(nr_cell_sched_t *cell, NR_UE_info_t *UE, rnti_t rn
   DevAssert(harq->is_waiting);
   harq->feedback_slot = -1;
   harq->is_waiting = false;
+  // link adaptation targets the BLER of the first round, see handle_dl_harq()
+  if (harq->round == 0)
+    (!crc_status ? olla_ack : olla_nack)(&cell->ul_bler, &sched_ctrl->ul_olla_stats);
   if (!crc_status) {
     finish_nr_ul_harq(sched_ctrl, harq_pid);
     LOG_D(NR_MAC, "Ulharq id %d crc passed for RNTI %04x\n", harq_pid, rnti);
-    olla_ack(&cell->ul_bler, &sched_ctrl->ul_olla_stats);
   } else if (harq->round >= cell->ul_bler.harq_round_max  - 1) {
     abort_nr_ul_harq(UE, harq_pid);
     LOG_D(NR_MAC, "RNTI %04x: Ulharq id %d crc failed in all rounds\n", rnti, harq_pid);
-    olla_nack(&cell->ul_bler, &sched_ctrl->ul_olla_stats);
   } else {
     harq->round++;
     LOG_D(NR_MAC, "Ulharq id %d crc failed for RNTI %04x\n", harq_pid, rnti);
     id_list_push_back(&sched_ctrl->retrans_ul_harq, harq_pid);
-    olla_nack(&cell->ul_bler, &sched_ctrl->ul_olla_stats);
   }
 }
 

@@ -756,20 +756,20 @@ static void handle_dl_harq(nr_cell_sched_t *cell, NR_UE_info_t * UE, int8_t harq
   NR_UE_harq_t *harq = &sched_ctrl->harq_processes[harq_pid];
   harq->feedback_slot = -1;
   harq->is_waiting = false;
+  // link adaptation targets the BLER of the first round: a retransmission passes even if the MCS is too high
+  if (harq->round == 0)
+    (success ? olla_ack : olla_nack)(&cell->dl_bler, &sched_ctrl->dl_olla_stats);
   if (success) {
     if (harq->sched_pdsch.action)
       harq->sched_pdsch.action(cell, UE);
     finish_nr_dl_harq(sched_ctrl, harq_pid);
-    olla_ack(&cell->dl_bler, &sched_ctrl->dl_olla_stats);
   } else if (harq->round >= harq_round_max - 1) {
     abort_nr_dl_harq(UE, harq_pid);
     LOG_D(NR_MAC, "retransmission error for UE %04x (total %"PRIu64")\n", UE->rnti, UE->mac_stats.dl.errors);
-    olla_nack(&cell->dl_bler, &sched_ctrl->dl_olla_stats);
   } else {
     LOG_D(PHY,"NACK for: pid %d, ue %04x\n",harq_pid, UE->rnti);
     id_list_push_back(&sched_ctrl->retrans_dl_harq, harq_pid);
     harq->round++;
-    olla_nack(&cell->dl_bler, &sched_ctrl->dl_olla_stats);
   }
 }
 
