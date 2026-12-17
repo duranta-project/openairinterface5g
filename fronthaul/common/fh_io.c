@@ -277,6 +277,8 @@ int fh_io_send(fh_io_t *io, struct rte_mbuf **mbufs, uint32_t num_mbufs)
 
 int fh_io_run(fh_io_t *io, unsigned int worker_lcore)
 {
+  // Tick from now, not from fh_io_init()
+  fh_timer_restart(&io->timer);
   return rte_eal_remote_launch(fh_recv_run, &io->recv, worker_lcore);
 }
 
