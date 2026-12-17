@@ -94,6 +94,7 @@ struct ocsdr_state {
   unsigned      hw_ch  = 1;
   unsigned      bs     = 0;  // sample times per block
   std::atomic<bool> running{false};
+  bool          sfp_stopped = false; // 10G transmitter stopped by ocsdr_init, to restart in ocsdr_end
 
   // receive
   const int16_t *rx_block = nullptr;
@@ -550,6 +551,10 @@ static void ocsdr_end(openair0_device_t *device)
   if (s->dev != nullptr) {
     ocsdr_tx_gate(s->dev, false, 0, 0, 0);
     ocsdr_rf_frontend(s->dev, false, 0.0);
+#ifdef OCSDR_CAP_SFP_OFF
+    if (s->sfp_stopped)
+      ocsdr_sfp_tx(s->dev, true);
+#endif
     ocsdr_close(s->dev);
   }
   delete s;
@@ -652,6 +657,15 @@ extern "C" int device_init(openair0_device_t *device, openair0_config_t *openair
     delete s;
     return -1;
   }
+#ifdef OCSDR_CAP_SFP_OFF
+  // the 10G output adds noise on the TRX1 receive path, and samples go over PCIe here
+  if (s->args.host.empty() && (ocsdr_hwctrl(s->dev) & OCSDR_HWCTRL_SFP_TXEN)) {
+    s->sfp_stopped = ocsdr_sfp_tx(s->dev, false) == 0;
+    LOG_I(HW,
+          "ocsdr: 10G transmitter %s\n",
+          s->sfp_stopped ? "stopped while PCIe is in use" : "left on: not supported by this FPGA image");
+  }
+#endif
   if (s->args.frontend) {
     if (ocsdr_rf_frontend(s->dev, true, s->args.rx_atten) != 0)
       LOG_E(HW, "ocsdr: cannot set the RF front end\n");
