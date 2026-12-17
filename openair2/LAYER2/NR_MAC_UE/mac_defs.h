@@ -129,6 +129,12 @@
 #define PRACH_MASK_INDEX                54
 #define RESERVED_NR_DCI                 55
 
+// RA backoff limit in slots when no Backoff Indicator was received from the gNB.
+// TS 38.321 5.1.4 gives PREAMBLE_BACKOFF = 0, an immediate retry: the UEs that collided then retry together at each
+// RACH occasion. With the OAI gNB (one detected preamble per occasion, PRACH noise level rising with the RACH load)
+// this blocks the random access of many UEs. Not 3GPP compliant: the backoff is drawn in [0, NO_GNB_RA_BACKOFF_LIMIT]
+#define NO_GNB_RA_BACKOFF_LIMIT 200
+
 // Define the UE L2 states with X-Macro
 #define NR_UE_L2_STATES \
   UE_STATE(UE_NOT_SYNC) \
