@@ -77,6 +77,18 @@ int32_t LDPCdecoder(t_nrLDPC_dec_params* p_decParams,
     return numIter;
 }
 
+// A zero LLR gives no preference between the two bit values, but the hard decision selects zero.
+static inline bool nrLDPC_ambiguous_zero_block(const int8_t* llr, int Kprime)
+{
+  bool undecided = false;
+  for (int i = 0; i < Kprime; i++) {
+    if (llr[i] < 0)
+      return false;
+    undecided |= llr[i] == 0;
+  }
+  return undecided;
+}
+
 /**
    \brief PerformsnrLDPC decoding of one code block
    \param p_llr Input LLRs
@@ -208,11 +220,20 @@ static inline uint32_t nrLDPC_decoder_core(int8_t* p_llr,
               nrLDPC_llr2bitPacked(p_out, p_llrOut, numLLR);
             else // if (outMode == nrLDPC_outMode_BITINT8)
               nrLDPC_llr2bit(p_out, p_llrOut, numLLR);
-            if (p_decParams->check_crc((uint8_t*)p_out, p_decParams->Kprime, p_decParams->crc_type)) {
+            bool success = p_decParams->check_crc(p_out, p_decParams->Kprime, p_decParams->crc_type);
+            // After a missed transmission, a retransmission may carry only parity bits.
+            // An all-zero block passes the CRC, so check that the parity bits agree before accepting it.
+            if (success && outMode != nrLDPC_outMode_LLRINT8 && nrLDPC_ambiguous_zero_block(p_llrOut, p_decParams->Kprime)) {
+              NR_LDPC_PROFILER_DETAIL(p_profiler, start_meas(&p_profiler->cnProcPc));
+              success = BG == 1 ? nrLDPC_cnProcPc_BG1(p_lut, cnProcBuf, cnProcBufRes, Z) == 0
+                                : nrLDPC_cnProcPc_BG2(p_lut, cnProcBuf, cnProcBufRes, Z) == 0;
+              NR_LDPC_PROFILER_DETAIL(p_profiler, stop_meas(&p_profiler->cnProcPc));
+            }
+            if (success) {
               LOG_D(PHY, "Segment CRC OK, exiting LDPC decoder\n");
               break;
             } else {
-              LOG_D(PHY, "Segment CRC NOK, Kprime %d, BG %d, Z %d\n", p_decParams->Kprime, BG, Z);
+              LOG_D(PHY, "Segment not decoded, Kprime %d, BG %d, Z %d\n", p_decParams->Kprime, BG, Z);
             }
           }
         }
