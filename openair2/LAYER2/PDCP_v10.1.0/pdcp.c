@@ -1695,7 +1695,8 @@ rrc_pdcp_config_asn1_req(const protocol_ctxt_t *const  ctxt_pP,
         h_defaultDRB_rc = hashtable_get(pdcp_coll_p, key_defaultDRB, (void **)&pdcp_p);
 
         if (h_defaultDRB_rc == HASH_TABLE_OK) {
-          h_defaultDRB_rc = hashtable_remove(pdcp_coll_p, key_defaultDRB, pdcp_free);
+          // same entity as the DRB freed above
+          h_defaultDRB_rc = hashtable_remove(pdcp_coll_p, key_defaultDRB, NULL);
         } else {
           LOG_E(PDCP, PROTOCOL_CTXT_FMT" PDCP REMOVE FAILED default DRB\n", PROTOCOL_CTXT_ARGS(ctxt_pP));
         }
