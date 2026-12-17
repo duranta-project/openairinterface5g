@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: LicenseRef-CSSL-1.0 -->
 
-<!-- Xn handover, rfsim, 5x ping-pong between two gNBs (CU-CP/CU-UP/DU), Open5GS 5GC -->
+<!-- Xn handover, rfsim, 10x ping-pong between two gNBs (CU-CP/CU-UP/DU), Open5GS 5GC.
+     HOP 6-10 are ping-only, to run the NCC past its 7 -> 0 wrap. -->
 
 <testCaseList>
   <htmlTabName>SA TDD Xn Handover</htmlTabName>
@@ -288,6 +289,171 @@
     <desc>HOP 5 - UE (1) connected to DU-PCI 1?</desc>
     <node>localhost</node>
     <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.180 9090 | grep "1234"</command>
+  </testCase>
+
+  <!-- HOP 6: gNB-1 -> gNB-0 -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 6 - Trigger Xn Handover gNB-1 -> gNB-0</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_xn_ho 0,1 | ncat 192.168.71.180 9090</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 6 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HOP 6 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 3 -i 0.25 -w10</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 6 - UE (1) connected to DU-PCI 0?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.150 9090 | grep "3584"</command>
+  </testCase>
+
+  <!-- HOP 7: gNB-0 -> gNB-1 -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 7 - Trigger Xn Handover gNB-0 -> gNB-1</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_xn_ho 1,1 | ncat 192.168.71.150 9090</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 7 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HOP 7 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 3 -i 0.25 -w10</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 7 - UE (1) connected to DU-PCI 1?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.180 9090 | grep "1234"</command>
+  </testCase>
+
+  <!-- HOP 8: gNB-1 -> gNB-0 -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 8 - Trigger Xn Handover gNB-1 -> gNB-0</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_xn_ho 0,1 | ncat 192.168.71.180 9090</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 8 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HOP 8 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 3 -i 0.25 -w10</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 8 - UE (1) connected to DU-PCI 0?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.150 9090 | grep "3584"</command>
+  </testCase>
+
+  <!-- HOP 9: gNB-0 -> gNB-1 -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 9 - Trigger Xn Handover gNB-0 -> gNB-1</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_xn_ho 1,1 | ncat 192.168.71.150 9090</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 9 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HOP 9 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 3 -i 0.25 -w10</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 9 - UE (1) connected to DU-PCI 1?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.180 9090 | grep "1234"</command>
+  </testCase>
+
+  <!-- HOP 10: gNB-1 -> gNB-0 -->
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 10 - Trigger Xn Handover gNB-1 -> gNB-0</desc>
+    <node>localhost</node>
+    <command>echo ci trigger_xn_ho 0,1 | ncat 192.168.71.180 9090</command>
+  </testCase>
+
+  <testCase>
+    <class>IdleSleep</class>
+    <desc>HOP 10 - Sleep</desc>
+    <idle_sleep_time_in_sec>2</idle_sleep_time_in_sec>
+  </testCase>
+
+  <testCase>
+    <class>Ping</class>
+    <desc>HOP 10 - Ping NR-UE from ext-dn</desc>
+    <id>rfsim5g_ext_dn</id>
+    <node>localhost</node>
+    <svr_id>rfsim5g_ue</svr_id>
+    <svr_node>localhost</svr_node>
+    <ping_args>-c 3 -i 0.25 -w10</ping_args>
+    <ping_packetloss_threshold>5</ping_packetloss_threshold>
+  </testCase>
+
+  <testCase>
+    <class>Custom_Command</class>
+    <desc>HOP 10 - UE (1) connected to DU-PCI 0?</desc>
+    <node>localhost</node>
+    <command>echo ci fetch_du_by_ue_id | ncat 192.168.71.150 9090 | grep "3584"</command>
   </testCase>
 
   <testCase>

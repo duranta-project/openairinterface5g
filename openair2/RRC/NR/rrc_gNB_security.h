@@ -13,4 +13,8 @@
 NR_CipheringAlgorithm_t rrc_gNB_select_ciphering(const gNB_RRC_INST *rrc, uint16_t algorithms);
 e_NR_IntegrityProtAlgorithm rrc_gNB_select_integrity(const gNB_RRC_INST *rrc, uint16_t algorithms);
 
+/* Derive the KgNB* for the cell (pci, ssb_arfcn) into kgnb_star, which may be UE->kgnb.
+ * Returns the NCC to send to the UE and to associate with kgnb_star once it is in use. */
+int8_t rrc_gNB_derive_kgnb_star(const gNB_RRC_UE_t *UE, uint16_t pci, uint32_t ssb_arfcn, uint8_t kgnb_star[32]);
+
 #endif /* RRC_GNB_SECURITY_H_ */
