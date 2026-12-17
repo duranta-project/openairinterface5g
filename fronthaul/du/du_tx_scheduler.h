@@ -24,6 +24,9 @@ typedef struct {
 
 typedef void *(*du_tx_alloc_func_t)(void *io_controller);
 typedef void (*du_tx_send_func_t)(void *io_controller, struct rte_mbuf **mbufs, uint32_t num_mbufs);
+// Called on the symbol tick with each UL C-Plane message just before it is sent, eCPRI header
+// first; the message must not be changed.
+typedef void (*du_tx_cplane_sent_func_t)(void *user_data, const struct rte_mbuf *cplane);
 
 void *init_du_tx_scheduler(int numerology,
                            int num_prb,
@@ -39,7 +42,9 @@ void *init_du_tx_scheduler(int numerology,
                            struct xran_eaxcid_config eaxcid_config,
                            du_tx_alloc_func_t alloc_func,
                            du_tx_send_func_t send_func,
-                           void *io_controller);
+                           void *io_controller,
+                           du_tx_cplane_sent_func_t cplane_sent_func,
+                           void *cplane_sent_user_data);
 
 void cleanup_du_tx_scheduler(void *context);
 
@@ -52,8 +57,8 @@ void du_tx_handle_absolute_symbol_tick(void *context, uint64_t absolute_symbol);
 // build the packets on the calling thread and queue them for their T1a send symbols; the symbol tick
 // only transmits them. They return false, and count why, when nothing was queued.
 
-// The DL C-Plane and U-Plane packets of one symbol, as one batch: the C-Plane first, the U-Plane
-// never before it.
+// The DL C-Plane and U-Plane packets of one symbol, as one batch: every U-Plane packet goes after the
+// C-Plane of its antenna, or not at all.
 // txdataF: one buffer per antenna, each holding the full num_prb worth of frequency-domain IQ.
 // sections: the PRB-group/beam list for this symbol, the same for every antenna.
 bool du_tx_schedule_dl(void *context,
@@ -79,6 +84,7 @@ typedef struct {
   uint64_t tx_late; // reached the transmitter after its send symbol had been sent
   uint64_t send_queue_full; // send symbol's bucket full
   uint64_t intake_full; // intake ring full
+  uint64_t uplane_without_cplane; // U-Plane dropped because the C-Plane announcing it was
   uint64_t invalid_request; // RU port out of range, or PRBs beyond the carrier
 } du_tx_scheduler_stats_t;
 
