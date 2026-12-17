@@ -14,3 +14,7 @@ endif()
 add_subdirectory(common)
 add_subdirectory(oru)
 add_subdirectory(du)
+
+if (ENABLE_TESTS)
+    add_subdirectory(tests)
+endif()
