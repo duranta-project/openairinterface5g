@@ -7,7 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdarg.h>
+#include <stdbool.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "debug.h"
@@ -120,9 +122,13 @@ typedef struct {
   uint8_t first_subframe_ind;
 
   // timing information recevied from the vnf
-  uint8_t timing_window;
+  uint16_t timing_window;
   uint8_t timing_info_mode;
   uint8_t timing_info_period;
+  uint32_t dl_tti_timing_offset;
+  uint32_t ul_tti_timing_offset;
+  uint32_t ul_dci_timing_offset;
+  uint32_t tx_data_timing_offset;
 
 } phy_info;
 
@@ -994,7 +1000,22 @@ int nr_config_request(nfapi_pnf_config_t *config, nfapi_pnf_phy_config_t *phy, n
     phy_info->timing_info_mode = 0;
     printf("NO timing info mode provided\n");
   }
-  // TODO: Read the P7 message offset values
+  if (req->nfapi_config.dl_tti_timing_offset.tl.tag == NFAPI_NR_NFAPI_DL_TTI_TIMING_OFFSET) {
+    phy_info->dl_tti_timing_offset = req->nfapi_config.dl_tti_timing_offset.value;
+    num_tlv++;
+  }
+  if (req->nfapi_config.ul_tti_timing_offset.tl.tag == NFAPI_NR_NFAPI_UL_TTI_TIMING_OFFSET) {
+    phy_info->ul_tti_timing_offset = req->nfapi_config.ul_tti_timing_offset.value;
+    num_tlv++;
+  }
+  if (req->nfapi_config.ul_dci_timing_offset.tl.tag == NFAPI_NR_NFAPI_UL_DCI_TIMING_OFFSET) {
+    phy_info->ul_dci_timing_offset = req->nfapi_config.ul_dci_timing_offset.value;
+    num_tlv++;
+  }
+  if (req->nfapi_config.tx_data_timing_offset.tl.tag == NFAPI_NR_NFAPI_TX_DATA_TIMING_OFFSET) {
+    phy_info->tx_data_timing_offset = req->nfapi_config.tx_data_timing_offset.value;
+    num_tlv++;
+  }
   if (req->nfapi_config.timing_info_period.tl.tag == NFAPI_NR_NFAPI_TIMING_INFO_PERIOD_TAG) {
     printf("timing info period provided value:%d\n", req->nfapi_config.timing_info_period.value);
     phy_info->timing_info_period = req->nfapi_config.timing_info_period.value;
@@ -1656,10 +1677,13 @@ int nr_start_request(nfapi_pnf_config_t *config, nfapi_pnf_phy_config_t *phy, nf
   p7_config->subframe_buffer_size = phy_info->timing_window;
   p7_config->slot_buffer_size = phy_info->timing_window; // TODO: check if correct for NR
   printf("subframe_buffer_size configured using phy_info->timing_window:%d\n", phy_info->timing_window);
+  // Reset timing info defaults from nfapi_pnf_p7_config_create, use VNF config values instead
+  p7_config->timing_info_mode_periodic = 0;
+  p7_config->timing_info_mode_aperiodic = 0;
+  p7_config->timing_info_period = phy_info->timing_info_period;
 
   if (phy_info->timing_info_mode & 0x1) {
     p7_config->timing_info_mode_periodic = 1;
-    p7_config->timing_info_period = phy_info->timing_info_period;
   }
 
   if (phy_info->timing_info_mode & 0x2) {
@@ -1748,6 +1772,11 @@ int nr_start_request(nfapi_pnf_config_t *config, nfapi_pnf_phy_config_t *phy, nf
   DevAssert(scs->tl.tag == NFAPI_NR_CONFIG_SCS_COMMON_TAG);
   pnf_p7_t* pnf_p7 = (pnf_p7_t*)(p7_config);
   pnf_p7->mu = scs->value;
+  pnf_p7->timing_window = phy_info->timing_window;
+  pnf_p7->dl_tti_timing_offset = phy_info->dl_tti_timing_offset;
+  pnf_p7->ul_tti_timing_offset = phy_info->ul_tti_timing_offset;
+  pnf_p7->ul_dci_timing_offset = phy_info->ul_dci_timing_offset;
+  pnf_p7->tx_data_timing_offset = phy_info->tx_data_timing_offset;
 
   // Need to wait for main thread to create RU structures
   while (config_sync_var < 0) {
@@ -1779,7 +1808,6 @@ int nr_start_request(nfapi_pnf_config_t *config, nfapi_pnf_phy_config_t *phy, nf
 #ifndef ENABLE_WLS
   printf("[PNF] Sending PNF_START_RESP\n");
   nfapi_nr_send_pnf_start_resp(config, p7_config->phy_id);
-  printf("[PNF] Sending first P7 slot indication\n");
 #endif
 
   return 0;
@@ -2298,21 +2326,38 @@ void oai_subframe_ind(uint16_t sfn, uint16_t sf) {
   }
 }
 
-#define SLOT_DURATION 800 // in microseconds
 static void maybe_slow_down_pnf(int mu)
 {
-  /* uses a usleep to wait for approximately the same time period (300 us) */
-  static struct timespec last_execution = {0};
-  struct timespec current_execution;
-  clock_gettime(CLOCK_REALTIME, &current_execution);
-  // Calculate elapsed time since last execution
-  long elapsed_time = (current_execution.tv_sec - last_execution.tv_sec) * 1000000; // Convert seconds to microseconds
-  elapsed_time += (current_execution.tv_nsec - last_execution.tv_nsec) / 1000; // Convert nanoseconds to microseconds
-  int duration = SLOT_DURATION >> mu;
-  if (elapsed_time < duration)
-    usleep(duration - elapsed_time);
-  // Update last_execution time
-  last_execution = current_execution;
+  static bool initialized;
+  static struct timespec next_slot;
+
+  AssertFatal(mu >= 0 && mu <= 4, "Invalid numerology %d\n", mu);
+
+  struct timespec now;
+  AssertFatal(clock_gettime(CLOCK_MONOTONIC, &now) == 0, "clock_gettime() failed: %s\n", strerror(errno));
+  if (!initialized) {
+    next_slot = now;
+    initialized = true;
+    return;
+  }
+
+  next_slot.tv_nsec += 1000000L >> mu;
+  if (next_slot.tv_nsec >= 1000000000L) {
+    next_slot.tv_sec++;
+    next_slot.tv_nsec -= 1000000000L;
+  }
+
+  if (now.tv_sec > next_slot.tv_sec || (now.tv_sec == next_slot.tv_sec && now.tv_nsec >= next_slot.tv_nsec))
+    return;
+
+  int ret;
+  do {
+    ret = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next_slot, NULL);
+  } while (ret == EINTR);
+  if (ret != 0) {
+    LOG_E(PHY, "RFsim PNF pacing sleep failed: %s\n", strerror(ret));
+    AssertFatal(clock_gettime(CLOCK_MONOTONIC, &next_slot) == 0, "clock_gettime() failed: %s\n", strerror(errno));
+  }
 }
 
 int handle_nr_slot_ind(const nfapi_nr_slot_indication_scf_t *ind, NR_Sched_Rsp_t *sched_resp)
@@ -2322,28 +2367,20 @@ int handle_nr_slot_ind(const nfapi_nr_slot_indication_scf_t *ind, NR_Sched_Rsp_t
   int mu = _this->mu;
 
   if (IS_SOFTMODEM_RFSIM) {
-    // RFsim can run faster than realtime. However, we need to give the VNF
-    // some time to send an answer, so the PNF can run faster than realtime,
-    // but it should not too much. This function will "maybe" slow down, up to
-    // a slot length
+    // Pace RFsim to the NR slot duration so the PNF does not outrun the VNF.
     maybe_slow_down_pnf(mu);
   }
 
-    //send VNF slot indication, which is aligned with TX thread, so that it can call the scheduler
-    //we give four additional slots (2ms) which should be enough time for the VNF to
-    //answer
-#ifndef ENABLE_WLS
-  int slot_ahead = 2 << mu;
-#else
-  int slot_ahead = 1 << mu;
-#endif
+  int ret = 0;
+#ifndef ENABLE_SOCKET
+  const int slot_ahead = 2 << mu;
   uint16_t sfn_tx = ind->sfn;
   uint16_t slot_tx = ind->slot;
-  sfnslot_add_slot(mu, &sfn_tx, &slot_tx, slot_ahead); // modify: do in place
+  sfnslot_add_slot(mu, &sfn_tx, &slot_tx, slot_ahead);
 
-  // printf("send slot indication for sfn/slot:%4d.%2d current:%4d.%2d\n", sfn_tx, slot_tx, sfn, slot);
   nfapi_nr_slot_indication_scf_t reind = {.header = ind->header, .sfn = sfn_tx, .slot = slot_tx};
-  int ret = oai_nfapi_nr_slot_indication(&reind);
+  ret = oai_nfapi_nr_slot_indication(&reind);
+#endif
 
   // copy data from appropriate p7 slot buffers into channel structures for PHY processing
   nfapi_pnf_p7_get_msgs(config,
@@ -2443,4 +2480,3 @@ int oai_nfapi_nr_rach_indication(const nfapi_nr_rach_indication_t *ind)
 {
   return nfapi_pnf_p7_nr_rach_ind(p7_config_g, ind);
 }
-
