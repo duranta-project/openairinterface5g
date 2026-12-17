@@ -356,6 +356,8 @@ int main(int argc, char **argv)
       mac->dl_frequency = ru->cell[0].rf_frequency;
 
       UE_CC->sl_mode = get_softmodem_params()->sl_mode;
+      if (UE_CC->sl_mode)
+        UE_CC->sl = calloc_or_fail(1, sizeof(*UE_CC->sl));
       init_nr_ue_vars(UE_CC, inst);
 
       if (UE_CC->sl_mode) {
@@ -368,7 +370,7 @@ int main(int argc, char **argv)
         mac->if_module->sl_phy_config_request(phycfg);
         // Derive sl_frame_params (N_RB_SL, ofdm_symbol_size, nb_antennas_tx ...) from sl_config
         // before HARQ buffer allocation and PHY signal init.
-        sl_nr_ue_phy_params_t *sl_phy = &UE_CC->SL_UE_PHY_PARAMS;
+        sl_nr_ue_phy_params_t *sl_phy = &UE_CC->sl->phy;
         nr_init_frame_parms_ue_sl(&sl_phy->sl_frame_params,
                                   &sl_phy->sl_config,
                                   get_softmodem_params()->threequarter_fs,

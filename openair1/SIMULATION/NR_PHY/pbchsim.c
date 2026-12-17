@@ -546,7 +546,7 @@ int main(int argc, char **argv)
                    &rxdataF[0][i * frame_parms->ofdm_symbol_size],
                    sizeof(c16_t) * frame_parms->ofdm_symbol_size);
             nr_pbch_channel_estimation(frame_parms,
-                                       &UE->SL_UE_PHY_PARAMS,
+                                       NULL,
                                        dl_ch_estimates[aarx],
                                        &proc,
                                        i - (UE->symbol_offset + 1),

@@ -60,7 +60,7 @@ static const int16_t idft12_im[12][12] = {{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 int8_t nr_ue_decode_psfch0(PHY_VARS_NR_UE *ue,
                           int frame,
                           int slot,
-                          c16_t rxdataF[][ue->SL_UE_PHY_PARAMS.sl_frame_params.samples_per_slot_wCP],
+                          c16_t rxdataF[][ue->sl->phy.sl_frame_params.samples_per_slot_wCP],
                           const sl_nr_tx_rx_config_psfch_pdu_t *psfch_pdu) {
   int8_t ack_nack_rcvd = -1;
   nfapi_nr_pucch_pdu_t pucch_pdu = {0};
@@ -77,7 +77,7 @@ int8_t nr_ue_decode_psfch0(PHY_VARS_NR_UE *ue,
   pucch_pdu.initial_cyclic_shift = psfch_pdu->initial_cyclic_shift;
   pucch_pdu.bit_len_harq = psfch_pdu->bit_len_harq;
   pucch_pdu.sr_flag = 0;
-  pucch_pdu.subcarrier_spacing = ue->SL_UE_PHY_PARAMS.sl_frame_params.numerology_index;
+  pucch_pdu.subcarrier_spacing = ue->sl->phy.sl_frame_params.numerology_index;
   ack_nack_rcvd = nr_ue_decode_pucch0(ue,
                                       frame,
                                       slot,
@@ -90,11 +90,11 @@ int8_t nr_ue_decode_psfch0(PHY_VARS_NR_UE *ue,
 int8_t nr_ue_decode_pucch0(PHY_VARS_NR_UE *ue,
                           int frame,
                           int slot,
-                          c16_t rxdataF[][ue->SL_UE_PHY_PARAMS.sl_frame_params.samples_per_slot_wCP],
+                          c16_t rxdataF[][ue->sl->phy.sl_frame_params.samples_per_slot_wCP],
                           nfapi_nr_uci_pucch_pdu_format_0_1_t *uci_pdu,
                           nfapi_nr_pucch_pdu_t *pucch_pdu)
 {
-  NR_DL_FRAME_PARMS *frame_parms = ue->sl_mode == SL_MODE2_SUPPORTED ? &ue->SL_UE_PHY_PARAMS.sl_frame_params : &ue->frame_parms;
+  NR_DL_FRAME_PARMS *frame_parms = ue->sl_mode == SL_MODE2_SUPPORTED ? &ue->sl->phy.sl_frame_params : &ue->frame_parms;
 
   int soffset = 0;
   int nr_sequences = 0;

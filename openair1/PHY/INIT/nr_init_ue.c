@@ -277,17 +277,19 @@ int init_nr_ue_signal(PHY_VARS_NR_UE *ue, int nb_connected_gNB)
 
 static void sl_ue_free(PHY_VARS_NR_UE *UE)
 {
-  const NR_DL_FRAME_PARMS *sl_fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
-  if (UE->slsch) {
-    for (int i = 0; i < UE->max_nb_slsch; i++)
-      free_gNB_ulsch(&UE->slsch[i], sl_fp->N_RB_UL);
-    free_and_zero(UE->slsch);
+  if (!UE->sl)
+    return;
+  const NR_DL_FRAME_PARMS *sl_fp = &UE->sl->phy.sl_frame_params;
+  if (UE->sl->slsch) {
+    for (int i = 0; i < UE->sl->max_nb_slsch; i++)
+      free_gNB_ulsch(&UE->sl->slsch[i], sl_fp->N_RB_UL);
+    free_and_zero(UE->sl->slsch);
   }
-  UE->max_nb_slsch = 0;
+  UE->sl->max_nb_slsch = 0;
 
-  if (UE->pssch_vars) {
-    for (int actor = 0; actor < UE->pssch_num_actors; actor++) {
-      NR_gNB_PUSCH *pssch = &UE->pssch_vars[actor];
+  if (UE->sl->pssch_vars) {
+    for (int actor = 0; actor < UE->sl->pssch_num_actors; actor++) {
+      NR_gNB_PUSCH *pssch = &UE->sl->pssch_vars[actor];
       for (int i = 0; i < 2 * sl_fp->nb_antennas_rx; i++) {
         free_and_zero(pssch->ul_ch_estimates[i]);
         free_and_zero(pssch->rxdataF_comp[i]);
@@ -297,15 +299,16 @@ static void sl_ue_free(PHY_VARS_NR_UE *UE)
       free_and_zero(pssch->ulsch_llrs);
       free_and_zero(pssch->ul_valid_re_per_slot);
     }
-    free_and_zero(UE->pssch_vars);
+    free_and_zero(UE->sl->pssch_vars);
   }
-  UE->pssch_num_actors = 0;
+  UE->sl->pssch_num_actors = 0;
 
-  if (UE->SL_UE_PHY_PARAMS.init_params.sl_pss_for_correlation) {
-    free_and_zero(UE->SL_UE_PHY_PARAMS.init_params.sl_pss_for_correlation[0]);
-    free_and_zero(UE->SL_UE_PHY_PARAMS.init_params.sl_pss_for_correlation[1]);
-    free_and_zero(UE->SL_UE_PHY_PARAMS.init_params.sl_pss_for_correlation);
+  if (UE->sl->phy.init_params.sl_pss_for_correlation) {
+    free_and_zero(UE->sl->phy.init_params.sl_pss_for_correlation[0]);
+    free_and_zero(UE->sl->phy.init_params.sl_pss_for_correlation[1]);
+    free_and_zero(UE->sl->phy.init_params.sl_pss_for_correlation);
   }
+  free_and_zero(UE->sl);
 }
 
 void term_nr_ue_signal(PHY_VARS_NR_UE *ue)
@@ -435,14 +438,14 @@ void term_nr_ue_transport(PHY_VARS_NR_UE *ue)
 
 void init_nr_ue_sl_transport(PHY_VARS_NR_UE *ue)
 {
-  NR_DL_FRAME_PARMS *sl_fp = &ue->SL_UE_PHY_PARAMS.sl_frame_params;
-  nr_init_ul_harq_processes(ue->sl_harq_processes, NR_MAX_HARQ_PROCESSES, sl_fp->N_RB_SL, sl_fp->nb_antennas_tx);
+  NR_DL_FRAME_PARMS *sl_fp = &ue->sl->phy.sl_frame_params;
+  nr_init_ul_harq_processes(ue->sl->sl_harq_processes, NR_MAX_HARQ_PROCESSES, sl_fp->N_RB_SL, sl_fp->nb_antennas_tx);
 }
 
 void term_nr_ue_sl_transport(PHY_VARS_NR_UE *ue)
 {
-  NR_DL_FRAME_PARMS *sl_fp = &ue->SL_UE_PHY_PARAMS.sl_frame_params;
-  free_nr_ue_ul_harq(ue->sl_harq_processes, NR_MAX_HARQ_PROCESSES, sl_fp->N_RB_SL, sl_fp->nb_antennas_tx);
+  NR_DL_FRAME_PARMS *sl_fp = &ue->sl->phy.sl_frame_params;
+  free_nr_ue_ul_harq(ue->sl->sl_harq_processes, NR_MAX_HARQ_PROCESSES, sl_fp->N_RB_SL, sl_fp->nb_antennas_tx);
 }
 
 /* Upper bound of the LDPC code blocks of a TB on num_rb PRB and layers, from TS 38.214 5.1.3.2 and 38.212 5.2.2, without
@@ -631,7 +634,7 @@ void phy_term_nr_top(void)
 static void sl_generate_psbch_dmrs_qpsk_sequences(PHY_VARS_NR_UE *UE, struct complex16 *modulated_dmrs_sym, uint16_t slss_id)
 {
   uint8_t idx = 0;
-  uint32_t *sl_dmrs_sequence = UE->SL_UE_PHY_PARAMS.init_params.psbch_dmrs_gold_sequences[slss_id];
+  uint32_t *sl_dmrs_sequence = UE->sl->phy.init_params.psbch_dmrs_gold_sequences[slss_id];
   c16_t *mod_table = (c16_t *)nr_qpsk_mod_table;
 
 #ifdef SL_DEBUG_INIT
@@ -657,35 +660,35 @@ void sl_ue_phy_init(PHY_VARS_NR_UE *UE)
 {
   uint16_t scaling_value = ONE_OVER_SQRT2_Q15;
 
-  NR_DL_FRAME_PARMS *sl_fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
+  NR_DL_FRAME_PARMS *sl_fp = &UE->sl->phy.sl_frame_params;
 
-  if (!UE->SL_UE_PHY_PARAMS.init_params.sl_pss_for_correlation) {
-    UE->SL_UE_PHY_PARAMS.init_params.sl_pss_for_correlation = malloc16_clear(SL_NR_NUM_IDs_IN_PSS * sizeof(int32_t *));
-    UE->SL_UE_PHY_PARAMS.init_params.sl_pss_for_correlation[0] = malloc16_clear(sizeof(int32_t) * sl_fp->ofdm_symbol_size);
-    UE->SL_UE_PHY_PARAMS.init_params.sl_pss_for_correlation[1] = malloc16_clear(sizeof(int32_t) * sl_fp->ofdm_symbol_size);
+  if (!UE->sl->phy.init_params.sl_pss_for_correlation) {
+    UE->sl->phy.init_params.sl_pss_for_correlation = malloc16_clear(SL_NR_NUM_IDs_IN_PSS * sizeof(int32_t *));
+    UE->sl->phy.init_params.sl_pss_for_correlation[0] = malloc16_clear(sizeof(int32_t) * sl_fp->ofdm_symbol_size);
+    UE->sl->phy.init_params.sl_pss_for_correlation[1] = malloc16_clear(sizeof(int32_t) * sl_fp->ofdm_symbol_size);
   }
   LOG_I(PHY, "SIDELINK INIT: GENERATE PSS, SSS, GOLD SEQUENCES AND PSBCH DMRS SEQUENCES FOR ALL possible SLSS IDs 0- 671\n");
 
   // Generate PSS sequences for IDs 0,1 used in PSS
-  sl_generate_pss(&UE->SL_UE_PHY_PARAMS.init_params, 0, scaling_value);
-  sl_generate_pss(&UE->SL_UE_PHY_PARAMS.init_params, 1, scaling_value);
+  sl_generate_pss(&UE->sl->phy.init_params, 0, scaling_value);
+  sl_generate_pss(&UE->sl->phy.init_params, 1, scaling_value);
 
   // Generate psbch dmrs Gold Sequences and modulated dmrs symbols
   sl_init_psbch_dmrs_gold_sequences(UE);
   for (int slss_id = 0; slss_id < SL_NR_NUM_SLSS_IDs; slss_id++) {
-    sl_generate_psbch_dmrs_qpsk_sequences(UE, UE->SL_UE_PHY_PARAMS.init_params.psbch_dmrs_modsym[slss_id], slss_id);
-    sl_generate_sss(&UE->SL_UE_PHY_PARAMS.init_params, slss_id, scaling_value);
+    sl_generate_psbch_dmrs_qpsk_sequences(UE, UE->sl->phy.init_params.psbch_dmrs_modsym[slss_id], slss_id);
+    sl_generate_sss(&UE->sl->phy.init_params, slss_id, scaling_value);
   }
 
   // Generate PSS time domain samples used for correlation during SLSS reception.
-  sl_generate_pss_ifft_samples(&UE->SL_UE_PHY_PARAMS, &UE->SL_UE_PHY_PARAMS.init_params);
+  sl_generate_pss_ifft_samples(&UE->sl->phy, &UE->sl->phy.init_params);
 
   // SLSCH allocation
-  UE->max_nb_slsch = NR_SLSCH_RX_MAX;
-  UE->slsch = (NR_gNB_ULSCH_t *)malloc16(UE->max_nb_slsch * sizeof(NR_gNB_ULSCH_t));
-  for (int i = 0; i < UE->max_nb_slsch; i++) {
-    LOG_I(PHY, "Allocating Transport Channel Buffers for SLSCH %d/%d\n", i, UE->max_nb_slsch);
-    UE->slsch[i] = new_gNB_ulsch(UE->max_ldpc_iterations, sl_fp->N_RB_UL);
+  UE->sl->max_nb_slsch = NR_SLSCH_RX_MAX;
+  UE->sl->slsch = (NR_gNB_ULSCH_t *)malloc16(UE->sl->max_nb_slsch * sizeof(NR_gNB_ULSCH_t));
+  for (int i = 0; i < UE->sl->max_nb_slsch; i++) {
+    LOG_I(PHY, "Allocating Transport Channel Buffers for SLSCH %d/%d\n", i, UE->sl->max_nb_slsch);
+    UE->sl->slsch[i] = new_gNB_ulsch(UE->max_ldpc_iterations, sl_fp->N_RB_UL);
   }
 
   // PSSCH vars allocation
@@ -694,11 +697,11 @@ void sl_ue_phy_init(PHY_VARS_NR_UE *UE)
   int n_buf = 2 * Prx;
   int nb_re_pusch = N_RB_UL * NR_NB_SC_PER_RB;
   int nb_re_pusch2 = nb_re_pusch + (nb_re_pusch & 7);
-  UE->pssch_thres = 10;
-  UE->pssch_num_actors = get_nrUE_params()->num_dl_actors > 0 ? get_nrUE_params()->num_dl_actors : 1;
-  UE->pssch_vars = (NR_gNB_PUSCH *)malloc16_clear(UE->pssch_num_actors * sizeof(NR_gNB_PUSCH));
-  for (int actor = 0; actor < UE->pssch_num_actors; actor++) {
-    NR_gNB_PUSCH *pssch = &UE->pssch_vars[actor];
+  UE->sl->pssch_thres = 10;
+  UE->sl->pssch_num_actors = get_nrUE_params()->num_dl_actors > 0 ? get_nrUE_params()->num_dl_actors : 1;
+  UE->sl->pssch_vars = (NR_gNB_PUSCH *)malloc16_clear(UE->sl->pssch_num_actors * sizeof(NR_gNB_PUSCH));
+  for (int actor = 0; actor < UE->sl->pssch_num_actors; actor++) {
+    NR_gNB_PUSCH *pssch = &UE->sl->pssch_vars[actor];
     pssch->ul_ch_estimates = malloc16(n_buf * sizeof(int32_t *));
     pssch->rxdataF_comp = malloc16(n_buf * sizeof(int32_t *));
     for (int i = 0; i < n_buf; i++) {

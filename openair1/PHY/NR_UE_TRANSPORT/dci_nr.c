@@ -287,7 +287,7 @@ static void nr_rx_pdcch_symbol(PHY_VARS_NR_UE *ue,
 			       int pscch_processing)
 {
   // PSCCH lives on the SL carrier, so chest + RE extraction must use the SL frame params.
-  NR_DL_FRAME_PARMS *fp = pscch_processing ? &ue->SL_UE_PHY_PARAMS.sl_frame_params : &ue->frame_parms;
+  NR_DL_FRAME_PARMS *fp = pscch_processing ? &ue->sl->phy.sl_frame_params : &ue->frame_parms;
   NR_UE_PDCCH_CONFIG *phy_pdcch_config = &phy_data->phy_pdcch_config;
   fapi_nr_coreset_t *coreset = &phy_pdcch_config->pdcch_config[ss_idx].coreset;
   int32_t pdcch_est_size = ceil_mod(fp->ofdm_symbol_size + LTE_CE_FILTER_LENGTH, 16);
