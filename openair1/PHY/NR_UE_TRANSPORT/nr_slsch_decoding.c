@@ -24,7 +24,8 @@
 int nr_slsch_decoding(struct PHY_VARS_NR_UE_s *UE,
                       uint8_t SLSCH_id,
                       short *slsch_llr,
-                      nfapi_nr_pusch_pdu_t *pssch_pdu,
+                      const sl_nr_rx_config_pssch_pdu_t *slsch_pdu,
+                      const sl_nr_rx_config_pssch_sci_pdu_t *pssch_pdu,
                       uint32_t frame,
                       uint8_t nr_tti_rx,
                       uint8_t harq_pid,
@@ -50,17 +51,18 @@ int nr_slsch_decoding(struct PHY_VARS_NR_UE_s *UE,
   TB.harq_unique_pid = SLSCH_id;
 
   // ------------------------------------------------------------------
-  TB.nb_rb = pssch_pdu->rb_size;
-  TB.Qm = pssch_pdu->qam_mod_order;
-  TB.mcs = pssch_pdu->mcs_index;
-  TB.nb_layers = pssch_pdu->nrOfLayers;
+  TB.nb_rb = (uint16_t)(pssch_pdu->l_subch * pssch_pdu->subchannel_size);
+  TB.Qm = pssch_pdu->mod_order;
+  TB.mcs = slsch_pdu->mcs;
+  TB.nb_layers = pssch_pdu->num_layers;
   // ------------------------------------------------------------------
 
   TB.processedSegments = &harq_process->processedSegments;
-  int TBS = pssch_pdu->pusch_data.tb_size;
+  int TBS = slsch_pdu->tb_size;
 
-  TB.BG = pssch_pdu->maintenance_parms_v3.ldpcBaseGraph;
   TB.A = TBS << 3;
+  const float code_rate = (float)slsch_pdu->target_coderate / 10240.0f;
+  TB.BG = (TB.A <= 292 || (TB.A <= 3824 && code_rate <= 0.6667) || code_rate <= 0.25) ? 2 : 1;
   LOG_D(PHY,
         "SLSCH Decoding, harq_pid %d TBS %d G %d mcs %d Nl %d nb_rb %d, Qm %d, Coderate %f RV %d round %d new RX %d\n",
         harq_pid,
@@ -70,8 +72,8 @@ int nr_slsch_decoding(struct PHY_VARS_NR_UE_s *UE,
         TB.nb_layers,
         TB.nb_rb,
         TB.Qm,
-        pssch_pdu->target_code_rate / 10240.0f,
-        pssch_pdu->pusch_data.rv_index,
+        slsch_pdu->target_coderate / 10240.0f,
+        slsch_pdu->rv_index,
         harq_process->round,
         harq_process->harq_to_be_cleared);
 
@@ -109,7 +111,7 @@ int nr_slsch_decoding(struct PHY_VARS_NR_UE_s *UE,
 #endif
 
   TB.max_ldpc_iterations = slsch->max_ldpc_iterations;
-  TB.rv_index = pssch_pdu->pusch_data.rv_index;
+  TB.rv_index = slsch_pdu->rv_index;
   TB.tbslbrm = 0; // TS 38.212 section 8.2: I_LBRM = 0 for SL-SCH.
   TB.abort_decode = &harq_process->abort_decode;
   set_abort(&harq_process->abort_decode, false);
