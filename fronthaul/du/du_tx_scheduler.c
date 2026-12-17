@@ -387,6 +387,43 @@ bool du_tx_schedule_ul(void *context, uint64_t ota_symbol, int ru_port, const du
   return queue_batch(ctx, entries, num_entries);
 }
 
+bool du_tx_schedule_prach(void *context, uint64_t ota_symbol, int ru_port, const du_tx_prach_section_t *prach)
+{
+  du_tx_scheduler_context_t *ctx = (du_tx_scheduler_context_t *)context;
+  if (!ctx)
+    return false;
+  if (ru_port < 0 || ru_port >= XRAN_NUM_RU_PORT_IDS) {
+    ctx->stats.invalid_request++;
+    return false;
+  }
+  uint64_t cp_send_at = ota_symbol - (ctx->T1a_cp_ul_max_sym_diff - 1);
+  bool late;
+  if (!can_queue(ctx, cp_send_at, &late)) {
+    if (late)
+      ctx->stats.ul_grant_too_late++;
+    return false;
+  }
+  struct rte_mbuf *pkt = ctx->alloc_func(ctx->io_controller);
+  if (pkt == NULL) {
+    ctx->stats.out_of_mbufs++;
+    return false;
+  }
+  uint64_t hyper_frame;
+  int frame, slot, start_symbol;
+  fh_split_absolute_symbol(ctx->numerology, ota_symbol, &hyper_frame, &frame, &slot, &start_symbol);
+  struct xran_radioapp_udComp_header udComp = {.udCompMeth = ctx->comp_method, .udIqWidth = XRAN_CONVERT_IQWIDTH(ctx->iq_width)};
+  int slots_per_subframe = 1 << ctx->numerology;
+  fill_cplane_section3(pkt, &ctx->eaxcid_config,
+                       frame, slot / slots_per_subframe, slot % slots_per_subframe, start_symbol,
+                       prach->filter_index, prach->time_offset, prach->scs, prach->fft_size,
+                       0, udComp,
+                       0, ru_port, 0,
+                       prach->section_id, prach->beam_id, prach->num_symbol,
+                       prach->start_prb, prach->num_prb, (uint32_t)prach->freq_offset);
+  tx_intake_entry_t entry = {.send_symbol = cp_send_at, .mbuf = pkt, .ru_port = ru_port};
+  return queue_batch(ctx, &entry, 1);
+}
+
 // Sets the eCPRI sequence number of a packet about to be sent and counts it
 static void stamp_packet(du_tx_scheduler_context_t *ctx, struct rte_mbuf *m)
 {

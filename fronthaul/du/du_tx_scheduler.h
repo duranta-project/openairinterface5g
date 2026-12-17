@@ -22,6 +22,20 @@ typedef struct {
   uint16_t section_id;
 } du_tx_dl_section_t;
 
+// Section type 3 (PRACH) C-Plane fields, O-RAN CUS 7.5.2
+typedef struct {
+  uint8_t filter_index;
+  uint16_t time_offset;
+  uint8_t fft_size; // exponent of 2
+  uint8_t scs;
+  uint16_t section_id;
+  uint16_t beam_id;
+  uint8_t num_symbol;
+  uint16_t start_prb;
+  uint8_t num_prb;
+  int32_t freq_offset; // in half PRACH subcarriers relative to the channel center
+} du_tx_prach_section_t;
+
 typedef void *(*du_tx_alloc_func_t)(void *io_controller);
 typedef void (*du_tx_send_func_t)(void *io_controller, struct rte_mbuf **mbufs, uint32_t num_mbufs);
 // Called on the symbol tick with each UL C-Plane message just before it is sent, eCPRI header
@@ -70,6 +84,9 @@ bool du_tx_schedule_dl(void *context,
 
 // A UL grant (section type 1 C-Plane) for one symbol of eAxC RU port ru_port.
 bool du_tx_schedule_ul(void *context, uint64_t ota_symbol, int ru_port, const du_tx_dl_section_t *sections, int num_sections);
+
+// A PRACH (section type 3) C-Plane message for the occasion starting at ota_symbol.
+bool du_tx_schedule_prach(void *context, uint64_t ota_symbol, int ru_port, const du_tx_prach_section_t *prach);
 
 // TX scheduler stats
 typedef struct {

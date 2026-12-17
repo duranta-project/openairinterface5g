@@ -579,6 +579,94 @@ void test_prach_compressed()
   printf("PRACH compressed passed!\n");
 }
 
+// A PRACH job of a later slot is kept by the bounded read, not dropped
+void test_prach_read_upto()
+{
+  printf("Testing PRACH bounded read...\n");
+  int mu = 1;
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, 0, 0, g_eaxcid_config);
+  assert(ctx != NULL);
+
+  // Two one-symbol occasions in consecutive UL slots 3 and 4
+  uint64_t slot3 = 1000 * 5 + 3;
+  uint64_t first = slot3 * 14;
+  uint64_t second = (slot3 + 1) * 14;
+  du_packet_processor_handle_absolute_symbol_tick(ctx, first - 1);
+  du_packet_processor_expect_prach_occasion(ctx, first, 1, slot3 % 20, 0, 1, 0, 12, FH_COMP_NONE, 16);
+  du_packet_processor_expect_prach_occasion(ctx, second, 1, (slot3 + 1) % 20, 0, 2, 0, 12, FH_COMP_NONE, 16);
+  // Both windows close
+  du_packet_processor_handle_absolute_symbol_tick(ctx, second + 20);
+  assert(du_packet_processor_get_ready_prach_job_count(ctx) == 2);
+
+  int16_t out_iq[139 * 2];
+  uint64_t start;
+  int ant, section;
+  // Up to the end of slot 3: the first occasion only
+  assert(du_packet_processor_read_prach_iq_upto(ctx, out_iq, first + 13, &start, &ant, &section));
+  assert(start == first && section == 1);
+  assert(!du_packet_processor_read_prach_iq_upto(ctx, out_iq, first + 13, &start, &ant, &section));
+  assert(du_packet_processor_get_ready_prach_job_count(ctx) == 1);
+  // The second one is still there for slot 4
+  assert(du_packet_processor_read_prach_iq_upto(ctx, out_iq, second + 13, &start, &ant, &section));
+  assert(start == second && section == 2);
+  assert(du_packet_processor_get_ready_prach_job_count(ctx) == 0);
+
+  cleanup_du_packet_processor(ctx);
+  printf("PRACH bounded read passed!\n");
+}
+
+// An occasion is refused while the previous one of its slot and antenna is not read, and a PRACH
+// packet shorter than its IQ is dropped
+void test_prach_unread_and_truncated()
+{
+  printf("Testing PRACH unread occasion and truncated packet...\n");
+  int mu = 1;
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, 0, 0, g_eaxcid_config);
+  uint64_t slot3 = 1000 * 5 + 3;
+  uint64_t first = slot3 * 14;
+  uint64_t next_frame = first + 20 * 14;
+  du_packet_processor_handle_absolute_symbol_tick(ctx, first - 1);
+  du_packet_processor_expect_prach_occasion(ctx, first, 1, slot3 % 20, 0, 1, 0, 12, FH_COMP_NONE, 16);
+
+  // Claims 12 PRBs, carries 10 subcarriers
+  struct rte_mbuf *m = rte_pktmbuf_alloc(mp);
+  struct xran_ecpri_hdr *e = (struct xran_ecpri_hdr *)rte_pktmbuf_append(m, sizeof(*e));
+  fill_ecpri_header(e, ECPRI_IQ_DATA, sizeof(struct radio_app_common_hdr) + sizeof(struct data_section_hdr) + 40,
+                    rte_be_to_cpu_16(xran_compose_cid(&g_eaxcid_config, 0, 0, 0, 0)), 0);
+  struct radio_app_common_hdr *a = (struct radio_app_common_hdr *)rte_pktmbuf_append(m, sizeof(*a));
+  fill_radio_app_header(a, 0, XRAN_DIR_UL, (first / (20 * 14)) % 256, slot3 % 20, 0, mu);
+  fill_data_section_header((struct data_section_hdr *)rte_pktmbuf_append(m, sizeof(struct data_section_hdr)), 12, 0, 1);
+  memset(rte_pktmbuf_append(m, 40), 0x55, 40);
+  du_packet_processor_handle_absolute_symbol_tick(ctx, first + 3);
+  du_packet_processor_handle_prach_uplane_packet(ctx, m);
+  du_packet_processor_stats_t stats;
+  du_packet_processor_get_stats(ctx, &stats);
+  assert(stats.prach_uplane_truncated == 1);
+
+  // Released, not read: the same slot a frame later is refused
+  du_packet_processor_handle_absolute_symbol_tick(ctx, next_frame - 1);
+  assert(du_packet_processor_get_ready_prach_job_count(ctx) == 1);
+  du_packet_processor_expect_prach_occasion(ctx, next_frame, 1, slot3 % 20, 0, 2, 0, 12, FH_COMP_NONE, 16);
+  du_packet_processor_get_stats(ctx, &stats);
+  assert(stats.prach_expect_unread == 1);
+
+  // The reader gets the first occasion untouched, then the slot is free again
+  int16_t out_iq[139 * 2];
+  uint64_t start;
+  int ant, section;
+  assert(du_packet_processor_read_prach_iq_upto(ctx, out_iq, UINT64_MAX, &start, &ant, &section));
+  assert(start == first && section == 1 && out_iq[0] == 0);
+  du_packet_processor_expect_prach_occasion(ctx, next_frame, 1, slot3 % 20, 0, 2, 0, 12, FH_COMP_NONE, 16);
+  du_packet_processor_handle_absolute_symbol_tick(ctx, next_frame + 20);
+  assert(du_packet_processor_read_prach_iq_upto(ctx, out_iq, UINT64_MAX, &start, &ant, &section));
+  assert(start == next_frame && section == 2);
+  du_packet_processor_get_stats(ctx, &stats);
+  assert(stats.prach_expect_unread == 1);
+
+  cleanup_du_packet_processor(ctx);
+  printf("PRACH unread occasion and truncated packet passed!\n");
+}
+
 // One uncompressed PRB of UL U-Plane for absolute_symbol on antenna 0, first I value set to value
 static void send_ul_prb(void *ctx, uint64_t absolute_symbol, uint16_t value)
 {
@@ -815,14 +903,15 @@ void test_expect_from_sent_cplane()
 
   uint32_t iq0[273 * 12], iq1[273 * 12];
   uint32_t *rxdataF[2] = {iq0, iq1};
+  uint64_t symbol;
   // Both announced symbols are complete: released before their Ta3 window closes
   for (uint64_t expected = target; expected <= target + 1; expected++) {
     bool found = false;
-    while (!found && du_packet_processor_get_ready_ul_job_count(ctx) > 0) {
-      uint64_t hf;
-      int f, sl, sy;
-      du_packet_processor_read_ul_iq(ctx, rxdataF, 2, &hf, &f, &sl, &sy);
-      found = fh_absolute_symbol(mu, hf, f, sl, sy) == expected;
+    while (du_packet_processor_read_ul_iq_upto(ctx, rxdataF, 2, target + 1, &symbol)) {
+      if (symbol == expected) {
+        found = true;
+        break;
+      }
     }
     assert(found);
     assert(((uint16_t *)iq0)[0] == 0); // eAxC 0 was not announced
@@ -835,12 +924,11 @@ void test_expect_from_sent_cplane()
   iq[kbar] = rte_cpu_to_be_16(0x3333); // the read starts kbar values in, as in test_prach_basic
   du_packet_processor_handle_prach_uplane_packet(ctx, pu);
   du_packet_processor_handle_absolute_symbol_tick(ctx, target + 12);
-  assert(du_packet_processor_get_ready_prach_job_count(ctx) == 1);
   int16_t prach_iq[139 * 2];
-  uint64_t hf;
-  int f, sl, ant, section_id;
-  du_packet_processor_read_prach_iq(ctx, prach_iq, &hf, &f, &sl, &ant, &section_id);
-  assert(fh_absolute_symbol(mu, hf, f, sl, 0) + sym == target && ant == 1 && section_id == 3);
+  uint64_t start;
+  int ant, section_id;
+  assert(du_packet_processor_read_prach_iq_upto(ctx, prach_iq, target + 12, &start, &ant, &section_id));
+  assert(start == target && ant == 1 && section_id == 3);
   assert((uint16_t)prach_iq[0] == 0x3333);
 
   cleanup_du_packet_processor(ctx);
@@ -866,6 +954,8 @@ int main(int argc, char **argv)
   test_prach_multi_symbol();
   test_prach_missing_symbol();
   test_prach_compressed();
+  test_prach_read_upto();
+  test_prach_unread_and_truncated();
   test_expect_from_sent_cplane();
   
   printf("All DU Packet Processor tests passed!\n");
