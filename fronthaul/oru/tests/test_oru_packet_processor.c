@@ -31,14 +31,7 @@ static const oru_eaxc_lists_t *ru_ports(int prach_eaxc_offset)
 configmodule_interface_t *uniqCfg = NULL;
 
 /* Global config for tests, matches processor init */
-struct xran_eaxcid_config g_eaxcid_config = {.mask_cuPortId = 0xF000,
-                                             .mask_bandSectorId = 0x0F00,
-                                             .mask_ccId = 0x00F0,
-                                             .mask_ruPortId = 0x000F,
-                                             .bit_cuPortId = 12,
-                                             .bit_bandSectorId = 8,
-                                             .bit_ccId = 4,
-                                             .bit_ruPortId = 0};
+struct xran_eaxcid_config g_eaxcid_config = XRAN_EAXCID_CONFIG_OAI;
 
 struct rte_mempool *mp = NULL;
 
@@ -3917,6 +3910,18 @@ void test_cplane_builders()
   test_get_dl_cplane_info(ctx, target_sym, 1, &dl_cplane_received, &dl_section_id, &dl_expected_iq);
   assert(dl_section_id == 123);
   assert(dl_expected_iq == 20);
+
+  // A full carrier wider than 255 PRBs goes out as numPrbc 0, all PRBs
+  struct rte_mbuf *mbuf_dl_full = rte_pktmbuf_alloc(mp);
+  fill_cplane_section1(mbuf_dl_full, &g_eaxcid_config, XRAN_DIR_DL,
+                       frame, subframe, slot, start_symbol,
+                       0, udComp, 0, 3, 12,
+                       124, 45, 1,
+                       0, 273, 0xFFF, 0, 0);
+  handle_cplane_packet(ctx, mbuf_dl_full);
+  test_get_dl_cplane_info(ctx, target_sym, 3, &dl_cplane_received, &dl_section_id, &dl_expected_iq);
+  assert(dl_section_id == 124);
+  assert(dl_expected_iq == 273);
 
   // UL Section 1
   struct rte_mbuf *mbuf_ul = rte_pktmbuf_alloc(mp);

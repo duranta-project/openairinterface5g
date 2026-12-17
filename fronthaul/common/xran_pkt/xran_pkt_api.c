@@ -217,7 +217,7 @@ void fill_cplane_section1(struct rte_mbuf *mbuf, struct xran_eaxcid_config *eaxc
   section->hdr.u.s1.reMask = reMask;
 
   section->hdr.u1.second_4byte = 0;
-  section->hdr.u1.common.numPrbc = num_prbc;
+  section->hdr.u1.common.numPrbc = XRAN_CONVERT_NUMPRBC(num_prbc); // 0 means all PRBs
   section->hdr.u1.common.startPrbc = start_prbc;
   section->hdr.u1.common.symInc = symInc;
   section->hdr.u1.common.rb = rb;

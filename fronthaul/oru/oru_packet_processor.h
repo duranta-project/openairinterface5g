@@ -6,6 +6,7 @@
 
 #include "fh_compression.h"
 #include "fh_histogram.h"
+#include "xran_pkt_api.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -24,8 +25,7 @@ extern "C" {
 // packed back to back and admitted only while their PRB total fits, whatever the fragment count.
 #define DL_IQ_ARENA_PRBS(num_prb) (MAX_DL_STREAMS_PER_SYMBOL * (num_prb))
 // Configurable field for eAxC layout. Defaults to common 4:4:4:4 format otherwise M-Plane layouts need eAxC lists.
-#define NUM_RU_PORT_IDS 16
-#define MAX_ANTENNAS NUM_RU_PORT_IDS // eAxCs (RU ports) per direction: 16 DL layers for cuBB mMIMO
+#define MAX_ANTENNAS XRAN_NUM_RU_PORT_IDS // eAxCs (RU ports) per direction: 16 DL layers for cuBB mMIMO
 #define ORU_MAX_SRS_EAXC 64 // SRS eAxC IDs: one per RX antenna, up to a 64R mMIMO RU
 
 // Flow kinds of the eAxC lists, each with its own eAxC ID space: DL Section Type 1, UL Section Type 1, Section Type 3,
