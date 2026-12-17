@@ -129,6 +129,7 @@ void gNB_I0_measurements(PHY_VARS_gNB *gNB, int slot, int first_symb, int num_sy
   NR_gNB_COMMON *common_vars = &gNB->common_vars;
   PHY_MEASUREMENTS_gNB *measurements = &gNB->measurements;
   int nb_symb[MAX_BWP_SIZE] = {0};
+  const int dc = frame_parms->N_RB_UL / 2;
 
   // raw energy per antenna/RB, summed over symbols and subcarriers: normalized once below
   float tmp_n0_subband[frame_parms->nb_antennas_rx][frame_parms->N_RB_UL];
@@ -142,9 +143,7 @@ void gNB_I0_measurements(PHY_VARS_gNB *gNB, int slot, int first_symb, int num_sy
     for (int s = first_symb; s < first_symb + num_symb; s++) {
       int offset0 = ((slot % RU_RX_SLOT_DEPTH) * frame_parms->symbols_per_slot + s) * frame_parms->ofdm_symbol_size;
       for (int rb = 0; rb < frame_parms->N_RB_UL; rb++) {
-        if (rb_mask_ul[s][rb] == 0 && // check that rb was not used in this subframe
-            !(I0_SKIP_DC
-              && rb == frame_parms->N_RB_UL >> 1)) { // skip middle PRB because of artificial noise possibly created by FFT
+        if (rb_mask_ul[s][rb] == 0) {
           int offset = offset0 + rb * NR_NB_SC_PER_RB;
           if (aarx == 0)
             nb_symb[rb]++;
@@ -155,10 +154,9 @@ void gNB_I0_measurements(PHY_VARS_gNB *gNB, int slot, int first_symb, int num_sy
     } // symb
   } // antenna
 
-  int32_t n0_subband_tot_perANT[frame_parms->nb_antennas_rx];
+  uint64_t n0_subband_tot_perANT[frame_parms->nb_antennas_rx];
   memset(n0_subband_tot_perANT, 0, sizeof(n0_subband_tot_perANT));
 
-  bool init_meas = measurements->n0_subband_power == NULL;
   allocCast2D(n0_subband_power,
               unsigned int,
               measurements->n0_subband_power,
@@ -166,21 +164,26 @@ void gNB_I0_measurements(PHY_VARS_gNB *gNB, int slot, int first_symb, int num_sy
               frame_parms->N_RB_UL,
               false);
 
-  int32_t n0_subband_tot_perPRB[frame_parms->N_RB_UL];
+  uint64_t n0_subband_tot_perPRB[frame_parms->N_RB_UL];
   memset(n0_subband_tot_perPRB, 0, sizeof(n0_subband_tot_perPRB));
   for (int aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++) {
     for (int rb = 0; rb < frame_parms->N_RB_UL; rb++) {
       if (nb_symb[rb] == 0)
         continue;
 
-      tmp_n0_subband[aarx][rb] /= nb_symb[rb] * NR_NB_SC_PER_RB;
-      // Initialize n0_subband_power from the first measurement before EMA
-      if (init_meas)
-        n0_subband_power[aarx][rb] = tmp_n0_subband[aarx][rb];
-      // apply exponential moving average to smooth noise measurements
-      n0_subband_power[aarx][rb] = 0.9 * n0_subband_power[aarx][rb] + 0.1 * tmp_n0_subband[aarx][rb];
-      n0_subband_tot_perPRB[rb] += n0_subband_power[aarx][rb];
-      n0_subband_tot_perANT[aarx] += n0_subband_power[aarx][rb];
+      const float sample = tmp_n0_subband[aarx][rb] / (nb_symb[rb] * NR_NB_SC_PER_RB);
+      // PUCCH needs the measured center RB even when PUSCH uses its neighbors.
+      unsigned int *power = rb == dc ? &measurements->pucch0_dc_noise[aarx] : &n0_subband_power[aarx][rb];
+      const uint32_t filtered = measurements->n0_measured[rb] ? 0.9 * *power + 0.1 * sample : sample;
+      // A small positive sample can otherwise round to zero on every update.
+      *power = filtered ? filtered : (uint32_t)sample;
+      if (rb == dc) {
+        if (I0_SKIP_DC)
+          continue;
+        n0_subband_power[aarx][rb] = *power;
+      }
+      n0_subband_tot_perPRB[rb] += *power;
+      n0_subband_tot_perANT[aarx] += *power;
     }
   }
 
@@ -188,29 +191,30 @@ void gNB_I0_measurements(PHY_VARS_gNB *gNB, int slot, int first_symb, int num_sy
   for (int rb = 0; rb < frame_parms->N_RB_UL; rb++) {
     if (nb_symb[rb] == 0)
       continue;
+    measurements->n0_measured[rb] = true;
+    if (I0_SKIP_DC && rb == dc)
+      continue;
     n0_subband_tot_perPRB[rb] /= frame_parms->nb_antennas_rx;
     measurements->n0_subband_power_tot_dB[rb] = dB_fixed(n0_subband_tot_perPRB[rb]);
     nb_rb++;
   }
 
   if (I0_SKIP_DC && frame_parms->N_RB_UL > 2) {
-    /* the middle PRB is never measured: give it the noise of its neighbours, else its 0 lowers the noise of the
-     * PUSCH covering it (higher SNR, missed DTX) */
-    const int dc = frame_parms->N_RB_UL >> 1;
-    int32_t n0_dc_perPRB = 0;
+    // Keep using the neighboring RBs for the PUSCH noise estimate at DC.
+    uint64_t n0_dc_perPRB = 0;
     for (int aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++) {
-      n0_subband_power[aarx][dc] = (n0_subband_power[aarx][dc - 1] + n0_subband_power[aarx][dc + 1]) / 2;
+      n0_subband_power[aarx][dc] = ((uint64_t)n0_subband_power[aarx][dc - 1] + n0_subband_power[aarx][dc + 1]) / 2;
       n0_dc_perPRB += n0_subband_power[aarx][dc];
     }
     measurements->n0_subband_power_tot_dB[dc] = dB_fixed(n0_dc_perPRB / frame_parms->nb_antennas_rx);
   }
 
   if (nb_rb>0) {
-    int64_t n0_subband_tot = 0;
+    uint64_t n0_subband_tot = 0;
     for (int aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++) {
       measurements->n0_subband_power_avg_perANT_dB[aarx] = dB_fixed(n0_subband_tot_perANT[aarx] / nb_rb);
       n0_subband_tot += n0_subband_tot_perANT[aarx];
     }
-    measurements->n0_subband_power_avg_dB = dB_fixed(n0_subband_tot / nb_rb);
+    measurements->n0_subband_power_avg_dB = dB_fixed64(n0_subband_tot / nb_rb);
   }
 }
