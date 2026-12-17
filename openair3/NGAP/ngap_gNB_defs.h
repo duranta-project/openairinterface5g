@@ -6,6 +6,7 @@
  * \brief ngap define procedures for gNB
  */
  
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "queue.h"
@@ -34,6 +35,12 @@ typedef enum {
   /* Max number of states available */
   NGAP_GNB_STATE_MAX,
 } ngap_gNB_state_t;
+
+/* True if the AMF association completed NG Setup (possibly overloaded since) */
+static inline bool ngap_amf_is_connected(ngap_gNB_state_t state)
+{
+  return state == NGAP_GNB_STATE_CONNECTED || state == NGAP_GNB_OVERLOAD;
+}
 
 /* If the Overload Action IE in the OVERLOAD START message is set to
  * - “reject all RRC connection establishments for non-emergency mobile
