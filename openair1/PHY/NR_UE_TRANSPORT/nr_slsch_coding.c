@@ -23,7 +23,7 @@ int nr_slsch_encoding(PHY_VARS_NR_UE *ue,
 {
   start_meas_nr_ue_phy(ue, ULSCH_ENCODING_STATS);
 
-  NR_UL_UE_HARQ_t *harq_process = &ue->sl_harq_processes[harq_pid];
+  NR_UL_UE_HARQ_t *harq_process = &ue->sl->sl_harq_processes[harq_pid];
   DevAssert(harq_process->C > 0);
   nrLDPC_segment_encoding_parameters_t segments[harq_process->C];
   memset(segments, 0, sizeof(segments));

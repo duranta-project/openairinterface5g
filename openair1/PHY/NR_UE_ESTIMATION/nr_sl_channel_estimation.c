@@ -41,9 +41,9 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
   FILE *debug_ch_est;
   debug_ch_est = fopen("debug_ch_est.txt","w");
 #endif
-  NR_gNB_PUSCH *pusch_vars = &ue->pssch_vars[ul_id];
+  NR_gNB_PUSCH *pusch_vars = &ue->sl->pssch_vars[ul_id];
   c16_t **ul_ch_estimates = (c16_t **)pusch_vars->ul_ch_estimates;
-  const int symbolSize = ue->SL_UE_PHY_PARAMS.sl_frame_params.ofdm_symbol_size;
+  const int symbolSize = ue->sl->phy.sl_frame_params.ofdm_symbol_size;
   const int soffset = 0;
   const int nushift = (p>>1)&1;
   int ch_offset     = symbolSize*symbol;
@@ -64,9 +64,9 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
   //------------------generate DMRS------------------//
 
   // compute gold sequence based on Nid from SCI1A
-  int nb_re = ue->SL_UE_PHY_PARAMS.sl_frame_params.N_RB_UL*12;
+  int nb_re = ue->sl->phy.sl_frame_params.N_RB_UL*12;
   uint32_t pssch_dmrs[(nb_re>>5)+1];
-  nr_init_pssch_dmrs_oneshot(&ue->SL_UE_PHY_PARAMS.sl_frame_params,pssch_pdu->Nid,pssch_dmrs,Ns,symbol);
+  nr_init_pssch_dmrs_oneshot(&ue->sl->phy.sl_frame_params,pssch_pdu->Nid,pssch_dmrs,Ns,symbol);
   float beta_dmrs_pusch = get_beta_dmrs(pssch_pdu->num_layers, pusch_dmrs_type1);
   int16_t dmrs_scaling = (1 / beta_dmrs_pusch) * (1 << 14);
   nr_pusch_dmrs_rx(NR_NORMAL, pssch_dmrs, (c16_t *)pilot, (1000+p), 0, nb_rb_pusch,
@@ -88,7 +88,7 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
   memset(ul_ls_est, 0, sizeof(c16_t) * symbolSize);
   delay_t delay;
   memset(&delay, 0, sizeof(delay));
-  NR_DL_FRAME_PARMS *fp = &ue->SL_UE_PHY_PARAMS.sl_frame_params;
+  NR_DL_FRAME_PARMS *fp = &ue->sl->phy.sl_frame_params;
   int nrx = fp->nb_antennas_rx;
   c16_t ch_estimates_time[symbolSize] __attribute__((aligned(32)));
   for (int aarx=0; aarx<nrx; aarx++) {
@@ -280,7 +280,7 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
     }
 
 #ifdef DEBUG_PUSCH
-    ul_ch = &ul_ch_estimates[p * ue->SL_UE_PHY_PARAMS.sl_frame_params.nb_antennas_rx + aarx][ch_offset];
+    ul_ch = &ul_ch_estimates[p * ue->sl->phy.sl_frame_params.nb_antennas_rx + aarx][ch_offset];
     for (int idxP = 0; idxP < ceil((float)nb_rb_pusch * 12 / 8); idxP++) {
       for (int idxI = 0; idxI < 8; idxI++) {
           LOG_I(NR_PHY,"%d\t%d\t", ul_ch[idxP * 8 + idxI].r, ul_ch[idxP * 8 + idxI].i);
