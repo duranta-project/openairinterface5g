@@ -41,8 +41,8 @@ Not supported:
   (`openair2/XNAP/lib/`) can encode/decode Handover Success, RAN Paging and
   Retrieve UE Context, but the gNB does not use them yet.
 * XnAP timers TXnRELOCprep and TXnRELOCoverall.
-* NGAP Path Switch Request Failure, and E1 Bearer Context Setup Failure or F1
-  UE Context Setup Failure at the target.
+* E1 Bearer Context Setup Failure or F1 UE Context Setup Failure at the
+  target.
 
 ## 3. Architecture
 
