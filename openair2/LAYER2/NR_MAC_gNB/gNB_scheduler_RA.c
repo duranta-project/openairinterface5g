@@ -1718,7 +1718,7 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
   AssertFatal(coreset, "Coreset cannot be null for RA-Msg2\n");
   const int coresetid = coreset->controlResourceSetId;
   // Calculate number of symbols
-  int time_domain_assignment = get_dl_tda(nr_mac, cell, slotP);
+  int time_domain_assignment = get_dl_tda(cell, slotP);
   int ssb_index = get_ssbidx_from_beam(cell, UE->UE_beam_index);
   NR_Type0_PDCCH_CSS_config_t *type0_PDCCH_CSS_config = &cell->type0_PDCCH_CSS_config[ssb_index];
   int mux_pattern = type0_PDCCH_CSS_config ? type0_PDCCH_CSS_config->type0_pdcch_ss_mux_pattern : 1;
@@ -1986,7 +1986,7 @@ static void nr_generate_Msg4_MsgB(gNB_MAC_INST *nr_mac,
       return;
     }
     int ssb_index = get_ssbidx_from_beam(cell, UE->UE_beam_index);
-    uint8_t time_domain_assignment = get_dl_tda(nr_mac, cell, slotP);
+    uint8_t time_domain_assignment = get_dl_tda(cell, slotP);
     NR_Type0_PDCCH_CSS_config_t *type0_PDCCH_CSS_config = &cell->type0_PDCCH_CSS_config[ssb_index];
     int mux_pattern = type0_PDCCH_CSS_config ? type0_PDCCH_CSS_config->type0_pdcch_ss_mux_pattern : 1;
     NR_tda_info_t msg4_tda = get_dl_tda_info(dl_bwp,

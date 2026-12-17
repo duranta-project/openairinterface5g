@@ -109,6 +109,9 @@ static bool eq_dl_tti_request_pdsch_pdu(const nfapi_nr_dl_tti_pdsch_pdu_rel15_t 
   EQ(a->dlTbCrc, b->dlTbCrc);
   EQ(a->maintenance_parms_v3.ldpcBaseGraph, b->maintenance_parms_v3.ldpcBaseGraph);
   EQ(a->maintenance_parms_v3.tbSizeLbrmBytes, b->maintenance_parms_v3.tbSizeLbrmBytes);
+  EQ(a->maintenance_parms_v3.numCSIRSForRM, b->maintenance_parms_v3.numCSIRSForRM);
+  for (int i = 0; i < a->maintenance_parms_v3.numCSIRSForRM; i++)
+    EQ(a->maintenance_parms_v3.csiRSForRM[i], b->maintenance_parms_v3.csiRSForRM[i]);
   return true;
 }
 
@@ -131,6 +134,7 @@ static bool eq_dl_tti_request_csi_rs_pdu(const nfapi_nr_dl_tti_csi_rs_pdu_rel15_
   EQ(a->power_control_offset, b->power_control_offset);
   EQ(a->power_control_offset_ss, b->power_control_offset_ss);
   EQ(eq_dl_tti_beamforming(&a->precodingAndBeamforming, &b->precodingAndBeamforming), true);
+  EQ(a->maintenance_parms_v3.csiRS_pdu_index_v3, b->maintenance_parms_v3.csiRS_pdu_index_v3);
   return true;
 }
 
@@ -1049,6 +1053,7 @@ static void copy_dl_tti_request_csi_rs_pdu(const nfapi_nr_dl_tti_csi_rs_pdu_rel1
   const struct nfapi_nr_csi_spatial_stream_index *s = &src->param_v4;
   struct nfapi_nr_csi_spatial_stream_index *d = &dst->param_v4;
   COPY_STRUCT_ARRAY(d, s, spatialStreamIndices, numSpatialStreamIndices);
+  dst->maintenance_parms_v3 = src->maintenance_parms_v3;
 }
 
 static void copy_dl_tti_request_ssb_pdu(const nfapi_nr_dl_tti_ssb_pdu_rel15_t *src, nfapi_nr_dl_tti_ssb_pdu_rel15_t *dst)

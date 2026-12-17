@@ -3090,16 +3090,16 @@ static uint8_t nr_limit_tpc(int tpc, int rssi, int rssi_threshold)
   return tpc;
 }
 
-uint16_t configure_csi_pdu(nfapi_nr_dl_tti_csi_rs_pdu_rel15_t *csi_pdu,
-                           uint8_t csi_type,
-                           uint16_t csi_index,
-                           long scramblingID,
-                           long powerControlOffset,
-                           long *powerControlOffsetSS,
-                           const NR_CSI_RS_ResourceMapping_t *resourceMapping,
-                           const NR_UE_DL_BWP_t *dl_bwp,
-                           const int stream_index,
-                           const uint16_t fapi_beam)
+void configure_csi_pdu(nfapi_nr_dl_tti_csi_rs_pdu_rel15_t *csi_pdu,
+                       uint8_t csi_type,
+                       uint16_t csi_index,
+                       long scramblingID,
+                       long powerControlOffset,
+                       long *powerControlOffsetSS,
+                       const NR_CSI_RS_ResourceMapping_t *resourceMapping,
+                       const NR_UE_DL_BWP_t *dl_bwp,
+                       const int stream_index,
+                       const uint16_t fapi_beam)
 {
   csi_pdu->maintenance_parms_v3.csiRS_pdu_index_v3 = csi_index;
   csi_pdu->precodingAndBeamforming.num_prgs = 1;
@@ -3151,23 +3151,19 @@ uint16_t configure_csi_pdu(nfapi_nr_dl_tti_csi_rs_pdu_rel15_t *csi_pdu,
   else
     csi_pdu->power_control_offset_ss = 1; // 0 dB
 
-  uint16_t bitmap = 0;
   switch(resourceMapping->frequencyDomainAllocation.present) {
     case NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_row1:
       csi_pdu->row = 1;
       csi_pdu->freq_domain = ((resourceMapping->frequencyDomainAllocation.choice.row1.buf[0]) >> 4) & 0x0f;
-      bitmap = SL_to_bitmap(csi_pdu->symb_l0, 1);
       break;
     case NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_row2:
       csi_pdu->row = 2;
       csi_pdu->freq_domain = (((resourceMapping->frequencyDomainAllocation.choice.row2.buf[1] >> 4) & 0x0f)
                              | ((resourceMapping->frequencyDomainAllocation.choice.row2.buf[0] << 4) & 0xff0));
-      bitmap = SL_to_bitmap(csi_pdu->symb_l0, 1);
       break;
     case NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_row4:
       csi_pdu->row = 4;
       csi_pdu->freq_domain = ((resourceMapping->frequencyDomainAllocation.choice.row4.buf[0]) >> 5) & 0x07;
-      bitmap = SL_to_bitmap(csi_pdu->symb_l0, 1);
       break;
     case NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_other:
       csi_pdu->freq_domain = ((resourceMapping->frequencyDomainAllocation.choice.other.buf[0]) >> 2) & 0x3f;
@@ -3178,36 +3174,29 @@ uint16_t configure_csi_pdu(nfapi_nr_dl_tti_csi_rs_pdu_rel15_t *csi_pdu,
           break;
         case NR_CSI_RS_ResourceMapping__nrofPorts_p2:
           csi_pdu->row = 3;
-          bitmap = SL_to_bitmap(csi_pdu->symb_l0, 1);
           break;
         case NR_CSI_RS_ResourceMapping__nrofPorts_p4:
           csi_pdu->row = 5;
-          bitmap = SL_to_bitmap(csi_pdu->symb_l0, 2);
           break;
         case NR_CSI_RS_ResourceMapping__nrofPorts_p8:
           if (resourceMapping->cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2) {
             csi_pdu->row = 8;
-            bitmap = SL_to_bitmap(csi_pdu->symb_l0, 2);
           } else {
             int num_k = 0;
             for (int k = 0; k < 6; k++)
               num_k += (((csi_pdu->freq_domain) >> k) & 0x01);
             if(num_k == 4) {
               csi_pdu->row = 6;
-              bitmap = SL_to_bitmap(csi_pdu->symb_l0, 1);
             } else {
               csi_pdu->row = 7;
-              bitmap = SL_to_bitmap(csi_pdu->symb_l0, 2);
             }
           }
           break;
         case NR_CSI_RS_ResourceMapping__nrofPorts_p12:
           if (resourceMapping->cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2) {
             csi_pdu->row = 10;
-            bitmap = SL_to_bitmap(csi_pdu->symb_l0, 2);
           } else {
             csi_pdu->row = 9;
-            bitmap = SL_to_bitmap(csi_pdu->symb_l0, 1);
           }
           break;
         case NR_CSI_RS_ResourceMapping__nrofPorts_p16:
@@ -3215,33 +3204,26 @@ uint16_t configure_csi_pdu(nfapi_nr_dl_tti_csi_rs_pdu_rel15_t *csi_pdu,
             csi_pdu->row = 12;
           else
             csi_pdu->row = 11;
-          bitmap = SL_to_bitmap(csi_pdu->symb_l0, 2);
           break;
         case NR_CSI_RS_ResourceMapping__nrofPorts_p24:
           if (resourceMapping->cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2) {
             csi_pdu->row = 14;
-            bitmap = (SL_to_bitmap(csi_pdu->symb_l0, 2) | SL_to_bitmap(csi_pdu->symb_l1, 2));
           } else {
             if (resourceMapping->cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm8_FD2_TD4) {
               csi_pdu->row = 15;
-              bitmap = SL_to_bitmap(csi_pdu->symb_l0, 3);
             } else {
               csi_pdu->row = 13;
-              bitmap = (SL_to_bitmap(csi_pdu->symb_l0, 2) | SL_to_bitmap(csi_pdu->symb_l1, 2));
             }
           }
           break;
         case NR_CSI_RS_ResourceMapping__nrofPorts_p32:
           if (resourceMapping->cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2) {
             csi_pdu->row = 17;
-            bitmap = (SL_to_bitmap(csi_pdu->symb_l0, 2) | SL_to_bitmap(csi_pdu->symb_l1, 2));
           } else {
             if (resourceMapping->cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm8_FD2_TD4) {
               csi_pdu->row = 18;
-              bitmap = SL_to_bitmap(csi_pdu->symb_l0, 3);
             } else {
               csi_pdu->row = 16;
-              bitmap = (SL_to_bitmap(csi_pdu->symb_l0, 2) | SL_to_bitmap(csi_pdu->symb_l1, 2));
             }
           }
           break;
@@ -3252,7 +3234,6 @@ uint16_t configure_csi_pdu(nfapi_nr_dl_tti_csi_rs_pdu_rel15_t *csi_pdu,
     default:
       AssertFatal(false, "Invalid freqency domain allocation in CSI-RS resource\n");
   }
-  return bitmap;
 }
 
 uint16_t get_fapi_csi_index(nfapi_nr_dl_tti_request_body_t *dl_req, nfapi_nr_dl_tti_pdsch_pdu_rel15_t *pdsch_pdu)
@@ -3358,7 +3339,6 @@ void nr_csirs_scheduling(gNB_MAC_INST *gNB_mac, nr_cell_sched_t *cell, frame_t f
           LOG_D(NR_MAC,"Scheduling CSI-RS in frame %d slot %d Resource ID %ld\n", frame, slot, nzpcsi->nzp_CSI_RS_ResourceId);
           NR_beam_alloc_t beam_csi = beam_allocation_procedure(&cell->beam_info, frame, slot, UE->UE_beam_index, n_slots_frame);
           AssertFatal(beam_csi.idx >= 0, "Cannot allocate CSI-RS in any available beam\n");
-          uint16_t *vrb_map = cell->common_channels.vrb_map[beam_csi.idx];
           UE_info->sched_csirs |= (1 << dl_bwp->bwp_id);
 
           const uint16_t fapi_beam = convert_to_fapi_beam(UE->UE_beam_index, &cell->beam_info);
@@ -3370,18 +3350,16 @@ void nr_csirs_scheduling(gNB_MAC_INST *gNB_mac, nr_cell_sched_t *cell, frame_t f
           dl_tti_csirs_pdu->PDUType = NFAPI_NR_DL_TTI_CSI_RS_PDU_TYPE;
           dl_tti_csirs_pdu->PDUSize = (uint8_t)(2 + sizeof(nfapi_nr_dl_tti_csi_rs_pdu));
           nfapi_nr_dl_tti_csi_rs_pdu_rel15_t *csirs_pdu_rel15 = &dl_tti_csirs_pdu->csi_rs_pdu.csi_rs_pdu_rel15;
-          uint16_t sym_bitmap = configure_csi_pdu(csirs_pdu_rel15,
-                                                  1,
-                                                  csi_index,
-                                                  nzpcsi->scramblingID,
-                                                  nzpcsi->powerControlOffset,
-                                                  nzpcsi->powerControlOffsetSS,
-                                                  &resourceMapping,
-                                                  dl_bwp,
-                                                  beam_csi.idx * num_max_csi_ports,
-                                                  fapi_beam);
-          for (int rb = csirs_pdu_rel15->start_rb; rb < (csirs_pdu_rel15->start_rb + csirs_pdu_rel15->nr_of_rbs); rb++)
-            vrb_map[rb] |= sym_bitmap;
+          configure_csi_pdu(csirs_pdu_rel15,
+                            1,
+                            csi_index,
+                            nzpcsi->scramblingID,
+                            nzpcsi->powerControlOffset,
+                            nzpcsi->powerControlOffsetSS,
+                            &resourceMapping,
+                            dl_bwp,
+                            beam_csi.idx * num_max_csi_ports,
+                            fapi_beam);
           dl_req->nPDUs++;
         }
       }
