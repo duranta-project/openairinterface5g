@@ -136,49 +136,110 @@ static int trx_oran_get_stats(oran_eth_state_t *s)
   return (0);
 }
 
-static void oran_cp(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int slot)
+/* whether slot of frame has PRACH occasions on xran port xran_port: SFN % x == y (TS 38.211 Table 6.3.3.2-2/3/4) and a
+ * PRACH slot of its subframe */
+static bool oran_is_prach_slot(int xran_port, int mu, int frame, int slot)
 {
-  int ret;
+  const nr_prach_info_t info = get_prach_info(xran_port);
+  const int slots_per_sf = 1 << mu;
+  return frame % info.x == info.y && xran_is_prach_slot(xran_port, slot / slots_per_sf, slot % slots_per_sf, mu);
+}
 
+/* symbols of a slot in direction sym_dir as a bitmap (bit s: symbol s); FDD: all symbols */
+static uint16_t slot_symbols(const split7_config_t *s7cfg, int slot, symbol_direction_t sym_dir)
+{
+  if (s7cfg->duplex_mode == duplex_mode_FDD)
+    return (1 << XRAN_NUM_OF_SYMBOL_PER_SLOT) - 1;
+  const symbol_direction_t *dir = s7cfg->slot_dirs[slot % s7cfg->n_tdd_period].sym_dir;
+  uint16_t mask = 0;
+  for (int sym = 0; sym < XRAN_NUM_OF_SYMBOL_PER_SLOT; sym++)
+    if (dir[sym] == sym_dir)
+      mask |= 1 << sym;
+  return mask;
+}
+
+/* sections of each symbol of slot: PRBs [start_prb, start_prb + num_prb) on the symbols syms, with the beam ID L1 set
+ * for port in beam_id (NULL: no beamforming, beamId 0); none on the other symbols */
+static void beam_sections(uint16_t syms,
+                          int start_prb,
+                          int num_prb,
+                          uint16_t **beam_id,
+                          int slot,
+                          int port,
+                          cp_section_list_t secs[XRAN_NUM_OF_SYMBOL_PER_SLOT])
+{
+  for (int sym = 0; sym < XRAN_NUM_OF_SYMBOL_PER_SLOT; sym++) {
+    secs[sym] = (cp_section_list_t){0};
+    if (!(syms & (1 << sym)))
+      continue;
+    const uint16_t beam = beam_id ? beam_id[slot * XRAN_NUM_OF_SYMBOL_PER_SLOT + sym][port] : 0;
+    secs[sym].sec[secs[sym].num_secs++] = (cp_section_t){.start_prb = start_prb, .num_prb = num_prb, .beam = beam};
+  }
+}
+
+/* rebuilds the C-plane PRB maps of direction dir of a slot: per eAxC, the full band of its symbols syms */
+static void oran_cp(uint8_t dir, uint16_t syms, uint16_t **beam_id, int slot, int tti, bool one_symbol)
+{
   const struct xran_fh_init *fh_init = get_xran_fh_init();
-
-  // UL slot
-  if (s7cfg->slot_dir[slot] & NR_UPLINK_SLOT) { // also covers NR_MIXED_SLOT (and FDD)
-    START_MEAS_FULL_SLOT(&s7cfg->ul_cp, s7cfg->slot_dir[slot], NR_UPLINK_SLOT);
-    for (uint16_t cc_id = 0; cc_id < 1 /*nSectorNum*/; cc_id++) { // OAI does not support multiple CC yet.
-      for (int xran_port = 0; xran_port < fh_init->xran_ports; xran_port++) {
-        oran_buf_list_t *bufs = get_xran_buffers(xran_port);
-        const struct xran_fh_config *fh_cfg = get_xran_fh_config(xran_port);
-        const int tti = s7cfg->slots_per_frame * frame + slot;
-
-        // Send CP UL
-        ret = xran_send_cp_slot(tti, slot, xran_port, fh_cfg->neAxcUl, beam_id, bufs->dstcp);
-        if (ret != 0) {
-          LOG_W(HW, "[%d.%d] xran_send_cp_slot UL error for xran_port %d\n", frame, slot, xran_port);
-        }
-      }
+  // OAI does not support multiple CC yet
+  for (int xran_port = 0; xran_port < fh_init->xran_ports; xran_port++) {
+    const struct xran_fh_config *fh_cfg = get_xran_fh_config(xran_port);
+    oran_buf_list_t *bufs = get_xran_buffers(xran_port);
+    const uint8_t mu = fh_cfg->mu_number[0];
+    const int num_ant = dir == XRAN_DIR_DL ? fh_cfg->neAxc : fh_cfg->neAxcUl;
+    const int num_prb = dir == XRAN_DIR_DL ? fh_cfg->perMu[mu].nDLRBs : fh_cfg->perMu[mu].nULRBs;
+    for (int ant_id = 0; ant_id < num_ant; ant_id++) {
+      cp_section_list_t secs[XRAN_NUM_OF_SYMBOL_PER_SLOT];
+      beam_sections(syms, 0, num_prb, beam_id, slot, xran_port * num_ant + ant_id, secs);
+      struct xran_buffer_list *buf = dir == XRAN_DIR_DL ? &bufs->srccp[ant_id][tti % XRAN_N_FE_BUF_LEN]
+                                                        : &bufs->dstcp[ant_id][tti % XRAN_N_FE_BUF_LEN];
+      xran_build_cp_eaxc(dir, secs, fh_cfg, fh_init->mtu, one_symbol, buf);
     }
-    STOP_MEAS_FULL_SLOT(&s7cfg->ul_cp, s7cfg->slot_dir[slot], NR_UPLINK_SLOT);
   }
+}
 
-  // DL slot
-  if (s7cfg->slot_dir[slot] & NR_DOWNLINK_SLOT) { // also covers NR_MIXED_SLOT (and FDD)
-    START_MEAS_FULL_SLOT(&s7cfg->dl_cp, s7cfg->slot_dir[slot], NR_DOWNLINK_SLOT);
-    for (uint16_t cc_id = 0; cc_id < 1 /*nSectorNum*/; cc_id++) { // OAI does not support multiple CC yet.
-      for (int xran_port = 0; xran_port < fh_init->xran_ports; xran_port++) {
-        oran_buf_list_t *bufs = get_xran_buffers(xran_port);
-        const struct xran_fh_config *fh_cfg = get_xran_fh_config(xran_port);
-        const int tti = s7cfg->slots_per_frame * frame + slot;
+/* UL C-plane PRB maps of a UL or mixed slot, if it has UL symbols */
+static void oran_ul_cp(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int slot)
+{
+  const uint16_t ul_syms = slot_symbols(s7cfg, slot, SYMBOL_DIR_UL);
+  if (!ul_syms)
+    return;
+  START_MEAS_FULL_SLOT(&s7cfg->ul_cp, s7cfg->slot_dir[slot], NR_UPLINK_SLOT);
+  oran_cp(XRAN_DIR_UL, ul_syms, beam_id, slot, s7cfg->slots_per_frame * frame + slot, s7cfg->symInc_one_symbol);
+  STOP_MEAS_FULL_SLOT(&s7cfg->ul_cp, s7cfg->slot_dir[slot], NR_UPLINK_SLOT);
+}
 
-        // Send CP DL
-        ret = xran_send_cp_slot(tti, slot, xran_port, fh_cfg->neAxc, beam_id, bufs->srccp);
-        if (ret != 0) {
-          LOG_W(HW, "[%d.%d] xran_send_cp_slot DL error for xran_port %d\n", frame, slot, xran_port);
-        }
-      }
+/* PRACH PRB maps of a UL or mixed slot, for each O-RU with PRACH in it: the PRACH PRBs and symbols */
+static void oran_prach_cp(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int slot)
+{
+  const struct xran_fh_init *fh_init = get_xran_fh_init();
+  const int tti = s7cfg->slots_per_frame * frame + slot;
+  for (int xran_port = 0; xran_port < fh_init->xran_ports; xran_port++) {
+    if (!oran_is_prach_slot(xran_port, s7cfg->mu, frame, slot))
+      continue;
+    const struct xran_fh_config *fh_cfg = get_xran_fh_config(xran_port);
+    const struct xran_prach_config *pc = &fh_cfg->perMu[s7cfg->mu].prach_conf;
+    const uint16_t syms = (1 << (pc->lastSymId + 1)) - (1 << pc->startSymId);
+    oran_buf_list_t *bufs = get_xran_buffers(xran_port);
+    for (int ant_id = 0; ant_id < fh_cfg->neAxcUl; ant_id++) {
+      cp_section_list_t secs[XRAN_NUM_OF_SYMBOL_PER_SLOT];
+      const int port = xran_port * fh_cfg->neAxcUl + ant_id;
+      beam_sections(syms, pc->startPrbc, pc->numPrbc, beam_id, slot, port, secs);
+      struct xran_buffer_list *buf = &bufs->prachdstdecomp[ant_id][tti % XRAN_N_FE_BUF_LEN];
+      xran_build_cp_eaxc(XRAN_DIR_UL, secs, fh_cfg, fh_init->mtu, s7cfg->symInc_one_symbol, buf);
     }
-    STOP_MEAS_FULL_SLOT(&s7cfg->dl_cp, s7cfg->slot_dir[slot], NR_DOWNLINK_SLOT);
   }
+}
+
+/* DL C-plane PRB maps of a DL or mixed slot, if it has DL symbols */
+static void oran_dl_cp(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int slot)
+{
+  const uint16_t dl_syms = slot_symbols(s7cfg, slot, SYMBOL_DIR_DL);
+  if (!dl_syms)
+    return;
+  START_MEAS_FULL_SLOT(&s7cfg->dl_cp, s7cfg->slot_dir[slot], NR_DOWNLINK_SLOT);
+  oran_cp(XRAN_DIR_DL, dl_syms, beam_id, slot, s7cfg->slots_per_frame * frame + slot, s7cfg->symInc_one_symbol);
+  STOP_MEAS_FULL_SLOT(&s7cfg->dl_cp, s7cfg->slot_dir[slot], NR_DOWNLINK_SLOT);
 }
 
 typedef struct {
@@ -323,7 +384,7 @@ typedef struct {
 static void ul_up_task(void *arg)
 {
   ul_up_job_t *j = arg;
-  xran_fh_rx_read_slot_ant(j->fft_size, j->dstcp, j->rxdataF_ant);
+  xran_fh_rx_read_slot_ant(j->ru_conf, j->fft_size, j->dstcp, j->rxdataF_ant);
   // hardcoded to use only the first PRACH occasion
   for (int i = 0; i < j->num_prach; i++) {
     const prach_item_t *p = j->prach[i];
@@ -354,10 +415,7 @@ static void process_ul_data(int tti, int frame, int slot, PHY_VARS_gNB *gNB, str
   for (int xran_port = 0; xran_port < fh_init.xran_ports; xran_port++) {
     int num_port_prach = 0;
     for (int i = 0; i < num_prach; i++) {
-      // PRACH occasion in a frame if and only if SFN % x == y, TS 38.211 Table 6.3.3.2-2/3/4
-      const nr_prach_info_t info = get_prach_info(xran_port);
-      const int slots_per_sf = 1 << s7cfg->mu;
-      if (frame % info.x == info.y && xran_is_prach_slot(xran_port, slot / slots_per_sf, prach[i].slot % slots_per_sf, s7cfg->mu))
+      if (oran_is_prach_slot(xran_port, s7cfg->mu, frame, prach[i].slot))
         port_prach[xran_port][num_port_prach++] = &prach[i];
       else
         LOG_W(HW, "[%d.%d] xran_port %d Expected PRACH reception of scheduled slot %d\n", frame, slot, xran_port, prach[i].slot);
@@ -476,7 +534,9 @@ __attribute__((__visibility__("default"))) int oran_fhi72_init(struct PHY_VARS_g
   oran_eth_state_t *eth = oran_fhi72_configure(&gNB->fhi72_transport->s7cfg);
 
   gNB->fhi72_transport->dl_up = oran_dl_up;
-  gNB->fhi72_transport->cp = oran_cp;
+  gNB->fhi72_transport->ul_cp = oran_ul_cp;
+  gNB->fhi72_transport->dl_cp = oran_dl_cp;
+  gNB->fhi72_transport->prach_cp = oran_prach_cp;
 
   split7_thread_arg_t *arg = calloc_or_fail(1, sizeof(*arg));
   arg->transport = gNB->fhi72_transport;

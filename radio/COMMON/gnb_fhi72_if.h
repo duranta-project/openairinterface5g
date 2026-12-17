@@ -13,6 +13,22 @@
 
 struct PHY_VARS_gNB_s;
 
+// C-plane sections of a symbol: a slot of an eAxC carries at most 32 (XRAN_MAX_SECTIONS_PER_SLOT) anyway
+#define CP_MAX_SECTIONS_PER_SYMBOL 32
+
+/*! PRBs [start_prb, start_prb + num_prb) of a symbol of an eAxC, with their beam: what one C-plane section describes */
+typedef struct {
+  uint16_t start_prb;
+  uint16_t num_prb;
+  uint16_t beam; // beamId = 0: no beamforming
+} cp_section_t;
+
+/*! the C-plane sections of one symbol of an eAxC */
+typedef struct {
+  int num_secs;
+  cp_section_t sec[CP_MAX_SECTIONS_PER_SYMBOL];
+} cp_section_list_t;
+
 /*! \brief Split 7.2 configuration */
 typedef struct split7_config {
   /*! duplexing mode */
@@ -51,6 +67,8 @@ typedef struct split7_config {
   int prach_freq_start;
   /*! PRACH sequence offset in the PRACH PRBs, in int16 (2 per subcarrier): 2 * k_bar of TS 38.211 Table 6.3.3.2-1 */
   int prach_kbar;
+  /*! the RU takes C-plane symInc as +1 symbol, also after a multi-symbol section (O-RAN CUS §7.5.3.3: after its last) */
+  bool symInc_one_symbol;
   /*! the TDD period length, if TDD indicated */
   int n_tdd_period;
   /*! TDD frame structure, if TDD indicated */
@@ -80,7 +98,9 @@ typedef struct fhi72_transport_s {
   split7_config_t s7cfg;
   pthread_t pthread;
   void (*dl_up)(split7_config_t *s7cfg, c16_t **txdataF, int frame, int slot);
-  void (*cp)(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int slot);
+  void (*ul_cp)(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int slot);
+  void (*dl_cp)(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int slot);
+  void (*prach_cp)(split7_config_t *s7cfg, uint16_t **beam_id, int frame, int slot);
 } fhi72_transport_t;
 
 typedef int (*fhi72_init_t)(struct PHY_VARS_gNB_s *gNB);
