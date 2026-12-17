@@ -34,20 +34,14 @@ void nr_fill_sl_rx_indication(sl_nr_rx_indication_t *rx_ind,
   switch (pdu_type) {
     case SL_NR_RX_PDU_TYPE_SLSCH:
     case SL_NR_RX_PDU_TYPE_SLSCH_PSFCH: {
-        sl_nr_slsch_pdu_t *rx_slsch_pdu = &rx_ind->rx_indication_body[n_pdus - 1].rx_slsch_pdu;
-        slsch_status_t *slsch_status = (slsch_status_t *)typeSpecific;
-        rx_slsch_pdu->pdu        = slsch_status->b;
-        rx_slsch_pdu->pdu_length = slsch_status->TBS;
-        rx_slsch_pdu->harq_pid   = slsch_status->harq_pid;
-        rx_slsch_pdu->ack_nack   = (slsch_status->rxok==true) ? 1 : 0;
-
-        if (!rx_slsch_pdu->ack_nack )
-          LOG_E(NR_MAC, "%4d.%2d Received Incorrect SLSCH (NACK)\n", rx_ind->sfn, rx_ind->slot);
-        if (slsch_status->rxok==true) ue->sl->phy.pssch.rx_ok++;
-        else                          ue->sl->phy.pssch.rx_errors[0]++;
+      const sl_nr_slsch_pdu_t *rx_slsch = &rx_ind->rx_indication_body[n_pdus - 1].rx_slsch_pdu;
+      if (rx_slsch->ack_nack)
+        ue->sl->phy.pssch.rx_ok++;
+      else {
+        LOG_E(NR_MAC, "%4d.%2d Received Incorrect SLSCH (NACK)\n", rx_ind->sfn, rx_ind->slot);
+        ue->sl->phy.pssch.rx_errors[0]++;
       }
-      break;	    
-      break;
+    } break;
     case FAPI_NR_RX_PDU_TYPE_SSB: {
       sl_nr_ssb_pdu_t *ssb_pdu = &rx_ind->rx_indication_body[n_pdus - 1].ssb_pdu;
       if (typeSpecific) {
@@ -355,26 +349,6 @@ int nr_slsch_procedures(PHY_VARS_NR_UE *ue,
   //----------------------------------------------------------
 
 
-  nfapi_nr_pusch_pdu_t pusch_pdu;
-
-  pusch_pdu.rb_size = rb_size;
-  pusch_pdu.qam_mod_order = pssch_pdu->mod_order;
-  pusch_pdu.mcs_index = slsch_pdu->mcs;
-  pusch_pdu.nrOfLayers = pssch_pdu->num_layers;
-  pusch_pdu.pusch_data.tb_size=slsch_pdu->tb_size;
-  uint32_t A = slsch_pdu->tb_size<<3;
-  pusch_pdu.target_code_rate=slsch_pdu->target_coderate;
-  float Coderate = (float) (slsch_pdu->target_coderate) / 10240.0f;
-  pusch_pdu.pusch_data.rv_index=slsch_pdu->rv_index;
-  
-  if ((A <=292) || ((A<=3824) && (Coderate <= 0.6667)) || Coderate <= 0.25){
-    pusch_pdu.maintenance_parms_v3.ldpcBaseGraph=2;
-  }
-  else{
-    pusch_pdu.maintenance_parms_v3.ldpcBaseGraph=1;
-  }
-  pusch_pdu.maintenance_parms_v3.tbSizeLbrmBytes = slsch_pdu->tbslbrm;
-
   LOG_D(NR_PHY, "%4d.%2d Calling nr_slsch_decoding\n", frame_rx, slot_rx);
   // Avoid another LDPC decode when this HARQ process and NDI have already
   // produced a valid TB. MAC applies the TS 38.321 receiving-process rules to
@@ -384,7 +358,8 @@ int nr_slsch_procedures(PHY_VARS_NR_UE *ue,
     nbDecode = nr_slsch_decoding(ue,
                                  SLSCH_id,
                                  ue->sl->pssch_vars[proc->nr_slot_rx % ue->sl->pssch_num_actors].slsch_llrs,
-                                 &pusch_pdu,
+                                 slsch_pdu,
+                                 pssch_pdu,
                                  frame_rx,
                                  slot_rx,
                                  harq_pid,
@@ -396,13 +371,8 @@ int nr_slsch_procedures(PHY_VARS_NR_UE *ue,
     harq_process->round = 0;
 
   sl_nr_rx_indication_t sl_rx_indication = {0};
-  slsch_status_t slsch_status;
   if (decode_ok && slsch->frame == frame_rx && slsch->slot == slot_rx)
     slsch->active = false;
-  slsch_status.b = harq_process->b;
-  slsch_status.TBS = slsch_pdu->tb_size;
-  slsch_status.harq_pid =  harq_pid;
-  slsch_status.rxok = decode_ok;
   LOG_D(NR_PHY,
         "%4d.%2d SLSCH %sreceived ok%s\n",
         proc->frame_rx,
@@ -411,12 +381,12 @@ int nr_slsch_procedures(PHY_VARS_NR_UE *ue,
         previously_decoded ? " (previously decoded HARQ TB)" : "");
   sl_rx_indication.sfn = proc->frame_rx;
   sl_rx_indication.slot = proc->nr_slot_rx;
-  /* PSFCH has its own indication and must not be correlated through this
-   * received SL-SCH PDU's source ID. */
-  uint8_t pdu_type = SL_NR_RX_PDU_TYPE_SLSCH;
-
-  nr_fill_sl_rx_indication(&sl_rx_indication, pdu_type, ue, 1, (void*)&slsch_status, 0);
   sl_nr_slsch_pdu_t *rx_slsch = &sl_rx_indication.rx_indication_body[0].rx_slsch_pdu;
+  rx_slsch->pdu = harq_process->b;
+  rx_slsch->pdu_length = slsch_pdu->tb_size;
+  rx_slsch->harq_pid = harq_pid;
+  rx_slsch->ack_nack = decode_ok ? 1 : 0;
+  nr_fill_sl_rx_indication(&sl_rx_indication, SL_NR_RX_PDU_TYPE_SLSCH, ue, 1, NULL, 0);
   /* Bind SCI-2 identity and feedback request to this decoded transport block.
    * MAC must not consult mutable last-SCI state when it later schedules PSFCH. */
   rx_slsch->source_id = slsch_pdu->source_id;
