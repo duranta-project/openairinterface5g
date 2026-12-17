@@ -824,6 +824,7 @@ typedef struct NR_UE_MAC_INST_s {
   uint8_t mib_ssb;
   uint32_t mib_additional_bits;
   int mib_frame;
+  bool initial_mib_requested; // Cell search is the only BCH source until tracked slots resume.
 
   nr_csi_report_t csi_report_template[MAX_CSI_REPORTCONFIG];
 

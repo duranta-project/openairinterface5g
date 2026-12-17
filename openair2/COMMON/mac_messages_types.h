@@ -115,6 +115,7 @@ typedef struct NRRrcMacBcchDataInd_s {
   uint8_t   sdu[BCCH_SDU_SIZE];
   uint8_t   gnb_index;
   bool      is_bch;
+  bool initial_sync;
   uint8_t   rsrq;
   uint8_t   rsrp;
   uint32_t  phycellid;
