@@ -7,7 +7,6 @@
 #include "PHY/CODING/nrPolar_tools/nr_polar_defs.h"
 #include "common/utils/LOG/log.h"
 #include "PHY/NR_UE_TRANSPORT/nr_transport_proto_ue.h"
-#include "PHY/TOOLS/phy_scope_interface.h"
 #include "PHY/nr_phy_common/inc/nr_phy_common.h"
 
 // #define DEBUG_PSBCH

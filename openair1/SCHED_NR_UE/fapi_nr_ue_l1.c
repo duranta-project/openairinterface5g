@@ -412,9 +412,6 @@ void sl_handle_scheduled_response(nr_scheduled_response_t *scheduled_response)
   if (scheduled_response->sl_rx_config != NULL) {
     sl_nr_rx_config_request_t *sl_rx_config = scheduled_response->sl_rx_config;
     nr_phy_data_t *phy_data = (nr_phy_data_t *)scheduled_response->phy_data;
-    AssertFatal(sl_rx_config->number_pdus == SL_NR_RX_CONFIG_LIST_NUM,
-                                      "sl_rx_config->number_pdus incorrect\n");
-
     AssertFatal(sl_rx_config->number_pdus == SL_NR_RX_CONFIG_LIST_NUM, "sl_rx_config->number_pdus incorrect\n");
 
     switch (sl_rx_config->sl_rx_config_list[0].pdu_type) {

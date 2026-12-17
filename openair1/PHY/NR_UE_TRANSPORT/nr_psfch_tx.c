@@ -2,17 +2,10 @@
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
 */
 #include <string.h>
-#include "PHY/impl_defs_nr.h"
-#include "PHY/defs_nr_common.h"
 #include "PHY/defs_nr_UE.h"
+#include "common/utils/assertions.h"
 #include "PHY/NR_UE_TRANSPORT/pucch_nr.h"
 #include "PHY/NR_UE_TRANSPORT/nr_transport_proto_ue.h"
-#include <openair1/PHY/CODING/nrSmallBlock/nr_small_block_defs.h>
-#include "common/utils/LOG/log.h"
-#include "common/utils/LOG/vcd_signal_dumper.h"
-
-#include "T.h"
-
 
 void nr_generate_psfch0(c16_t **txdataF,
                         const NR_DL_FRAME_PARMS *frame_parms,
