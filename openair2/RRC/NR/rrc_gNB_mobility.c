@@ -433,7 +433,14 @@ static void _nr_rrc_trigger_f1_ho(gNB_RRC_INST *rrc,
   ho_req_ack_t ack = nr_rrc_f1_ho_acknowledge;
   ho_success_t success = nr_rrc_f1_ho_complete;
   ho_cancel_t cancel = nr_rrc_cancel_f1_ho;
-  nr_initiate_handover(rrc, ue, source_cell, &hpi, ack, success, cancel, NULL);
+  if (!nr_initiate_handover(rrc, ue, source_cell, &hpi, ack, success, cancel, NULL)) {
+    /* not started (e.g., another RRC transaction is ongoing): drop the context. Left behind, it has neither a
+     * source cell nor a ho_success callback, blocks every later handover of the UE ("Ongoing handover"), makes
+     * the RRCReconfigurationComplete of the ongoing transaction call a NULL ho_success(), and makes a
+     * re-establishment hit DevAssert(source_ctx->cell != NULL). A later trigger (measurement report,
+     * PDCP COUNT wrap) can then start it again. */
+    nr_rrc_finalize_ho(ue);
+  }
   free_byte_array(hpi);
 }
 
