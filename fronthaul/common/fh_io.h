@@ -91,7 +91,8 @@ int fh_io_init(fh_io_t *io, fh_io_config_t *conf);
 int fh_io_send(fh_io_t *io, struct rte_mbuf **mbufs, uint32_t num_mbufs);
 
 /**
- * @brief Run the fronthaul loops.
+ * @brief Run the fronthaul loops. The timer restarts from the clock, so its first tick is the
+ *        symbol after the current one, however long ago fh_io_init() was called.
  *
  * @param io Pointer to fh_io handle
  * @param worker_lcore Lcore ID to run the integrated receiver and timer
