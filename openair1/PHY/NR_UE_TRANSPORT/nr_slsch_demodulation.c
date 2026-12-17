@@ -220,7 +220,7 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
   uint32_t nb_re_pusch, bwp_start_subcarrier;
   int avgs = 0;
 
-  NR_DL_FRAME_PARMS *frame_parms = &ue->SL_UE_PHY_PARAMS.sl_frame_params;
+  NR_DL_FRAME_PARMS *frame_parms = &ue->sl->phy.sl_frame_params;
   sl_nr_rx_config_pssch_sci_pdu_t *pssch_pdu = &phy_data->nr_sl_pssch_sci_pdu;
   uint32_t nrOfLayers = pssch_pdu->num_layers;
   uint32_t rb_start = pssch_pdu->startrb;
@@ -276,7 +276,7 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
                            pssch_pdu->num_layers);
 
   int avg[frame_parms->nb_antennas_rx*nrOfLayers];
-  NR_gNB_PUSCH *pusch_vars = &ue->pssch_vars[pssch_id];
+  NR_gNB_PUSCH *pusch_vars = &ue->sl->pssch_vars[pssch_id];
   int dmrs_symbol = INVALID_VALUE;
   int cl_done = 0;
 
@@ -566,7 +566,7 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
             sci2_re * 2,
             (unsigned long long)sci_estimation[0]);
       if (crc == 0) {
-        ue->SL_UE_PHY_PARAMS.pssch.rx_sci2_ok++;
+        ue->sl->phy.pssch.rx_sci2_ok++;
 	       sl_nr_sci_indication_t sci_ind={0}; 
                sci_ind.sfn = frame;
                sci_ind.slot = slot;
@@ -593,7 +593,7 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
 	       ue->if_inst->sl_indication(&sl_indication);
 	       LOG_D(NR_PHY,"Returning from SCI2 SL indication\n");
          } else {
-           ue->SL_UE_PHY_PARAMS.pssch.rx_sci2_errors++;
+           ue->sl->phy.pssch.rx_sci2_errors++;
          }
 	  } //sci2_res_in_symbol
       } // (sci2 REs to handle)	

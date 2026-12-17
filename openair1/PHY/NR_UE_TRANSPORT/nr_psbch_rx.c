@@ -186,7 +186,7 @@ int nr_psbch_decode(PHY_VARS_NR_UE *ue,
   sl_nr_rx_indication_t rx_ind = {0};
   uint16_t number_pdus = 1;
 
-  sl_nr_ue_phy_params_t *sl_phy_params = &ue->SL_UE_PHY_PARAMS;
+  sl_nr_ue_phy_params_t *sl_phy_params = &ue->sl->phy;
   uint16_t rx_slss_id = slss_id;
 
   uint8_t *result = NULL;

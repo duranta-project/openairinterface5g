@@ -214,7 +214,7 @@ static void UE_synch(void *arg) {
   const NR_DL_FRAME_PARMS *fp = &UE->frame_parms;
   nr_initial_sync_t ret = {0};
   if (UE->sl_mode == SL_MODE2_SUPPORTED) {
-    fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
+    fp = &UE->sl->phy.sl_frame_params;
     ret = sl_nr_slss_search(UE, &syncD->proc, SL_NR_SSB_REPETITION_IN_FRAMES, syncD->input_sz, syncD->input);
   } else {
     ret = nr_initial_sync(&syncD->proc, UE, syncD->input_sz, syncD->input, syncD->gscnInfo, syncD->numGscn);
@@ -222,7 +222,7 @@ static void UE_synch(void *arg) {
 
   if (ret.cell_detected) {
     syncD->rx_offset = ret.rx_offset;
-    const int freq_offset = UE->sl_mode == SL_MODE2_SUPPORTED ? UE->SL_UE_PHY_PARAMS.sync_params.freq_offset
+    const int freq_offset = UE->sl_mode == SL_MODE2_SUPPORTED ? UE->sl->phy.sync_params.freq_offset
                                                             : UE->common_vars.freq_offset;
     const int hw_slot_offset =
         ((ret.rx_offset * 2) / fp->samples_per_subframe * fp->slots_per_subframe)
@@ -316,14 +316,14 @@ static void RU_write(nr_rxtx_thread_data_t *rxtxD, c16_t **txp)
 
   const NR_DL_FRAME_PARMS *fp = &UE->frame_parms;
   if (UE->sl_mode == SL_MODE2_SUPPORTED)
-    fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
+    fp = &UE->sl->phy.sl_frame_params;
 
   int slot = proc->nr_slot_tx;
 
   radio_tx_burst_flag_t flags = TX_BURST_INVALID;
 
   const bool sidelink = UE->sl_mode == SL_MODE2_SUPPORTED;
-  const sl_nr_phy_config_request_t *sl_cfg = &UE->SL_UE_PHY_PARAMS.sl_config;
+  const sl_nr_phy_config_request_t *sl_cfg = sidelink ? &UE->sl->phy.sl_config : NULL;
   const nr_slot_type_t curr_slot_type = sidelink ? sl_tx_window_slot_type(sl_cfg, slot) : nr_ue_slot_select(cfg, slot);
   if (UE->received_config_request) {
     if (fp->frame_type == FDD || get_softmodem_params()->continuous_tx) {
@@ -615,7 +615,7 @@ int UE_dl_preprocessing(PHY_VARS_NR_UE *UE,
   int sampleShift = INT_MAX;
   const NR_DL_FRAME_PARMS *fp = &UE->frame_parms;
   if (UE->sl_mode == SL_MODE2_SUPPORTED)
-    fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
+    fp = &UE->sl->phy.sl_frame_params;
 
   nr_ue_dequeue_rrc_to_mac_msgs(UE);
 
@@ -683,7 +683,7 @@ int UE_dl_preprocessing(PHY_VARS_NR_UE *UE,
         AssertFatal((phy_data->sl_rx_action >= SL_NR_CONFIG_TYPE_RX_PSBCH &&
                      phy_data->sl_rx_action < SL_NR_CONFIG_TYPE_RX_MAXIMUM), "Incorrect SL RX Action Scheduled\n");
 
-        start_meas(&UE->SL_UE_PHY_PARAMS.phy_proc_sl_rx);
+        start_meas(&UE->sl->phy.phy_proc_sl_rx);
         sampleShift = psbch_processing(UE, proc, phy_data);
         psfch_processing(UE, proc, phy_data);
         pscch_processing(UE, proc, phy_data);
@@ -697,7 +697,7 @@ int UE_dl_preprocessing(PHY_VARS_NR_UE *UE,
           if (feedback_slot >= 0)
             tx_wait_for_dlsch[feedback_slot % fp->slots_per_frame]++;
         }
-        stop_meas(&UE->SL_UE_PHY_PARAMS.phy_proc_sl_rx);
+        stop_meas(&UE->sl->phy.phy_proc_sl_rx);
       }
     }
   } else
@@ -726,7 +726,7 @@ void dummyWrite(PHY_VARS_NR_UE *UE, openair0_timestamp_t timestamp, int writeBlo
 {
   const NR_DL_FRAME_PARMS *fp = &UE->frame_parms;
   if (UE->sl_mode == SL_MODE2_SUPPORTED)
-    fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
+    fp = &UE->sl->phy.sl_frame_params;
 
   // no samples: silence
   int tmp = nrue_ru_write_reorder(UE, timestamp, NULL, writeBlockSize, fp->nb_antennas_tx, 4);
@@ -741,7 +741,7 @@ static int compute_sync_size(PHY_VARS_NR_UE *UE)
   int num_frames = 2;
   // In Sidelink worst case SL-SSB can be sent once in 16 frames
   if (UE->sl_mode == SL_MODE2_SUPPORTED) {
-    fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
+    fp = &UE->sl->phy.sl_frame_params;
     num_frames = SL_NR_PSBCH_REPETITION_IN_FRAMES;
   }
   for (int slot_rx = 0; slot_rx < fp->slots_per_subframe; slot_rx++)
@@ -804,7 +804,7 @@ static void syncInFrame(PHY_VARS_NR_UE *UE, openair0_timestamp_t *timestamp, int
 {
   const NR_DL_FRAME_PARMS *fp = &UE->frame_parms;
   if (UE->sl_mode == SL_MODE2_SUPPORTED)
-    fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
+    fp = &UE->sl->phy.sl_frame_params;
 
   LOG_I(PHY, "Resynchronizing RX by %ld samples\n", rx_offset);
 
@@ -934,8 +934,8 @@ void *UE_thread(void *arg)
   fapi_nr_config_request_t *cfg = &UE->nrUE_config;
   sl_nr_phy_config_request_t *sl_cfg = NULL;
   if (UE->sl_mode == SL_MODE2_SUPPORTED) {
-    fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
-    sl_cfg = &UE->SL_UE_PHY_PARAMS.sl_config;
+    fp = &UE->sl->phy.sl_frame_params;
+    sl_cfg = &UE->sl->phy.sl_config;
   }
 
   UE->is_synchronized = 0;
@@ -1013,7 +1013,7 @@ void *UE_thread(void *arg)
           UE->synch_request.received_synch_request = 0;
           out_of_sync_rrc_tick_seeded = false;
           if (UE->sl_mode == SL_MODE2_SUPPORTED)
-            decoded_frame_rx = UE->SL_UE_PHY_PARAMS.sync_params.DFN;
+            decoded_frame_rx = UE->sl->phy.sync_params.DFN;
           else {
             // Wait for RRC to send the decoded MIB with the frame number. Messages
             // RRC queued during the search come first: process them in order.
@@ -1030,8 +1030,8 @@ void *UE_thread(void *arg)
           }
           int decoded_frame_offset = 0;
           if (UE->sl_mode == SL_MODE2_SUPPORTED) {
-            const int samples_per_frame = UE->SL_UE_PHY_PARAMS.sl_frame_params.samples_per_frame;
-            const int ssb_offset = UE->SL_UE_PHY_PARAMS.sync_params.ssb_offset;
+            const int samples_per_frame = UE->sl->phy.sl_frame_params.samples_per_frame;
+            const int ssb_offset = UE->sl->phy.sync_params.ssb_offset;
             decoded_frame_offset = ssb_offset / samples_per_frame;
             AssertFatal(decoded_frame_offset >= 0 && decoded_frame_offset < SL_NR_PSBCH_REPETITION_IN_FRAMES,
                         "Invalid sidelink synchronization frame offset %d (SSB sample offset %d)\n",
@@ -1160,7 +1160,7 @@ void *UE_thread(void *arg)
       absolute_slot = (decoded_hfn_rx * MAX_FRAME_NUMBER + decoded_frame_rx) * nb_slot_frame - 1;
       if (UE->sl_mode == SL_MODE2_SUPPORTED) {
         // Set to the slot where the SL-SSB was decoded
-        absolute_slot += UE->SL_UE_PHY_PARAMS.sync_params.slot_offset;
+        absolute_slot += UE->sl->phy.sync_params.slot_offset;
       }
       // With the correct frame and slot numbers, we can now fix the UL timing
       fix_ntn_epoch_hfn(UE, decoded_hfn_rx, decoded_frame_rx);
