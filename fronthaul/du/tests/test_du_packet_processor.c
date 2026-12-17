@@ -44,7 +44,7 @@ void test_basic_round_trip()
 {
   printf("Testing basic round trip...\n");
   int mu = 1;
-  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, g_eaxcid_config);
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, 0, 0, g_eaxcid_config);
   assert(ctx != NULL);
 
   uint64_t current_sym = 1035;
@@ -115,7 +115,7 @@ void test_multi_fragment_reassembly()
 {
   printf("Testing multi fragment reassembly...\n");
   int mu = 1;
-  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, g_eaxcid_config);
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, 0, 0, g_eaxcid_config);
   assert(ctx != NULL);
 
   uint64_t current_sym = 1035;
@@ -177,7 +177,7 @@ void test_early_rejection()
 {
   printf("Testing early rejection...\n");
   int mu = 1;
-  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, g_eaxcid_config);
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, 0, 0, g_eaxcid_config);
   assert(ctx != NULL);
   
   uint64_t current_sym = 1035;
@@ -217,7 +217,7 @@ void test_late_rejection()
 {
   printf("Testing late rejection...\n");
   int mu = 1;
-  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, g_eaxcid_config);
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, 0, 0, g_eaxcid_config);
   assert(ctx != NULL);
   
   uint64_t current_sym = 1035;
@@ -257,7 +257,7 @@ void test_window_eviction()
 {
   printf("Testing window eviction...\n");
   int mu = 1;
-  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, g_eaxcid_config);
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, 0, 0, g_eaxcid_config);
   assert(ctx != NULL);
   
   uint64_t current_sym = 1035;
@@ -294,7 +294,7 @@ void test_fdd_mode()
   printf("Testing FDD mode...\n");
   int mu = 1;
   // FDD with no TDD pattern at all, as the driver configures it
-  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 0, 0, 0, true, 1500, g_eaxcid_config);
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 0, 0, 0, true, 1500, 0, 0, g_eaxcid_config);
   assert(ctx != NULL);
   
   uint64_t current_sym = 1000;
@@ -337,7 +337,7 @@ void test_tdd_mismatch()
 {
   printf("Testing TDD mismatch...\n");
   int mu = 1;
-  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, g_eaxcid_config);
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, 0, 0, g_eaxcid_config);
   assert(ctx != NULL);
   
   uint64_t current_sym = 1000;
@@ -379,6 +379,206 @@ void test_tdd_mismatch()
   printf("TDD mismatch passed!\n");
 }
 
+void test_prach_basic()
+{
+  printf("Testing PRACH basic...\n");
+  int mu = 1;
+  const int kbar = 10; // the largest that fits 139 subcarriers in 12 PRBs
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, 0, kbar, g_eaxcid_config);
+  assert(ctx != NULL);
+  
+  uint64_t current_sym = 1035;
+  du_packet_processor_handle_absolute_symbol_tick(ctx, current_sym);
+  
+  uint64_t target_sym = current_sym - 5;
+  int num_symbols_per_frame = 10 * 2 * 14;
+  int frameId = (target_sym / num_symbols_per_frame) % 256;
+  int slot_in_frame = (target_sym % num_symbols_per_frame) / 14;
+  int startSymbolId = target_sym % 14;
+  
+  du_packet_processor_expect_prach_occasion(ctx, target_sym, 1, slot_in_frame, 0, 1, 0, 12, FH_COMP_NONE, 16);
+  
+  struct rte_mbuf *u_mbuf = rte_pktmbuf_alloc(mp);
+  struct xran_ecpri_hdr *u_ecpri = (struct xran_ecpri_hdr *)rte_pktmbuf_append(u_mbuf, sizeof(struct xran_ecpri_hdr));
+  fill_ecpri_header(u_ecpri, ECPRI_IQ_DATA, sizeof(struct radio_app_common_hdr) + sizeof(struct data_section_hdr) + (kbar + 139 * 2) * 2, rte_be_to_cpu_16(xran_compose_cid(&g_eaxcid_config, 0, 0, 0, 0)), 0);
+  struct radio_app_common_hdr *u_app = (struct radio_app_common_hdr *)rte_pktmbuf_append(u_mbuf, sizeof(struct radio_app_common_hdr));
+  fill_radio_app_header(u_app, 0, XRAN_DIR_UL, frameId, slot_in_frame, startSymbolId, mu);
+  struct data_section_hdr *u_data = (struct data_section_hdr *)rte_pktmbuf_append(u_mbuf, sizeof(struct data_section_hdr));
+  fill_data_section_header(u_data, 12, 0, 1);
+  
+  uint16_t *iq = (uint16_t *)rte_pktmbuf_append(u_mbuf, (kbar + 139 * 2) * 2);
+  memset(iq, 0, (kbar + 139 * 2) * 2);
+  iq[kbar + 0] = rte_cpu_to_be_16(0x1111);
+  iq[kbar + 1] = rte_cpu_to_be_16(0x2222);
+  
+  du_packet_processor_handle_prach_uplane_packet(ctx, u_mbuf);
+  
+  du_packet_processor_handle_absolute_symbol_tick(ctx, current_sym + 10);
+  
+  assert(du_packet_processor_get_ready_prach_job_count(ctx) == 1);
+  
+  int16_t out_iq[139 * 2] = {0};
+  uint64_t hf;
+  int f, s, ant, sec;
+  du_packet_processor_read_prach_iq(ctx, out_iq, &hf, &f, &s, &ant, &sec);
+  
+  assert(f == frameId);
+  assert(s == slot_in_frame);
+  assert(ant == 0);
+  assert(sec == 1);
+  assert((uint16_t)out_iq[0] == 0x1111);
+  assert((uint16_t)out_iq[1] == 0x2222);
+  
+  cleanup_du_packet_processor(ctx);
+  printf("PRACH basic passed!\n");
+}
+
+void test_prach_multi_symbol()
+{
+  printf("Testing PRACH multi symbol...\n");
+  int mu = 1;
+  const int kbar = 0;
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, 0, kbar, g_eaxcid_config);
+  assert(ctx != NULL);
+  
+  uint64_t current_sym = 1035;
+  du_packet_processor_handle_absolute_symbol_tick(ctx, current_sym);
+  uint64_t target_sym = current_sym - 5;
+  int num_symbols_per_frame = 10 * 2 * 14;
+  int frameId = (target_sym / num_symbols_per_frame) % 256;
+  int slot_in_frame = (target_sym % num_symbols_per_frame) / 14;
+  int startSymbolId = target_sym % 14;
+  
+  du_packet_processor_expect_prach_occasion(ctx, target_sym, 2, slot_in_frame, 0, 1, 0, 12, FH_COMP_NONE, 16);
+  
+  for (int i = 0; i < 2; i++) {
+    struct rte_mbuf *u_mbuf = rte_pktmbuf_alloc(mp);
+    struct xran_ecpri_hdr *u_ecpri = (struct xran_ecpri_hdr *)rte_pktmbuf_append(u_mbuf, sizeof(struct xran_ecpri_hdr));
+    fill_ecpri_header(u_ecpri, ECPRI_IQ_DATA, sizeof(struct radio_app_common_hdr) + sizeof(struct data_section_hdr) + 139 * 2 * 2, rte_be_to_cpu_16(xran_compose_cid(&g_eaxcid_config, 0, 0, 0, 0)), 0);
+    struct radio_app_common_hdr *u_app = (struct radio_app_common_hdr *)rte_pktmbuf_append(u_mbuf, sizeof(struct radio_app_common_hdr));
+    fill_radio_app_header(u_app, 0, XRAN_DIR_UL, frameId, slot_in_frame, startSymbolId + i, mu);
+    struct data_section_hdr *u_data = (struct data_section_hdr *)rte_pktmbuf_append(u_mbuf, sizeof(struct data_section_hdr));
+    fill_data_section_header(u_data, 12, 0, 1);
+    
+    uint16_t *iq = (uint16_t *)rte_pktmbuf_append(u_mbuf, 139 * 2 * 2);
+    memset(iq, 0, 139 * 2 * 2);
+    iq[0] = rte_cpu_to_be_16(100);
+    iq[1] = rte_cpu_to_be_16(200);
+    du_packet_processor_handle_prach_uplane_packet(ctx, u_mbuf);
+  }
+  
+  du_packet_processor_handle_absolute_symbol_tick(ctx, current_sym + 10);
+  assert(du_packet_processor_get_ready_prach_job_count(ctx) == 1);
+  
+  int16_t out_iq[139 * 2] = {0};
+  du_packet_processor_read_prach_iq(ctx, out_iq, NULL, NULL, NULL, NULL, NULL);
+  
+  assert(out_iq[0] == 200);
+  assert(out_iq[1] == 400);
+  
+  cleanup_du_packet_processor(ctx);
+  printf("PRACH multi symbol passed!\n");
+}
+
+void test_prach_missing_symbol()
+{
+  printf("Testing PRACH missing symbol...\n");
+  int mu = 1;
+  const int kbar = 0;
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, 0, kbar, g_eaxcid_config);
+  assert(ctx != NULL);
+  
+  uint64_t current_sym = 1035;
+  du_packet_processor_handle_absolute_symbol_tick(ctx, current_sym);
+  uint64_t target_sym = current_sym - 5;
+  int num_symbols_per_frame = 10 * 2 * 14;
+  int frameId = (target_sym / num_symbols_per_frame) % 256;
+  int slot_in_frame = (target_sym % num_symbols_per_frame) / 14;
+  int startSymbolId = target_sym % 14;
+  
+  du_packet_processor_expect_prach_occasion(ctx, target_sym, 2, slot_in_frame, 0, 1, 0, 12, FH_COMP_NONE, 16);
+  
+  struct rte_mbuf *u_mbuf = rte_pktmbuf_alloc(mp);
+  struct xran_ecpri_hdr *u_ecpri = (struct xran_ecpri_hdr *)rte_pktmbuf_append(u_mbuf, sizeof(struct xran_ecpri_hdr));
+  fill_ecpri_header(u_ecpri, ECPRI_IQ_DATA, sizeof(struct radio_app_common_hdr) + sizeof(struct data_section_hdr) + 139 * 2 * 2, rte_be_to_cpu_16(xran_compose_cid(&g_eaxcid_config, 0, 0, 0, 0)), 0);
+  struct radio_app_common_hdr *u_app = (struct radio_app_common_hdr *)rte_pktmbuf_append(u_mbuf, sizeof(struct radio_app_common_hdr));
+  fill_radio_app_header(u_app, 0, XRAN_DIR_UL, frameId, slot_in_frame, startSymbolId + 1, mu);
+  struct data_section_hdr *u_data = (struct data_section_hdr *)rte_pktmbuf_append(u_mbuf, sizeof(struct data_section_hdr));
+  fill_data_section_header(u_data, 12, 0, 1);
+  uint16_t *iq = (uint16_t *)rte_pktmbuf_append(u_mbuf, 139 * 2 * 2);
+  memset(iq, 0, 139 * 2 * 2);
+  iq[0] = rte_cpu_to_be_16(100);
+  du_packet_processor_handle_prach_uplane_packet(ctx, u_mbuf);
+  
+  du_packet_processor_handle_absolute_symbol_tick(ctx, current_sym + 10);
+  assert(du_packet_processor_get_ready_prach_job_count(ctx) == 1);
+  
+  int16_t out_iq[139 * 2] = {0};
+  du_packet_processor_read_prach_iq(ctx, out_iq, NULL, NULL, NULL, NULL, NULL);
+  
+  assert(out_iq[0] == 100);
+  
+  cleanup_du_packet_processor(ctx);
+  printf("PRACH missing symbol passed!\n");
+}
+
+void test_prach_compressed()
+{
+  printf("Testing PRACH compressed...\n");
+  int mu = 1;
+  const int kbar = 4;
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, 0, kbar, g_eaxcid_config);
+  assert(ctx != NULL);
+  
+  uint64_t current_sym = 1035;
+  du_packet_processor_handle_absolute_symbol_tick(ctx, current_sym);
+  uint64_t target_sym = current_sym - 5;
+  int num_symbols_per_frame = 10 * 2 * 14;
+  int frameId = (target_sym / num_symbols_per_frame) % 256;
+  int slot_in_frame = (target_sym % num_symbols_per_frame) / 14;
+  int startSymbolId = target_sym % 14;
+  int iq_width = 9;
+  
+  du_packet_processor_expect_prach_occasion(ctx, target_sym, 1, slot_in_frame, 0, 1, 0, 12, FH_COMP_BFP, iq_width);
+  
+  struct rte_mbuf *u_mbuf = rte_pktmbuf_alloc(mp);
+  struct xran_ecpri_hdr *u_ecpri = (struct xran_ecpri_hdr *)rte_pktmbuf_append(u_mbuf, sizeof(struct xran_ecpri_hdr));
+  size_t payload_len = FH_COMP_PRB_BYTES(iq_width) * 12;
+  fill_ecpri_header(u_ecpri, ECPRI_IQ_DATA, sizeof(struct radio_app_common_hdr) + sizeof(struct data_section_hdr) + sizeof(struct data_section_compression_hdr) + payload_len, rte_be_to_cpu_16(xran_compose_cid(&g_eaxcid_config, 0, 0, 0, 0)), 0);
+  
+  struct radio_app_common_hdr *u_app = (struct radio_app_common_hdr *)rte_pktmbuf_append(u_mbuf, sizeof(struct radio_app_common_hdr));
+  fill_radio_app_header(u_app, 0, XRAN_DIR_UL, frameId, slot_in_frame, startSymbolId, mu);
+  
+  struct data_section_hdr *u_data = (struct data_section_hdr *)rte_pktmbuf_append(u_mbuf, sizeof(struct data_section_hdr));
+  fill_data_section_header(u_data, 12, 0, 1);
+  
+  struct data_section_compression_hdr *comp_hdr = (struct data_section_compression_hdr *)rte_pktmbuf_append(u_mbuf, sizeof(struct data_section_compression_hdr));
+  comp_hdr->ud_comp_hdr.ud_comp_meth = FH_COMP_BFP;
+  comp_hdr->ud_comp_hdr.ud_iq_width = XRAN_CONVERT_IQWIDTH(iq_width);
+  comp_hdr->rsrvd = 0;
+  
+  int8_t *iq = (int8_t *)rte_pktmbuf_append(u_mbuf, payload_len);
+  
+  int16_t input_iq[139 * 2] = {0};
+  input_iq[0] = 500;
+  input_iq[1] = -500;
+  fh_compress_prach(FH_COMP_BFP, iq_width, kbar, input_iq, iq);
+  
+  du_packet_processor_handle_prach_uplane_packet(ctx, u_mbuf);
+  
+  du_packet_processor_handle_absolute_symbol_tick(ctx, current_sym + 10);
+  assert(du_packet_processor_get_ready_prach_job_count(ctx) == 1);
+  
+  int16_t out_iq[139 * 2] = {0};
+  du_packet_processor_read_prach_iq(ctx, out_iq, NULL, NULL, NULL, NULL, NULL);
+  
+  assert(out_iq[0] > 400 && out_iq[0] < 600);
+  assert(out_iq[1] > -600 && out_iq[1] < -400);
+  
+  cleanup_du_packet_processor(ctx);
+  printf("PRACH compressed passed!\n");
+}
+
 // One uncompressed PRB of UL U-Plane for absolute_symbol on antenna 0, first I value set to value
 static void send_ul_prb(void *ctx, uint64_t absolute_symbol, uint16_t value)
 {
@@ -407,7 +607,7 @@ static void send_ul_prb(void *ctx, uint64_t absolute_symbol, uint16_t value)
 void test_ul_in_order_release()
 {
   printf("Testing UL in-order release...\n");
-  void *ctx = init_du_packet_processor(1, 273, 100, 300, 2, 0, 5, false, 1500, g_eaxcid_config);
+  void *ctx = init_du_packet_processor(1, 273, 100, 300, 2, 0, 5, false, 1500, 0, 0, g_eaxcid_config);
   assert(ctx != NULL);
 
   // Symbols 2 and 3 of slot 5003, a UL slot
@@ -446,7 +646,7 @@ void test_ul_in_order_release()
 void test_expect_out_of_window()
 {
   printf("Testing expectations outside the window...\n");
-  void *ctx = init_du_packet_processor(1, 273, 100, 300, 2, 0, 5, false, 1500, g_eaxcid_config);
+  void *ctx = init_du_packet_processor(1, 273, 100, 300, 2, 0, 5, false, 1500, 0, 0, g_eaxcid_config);
   assert(ctx != NULL);
 
   uint64_t now = 5003 * 14;
@@ -466,6 +666,16 @@ void test_expect_out_of_window()
   assert(stats.ul_tdd_mismatch == 1);
   assert(stats.expect_out_of_window == 2);
 
+  // PRACH: an occasion already past its release, and one a frame ahead
+  du_packet_processor_handle_absolute_symbol_tick(ctx, now + 28);
+  du_packet_processor_expect_prach_occasion(ctx, now, 1, 5003 % 20, 0, 1, 0, 12, FH_COMP_NONE, 16);
+  du_packet_processor_expect_prach_occasion(ctx, now + 28 + 280, 1, 5003 % 20, 0, 1, 0, 12, FH_COMP_NONE, 16);
+  du_packet_processor_get_stats(ctx, &stats);
+  assert(stats.prach_expect_out_of_window == 2);
+  // The next UL slot is fine
+  du_packet_processor_expect_prach_occasion(ctx, 5008 * 14, 1, 5008 % 20, 0, 1, 0, 12, FH_COMP_NONE, 16);
+  du_packet_processor_get_stats(ctx, &stats);
+  assert(stats.prach_expect_out_of_window == 2);
 
   cleanup_du_packet_processor(ctx);
   printf("Expectations outside the window passed!\n");
@@ -493,7 +703,7 @@ void test_uplane_not_announced()
 {
   printf("Testing U-Plane not announced...\n");
   const int mu = 1;
-  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, g_eaxcid_config);
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, 0, 0, g_eaxcid_config);
   uint64_t target = 1030; // slot 73 of the 5-slot TDD period: a UL slot
   du_packet_processor_handle_absolute_symbol_tick(ctx, target - 12);
   du_packet_processor_expect_ul_symbol(ctx, target, 1, 7, 10, 4, FH_COMP_NONE, 16);
@@ -526,7 +736,7 @@ void test_truncated_and_extra_packets()
 {
   printf("Testing truncated and extra packets...\n");
   const int mu = 1;
-  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, g_eaxcid_config);
+  void *ctx = init_du_packet_processor(mu, 273, 100, 300, 2, 0, 5, false, 1500, 0, 0, g_eaxcid_config);
   uint64_t target = 1030; // a UL symbol
   du_packet_processor_handle_absolute_symbol_tick(ctx, target - 12);
   du_packet_processor_expect_ul_symbol(ctx, target, 0, 7, 0, 20, FH_COMP_NONE, 16);
@@ -579,6 +789,11 @@ int main(int argc, char **argv)
   test_uplane_not_announced();
   test_truncated_and_extra_packets();
   test_tdd_mismatch();
+  
+  test_prach_basic();
+  test_prach_multi_symbol();
+  test_prach_missing_symbol();
+  test_prach_compressed();
   
   printf("All DU Packet Processor tests passed!\n");
   return 0;

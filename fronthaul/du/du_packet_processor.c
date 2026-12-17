@@ -12,10 +12,30 @@
 #include <rte_mbuf.h>
 #include "fh_symbol.h"
 
-#define DU_MAX_UL_ANTENNAS 4 // UL antennas the packet processor buffers per symbol
+#define DU_MAX_UL_ANTENNAS 4 // UL and PRACH antennas the packet processor buffers per symbol
 #define MAX_RX_FRAGMENTS 16 // packets per antenna and symbol: 273 PRBs at MTU 1500 take 10
 #define NUM_CONCURRENT_UL_SYMBOL_WINDOWS 1024
 #define UL_JOB_RING_SIZE NUM_CONCURRENT_UL_SYMBOL_WINDOWS
+
+#define PRACH_JOB_RING_SIZE 1024
+
+typedef struct {
+  bool expected;
+  bool completed;
+  bool unread; // released to the reader and not read yet: the reader owns it until it clears this
+  uint64_t start_absolute_symbol;
+  uint32_t num_symbols;
+  int slot_in_frame;
+  int antenna_id;
+  int section_id;
+  int start_prb;
+  int num_prb;
+  fh_comp_method_t comp_method;
+  uint8_t iq_width;
+  int kbar;
+
+  int16_t accumulated_iq[FH_PRACH_NUM_PRBS * 24]; // 24 values per PRB
+} prach_job_t;
 
 #define MAX_UL_SECTIONS 4 // sections the C-Plane may announce per antenna and symbol
 
@@ -60,10 +80,16 @@ typedef struct {
   struct rte_ring *ul_ready_jobs;
   ul_symbol_job_t *ul_held_job; // dequeued by du_packet_processor_read_ul_iq_upto() but past its bound
   
+  prach_job_t prach_jobs[FH_MAX_SLOTS_PER_FRAME][DU_MAX_UL_ANTENNAS];
+  uint64_t prach_window_tail_symbol;
+  struct rte_ring *prach_ready_jobs;
+  
   uint32_t Ta3_min_sym_diff;
   uint32_t Ta3_max_sym_diff;
   
   struct xran_eaxcid_config eaxcid_config;
+  int prach_eaxc_offset;
+  int prach_kbar;
   
   int numerology;
   int num_prb;
@@ -85,6 +111,8 @@ void *init_du_packet_processor(int numerology,
                                int tdd_pattern_length_slots,
                                bool fdd_mode,
                                size_t mtu,
+                               int prach_eaxc_offset,
+                               int prach_kbar,
                                struct xran_eaxcid_config eaxcid_config)
 {
   du_packet_processor_context_t *ctx = calloc(1, sizeof(*ctx));
@@ -92,6 +120,13 @@ void *init_du_packet_processor(int numerology,
   ctx->num_prb = num_prb;
   ctx->numerology = numerology;
   ctx->mtu = mtu;
+  ctx->prach_eaxc_offset = prach_eaxc_offset;
+  AssertFatal(prach_kbar >= 0 && prach_kbar + FH_PRACH_NUM_SUBCARRIERS * 2 <= FH_PRACH_NUM_PRBS * FH_VALS_PER_PRB,
+              "PRACH kbar %d leaves fewer than %d subcarriers in %d PRBs\n",
+              prach_kbar,
+              FH_PRACH_NUM_SUBCARRIERS,
+              FH_PRACH_NUM_PRBS);
+  ctx->prach_kbar = prach_kbar;
   ctx->fdd_mode = fdd_mode;
   
   AssertFatal(Ta3_min_uS <= Ta3_max_uS, "Ta3 window must have min <= max\n");
@@ -105,6 +140,9 @@ void *init_du_packet_processor(int numerology,
   for (int i = 0; i < UL_JOB_RING_SIZE - 1; i++) {
     rte_ring_enqueue(ctx->ul_free_jobs, (void *)&ctx->ul_symbol_jobs[i]);
   }
+  
+  ctx->prach_ready_jobs = rte_ring_create("du_prach_ready_jobs", PRACH_JOB_RING_SIZE, rte_socket_id(), 0);
+  AssertFatal(ctx->prach_ready_jobs != NULL, "Failed to create ring du_prach_ready_jobs\n");
   
   ctx->eaxcid_config = eaxcid_config;
 
@@ -136,6 +174,9 @@ void cleanup_du_packet_processor(void *context)
     }
     if (ctx->ul_free_jobs) {
       rte_ring_free(ctx->ul_free_jobs);
+    }
+    if (ctx->prach_ready_jobs) {
+      rte_ring_free(ctx->prach_ready_jobs);
     }
     free(ctx);
   }
@@ -184,11 +225,40 @@ void du_packet_processor_handle_absolute_symbol_tick(void *context, uint64_t abs
   if (ctx->current_absolute_symbol == 0) {
     ctx->current_absolute_symbol = absolute_symbol - 1;
     ctx->window_tail_symbol = absolute_symbol > ctx->Ta3_max_sym_diff ? absolute_symbol - ctx->Ta3_max_sym_diff : 0;
+    ctx->prach_window_tail_symbol = ctx->window_tail_symbol;
   }
   ctx->current_absolute_symbol = absolute_symbol;
   
-  if (ctx->current_absolute_symbol >= ctx->Ta3_max_sym_diff)
+  if (ctx->current_absolute_symbol >= ctx->Ta3_max_sym_diff) {
+    uint64_t window_expiry_symbol = ul_expiry_symbol(ctx);
     release_ul_jobs(ctx);
+    
+    while (ctx->prach_window_tail_symbol <= window_expiry_symbol) {
+      uint64_t sym = ctx->prach_window_tail_symbol;
+      int num_slots_per_frame = fh_slots_per_frame(ctx->numerology);
+      int slot_idx = (sym / NR_SYMBOLS_PER_SLOT) % num_slots_per_frame;
+      int prev_slot_idx = (slot_idx + num_slots_per_frame - 1) % num_slots_per_frame;
+      
+      for (int s = 0; s < 2; s++) {
+        int check_slot = (s == 0) ? slot_idx : prev_slot_idx;
+        for (int ant = 0; ant < DU_MAX_UL_ANTENNAS; ant++) {
+          prach_job_t *job = &ctx->prach_jobs[check_slot][ant];
+          if (job->expected && !job->completed) {
+            if (job->start_absolute_symbol + job->num_symbols - 1 == sym) {
+              job->completed = true;
+              __atomic_store_n(&job->unread, true, __ATOMIC_RELEASE);
+              int ret = rte_ring_enqueue(ctx->prach_ready_jobs, (void *)job);
+              if (ret != 0) {
+                __atomic_store_n(&job->unread, false, __ATOMIC_RELEASE);
+                ctx->stats.application_too_slow++;
+              }
+            }
+          }
+        }
+      }
+      ctx->prach_window_tail_symbol++;
+    }
+  }
 }
 
 /* What a U-Plane packet's eCPRI and radio application headers say: its eAxC's ruPortId and OTA symbol */
@@ -196,6 +266,7 @@ typedef struct {
   uint8_t ru_port;
   int32_t symbols_since_ota; // how late the packet is, from its symbol's OTA to now
   uint64_t absolute_symbol;
+  int slot_in_frame;
 } uplane_header_t;
 
 /* Reads the headers before the first data section and counts the receive time in hist */
@@ -216,6 +287,7 @@ static bool read_uplane_header(du_packet_processor_context_t *ctx, struct rte_mb
                                        sf_slot_sym.symb_id);
   hdr->symbols_since_ota = -diff;
   hdr->absolute_symbol = ctx->current_absolute_symbol + diff;
+  hdr->slot_in_frame = sf_slot_sym.slot_id + sf_slot_sym.subframe_id * (1 << ctx->numerology);
   fh_histogram_count(hist, hdr->symbols_since_ota);
   return true;
 }
@@ -454,6 +526,153 @@ bool du_packet_processor_read_ul_iq_upto(void *context, uint32_t **rxdataF, int 
   return true;
 }
 
+void du_packet_processor_expect_prach_occasion(void *context, uint64_t start_absolute_symbol, int num_symbols, int slot_in_frame, int ant_id, int section_id, int start_prb, int num_prb, fh_comp_method_t comp_method, uint8_t iq_width)
+{
+  du_packet_processor_context_t *ctx = (du_packet_processor_context_t *)context;
+  if (!ctx)
+    return;
+  if (slot_in_frame < 0 || slot_in_frame >= FH_MAX_SLOTS_PER_FRAME || ant_id < 0 || ant_id >= DU_MAX_UL_ANTENNAS) {
+    ctx->stats.expect_invalid++;
+    return;
+  }
+  // Released at its last symbol: refuse an occasion already past that point, or a frame or more
+  // ahead, where it would replace the occasion of the same slot in the current frame
+  if (ctx->current_absolute_symbol == 0 || start_absolute_symbol + num_symbols - 1 < ctx->prach_window_tail_symbol
+      || start_absolute_symbol >= ctx->current_absolute_symbol + fh_symbols_per_frame(ctx->numerology)) {
+    ctx->stats.prach_expect_out_of_window++;
+    return;
+  }
+
+  prach_job_t *job = &ctx->prach_jobs[slot_in_frame][ant_id];
+  // The previous occasion of this slot and antenna is still the reader's
+  if (__atomic_load_n(&job->unread, __ATOMIC_ACQUIRE)) {
+    ctx->stats.prach_expect_unread++;
+    return;
+  }
+  job->expected = true;
+  job->completed = false;
+  job->start_absolute_symbol = start_absolute_symbol;
+  job->num_symbols = num_symbols;
+  job->slot_in_frame = slot_in_frame;
+  job->antenna_id = ant_id;
+  job->section_id = section_id;
+  job->start_prb = start_prb;
+  job->num_prb = num_prb;
+  job->comp_method = comp_method;
+  job->iq_width = iq_width;
+  job->kbar = ctx->prach_kbar;
+  memset(job->accumulated_iq, 0, sizeof(job->accumulated_iq));
+}
+
+void du_packet_processor_handle_prach_uplane_packet(void *context, void *pkt)
+{
+  du_packet_processor_context_t *ctx = (du_packet_processor_context_t *)context;
+  ctx->stats.total_prach_uplane_received++;
+
+  uplane_header_t hdr;
+  if (!read_uplane_header(ctx, pkt, &ctx->stats.prach_uplane_hist, &hdr)) {
+    rte_pktmbuf_free(pkt);
+    return;
+  }
+  if (hdr.symbols_since_ota < (int32_t)ctx->Ta3_min_sym_diff) {
+    ctx->stats.prach_uplane_err_early++;
+    rte_pktmbuf_free(pkt);
+    return;
+  }
+  if (hdr.symbols_since_ota > (int32_t)ctx->Ta3_max_sym_diff) {
+    ctx->stats.prach_uplane_err_late++;
+    rte_pktmbuf_free(pkt);
+    return;
+  }
+
+  int aarx = hdr.ru_port - ctx->prach_eaxc_offset;
+  if (aarx < 0 || aarx >= DU_MAX_UL_ANTENNAS || hdr.slot_in_frame >= FH_MAX_SLOTS_PER_FRAME) {
+    rte_pktmbuf_free(pkt);
+    return;
+  }
+
+  prach_job_t *job = &ctx->prach_jobs[hdr.slot_in_frame][aarx];
+  if (!job->expected || job->completed || hdr.absolute_symbol < job->start_absolute_symbol
+      || hdr.absolute_symbol >= job->start_absolute_symbol + job->num_symbols) {
+    ctx->stats.prach_missing_expect_job++;
+    rte_pktmbuf_free(pkt);
+    return;
+  }
+
+  uint16_t start_prbu, num_prbu, section_id;
+  uint32_t iq_len;
+  void *iq_data_start = strip_to_iq_data(pkt, job->comp_method != FH_COMP_NONE, &start_prbu, &num_prbu, &section_id, &iq_len);
+  if (!iq_data_start) {
+    rte_pktmbuf_free(pkt);
+    return;
+  }
+  if (section_id != job->section_id) {
+    ctx->stats.uplane_not_announced++;
+    rte_pktmbuf_free(pkt);
+    return;
+  }
+  // Uncompressed, the O-RU sends the 139 subcarriers kbar values in; compressed, all 12 PRBs
+  int payload_len_shorts = job->kbar + FH_PRACH_NUM_SUBCARRIERS * 2;
+  uint32_t payload_bytes = job->comp_method != FH_COMP_NONE ? FH_PRACH_NUM_PRBS * prb_bytes(job->comp_method, job->iq_width)
+                                                            : payload_len_shorts * sizeof(int16_t);
+  if (iq_len < payload_bytes) {
+    ctx->stats.prach_uplane_truncated++;
+    rte_pktmbuf_free(pkt);
+    return;
+  }
+
+  int16_t tmp_buf[FH_PRACH_NUM_PRBS * FH_VALS_PER_PRB] = {0};
+  if (job->comp_method != FH_COMP_NONE) {
+    fh_decompress_prbs(job->comp_method, job->iq_width, FH_PRACH_NUM_PRBS, (const int8_t *)iq_data_start, tmp_buf);
+  } else {
+    const uint16_t *source = (const uint16_t *)iq_data_start;
+    uint16_t *destination = (uint16_t *)tmp_buf;
+    for (int j = 0; j < payload_len_shorts; j++) {
+      destination[j] = rte_bswap16(source[j]);
+    }
+  }
+  
+  for (int j = 0; j < FH_PRACH_NUM_PRBS * FH_VALS_PER_PRB; j++) {
+    job->accumulated_iq[j] += tmp_buf[j];
+  }
+  
+  rte_pktmbuf_free(pkt);
+}
+
+int du_packet_processor_get_ready_prach_job_count(void *context)
+{
+  du_packet_processor_context_t *ctx = (du_packet_processor_context_t *)context;
+  if (ctx == NULL) return 0;
+  return rte_ring_count(ctx->prach_ready_jobs);
+}
+
+void du_packet_processor_read_prach_iq(void *context, int16_t *rxdata, uint64_t *hyper_frame, int *frame, int *slot, int *antenna, int *section_id)
+{
+  du_packet_processor_context_t *ctx = (du_packet_processor_context_t *)context;
+  if (ctx == NULL) return;
+  prach_job_t *job;
+  int ret = -1;
+  while (ret != 0) {
+    ret = rte_ring_dequeue(ctx->prach_ready_jobs, (void **)&job);
+    rte_pause();
+  }
+
+  uint64_t hf;
+  int f, s, sym;
+  fh_split_absolute_symbol(ctx->numerology, job->start_absolute_symbol, &hf, &f, &s, &sym);
+  if (hyper_frame) *hyper_frame = hf;
+  if (frame) *frame = f;
+  if (slot) *slot = s;
+  if (antenna) *antenna = job->antenna_id;
+  if (section_id) *section_id = job->section_id;
+
+  for (int i = 0; i < 139 * 2; i++) {
+    rxdata[i] = job->accumulated_iq[job->kbar + i];
+  }
+  // Hand the job back to the packet processor for the next occasion of its slot and antenna
+  __atomic_store_n(&job->unread, false, __ATOMIC_RELEASE);
+}
+
 void du_packet_processor_get_stats(void *context, du_packet_processor_stats_t *out)
 {
   du_packet_processor_context_t *ctx = (du_packet_processor_context_t *)context;
@@ -491,5 +710,20 @@ void du_packet_processor_print_stats(void *context)
   if (ctx->stats.out_of_mbufs > 0)
     LOG_I(HW, "  Out Of Mbufs Errors: %lu\n", ctx->stats.out_of_mbufs);
 
+  LOG_I(HW, "  Total PRACH U-Plane Packets received: %lu\n", ctx->stats.total_prach_uplane_received);
+  if (ctx->stats.prach_uplane_err_early > 0)
+    LOG_I(HW, "  PRACH Timing Early Errors: %lu\n", ctx->stats.prach_uplane_err_early);
+  if (ctx->stats.prach_uplane_err_late > 0)
+    LOG_I(HW, "  PRACH Timing Late Errors: %lu\n", ctx->stats.prach_uplane_err_late);
+  if (ctx->stats.prach_missing_expect_job > 0)
+    LOG_I(HW, "  PRACH Missing Expect Job Errors: %lu\n", ctx->stats.prach_missing_expect_job);
+  if (ctx->stats.prach_expect_out_of_window > 0)
+    LOG_I(HW, "  PRACH Expectations Outside The Window: %lu\n", ctx->stats.prach_expect_out_of_window);
+  if (ctx->stats.prach_expect_unread > 0)
+    LOG_I(HW, "  PRACH Expectations Refused, Previous Occasion Unread: %lu\n", ctx->stats.prach_expect_unread);
+  if (ctx->stats.prach_uplane_truncated > 0)
+    LOG_I(HW, "  PRACH U-Plane Shorter Than Its PRBs: %lu\n", ctx->stats.prach_uplane_truncated);
+
   fh_histogram_print("UL U-Plane", &ctx->stats.ul_uplane_hist, ctx->Ta3_min_sym_diff, ctx->Ta3_max_sym_diff);
+  fh_histogram_print("PRACH U-Plane", &ctx->stats.prach_uplane_hist, ctx->Ta3_min_sym_diff, ctx->Ta3_max_sym_diff);
 }
