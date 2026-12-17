@@ -27,7 +27,12 @@ static NR_UE_info_t *nrdc_create_new_UE(gNB_MAC_INST *mac, nr_cell_sched_t *cell
   DevAssert(success);
 
   NR_UE_info_t *UE = get_new_nr_ue_inst(&mac->UE_info.uid_allocator, rnti, NULL, cell);
-  AssertFatal(UE->uid < MAX_MOBILES_PER_GNB, "cannot create UE context, UE context setup failure not implemented\n");
+  if (UE->uid >= MAX_MOBILES_PER_GNB) {
+    du_remove_f1_ue_data(rnti);
+    release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
+    LOG_E(NR_MAC, "cannot create UE context, uid exhausted\n");
+    return NULL;
+  }
 
   NR_COMMON_channels_t *cc = &cell->common_channels;
   const NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
@@ -51,6 +56,7 @@ static NR_UE_info_t *nrdc_create_new_UE(gNB_MAC_INST *mac, nr_cell_sched_t *cell
   UE->nrdc_mode = true;
 
   if (!add_new_ra_ue(&mac->UE_info, UE)) {
+    du_remove_f1_ue_data(rnti);
     release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
     LOG_E(NR_MAC, "UE list full while creating new UE\n");
     return NULL;
@@ -79,7 +85,18 @@ void nrdc_ue_context_setup_request(const f1ap_ue_context_setup_req_t *req)
   NR_SCHED_LOCK(&mac->sched_lock);
 
   NR_UE_info_t *UE = nrdc_create_new_UE(mac, cell, req->gNB_CU_ue_id, cg_configinfo);
-  AssertFatal(UE, "NR-DC: cannot create a new UE, but UE Context Setup Failed not implemented yet\n");
+  /* TS 38.473 clause 8.3.1.3: reply with UE Context Setup Failure */
+  if (!UE) {
+    NR_SCHED_UNLOCK(&mac->sched_lock);
+    f1ap_ue_context_setup_failure_t fail = {
+        .gNB_CU_ue_id = req->gNB_CU_ue_id,
+        .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_NO_RADIO_RESOURCES_AVAILABLE},
+    };
+    mac->mac_rrc.ue_context_setup_failure(&fail);
+    free_ue_context_setup_failure(&fail);
+    ASN_STRUCT_FREE(asn_DEF_NR_CG_ConfigInfo, cg_configinfo);
+    return;
+  }
   resp.gNB_DU_ue_id = UE->rnti;
   resp.crnti = malloc_or_fail(sizeof(*resp.crnti));
   *resp.crnti = UE->rnti;

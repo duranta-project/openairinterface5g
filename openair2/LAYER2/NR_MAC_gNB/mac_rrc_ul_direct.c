@@ -51,11 +51,27 @@ static void ue_context_setup_response_direct(const f1ap_ue_context_setup_resp_t 
   itti_send_msg_to_task(TASK_RRC_GNB, 0, msg);
 }
 
+static void ue_context_setup_failure_direct(const f1ap_ue_context_setup_failure_t *fail)
+{
+  MessageDef *msg = itti_alloc_new_message(TASK_MAC_GNB, 0, F1AP_UE_CONTEXT_SETUP_FAILURE);
+  msg->ittiMsgHeader.originInstance = -1; // means monolithic
+  F1AP_UE_CONTEXT_SETUP_FAILURE(msg) = cp_ue_context_setup_failure(fail);
+  itti_send_msg_to_task(TASK_RRC_GNB, 0, msg);
+}
+
 static void ue_context_modification_response_direct(const f1ap_ue_context_mod_resp_t *resp)
 {
   MessageDef *msg = itti_alloc_new_message(TASK_MAC_GNB, 0, F1AP_UE_CONTEXT_MODIFICATION_RESP);
   msg->ittiMsgHeader.originInstance = -1; // means monolithic
   F1AP_UE_CONTEXT_MODIFICATION_RESP(msg) = cp_ue_context_mod_resp(resp);
+  itti_send_msg_to_task(TASK_RRC_GNB, 0, msg);
+}
+
+static void ue_context_modification_failure_direct(const f1ap_ue_context_modification_failure_t *fail)
+{
+  MessageDef *msg = itti_alloc_new_message(TASK_MAC_GNB, 0, F1AP_UE_CONTEXT_MODIFICATION_FAILURE);
+  msg->ittiMsgHeader.originInstance = -1; // means monolithic
+  F1AP_UE_CONTEXT_MODIFICATION_FAILURE(msg) = cp_ue_context_modification_failure(fail);
   itti_send_msg_to_task(TASK_RRC_GNB, 0, msg);
 }
 
@@ -147,7 +163,9 @@ void mac_rrc_ul_direct_init(struct nr_mac_rrc_ul_if_s *mac_rrc)
   mac_rrc->f1_setup_request = f1_setup_request_direct;
   mac_rrc->gnb_du_configuration_update = gnb_du_configuration_update_direct;
   mac_rrc->ue_context_setup_response = ue_context_setup_response_direct;
+  mac_rrc->ue_context_setup_failure = ue_context_setup_failure_direct;
   mac_rrc->ue_context_modification_response = ue_context_modification_response_direct;
+  mac_rrc->ue_context_modification_failure = ue_context_modification_failure_direct;
   mac_rrc->ue_context_modification_required = ue_context_modification_required_direct;
   mac_rrc->ue_context_release_request = ue_context_release_request_direct;
   mac_rrc->ue_context_release_complete = ue_context_release_complete_direct;

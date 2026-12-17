@@ -39,9 +39,10 @@
 #define F1AP_UL_RRC_MESSAGE(mSGpTR)                (mSGpTR)->ittiMsg.f1ap_ul_rrc_message
 #define F1AP_UE_CONTEXT_SETUP_REQ(mSGpTR)          (mSGpTR)->ittiMsg.f1ap_ue_context_setup_req
 #define F1AP_UE_CONTEXT_SETUP_RESP(mSGpTR)         (mSGpTR)->ittiMsg.f1ap_ue_context_setup_resp
+#define F1AP_UE_CONTEXT_SETUP_FAILURE(mSGpTR)      (mSGpTR)->ittiMsg.f1ap_ue_context_setup_failure
 #define F1AP_UE_CONTEXT_MODIFICATION_REQ(mSGpTR)   (mSGpTR)->ittiMsg.f1ap_ue_context_mod_req
 #define F1AP_UE_CONTEXT_MODIFICATION_RESP(mSGpTR)  (mSGpTR)->ittiMsg.f1ap_ue_context_modification_resp
-#define F1AP_UE_CONTEXT_MODIFICATION_FAIL(mSGpTR)  (mSGpTR)->ittiMsg.f1ap_ue_context_modification_fail
+#define F1AP_UE_CONTEXT_MODIFICATION_FAILURE(mSGpTR) (mSGpTR)->ittiMsg.f1ap_ue_context_modification_failure
 #define F1AP_UE_CONTEXT_MODIFICATION_REQUIRED(mSGpTR)   (mSGpTR)->ittiMsg.f1ap_ue_context_modification_required
 #define F1AP_UE_CONTEXT_MODIFICATION_CONFIRM(mSGpTR)  (mSGpTR)->ittiMsg.f1ap_ue_context_modification_confirm
 #define F1AP_UE_CONTEXT_MODIFICATION_REFUSE(mSGpTR)  (mSGpTR)->ittiMsg.f1ap_ue_context_modification_refuse
@@ -74,6 +75,8 @@
 
 #define F1AP_MAX_NO_OF_TNL_ASSOCIATIONS 32
 #define F1AP_MAX_NO_UE_ID 65536
+#define F1AP_GNB_CU_UE_F1AP_ID_MAX UINT32_C(4294967295)
+#define F1AP_GNB_DU_UE_F1AP_ID_MAX UINT32_C(4294967295)
 
 /* 9.3.1.42 of 3GPP TS 38.473 - gNB-CU System Information */
 #define F1AP_MAX_NO_SIB_TYPES 32
@@ -214,20 +217,87 @@ typedef struct f1ap_gnb_cu_configuration_update_s {
   served_cells_to_activate_t *cells_to_activate;
 } f1ap_gnb_cu_configuration_update_t;
 
-typedef enum F1ap_Cause_e {
-  F1AP_CAUSE_NOTHING,  /* No components present */
+typedef enum {
+  F1AP_CAUSE_NOTHING, /* No components present */
   F1AP_CAUSE_RADIO_NETWORK,
   F1AP_CAUSE_TRANSPORT,
   F1AP_CAUSE_PROTOCOL,
   F1AP_CAUSE_MISC,
-} f1ap_Cause_t;
+} f1ap_cause_type_t;
+
+/* Cause values (TS 38.473 clause 9.3.1.2) */
+typedef enum {
+  F1AP_RADIO_CAUSE_UNSPECIFIED = 0,
+  F1AP_RADIO_CAUSE_RL_FAILURE_RLC,
+  F1AP_RADIO_CAUSE_UNKNOWN_OR_ALREADY_ALLOCATED_GNB_CU_UE_F1AP_ID,
+  F1AP_RADIO_CAUSE_UNKNOWN_OR_ALREADY_ALLOCATED_GNB_DU_UE_F1AP_ID,
+  F1AP_RADIO_CAUSE_UNKNOWN_OR_INCONSISTENT_PAIR_OF_UE_F1AP_ID,
+  F1AP_RADIO_CAUSE_INTERACTION_WITH_OTHER_PROCEDURE,
+  F1AP_RADIO_CAUSE_NOT_SUPPORTED_QCI_VALUE,
+  F1AP_RADIO_CAUSE_ACTION_DESIRABLE_FOR_RADIO_REASONS,
+  F1AP_RADIO_CAUSE_NO_RADIO_RESOURCES_AVAILABLE,
+  F1AP_RADIO_CAUSE_PROCEDURE_CANCELLED,
+  F1AP_RADIO_CAUSE_NORMAL_RELEASE,
+  F1AP_RADIO_CAUSE_CELL_NOT_AVAILABLE,
+  F1AP_RADIO_CAUSE_RL_FAILURE_OTHERS,
+  F1AP_RADIO_CAUSE_UE_REJECTION,
+  F1AP_RADIO_CAUSE_RESOURCES_NOT_AVAILABLE_FOR_THE_SLICE,
+  F1AP_RADIO_CAUSE_AMF_INITIATED_ABNORMAL_RELEASE,
+  F1AP_RADIO_CAUSE_RELEASE_DUE_TO_PRE_EMPTION,
+  F1AP_RADIO_CAUSE_PLMN_NOT_SERVED_BY_THE_GNB_CU,
+  F1AP_RADIO_CAUSE_MULTIPLE_DRB_ID_INSTANCES,
+  F1AP_RADIO_CAUSE_UNKNOWN_DRB_ID,
+  F1AP_RADIO_CAUSE_MULTIPLE_BH_RLC_CH_ID_INSTANCES,
+  F1AP_RADIO_CAUSE_UNKNOWN_BH_RLC_CH_ID,
+  F1AP_RADIO_CAUSE_CHO_CPC_RESOURCES_TO_BE_CHANGED,
+  F1AP_RADIO_CAUSE_NPN_NOT_SUPPORTED,
+  F1AP_RADIO_CAUSE_NPN_ACCESS_DENIED,
+  F1AP_RADIO_CAUSE_GNB_CU_CELL_CAPACITY_EXCEEDED,
+  F1AP_RADIO_CAUSE_REPORT_CHARACTERISTICS_EMPTY,
+  F1AP_RADIO_CAUSE_EXISTING_MEASUREMENT_ID,
+  F1AP_RADIO_CAUSE_MEASUREMENT_TEMPORARILY_NOT_AVAILABLE,
+  F1AP_RADIO_CAUSE_MEASUREMENT_NOT_SUPPORTED_FOR_THE_OBJECT,
+  F1AP_RADIO_CAUSE_UNKNOWN_BH_ADDRESS,
+  F1AP_RADIO_CAUSE_UNKNOWN_BAP_ROUTING_ID,
+  F1AP_RADIO_CAUSE_INSUFFICIENT_UE_CAPABILITIES,
+} f1ap_cause_radio_t;
+
+typedef enum {
+  F1AP_TRANSPORT_CAUSE_UNSPECIFIED = 0,
+  F1AP_TRANSPORT_CAUSE_TRANSPORT_RESOURCE_UNAVAILABLE,
+  F1AP_TRANSPORT_CAUSE_UNKNOWN_TNL_ADDRESS_FOR_IAB,
+  F1AP_TRANSPORT_CAUSE_UNKNOWN_UP_TNL_INFORMATION_FOR_IAB,
+} f1ap_cause_transport_t;
+
+typedef enum {
+  F1AP_PROTOCOL_CAUSE_TRANSFER_SYNTAX_ERROR = 0,
+  F1AP_PROTOCOL_CAUSE_ABSTRACT_SYNTAX_ERROR_REJECT,
+  F1AP_PROTOCOL_CAUSE_ABSTRACT_SYNTAX_ERROR_IGNORE_AND_NOTIFY,
+  F1AP_PROTOCOL_CAUSE_MESSAGE_NOT_COMPATIBLE_WITH_RECEIVER_STATE,
+  F1AP_PROTOCOL_CAUSE_SEMANTIC_ERROR,
+  F1AP_PROTOCOL_CAUSE_ABSTRACT_SYNTAX_ERROR_FALSELY_CONSTRUCTED_MESSAGE,
+  F1AP_PROTOCOL_CAUSE_UNSPECIFIED,
+} f1ap_cause_protocol_t;
+
+typedef enum {
+  F1AP_MISC_CAUSE_CONTROL_PROCESSING_OVERLOAD = 0,
+  F1AP_MISC_CAUSE_NOT_ENOUGH_USER_PLANE_PROCESSING_RESOURCES,
+  F1AP_MISC_CAUSE_HARDWARE_FAILURE,
+  F1AP_MISC_CAUSE_OM_INTERVENTION,
+  F1AP_MISC_CAUSE_UNSPECIFIED,
+} f1ap_cause_misc_t;
+
+/* Cause (TS 38.473 clause 9.3.1.2) */
+typedef struct f1ap_cause_s {
+  f1ap_cause_type_t type;
+  uint8_t value;
+} f1ap_cause_t;
 
 typedef struct f1ap_setup_failure_s {
   /// Transaction ID (M)
   uint64_t transaction_id;
-  /// Cause (M): CHOICE and the value within it
-  f1ap_Cause_t cause;
-  long cause_value;
+  /// Cause (M)
+  f1ap_cause_t cause;
   /// Time To Wait (O), an F1AP_TimeToWait_t value
   int *time_to_wait;
 } f1ap_setup_failure_t;
@@ -534,6 +604,26 @@ typedef struct f1ap_ue_context_setup_resp_s {
   f1ap_srb_setup_t *srbs;
 } f1ap_ue_context_setup_resp_t;
 
+/** UE Context Setup Failure (TS 38.473 clause 8.3.1.3 / UEContextSetupFailureIEs) */
+typedef struct f1ap_ue_context_setup_failure_s {
+  /* gNB-CU UE F1AP ID (M) */
+  uint32_t gNB_CU_ue_id;
+  /* gNB-DU UE F1AP ID (O) */
+  uint32_t *gNB_DU_ue_id;
+  /* Cause (M) */
+  f1ap_cause_t cause;
+} f1ap_ue_context_setup_failure_t;
+
+/** UE Context Modification Failure (TS 38.473 clause 8.3.4.3 / UEContextModificationFailureIEs) */
+typedef struct f1ap_ue_context_modification_failure_s {
+  /* gNB-CU UE F1AP ID (M) */
+  uint32_t gNB_CU_ue_id;
+  /* gNB-DU UE F1AP ID (M) */
+  uint32_t gNB_DU_ue_id;
+  /* Cause (M) */
+  f1ap_cause_t cause;
+} f1ap_ue_context_modification_failure_t;
+
 typedef struct f1ap_ue_context_mod_req_s {
   uint32_t gNB_CU_ue_id;
   uint32_t gNB_DU_ue_id;
@@ -582,8 +672,7 @@ typedef struct f1ap_ue_context_modif_required_s {
   uint32_t gNB_CU_ue_id;
   uint32_t gNB_DU_ue_id;
   f1ap_du_to_cu_rrc_info_t *du_to_cu_rrc_information;
-  f1ap_Cause_t cause;
-  long cause_value;
+  f1ap_cause_t cause;
 } f1ap_ue_context_modif_required_t;
 
 typedef struct f1ap_ue_context_modif_confirm_s {
@@ -595,22 +684,19 @@ typedef struct f1ap_ue_context_modif_confirm_s {
 typedef struct f1ap_ue_context_modif_refuse_s {
   uint32_t gNB_CU_ue_id;
   uint32_t gNB_DU_ue_id;
-  f1ap_Cause_t cause;
-  long cause_value;
+  f1ap_cause_t cause;
 } f1ap_ue_context_modif_refuse_t;
 
 typedef struct f1ap_ue_context_rel_req_s {
   uint32_t gNB_CU_ue_id;
   uint32_t gNB_DU_ue_id;
-  f1ap_Cause_t cause;
-  long cause_value;
+  f1ap_cause_t cause;
 } f1ap_ue_context_rel_req_t;
 
 typedef struct f1ap_ue_context_rel_cmd_s {
   uint32_t gNB_CU_ue_id;
   uint32_t gNB_DU_ue_id;
-  f1ap_Cause_t cause;
-  long cause_value;
+  f1ap_cause_t cause;
 
   byte_array_t *rrc_container;
   int *srb_id; // C-ifRRCContainer
@@ -701,8 +787,7 @@ typedef struct f1ap_ue_to_reset_s {
 
 typedef struct f1ap_reset_s {
   uint64_t          transaction_id;
-  f1ap_Cause_t      cause;
-  long              cause_value;
+  f1ap_cause_t cause;
   f1ap_ResetType_t  reset_type;
   int num_ue_to_reset;
   f1ap_ue_to_reset_t *ue_to_reset; // array of num_ue_to_reset elements
@@ -1516,9 +1601,7 @@ typedef struct f1ap_positioning_information_failure_s {
   // IE 9.3.1.5 (mandatory)
   uint32_t gNB_DU_ue_id;
   // IE 9.3.1.2 (mandatory)
-  f1ap_Cause_t cause;
-  // IE 9.3.1.2 (mandatory)
-  long cause_value;
+  f1ap_cause_t cause;
 } f1ap_positioning_information_failure_t;
 
 typedef struct f1ap_positioning_activation_req_s {
@@ -1543,9 +1626,7 @@ typedef struct f1ap_positioning_activation_failure_s {
   // IE 9.3.1.5 (mandatory)
   uint32_t gNB_DU_ue_id;
   // IE 9.3.1.2 (mandatory)
-  f1ap_Cause_t cause;
-  // IE 9.3.1.2 (mandatory)
-  long cause_value;
+  f1ap_cause_t cause;
 } f1ap_positioning_activation_failure_t;
 
 typedef struct f1ap_positioning_deactivation_s {
@@ -1587,9 +1668,7 @@ typedef struct f1ap_trp_information_failure_s {
   // IE 9.3.1.23 (mandatory)
   uint8_t transaction_id;
   // IE 9.3.1.2 (mandatory)
-  f1ap_Cause_t cause;
-  // IE 9.3.1.2 (mandatory)
-  long cause_value;
+  f1ap_cause_t cause;
 } f1ap_trp_information_failure_t;
 
 typedef struct f1ap_measurement_req_s {
@@ -1630,9 +1709,7 @@ typedef struct f1ap_positioning_measurement_failure_s {
   // (mandatory)
   uint16_t ran_measurement_id;
   // IE 9.3.1.2 (mandatory)
-  f1ap_Cause_t cause;
-  // IE 9.3.1.2 (mandatory)
-  long cause_value;
+  f1ap_cause_t cause;
 } f1ap_positioning_measurement_failure_t;
 
 typedef struct f1ap_positioning_measurement_report_s {
@@ -1663,9 +1740,7 @@ typedef struct f1ap_positioning_measurement_failure_indication_s {
   // (mandatory)
   uint16_t ran_measurement_id;
   // IE 9.3.1.2 (mandatory)
-  f1ap_Cause_t cause;
-  // IE 9.3.1.2 (mandatory)
-  long cause_value;
+  f1ap_cause_t cause;
 } f1ap_positioning_measurement_failure_indication_t;
 
 typedef struct f1ap_positioning_measurement_update_s {
