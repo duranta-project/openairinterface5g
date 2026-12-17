@@ -24,7 +24,8 @@ int fh_recv_init(fh_recv_t *recv, fh_timer_t *timer, fh_recv_q_conf_t *q_confs, 
   }
   recv->cb = cb;
   recv->user_data = user_data;
-  recv->running = false;
+  // Set before the loop is launched, so that an fh_recv_stop() racing the launch is not lost
+  recv->running = true;
 
   return 0;
 }
@@ -34,7 +35,6 @@ int fh_recv_run(void *arg)
   fh_recv_t *recv = (fh_recv_t *)arg;
   struct rte_mbuf *pkts[RX_BURST_SIZE * 2];
 
-  recv->running = true;
   printf("FH Receiver Loop Started on lcore %u\n", rte_lcore_id());
 
   while (recv->running) {
