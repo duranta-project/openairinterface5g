@@ -11,6 +11,7 @@
 #include "common/config/config_userapi.h"
 #include <rte_eal.h>
 #include <assert.h>
+#include <pthread.h>
 
 // OAI Linkage Satisfiers
 void exit_function(const char *file, const char *function, const int line, const char *s, const int assertflag)
@@ -36,6 +37,19 @@ static int get_available_core(void)
     }
   }
   return -1;
+}
+
+// Like the RU thread: waits for slot events until the fronthaul is stopped
+static uint64_t first_slot;
+static void *slot_waiter(void *handle)
+{
+  static int num_slots;
+  uint64_t abs_slot;
+  while (du_fh_wait_slot(handle, &abs_slot) >= 0) {
+    if (num_slots++ == 0)
+      first_slot = abs_slot;
+  }
+  return &num_slots;
 }
 
 int main(int argc, char **argv)
@@ -88,6 +102,13 @@ int main(int argc, char **argv)
   }
   printf("SUCCESS: du_fh initialized handle: %p\n", handle);
 
+  // Time passes between init and start, as in the gNB: the worker must not replay it
+  usleep(500 * 1000);
+  uint64_t start_hf;
+  uint32_t start_f, start_s;
+  struct timespec start_ts;
+  assert(du_fh_get_utc_anchor_point(handle, &start_hf, &start_f, &start_s, &start_ts) == 0);
+  uint64_t start_slot = (start_hf * 1024 + start_f) * (10 << cfg.numerology) + start_s;
   printf("Starting DU_FH...\n");
   if (du_fh_start(handle) < 0) {
     fprintf(stderr, "FAIL: du_fh_start failed\n");
@@ -108,6 +129,9 @@ int main(int argc, char **argv)
   assert(f < 1024);
   assert(s < (10 << cfg.numerology));
 
+  pthread_t waiter;
+  assert(pthread_create(&waiter, NULL, slot_waiter, handle) == 0);
+
   printf("Running live loop for 2 seconds...\n");
   uint32_t *rxdataF[1] = {malloc(cfg.num_prbs * 12 * sizeof(uint32_t))};
   for (int i = 0; i < 2000; i++) {
@@ -123,6 +147,14 @@ int main(int argc, char **argv)
 
   printf("Stopping DU_FH...\n");
   du_fh_stop(handle);
+  // Stopping wakes the waiter, which must not stay blocked
+  int *num_slots;
+  assert(pthread_join(waiter, (void **)&num_slots) == 0);
+  printf("Slot events: %d\n", *num_slots);
+  assert(*num_slots > 0);
+  // The first slot event comes after the start, minus the UL receive window
+  printf("First slot event %lu, started at slot %lu\n", first_slot, start_slot);
+  assert(first_slot + 2 >= start_slot);
 
   printf("Cleaning up handle...\n");
   du_fh_cleanup(handle);

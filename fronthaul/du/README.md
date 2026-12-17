@@ -59,6 +59,12 @@ jobs through the API.
 All packets go out on the first DPDK port, to the first RU MAC address; every configured port
 receives.
 
+The timer also produces one event per OTA slot, DL or UL, once that slot's UL receive window has
+closed. `du_fh_wait_slot()` blocks on it, which gives the application a slot clock that matches
+the vendor library's per-slot callback. When `DU_FH_MAX_SLOT_BACKLOG` or more events are
+pending, it skips the oldest until fewer are left. After `du_fh_stop()` it returns -1, so a thread blocked in it
+can finish.
+
 ## Timing
 
 Times are configured in microseconds. Packets are sent at a symbol start, the first one within the T1a
@@ -70,10 +76,10 @@ OTA is the packet's symbol, or for the C-Plane the start of its slot unless `cpl
 
 | Traffic | Sent or accepted | Window |
 |---|---|---|
-| DL C-Plane | sent `T1a_cp_dl_max - 1` symbols before OTA | `T1a_cp_dl` |
-| DL U-Plane | sent `T1a_up_max - 1` symbols before OTA, never before its C-Plane | `T1a_up` |
-| UL C-Plane | sent `T1a_cp_ul_max - 1` symbols before OTA | `T1a_cp_ul` |
-| UL U-Plane, PRACH | accepted `Ta4_min` to `Ta4_max` symbols after OTA | `Ta4` |
+| DL C-Plane | sent `T1a_cp_dl_max` before OTA | `T1a_cp_dl` |
+| DL U-Plane | sent `T1a_up_max` before OTA, never before its C-Plane | `T1a_up` |
+| UL C-Plane, PRACH C-Plane | sent `T1a_cp_ul_max` before OTA | `T1a_cp_ul` |
+| UL U-Plane, PRACH | accepted `Ta4_min` to `Ta4_max` after OTA | `Ta4` |
 
 Work queued after its send time is dropped and counted (`dl_cplane_too_late`,
 `ul_grant_too_late`), and so is work queued too far ahead for the wheel (`too_far_ahead`). A
@@ -109,6 +115,13 @@ announced PRBs have arrived, any job once its `Ta4` window closes, and an empty 
 nothing was announced for once its OTA has passed. Anything still missing is zero.
 `du_fh_read_ul_iq_upto()` returns ready jobs in symbol order, only up to a given symbol, and
 never blocks.
+
+`du_fh_schedule_prach()` queues the PRACH C-Plane (section type 3) for an occasion on the
+antenna's PRACH eAxC (`prach_eaxc_offset` + antenna). When it is sent, the packet processor
+registers the occasion as the message describes it. It adds up the repetitions over the
+occasion's symbols, and the job is ready when the window of its last symbol closes.
+`du_fh_read_prach_iq_upto()` returns the 139 PRACH subcarriers starting at `kbar`, for an
+occasion starting at or before a given symbol, and never blocks.
 
 ## Tests
 

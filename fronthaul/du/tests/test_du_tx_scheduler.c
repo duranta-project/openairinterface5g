@@ -785,15 +785,17 @@ void test_cplane_slot_timing() {
   void *ctx = init_du_tx_scheduler(0, 106, 200, 270, 100, 350, 100, 480, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, NULL, NULL);
   du_tx_scheduler_set_cplane_slot_timing(ctx);
   du_tx_dl_section_t section = {.start_prb = 0, .num_prb = 10, .section_id = 1};
+  du_tx_prach_section_t prach = {.num_symbol = 2, .num_prb = 12};
 
   du_tx_handle_absolute_symbol_tick(ctx, 20);
-  // Slot 3 starts at 42: UL C-Plane at 42 - 6 = 36, for symbols 10..13
+  // Slot 3 starts at 42: UL C-Plane at 42 - 6 = 36, for symbols 10..13 as for the PRACH at symbol 4
   assert(du_tx_schedule_ul(ctx, 52, 4, 0, &section, 1));
+  assert(du_tx_schedule_prach(ctx, 46, 1, &prach));
   for (uint64_t s = 21; s <= 35; s++)
     du_tx_handle_absolute_symbol_tick(ctx, s);
   assert(test_num_cp_mbufs_captured == 0);
   du_tx_handle_absolute_symbol_tick(ctx, 36);
-  assert(test_num_cp_mbufs_captured == 1);
+  assert(test_num_cp_mbufs_captured == 2);
   int start, num;
   read_cplane_symbols(test_cp_mbufs_captured[0], &start, &num);
   assert(start == 10 && num == 4);
@@ -882,13 +884,14 @@ static void count_cplane_sent(void *user_data, const struct rte_mbuf *cplane)
   cplane_sent_before_report = test_num_cp_mbufs_captured;
 }
 
-// The UL C-Plane messages, and only those, are reported before they go.
+// The UL C-Plane messages (section types 1 and 3), and only those, are reported before they go.
 void test_ul_cplane_reported() {
   printf("test_ul_cplane_reported...\n");
   struct xran_eaxcid_config eaxc = XRAN_EAXCID_CONFIG_OAI;
   void *ctx = init_du_tx_scheduler(0, 106, 200, 270, 100, 350, 100, 480, 1500, FH_COMP_NONE, 16, eaxc, mock_alloc_func, mock_send_func, NULL, count_cplane_sent, &cplane_reports);
   uint32_t **txdataF = allocate_txdata(1, 106);
   du_tx_dl_section_t sections[1] = {{.beam_id = 0, .start_prb = 0, .num_prb = 10, .section_id = 1}};
+  du_tx_prach_section_t prach = {.num_symbol = 12, .num_prb = 12};
 
   du_tx_handle_absolute_symbol_tick(ctx, 10);
   assert(du_tx_schedule_dl(ctx, txdataF, 1, 30, 1, sections, 1));
@@ -897,7 +900,11 @@ void test_ul_cplane_reported() {
     du_tx_handle_absolute_symbol_tick(ctx, s);
   assert(cplane_reports == 1); // the UL grant, not the DL C-Plane
   assert(cplane_sent_before_report == 1); // reported before it was sent
-  assert(test_num_cp_mbufs_captured == 2);
+  assert(du_tx_schedule_prach(ctx, 50, 1, &prach));
+  for (uint64_t s = 35; s <= 44; s++)
+    du_tx_handle_absolute_symbol_tick(ctx, s);
+  assert(cplane_reports == 2);
+  assert(test_num_cp_mbufs_captured == 3);
 
   clear_captured_mbufs();
   free_txdata(txdataF, 1);
