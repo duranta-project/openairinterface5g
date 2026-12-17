@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+
+# Variant of sa_fhi_7.2_oaioru_1x1_gnb that deploys the gNB with the native OAI
+# DU fronthaul (libdu_fhlib_native.so) instead of xran: GNB_EXTRA_OPTIONS in .env
+# selects it with --device.name, so the conf file is the base one.
+include:
+    - ../sa_fhi_7.2_oaioru_1x1_gnb/docker-compose.yml
