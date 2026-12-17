@@ -842,6 +842,15 @@ void rrc_gNB_process_NGAP_PDUSESSION_SETUP_REQ(MessageDef *msg_p, instance_t ins
     return;
   }
 
+  // Reject PDU Session Resource setup while the UE is a handover source (TS 38.413 8.4.1.2)
+  ngap_cause_t ho_cause;
+  if (nr_rrc_ho_source_cause(UE, &ho_cause)) {
+    LOG_W(NR_RRC, "UE %d: handover ongoing, rejecting PDU Session Resource Setup Request\n", UE->rrc_ue_id);
+    send_ngap_pdu_session_setup_resp_fail(instance, msg, ho_cause);
+    rrc_forward_ue_nas_message(rrc, UE);
+    return;
+  }
+
   // Reject PDU session if at least one exists already with that ID.
   // At least one because marking one as existing, and setting up another, that
   // might be more work than is worth it. See 8.2.1.4 in 38.413
