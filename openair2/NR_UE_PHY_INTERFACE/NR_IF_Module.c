@@ -144,18 +144,6 @@ static int handle_bcch_dlsch(NR_UE_MAC_INST_t *mac,
   return 0;
 }
 
-//  L2 Abstraction Layer
-static nr_dci_format_t handle_dci(NR_UE_MAC_INST_t *mac, frame_t frame, int slot, fapi_nr_dci_indication_pdu_t *dci)
-{
-  // if notification of a reception of a PDCCH transmission of the SpCell is received from lower layers
-  // if the C-RNTI MAC CE was included in Msg3
-  // consider this Contention Resolution successful
-  if (mac->msg3_C_RNTI && mac->ra.ra_state == nrRA_WAIT_CONTENTION_RESOLUTION && dci->rnti == mac->crnti)
-    nr_ra_succeeded(mac, frame, slot);
-
-  return nr_ue_process_dci_indication_pdu(mac, frame, slot, dci);
-}
-
 /** @brief Handle PCCH reception on P-RNTI. */
 static int8_t handle_pcch(NR_UE_MAC_INST_t *mac, nr_downlink_indication_t *dl_info, int pdu_id)
 {
@@ -182,6 +170,11 @@ static int8_t handle_pcch(NR_UE_MAC_INST_t *mac, nr_downlink_indication_t *dl_in
   return 0;
 }
 
+static bool waiting_for_msg4_or_msgb(const NR_UE_MAC_INST_t *mac)
+{
+  return (mac->ra.ra_state == nrRA_WAIT_CONTENTION_RESOLUTION && !mac->msg3_C_RNTI) || mac->ra.ra_state == nrRA_WAIT_MSGB;
+}
+
 // L2 Abstraction Layer
 // Note: sdu should always be processed because data and timing advance updates are transmitted by the UE
 static int8_t handle_dlsch(NR_UE_MAC_INST_t *mac, nr_downlink_indication_t *dl_info, int pdu_id)
@@ -193,14 +186,13 @@ static int8_t handle_dlsch(NR_UE_MAC_INST_t *mac, nr_downlink_indication_t *dl_i
     return 0;
   // TS 38.321 5.3.2.2: a retransmission of a TB already successfully decoded is acknowledged
   // but not delivered again (e.g. Msg4 retransmitted because the gNB missed its HARQ-ACK)
-  // During contention resolution always deliver: the NDI of the first TC-RNTI assignment is toggled
+  // An ordinary C-RNTI retransmission can also arrive while contention is pending.
   if (rx->pdu_type == FAPI_NR_RX_PDU_TYPE_DLSCH) {
     NR_UE_DL_HARQ_STATUS_t *harq = &mac->dl_harq_info[rx->pdsch_pdu.harq_pid][rx->pdsch_pdu.tb_idx];
-    bool contention_resolution = mac->ra.ra_state == nrRA_WAIT_CONTENTION_RESOLUTION || mac->ra.ra_state == nrRA_WAIT_MSGB;
     // with HARQ feedback disabled for this process (TS 38.321 5.3.2.1, NTN), there is no retransmission: the gNB sends
     // a new TB without toggling the NDI
     const bool feedback = !get_FeedbackDisabled(mac->sc_info.downlinkHARQ_FeedbackDisabled_r17, rx->pdsch_pdu.harq_pid);
-    if (feedback && harq->round > 0 && harq->tb_delivered && !contention_resolution) {
+    if (feedback && harq->round > 0 && harq->tb_delivered && !waiting_for_msg4_or_msgb(mac)) {
       LOG_D(NR_MAC, "HARQ pid %d: retransmission of an already delivered TB, not delivered again\n", rx->pdsch_pdu.harq_pid);
       return 0;
     }
@@ -234,8 +226,7 @@ void update_harq_status(NR_UE_MAC_INST_t *mac, uint8_t harq_pid, int tb_idx, uin
     LOG_D(PHY,"Updating harq_status for harq_id %d, ack/nak %d\n", harq_pid, current_harq->ack);
     // we can prepare feedback for MSG4 in advance. Only on pucch-ResourceCommon: with a dedicated PUCCH-ResourceSet (RA in
     // RRC_CONNECTED), the HARQ-ACK goes through the regular PUCCH scheduling
-    if ((mac->ra.ra_state == nrRA_WAIT_CONTENTION_RESOLUTION || mac->ra.ra_state == nrRA_WAIT_MSGB)
-        && current_harq->pucch_ResourceCommon >= 0)
+    if (waiting_for_msg4_or_msgb(mac) && current_harq->pucch_ResourceCommon >= 0)
       prepare_msg4_msgb_feedback(mac, harq_pid, ack_nack);
     else {
       current_harq->ack = ack_nack;
@@ -275,7 +266,8 @@ static uint32_t nr_ue_dl_processing(NR_UE_MAC_INST_t *mac, nr_downlink_indicatio
     LOG_T(MAC, "[L2][IF MODULE][DL INDICATION][DCI_IND]\n");
     for (int i = 0; i < dl_info->dci_ind->number_of_dcis; i++) {
       LOG_T(MAC, ">>>NR_IF_Module i=%d, dl_info->dci_ind->number_of_dcis=%d\n", i, dl_info->dci_ind->number_of_dcis);
-      nr_dci_format_t dci_format = handle_dci(mac, dl_info->frame, dl_info->slot, dl_info->dci_ind->dci_list + i);
+      const nr_dci_format_t dci_format =
+          nr_ue_process_dci_indication_pdu(mac, dl_info->frame, dl_info->slot, dl_info->dci_ind->dci_list + i);
 
       /* The check below filters out UL_DCIs which are being processed as DL_DCIs. */
       if (dci_format != NR_DL_DCI_FORMAT_1_0 && dci_format != NR_DL_DCI_FORMAT_1_1) {
