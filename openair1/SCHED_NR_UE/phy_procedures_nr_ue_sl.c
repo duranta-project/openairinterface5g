@@ -275,14 +275,14 @@ int nr_slsch_procedures(PHY_VARS_NR_UE *ue,
   }
 
   const int SLSCH_id = slsch_pdu->harq_pid;
-  NR_gNB_ULSCH_t *slsch = &ue->sl->slsch[SLSCH_id];
+  nr_slsch_rx_t *slsch = &ue->sl->slsch[SLSCH_id];
   if (!slsch->active || slsch->frame != frame_rx || slsch->slot != slot_rx)
     return 0;
   int harq_pid = slsch_pdu->harq_pid;
   uint16_t nb_re_dmrs;
   uint16_t start_symbol = 1;
   uint16_t number_symbols = pssch_pdu->pssch_numsym;
-  NR_UL_gNB_HARQ_t *harq_process = ue->sl->slsch[SLSCH_id].harq_process;
+  nr_slsch_rx_harq_t *harq_process = &slsch->harq_process;
   if (slsch_pdu->new_data_indicator) {
     harq_process->harq_to_be_cleared = true;
     harq_process->processedSegments = 0;
@@ -383,7 +383,7 @@ int nr_slsch_procedures(PHY_VARS_NR_UE *ue,
   if (!previously_decoded && !dtx) {
     nbDecode = nr_slsch_decoding(ue,
                                  SLSCH_id,
-                                 ue->sl->pssch_vars[proc->nr_slot_rx % ue->sl->pssch_num_actors].ulsch_llrs,
+                                 ue->sl->pssch_vars[proc->nr_slot_rx % ue->sl->pssch_num_actors].slsch_llrs,
                                  &pusch_pdu,
                                  frame_rx,
                                  slot_rx,
@@ -643,7 +643,7 @@ void pssch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
   const int nr_slot_rx = proc->nr_slot_rx;
   NR_DL_FRAME_PARMS *fp = &ue->sl->phy.sl_frame_params;
   const int pssch_id = nr_slot_rx % ue->sl->pssch_num_actors;
-  NR_gNB_PUSCH *pssch_vars = &ue->sl->pssch_vars[pssch_id];
+  nr_pssch_rx_t *pssch_vars = &ue->sl->pssch_vars[pssch_id];
   const uint32_t rxdataF_sz = fp->samples_per_slot_wCP;
   __attribute__((aligned(32))) c16_t rxdataF[fp->nb_antennas_rx][rxdataF_sz];
   /* Latch PSFCH presence when it is actually decoded, not from the action
@@ -728,7 +728,7 @@ void pssch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
                 phy_data,
                 rxdataF_sz,
                 rxdataF,
-		pssch_vars->ulsch_llrs,
+		pssch_vars->slsch_llrs,
                 pssch_id,
                 frame_rx,
                 nr_slot_rx,
@@ -749,24 +749,24 @@ void pssch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
       LOG_D(NR_PHY, "%4d.%2d PSFCH: not present in this slot\n", frame_rx, nr_slot_rx);
     }
     if (pssch_pdu->pssch_numsym > 0) {
-    pssch_vars->ulsch_power_tot = 0;
-    pssch_vars->ulsch_noise_power_tot = 0;
+    pssch_vars->pssch_power_tot = 0;
+    pssch_vars->pssch_noise_power_tot = 0;
     for (int aarx = 0; aarx < fp->nb_antennas_rx; aarx++) {
-      pssch_vars->ulsch_power[aarx] /= num_dmrs;
-      pssch_vars->ulsch_power_tot += pssch_vars->ulsch_power[aarx];
-      pssch_vars->ulsch_noise_power[aarx] /= num_dmrs;
-      pssch_vars->ulsch_noise_power_tot += pssch_vars->ulsch_noise_power[aarx];
+      pssch_vars->pssch_power[aarx] /= num_dmrs;
+      pssch_vars->pssch_power_tot += pssch_vars->pssch_power[aarx];
+      pssch_vars->pssch_noise_power[aarx] /= num_dmrs;
+      pssch_vars->pssch_noise_power_tot += pssch_vars->pssch_noise_power[aarx];
     }
-    if (dB_fixed_x10(pssch_vars->ulsch_power_tot) < dB_fixed_x10(pssch_vars->ulsch_noise_power_tot) + ue->sl->pssch_thres) {
+    if (dB_fixed_x10(pssch_vars->pssch_power_tot) < dB_fixed_x10(pssch_vars->pssch_noise_power_tot) + ue->sl->pssch_thres) {
 
       LOG_D(NR_PHY,
             "PSSCH not detected in %d.%d (%d,%d,%d)\n",
             frame_rx,
             nr_slot_rx,
-            dB_fixed_x10(pssch_vars->ulsch_power_tot),
-            dB_fixed_x10(pssch_vars->ulsch_noise_power_tot),
+            dB_fixed_x10(pssch_vars->pssch_power_tot),
+            dB_fixed_x10(pssch_vars->pssch_noise_power_tot),
             ue->sl->pssch_thres);
-      pssch_vars->ulsch_power_tot = pssch_vars->ulsch_noise_power_tot;
+      pssch_vars->pssch_power_tot = pssch_vars->pssch_noise_power_tot;
       pssch_vars->DTX = 1;
       //  stats->ulsch_stats.DTX++;
       //pssch_DTX++;
@@ -799,8 +799,8 @@ void pssch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
             totalDecode,
             frame_rx,
             nr_slot_rx,
-            dB_fixed_x10(pssch_vars->ulsch_power_tot),
-            dB_fixed_x10(pssch_vars->ulsch_noise_power_tot),
+            dB_fixed_x10(pssch_vars->pssch_power_tot),
+            dB_fixed_x10(pssch_vars->pssch_noise_power_tot),
             ue->sl->pssch_thres);
   }
 
