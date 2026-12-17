@@ -182,7 +182,8 @@ INSTANTIATE_TEST_SUITE_P(AntennaVariations,
                                            VRTSIMTestCase{8, 8, 2, 2, "2x2"},
                                            VRTSIMTestCase{1, 1, 2, 2, "2x2"},
                                            VRTSIMTestCase{8, 8, 4, 4, "4x4", "-1"},
-                                           VRTSIMTestCase{8, 8, 4, 4, "4x4", "-1,-1,-1"}));
+                                           VRTSIMTestCase{8, 8, 4, 4, "4x4", "-1,-1,-1"},
+                                           VRTSIMTestCase{8, 8, 1, 1, "1x1", "-1,-1,-1"}));
 
 struct VRTSIMMultiTestCase {
   int server_tx;
@@ -407,7 +408,8 @@ INSTANTIATE_TEST_SUITE_P(MultiUEVariations,
                          ::testing::Values(VRTSIMMultiTestCase{2, 2, 2, {"2x2", "1x2"}},
                                            VRTSIMMultiTestCase{2, 2, 2, {"1x2", "1x2"}},
                                            VRTSIMMultiTestCase{2, 2, 2, {"2x2", "1x2"}, "-1"},
-                                           VRTSIMMultiTestCase{4, 4, 3, {"4x4", "2x4", "1x4"}, "-1,-1,-1"}));
+                                           VRTSIMMultiTestCase{4, 4, 3, {"4x4", "2x4", "1x4"}, "-1,-1,-1"},
+                                           VRTSIMMultiTestCase{2, 2, 2, {"1x2", "1x2"}, "-1,-1,-1,-1,-1,-1,-1"}));
 
 // The server read sleeps to samples_to_ts(n), so the wake must never be before sample n is due.
 TEST(VRTSIMTime, WakeTimeCoversSample)
