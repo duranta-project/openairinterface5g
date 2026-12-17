@@ -31,13 +31,18 @@ and
 The current policies infer the MCS to be used from an SNR via
 `get_mcs_from_SINRx10()`, where SNR is estimated based on a measured SNR and a
 SNR offset (`delta_olla`) based on HARQ and computed through the outer-loop
-link adaptation (OLLA) algorithm. OLLA considers a target block error rate for
-HARQ retransmissions. For an ACK (NACK), the SNR offset is increased (reduced)
-where the increase/decrease ratio is governed by the target BLER. Simply put,
-the measured SNR might not truly reflect achievable MCS, such that many ACKs
-(NACKs) will increase (decrease) the SNR offset such that the MCS from SNR+SNR
-offset increases (decreases). More information might be for instance found in
-this paper: https://arxiv.org/abs/2510.05784.
+link adaptation (OLLA) algorithm [1, 2]. OLLA considers a target block error
+rate for HARQ (re)transmissions. For a first-round ACK (any NACK), the SNR offset
+is increased (reduced) where the increase/decrease ratio is governed by the
+target BLER. Simply put, the measured SNR might not truly reflect achievable
+MCS, such that many ACKs (NACKs) will increase (decrease) the SNR offset which
+in turn impacts the MCS.
+
+[1] Pedersen et al. "Frequency domain scheduling for OFDMA with limited and
+    noisy channel feedback," in 2007 IEEE 66th Vehicular Technology Conference.
+    IEEE, 2007, pp. 1792–1796.
+[2] Wiesmayr et al. "SALAD: Self-Adaptive Link Adaptation,"
+    https://arxiv.org/abs/2510.05784.
 
 The actual scheduler implementation can be found in functions `nr_dl_proportional_fair()` and
 `nr_ul_proportional_fair()` in files
