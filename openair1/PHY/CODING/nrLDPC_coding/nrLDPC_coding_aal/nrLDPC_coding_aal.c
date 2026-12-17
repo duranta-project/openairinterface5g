@@ -23,6 +23,9 @@
 #include <regex.h>
 
 #include <math.h>
+#if defined(__AVX512BW__) && defined(__AVX512VL__)
+#include <immintrin.h>
+#endif
 
 #include <rte_eal.h>
 #include <rte_common.h>
@@ -1178,6 +1181,55 @@ int32_t nrLDPC_coding_shutdown()
 static void
 llr_scaling(int16_t *llr, int llr_len, uint8_t *llr_scaled, int8_t llr_size, int8_t llr_decimal, int8_t nb_layers, int8_t Qm)
 {
+  (void)nb_layers;
+  (void)Qm;
+#if defined(__AVX512BW__) && defined(__AVX512VL__)
+  if (llr_len <= 0)
+    return;
+  const int padded = (llr_len + 7) & ~7;
+  const int16_t llr_max = (1 << (llr_size - 1)) - 1;
+  __m512i max_vec = _mm512_set1_epi16(1);
+  for (int i = 0; i < padded; i += 32) {
+    const int n = padded - i < 32 ? padded - i : 32;
+    const __mmask32 k = n == 32 ? (__mmask32)0xffffffffu : (__mmask32)((1u << n) - 1u);
+    const __m512i v = _mm512_maskz_loadu_epi16(k, llr + i);
+    max_vec = _mm512_max_epi16(max_vec, _mm512_abs_epi16(v));
+  }
+  int16_t temp[32];
+  _mm512_storeu_si512(temp, max_vec);
+  int16_t max_abs = 1;
+  for (int i = 0; i < 32; i++) {
+    if (temp[i] > max_abs)
+      max_abs = temp[i];
+  }
+
+  const float fixed_point_range = (float)llr_max / (1 << llr_decimal);
+  float scale = fixed_point_range / (float)max_abs;
+  if (max_abs < fixed_point_range)
+    scale = 1.0f;
+
+  const __m512 sf = _mm512_set1_ps(scale);
+  const __m512i low = _mm512_set1_epi16(-llr_max);
+  const __m512i high = _mm512_set1_epi16(llr_max);
+  const __m512i shift = _mm512_set1_epi16(1 << llr_decimal);
+  for (int i = 0; i < padded; i += 32) {
+    const int n = padded - i < 32 ? padded - i : 32;
+    const __mmask32 k = n == 32 ? (__mmask32)0xffffffffu : (__mmask32)((1u << n) - 1u);
+    const __m512i v = _mm512_maskz_loadu_epi16(k, llr + i);
+    const __m256i a = _mm512_castsi512_si256(v);
+    const __m256i b = _mm512_extracti64x4_epi64(v, 1);
+    const __m512 fa = _mm512_mul_ps(_mm512_cvtepi32_ps(_mm512_cvtepi16_epi32(a)), sf);
+    const __m512 fb = _mm512_mul_ps(_mm512_cvtepi32_ps(_mm512_cvtepi16_epi32(b)), sf);
+    const __m256i ia = _mm512_cvtsepi32_epi16(_mm512_cvtps_epi32(fa));
+    const __m256i ib = _mm512_cvtsepi32_epi16(_mm512_cvtps_epi32(fb));
+    __m512i z = _mm512_inserti64x4(_mm512_castsi256_si512(ia), ib, 1);
+    z = _mm512_mullo_epi16(z, shift);
+    z = _mm512_max_epi16(low, _mm512_min_epi16(high, z));
+    const __m256i packed = _mm512_cvtsepi16_epi8(z);
+    _mm256_mask_storeu_epi8(llr_scaled + i, k, packed);
+  }
+  memset(llr_scaled + padded, 0, 8);
+#else
   const int16_t llr_max = (1 << (llr_size - 1)) - 1;
   const int16_t llr_min = -llr_max;
 
@@ -1253,6 +1305,7 @@ llr_scaling(int16_t *llr, int llr_len, uint8_t *llr_scaled, int8_t llr_size, int
     simde__m128i result = simde_mm_packs_epi16(scaled_vec, simde_mm_setzero_si128());
     simde_mm_storeu_si128((simde__m128i *)&llr_scaled[i], result);
   }
+#endif
 }
 
 int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *nrLDPC_slot_decoding_parameters)
