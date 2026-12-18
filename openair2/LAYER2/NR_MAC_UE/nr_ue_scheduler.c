@@ -1876,21 +1876,23 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
     return false;
 
   nfapi_nr_ue_pusch_pdu_t *pusch_pdu = NULL;
+  int final_symbol = 0;
+  int start_symbol_index = 0;
+  int start_pusch = 0;
+  int end_pusch = 0;
   while (ulcfg_pdu->pdu_type != FAPI_NR_END) {
     if (ulcfg_pdu->pdu_type == FAPI_NR_UL_CONFIG_TYPE_PUSCH) {
-      int start_pusch = ulcfg_pdu->pusch_config_pdu.start_symbol_index;
+      start_pusch = ulcfg_pdu->pusch_config_pdu.start_symbol_index;
       int nsymb_pusch = ulcfg_pdu->pusch_config_pdu.nr_of_symbols;
-      int end_pusch = start_pusch + nsymb_pusch;
+      end_pusch = start_pusch + nsymb_pusch;
       NR_PUCCH_Resource_t *pucchres = pucch->pucch_resource;
       int nr_of_symbols = 0;
-      int start_symbol_index = 0;
       if (pucch->initial_pucch_id > -1 && pucch->pucch_resource == NULL) {
         // Common HARQ: symbols from Table 9.2.1-1 row on the occasion (frozen at DCI)
         const initial_pucch_resource_t pucch_resourcecommon = get_initial_pucch_resource(pucch->pucch_ResourceCommon);
         start_symbol_index = pucch_resourcecommon.startingSymbolIndex;
         nr_of_symbols = pucch_resourcecommon.nrofSymbols;
-      }
-      else {
+      } else {
         switch(pucchres->format.present) {
           case NR_PUCCH_Resource__format_PR_format0 :
             nr_of_symbols = pucchres->format.choice.format0->nrofSymbols;
@@ -1916,7 +1918,7 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
             AssertFatal(false, "Undefined PUCCH format \n");
         }
       }
-      int final_symbol = nr_of_symbols + start_symbol_index;
+      final_symbol = nr_of_symbols + start_symbol_index;
       // PUCCH overlapping in time with PUSCH
       if (start_symbol_index < end_pusch && final_symbol > start_pusch) {
         pusch_pdu = &ulcfg_pdu->pusch_config_pdu;
@@ -1939,6 +1941,24 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
     return false;
   }
 
+  NR_PUSCH_Config_t *pusch_Config = mac->current_UL_BWP->pusch_Config;
+  if ((pucch->n_harq > 0 || pucch->csi_payload.p1_bits > 0) && !(pusch_Config && pusch_Config->uci_OnPUSCH)) {
+    LOG_E(NR_MAC,
+          "%d.%d uci-OnPUSCH not configured, PUCCH (HARQ-ACK %d bits, CSI %d bits) overlapping with PUSCH, transmitting both: "
+          "PUCCH %s symbols [%d,%d), PUSCH symbols [%d,%d)\n",
+          frame_tx,
+          slot_tx,
+          pucch->n_harq,
+          pucch->csi_payload.p1_bits,
+          pucch->pucch_resource ? "dedicated" : "common",
+          start_symbol_index,
+          final_symbol,
+          start_pusch,
+          end_pusch);
+    release_ul_config(ulcfg_pdu, false);
+    return false;
+  }
+
   // Section 9 of 38.213 states:
   // - UE multiplexes only HARQ-ACK information, if any, from the UCI in the PUSCH transmission
   // and does not transmit the PUCCH if the UE multiplexes aperiodic or semi-persistent CSI reports in the PUSCH
@@ -1947,31 +1967,25 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
 
   // HARQ is then multiplexed on PUSCH in both scenarios
   if (pucch->n_harq > 0) {
-    NR_PUSCH_Config_t *pusch_Config = mac->current_UL_BWP->pusch_Config;
-    if (pusch_Config && pusch_Config->uci_OnPUSCH) {
-      NR_UCI_OnPUSCH_t *onPusch = pusch_Config->uci_OnPUSCH->choice.setup;
-      AssertFatal(onPusch &&
-                  onPusch->betaOffsets &&
-                  onPusch->betaOffsets->present == NR_UCI_OnPUSCH__betaOffsets_PR_semiStatic,
-                  "Only semistatic beta offset is supported\n");
-      NR_BetaOffsets_t *beta_offsets = onPusch->betaOffsets->choice.semiStatic;
-      pusch_pdu->pusch_uci.harq_ack_bit_length = pucch->n_harq;
-      pusch_pdu->pusch_uci.harq_payload = pucch->ack_payload;
-      pusch_pdu->pusch_uci.beta_offset_harq_ack = pucch->n_harq > 2 ?
-                                                  (pucch->n_harq < 12 ? *beta_offsets->betaOffsetACK_Index2 :
-                                                  *beta_offsets->betaOffsetACK_Index3) :
-                                                  *beta_offsets->betaOffsetACK_Index1;
-      pusch_pdu->pusch_uci.alpha_scaling = onPusch->scaling;
-    } else {
-      LOG_E(NR_MAC, "uci-OnPUSCH not configured, dropping HARQ-ACK overlapping with PUSCH\n");
-    }
+    NR_UCI_OnPUSCH_t *onPusch = pusch_Config->uci_OnPUSCH->choice.setup;
+    AssertFatal(onPusch &&
+                onPusch->betaOffsets &&
+                onPusch->betaOffsets->present == NR_UCI_OnPUSCH__betaOffsets_PR_semiStatic,
+                "Only semistatic beta offset is supported\n");
+    NR_BetaOffsets_t *beta_offsets = onPusch->betaOffsets->choice.semiStatic;
+    pusch_pdu->pusch_uci.harq_ack_bit_length = pucch->n_harq;
+    pusch_pdu->pusch_uci.harq_payload = pucch->ack_payload;
+    pusch_pdu->pusch_uci.beta_offset_harq_ack = pucch->n_harq > 2 ?
+                                                (pucch->n_harq < 12 ? *beta_offsets->betaOffsetACK_Index2 :
+                                                *beta_offsets->betaOffsetACK_Index3) :
+                                                *beta_offsets->betaOffsetACK_Index1;
+    pusch_pdu->pusch_uci.alpha_scaling = onPusch->scaling;
   }
 
   // CSI, if present on PUCCH, is transmitted only if there is no aperiodic/semi-persistent CSI report already
   bool csi_present = pusch_pdu->pusch_uci.csi_payload.p1_bits > 0 || pusch_pdu->pusch_uci.csi_payload.p2_bits > 0;
   if (pucch->csi_payload.p1_bits > 0 && !csi_present) {
     nfapi_nr_ue_csi_payload_t csi_payload = {0};
-    NR_PUSCH_Config_t *pusch_Config = mac->current_UL_BWP->pusch_Config;
     NR_PUCCH_Resource_t *csi_pucch = NULL;
     nr_get_csi_measurements(mac, frame_tx, slot_tx, &csi_payload, &csi_pucch);
     fill_pusch_uci_struct(pusch_Config, &csi_payload, pusch_pdu);
