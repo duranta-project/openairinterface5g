@@ -940,6 +940,12 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
     // Replace the current UE by the UE identified by C-RNTI
     NR_UE_info_t *old_UE = find_connected_nr_ue(&mac->UE_info, crnti);
     if (!old_UE) {
+      // a CFRA UE completed RA on the RAR even if its PUSCH on the RAR grant was not received (TS 38.321 §5.1.4)
+      NR_UE_info_t *cfra_UE = find_ra_ue(&mac->UE_info, crnti);
+      if (cfra_UE && cfra_UE->ra->cfra && nr_mac_complete_cfra(mac, cell, cfra_UE, frame))
+        old_UE = cfra_UE;
+    }
+    if (!old_UE) {
       // The UE identified by C-RNTI no longer exists at the gNB
       // Let's abort the current RA, so the UE will trigger a new RA later but using RRCSetupRequest instead. A better
       // solution may be implemented
@@ -964,6 +970,11 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
     // reconfigCellGroup: same-DU re-establishment, reestablish_rlc: cross-DU re-establishment
     if (!old_UE->reconfigCellGroup && !old_UE->reestablish_rlc) {
       LOG_I(NR_MAC, "Received UL_SCH_LCID_C_RNTI with C-RNTI 0x%04x, triggering RRC Reconfiguration\n", crnti);
+      // The reconfigurationWithSync of a handover stays in the CellGroup until RRCReconfigurationComplete: sent
+      // again, it would start a second CFRA at the UE, with a dedicated preamble that is no longer reserved.
+      const NR_SpCellConfig_t *spCell = old_UE->CellGroup->spCellConfig;
+      if (spCell && spCell->reconfigurationWithSync)
+        nr_mac_clean_cellgroup(old_UE->CellGroup);
       // Trigger RRCReconfiguration
       nr_mac_trigger_reconfiguration(mac, cell, old_UE, -1, -1);
       // we configure the UE using common search space with DCIX0 while waiting for a reconfiguration
