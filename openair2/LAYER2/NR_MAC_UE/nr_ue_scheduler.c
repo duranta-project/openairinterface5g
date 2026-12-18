@@ -1873,7 +1873,7 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
 {
   fapi_nr_ul_config_request_pdu_t *ulcfg_pdu = lockGet_ul_iterator(mac, frame_tx, slot_tx);
   if (!ulcfg_pdu)
-    return NULL;
+    return false;
 
   nfapi_nr_ue_pusch_pdu_t *pusch_pdu = NULL;
   while (ulcfg_pdu->pdu_type != FAPI_NR_END) {
@@ -1933,7 +1933,8 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
 
   // If a UE would transmit on a serving cell a PUSCH without UL-SCH that overlaps with a PUCCH transmission
   // on a serving cell that includes positive SR information, the UE does not transmit the PUSCH.
-  if (pusch_pdu && pusch_pdu->ulsch_indicator == 0 && pucch->sr_payload == 1) {
+  if (pusch_pdu->ulsch_indicator == 0 && pucch->n_sr > 0 && pucch->sr_payload == 1) {
+    // TODO remove pusch_pdu from ul_config (not just return false)
     release_ul_config(ulcfg_pdu, false);
     return false;
   }
@@ -1945,7 +1946,6 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
   // and does not transmit the PUCCH if the UE does not multiplex aperiodic or semi-persistent CSI reports in the PUSCH
 
   // HARQ is then multiplexed on PUSCH in both scenarios
-  bool mux_done = false;
   if (pucch->n_harq > 0) {
     NR_PUSCH_Config_t *pusch_Config = mac->current_UL_BWP->pusch_Config;
     if (pusch_Config && pusch_Config->uci_OnPUSCH) {
@@ -1962,26 +1962,25 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
                                                   *beta_offsets->betaOffsetACK_Index3) :
                                                   *beta_offsets->betaOffsetACK_Index1;
       pusch_pdu->pusch_uci.alpha_scaling = onPusch->scaling;
-      mux_done = true;
     } else {
-      LOG_E(NR_MAC, "UCI on PUSCH need to be configured to schedule UCI on PUSCH\n");
+      LOG_E(NR_MAC, "uci-OnPUSCH not configured, dropping HARQ-ACK overlapping with PUSCH\n");
     }
   }
 
   // CSI, if present on PUCCH, is transmitted only if there is no aperiodic/semi-persistent CSI report already
-  bool csi_present = (pusch_pdu->pusch_uci.csi_payload.p1_bits > 0) || (pusch_pdu->pusch_uci.csi_payload.p2_bits > 0);
+  bool csi_present = pusch_pdu->pusch_uci.csi_payload.p1_bits > 0 || pusch_pdu->pusch_uci.csi_payload.p2_bits > 0;
   if (pucch->csi_payload.p1_bits > 0 && !csi_present) {
     nfapi_nr_ue_csi_payload_t csi_payload = {0};
     NR_PUSCH_Config_t *pusch_Config = mac->current_UL_BWP->pusch_Config;
     NR_PUCCH_Resource_t *csi_pucch = NULL;
     nr_get_csi_measurements(mac, frame_tx, slot_tx, &csi_payload, &csi_pucch);
     fill_pusch_uci_struct(pusch_Config, &csi_payload, pusch_pdu);
-    mux_done = true;
   }
 
   release_ul_config(ulcfg_pdu, false);
-  // only use PUSCH if any mux is done otherwise send PUCCH
-  return mux_done;
+  // an overlapping PUSCH exists: PUCCH is not transmitted,
+  // UCI is either multiplexed on PUSCH or dropped (SR is never multiplexed)
+  return true;
 }
 
 static void nr_ue_pucch_scheduler(NR_UE_MAC_INST_t *mac, frame_t frame, int slot)
