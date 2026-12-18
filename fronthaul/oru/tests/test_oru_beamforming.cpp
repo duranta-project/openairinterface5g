@@ -494,3 +494,61 @@ int main(int argc, char **argv)
   testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }
+
+// Antenna ranges that cover nb_tx give the full combine bit for bit, and leave the antennas outside the range untouched.
+// Codebook (two streams, two beams) and passthrough.
+TEST(oru_beamforming, dl_antenna_ranges_match_full_combine)
+{
+  enum { NB_TX = 8, NRB = 4, NSC = NRB * NR_NB_SC_PER_RB };
+  static oru_codebook_t cb;
+  memset(&cb, 0, sizeof(cb));
+  cb.nb_fh_streams = 2;
+  cb.nb_beams = 2;
+  for (int b = 0; b < 2; b++)
+    for (int a = 0; a < NB_TX; a++)
+      for (int s = 0; s < 2; s++)
+        cb.w[b][a][s] = (c16_t){.r = (int16_t)(3000 * b + 1000 * a - 500 * s), .i = (int16_t)(-700 * a + 2000 * s + 100 * b)};
+  const c16_t rotation = {.r = 23170, .i = -23170};
+
+  uint32_t iq0[NSC], iq1[NSC];
+  fill_iq(iq0, NSC, 150);
+  fill_iq(iq1, NSC, -90);
+  const dl_iq_stream_t streams[2] = {{.ant_id = 0, .beam_id = 0, .start_prb = 0, .num_prb = NRB, .iq = iq0},
+                                     {.ant_id = 1, .beam_id = 1, .start_prb = 1, .num_prb = 2, .iq = iq1}};
+
+  oru_codebook_t passthrough = {.nb_fh_streams = 0};
+  const dl_iq_stream_t pt_streams[2] = {{.ant_id = 2, .beam_id = 0, .start_prb = 0, .num_prb = NRB, .iq = iq0},
+                                        {.ant_id = 6, .beam_id = 0, .start_prb = 1, .num_prb = 2, .iq = iq1}};
+
+  const struct {
+    const oru_codebook_t *cb;
+    const dl_iq_stream_t *streams;
+  } cases[] = {{&cb, streams}, {&passthrough, pt_streams}};
+  const std::vector<std::vector<int>> splits = {{0, 3, NB_TX}, {0, 1, 2, 3, 4, 5, 6, 7, NB_TX}, {0, 4, NB_TX}};
+  for (const auto &c : cases) {
+    static uint32_t full_buf[NB_TX][NSC];
+    c16_t *full[NB_TX];
+    for (int a = 0; a < NB_TX; a++)
+      full[a] = (c16_t *)full_buf[a];
+    combine_dl_streams(full, NB_TX, NSC, c.streams, 2, c.cb, rotation);
+    for (const auto &split : splits) {
+      static uint32_t part_buf[NB_TX][NSC];
+      c16_t *part[NB_TX];
+      for (int a = 0; a < NB_TX; a++)
+        part[a] = (c16_t *)part_buf[a];
+      for (size_t r = 0; r + 1 < split.size(); r++) {
+        memset(part_buf, 0x5a, sizeof(part_buf));
+        combine_dl_streams_ants(part, split[r], split[r + 1], NSC, c.streams, 2, c.cb, rotation);
+        for (int a = 0; a < NB_TX; a++) {
+          const bool in = a >= split[r] && a < split[r + 1];
+          for (int re = 0; re < NSC; re++) {
+            if (in)
+              ASSERT_EQ(part_buf[a][re], full_buf[a][re]) << "antenna " << a << " re " << re;
+            else
+              ASSERT_EQ(part_buf[a][re], 0x5a5a5a5au) << "antenna " << a << " touched by range " << split[r];
+          }
+        }
+      }
+    }
+  }
+}

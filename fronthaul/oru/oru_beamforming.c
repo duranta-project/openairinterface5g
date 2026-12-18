@@ -8,21 +8,17 @@
 #include "log.h"
 #include <string.h>
 
-static void combine_passthrough(c16_t **txDataF,
-                                int nb_tx,
-                                int n_sc,
-                                const dl_iq_stream_t *streams,
-                                int num_streams,
-                                c16_t rotation)
+static void
+combine_passthrough(c16_t **txDataF, int a0, int a1, int n_sc, const dl_iq_stream_t *streams, int num_streams, c16_t rotation)
 {
-  for (int aatx = 0; aatx < nb_tx; aatx++) {
+  for (int aatx = a0; aatx < a1; aatx++) {
     memset(txDataF[aatx], 0, n_sc * sizeof(c16_t));
   }
 
   // Direct overwrite, assume no overalpping streams on the same tx antenna.
   for (int i = 0; i < num_streams; i++) {
     const dl_iq_stream_t *stream = &streams[i];
-    if (stream->ant_id >= (unsigned)nb_tx) {
+    if (stream->ant_id < (unsigned)a0 || stream->ant_id >= (unsigned)a1) {
       continue;
     }
     c16_t *dst = &txDataF[stream->ant_id][stream->start_prb * NR_NB_SC_PER_RB];
@@ -32,14 +28,15 @@ static void combine_passthrough(c16_t **txDataF,
 }
 
 static void combine_codebook(c16_t **txDataF,
-                             int nb_tx,
+                             int a0,
+                             int a1,
                              int n_sc,
                              const dl_iq_stream_t *streams,
                              int num_streams,
                              const oru_codebook_t *cb,
                              c16_t rotation)
 {
-  for (int aatx = 0; aatx < nb_tx; aatx++) {
+  for (int aatx = a0; aatx < a1; aatx++) {
     memset(txDataF[aatx], 0, n_sc * sizeof(c16_t));
   }
 
@@ -57,13 +54,29 @@ static void combine_codebook(c16_t **txDataF,
     const c16_t *src = (const c16_t *)stream->iq;
     const int n_re = stream->num_prb * NR_NB_SC_PER_RB;
     const int re_off = stream->start_prb * NR_NB_SC_PER_RB;
-    for (int txru = 0; txru < nb_tx; txru++) {
+    for (int txru = a0; txru < a1; txru++) {
       // Fold rotation into the weight once, instead of a separate rotate pass afterward. Fused
       // multiply+saturating-accumulate straight into txDataF - no scratch buffer, one pass. The fold
       // saturates too: weights are arbitrary int16 from config, so w * rotation can exceed Q1.15.
       c16_t w_rot = c16mulShiftSat(cb->w[bidx][txru][stream->ant_id], rotation, 15);
       rotate_add_cpx_vector(src, w_rot, &txDataF[txru][re_off], n_re, 15);
     }
+  }
+}
+
+void combine_dl_streams_ants(c16_t **txDataF,
+                             int a0,
+                             int a1,
+                             int n_sc,
+                             const dl_iq_stream_t *streams,
+                             int num_streams,
+                             const oru_codebook_t *cb,
+                             c16_t rotation)
+{
+  if (cb->nb_fh_streams <= 0) {
+    combine_passthrough(txDataF, a0, a1, n_sc, streams, num_streams, rotation);
+  } else {
+    combine_codebook(txDataF, a0, a1, n_sc, streams, num_streams, cb, rotation);
   }
 }
 
@@ -75,11 +88,7 @@ void combine_dl_streams(c16_t **txDataF,
                         const oru_codebook_t *cb,
                         c16_t rotation)
 {
-  if (cb->nb_fh_streams <= 0) {
-    combine_passthrough(txDataF, nb_tx, n_sc, streams, num_streams, rotation);
-  } else {
-    combine_codebook(txDataF, nb_tx, n_sc, streams, num_streams, cb, rotation);
-  }
+  combine_dl_streams_ants(txDataF, 0, nb_tx, n_sc, streams, num_streams, cb, rotation);
 }
 
 void combine_ul_beam_fd(const c16_t *const fft_data[],
