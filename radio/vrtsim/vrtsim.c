@@ -67,8 +67,9 @@ typedef enum { ROLE_SERVER = 1, ROLE_CLIENT } role;
   "calls run in between. 0: one call per write.\n"
 #define RX_HELPER_CORES_HLP                                                                                          \
   "Server only: comma-separated CPU cores of busy-polling helper threads. The reading thread and its helpers split " \
-  "each read's samples, and each sums the UEs for its samples. Empty: the reading thread reads all antennas.\n"
-#define VRTSIM_MAX_RX_HELPERS 7
+  "each read by antennas, or by samples with fewer antennas than threads; each sums the UEs for its part. Empty: "   \
+  "the reading thread reads all antennas.\n"
+#define VRTSIM_MAX_RX_HELPERS 15
 
 // clang-format off
 #define VRTSIM_PARAMS_DESC \
