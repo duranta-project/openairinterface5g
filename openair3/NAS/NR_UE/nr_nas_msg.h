@@ -88,11 +88,14 @@ typedef struct {
   /* PDU session request that waits for the Service Request from 5GMM-IDLE (TS 24.501 5.6.1.1 case c) */
   bool pdu_session_req_pending;
   nas_pdu_session_req_t pending_pdu_session_req;
+  /* Service Requests sent in 5GMM-CONNECTED for uplink data of each PDU session (TS 24.501 5.6.1.1 case e), since the
+   * last connection release */
+  uint8_t connected_sr_count[MAX_NUM_PSI];
 } nr_ue_nas_t;
 
 nr_ue_nas_t *get_ue_nas_info(module_id_t module_id);
 void generateRegistrationRequest(as_nas_info_t *initialNasMsg, nr_ue_nas_t *nas, bool is_security_mode);
-void generateServiceRequest(as_nas_info_t *initialNasMsg, nr_ue_nas_t *nas, uint8_t service_type, bool mo_ul_data);
+void generateServiceRequest(as_nas_info_t *initialNasMsg, nr_ue_nas_t *nas, uint8_t service_type, uint16_t ul_data_psis);
 void *nas_nrue_task(void *args_p);
 void *nas_nrue(void *args_p);
 void nas_init_nrue(int num_ues);

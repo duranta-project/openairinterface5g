@@ -791,12 +791,15 @@ static void nr_rrc_ue_tun_start_user_plane(ue_id_t ue_id, int pdusession_id, int
   DevAssert(reader_thread != NULL);
   nr_sdap_entity_t *entity = nr_sdap_get_entity(ue_id, pdusession_id);
   if (!entity) {
-    // NAS queued the request before the RRC connection was released, which removed the bearers: the next service
-    // accept starts the user plane again
+    // No user-plane resources: the network did not establish them after a service request, or NAS queued the request
+    // before the RRC connection was released. (Re)start the idle listener: the listener that started the service
+    // request has stopped, and uplink data of this session must start a new one (TS 24.501 5.6.1.1 case e).
     LOG_W(NR_RRC,
-          "[UE %ld] PDU session %d has no SDAP entity (RRC connection released?), not starting its user plane\n",
+          "[UE %ld] PDU session %d has no SDAP entity (no user-plane resources), starting its idle listener\n",
           ue_id,
           pdusession_id);
+    nr_sdap_tun_stop_reader(reader_thread);
+    nr_sdap_tun_start_idle_listener(ue_id, pdusession_id, sock, reader_thread);
     return;
   }
   nr_sdap_tun_stop_reader(reader_thread);
@@ -3644,8 +3647,12 @@ void *rrc_nrue(void *notUsed)
   }
 
   case NAS_MO_UL_DATA_IND: {
-    nr_rrc_ue_tun_stop_readers(rrc->ue_id);
+    // In RRC_CONNECTED, other PDU sessions can have user-plane readers: keep them. The listener that sent this
+    // indication has already stopped.
+    if (rrc->nrRrcState != RRC_STATE_CONNECTED_NR)
+      nr_rrc_ue_tun_stop_readers(rrc->ue_id);
     MessageDef *nas_msg = itti_alloc_new_message(TASK_RRC_NRUE, rrc->ue_id, NAS_MO_UL_DATA_IND);
+    NAS_MO_UL_DATA_IND(nas_msg).pdusession_id = NAS_MO_UL_DATA_IND(msg_p).pdusession_id;
     itti_send_msg_to_task(TASK_NAS_NRUE, rrc->ue_id, nas_msg);
     break;
   }
