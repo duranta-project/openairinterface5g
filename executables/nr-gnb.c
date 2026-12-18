@@ -184,15 +184,35 @@ static void rx_func(processingData_L1_t *info)
 
   T(T_GNB_PHY_UL_TICK, T_INT(gNB->Mod_id), T_INT(frame_rx), T_INT(slot_rx));
 
+  const int phy_id = 0;
+  NR_UL_IND_t UL_INFO;
+  prach_slot_t slot;
+  // Drain ready PRACH slots even in downlink slots, in submission order for noise estimation.
+  while (get_nr_prach_result(&gNB->prach_l1rx_queue, &slot)) {
+    // One indication with all detections of the original RX slot, none without detection
+    nfapi_nr_rach_indication_t rach_ind = {.header = fapi_get_header(phy_id, NFAPI_NR_PHY_MSG_TYPE_RACH_INDICATION),
+                                           .sfn = slot.prach[0].frame,
+                                           .slot = slot.prach[0].slot,
+                                           .pdu_list = gNB->rach_pdu_list};
+    for (int i = 0; i < slot.num_prach; i++) {
+      prach_item_t *p = &slot.prach[i];
+      // Read synchronously by the fronthaul: record it before this slot's noise measurement. A time-domain RU, which
+      // copies samples, recorded it already.
+      if (!p->samples)
+        nr_prach_rb_mask_update(gNB, p);
+      L1_nr_prach_procedures(gNB, p, &rach_ind);
+      free_nr_prach_entry(p);
+    }
+    if (rach_ind.number_of_pdus > 0)
+      gNB->if_inst->nr_rach_indication(&rach_ind);
+  }
+
   // RX processing
   int rx_slot_type = nr_slot_select(cfg, frame_rx, slot_rx);
   if (rx_slot_type == NR_UPLINK_SLOT || rx_slot_type == NR_MIXED_SLOT) {
     LOG_D(NR_PHY, "%d.%d Starting RX processing\n", frame_rx, slot_rx);
 
     // UE-specific RX processing for subframe n
-    int phy_id = 0;
-    // Intentionally not zero-initialized: each indication fills only its used PDUs.
-    NR_UL_IND_t UL_INFO;
     UL_INFO.uci_ind.header = fapi_get_header(phy_id, NFAPI_NR_PHY_MSG_TYPE_UCI_INDICATION);
     UL_INFO.uci_ind.uci_list = UL_INFO.uci_pdu_list;
     UL_INFO.crc_ind.header = fapi_get_header(phy_id, NFAPI_NR_PHY_MSG_TYPE_CRC_INDICATION);
@@ -203,18 +223,6 @@ static void rx_func(processingData_L1_t *info)
     UL_INFO.srs_ind.pdu_list = UL_INFO.srs_pdu_list;
     UL_INFO.srs_toa_vendor_ext_ind.header = fapi_get_header(phy_id, NFAPI_NR_PHY_MSG_TYPE_SRS_TOA_VENDOR_EXTENSION_INDICATION);
     UL_INFO.srs_toa_vendor_ext_ind.pdu_list = UL_INFO.srs_toa_vendor_ext_pdu_list;
-    // Do PRACH RU processing
-    UL_INFO.rach_ind.header = fapi_get_header(phy_id, NFAPI_NR_PHY_MSG_TYPE_RACH_INDICATION);
-    UL_INFO.rach_ind.pdu_list = UL_INFO.prach_pdu_indication_list;
-    UL_INFO.rach_ind.number_of_pdus = 0;
-    // even if processing is late, we might collect all PRACH
-    // the last PRACH's frame/slot is when all UE's appear to have accessed
-    prach_item_t p;
-    while (spsc_q_get(&gNB->prach_l1rx_queue, &p, sizeof(p)))
-      L1_nr_prach_procedures(gNB, &p, &UL_INFO.rach_ind);
-
-    if (UL_INFO.rach_ind.number_of_pdus > 0)
-      gNB->if_inst->nr_rach_indication(&UL_INFO.rach_ind);
 
     // apply the rx signal rotation here
     if (gNB->phase_comp) {
