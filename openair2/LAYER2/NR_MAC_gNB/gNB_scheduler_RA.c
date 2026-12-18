@@ -889,12 +889,12 @@ static void start_ra_contention_resolution_timer(NR_RA_t *ra, const long ra_Cont
   // The initial value for the contention resolution timer.
   // Value sf8 corresponds to 8 subframes, value sf16 corresponds to 16 subframes, and so on.
   // We add 2 * K2 because the timer runs from Msg2 transmission till Msg4 ACK reception
-  ra->contention_resolution_timer = ((((int)ra_ContentionResolutionTimer + 1) * 8) << scs) + 2 * K2;
+  ra->evict_timer = ((((int)ra_ContentionResolutionTimer + 1) * 8) << scs) + 2 * K2;
   LOG_D(NR_MAC,
         "Starting RA Contention Resolution timer with %d ms + 2 * %d K2 (%d slots) duration\n",
         ((int)ra_ContentionResolutionTimer + 1) * 8,
         K2,
-        ra->contention_resolution_timer);
+        ra->evict_timer);
 }
 
 static void nr_generate_Msg3_retransmission(nr_cell_sched_t *cell,
@@ -1882,7 +1882,7 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
     // Allow the RAR window to close and the UE to reach another PRACH occasion for its SSB.
     const int association_slots = cc->association_period * cc->prach_info.x * n_slots_frame;
     const int retry_slots = get_response_window(rrc_ra_ResponseWindow) + association_slots + 2 * k2;
-    ra->contention_resolution_timer = max(ra->contention_resolution_timer, retry_slots);
+    ra->evict_timer = max(ra->evict_timer, retry_slots);
   }
 
   tx_req->PDU_index = pduindex;
@@ -2275,14 +2275,14 @@ void nr_schedule_RA(gNB_MAC_INST *mac,
 
     // Check RA Contention Resolution timer
     if (ra->ra_type == RA_4_STEP && ra->ra_state >= nrRA_WAIT_Msg3) {
-      ra->contention_resolution_timer--;
-      if (ra->cfra && ra->contention_resolution_timer == 0) {
+      ra->evict_timer--;
+      if (ra->cfra && ra->evict_timer == 0) {
         // nothing received on the RAR grant and no repeated preamble: assume the UE got the RAR
         LOG_W(NR_MAC, "UE %04x: nothing received after CFRA RAR, completing CFRA\n", UE->rnti);
         to_complete[num_complete++] = UE->rnti;
         continue;
       }
-      if (ra->contention_resolution_timer == 0) {
+      if (ra->evict_timer == 0) {
         LOG_W(NR_MAC, "(%d.%d) RA Contention Resolution timer expired for UE 0x%04x, RA procedure failed...\n", frameP, slotP, UE->rnti);
         bool requested = false;
         if (UE->CellGroup) // request if we did not reject the UE

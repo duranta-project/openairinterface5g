@@ -352,7 +352,8 @@ typedef struct {
   int mac_pdu_length;
   /// Preambles for contention-free access
   NR_preamble_ue_t preambles;
-  int contention_resolution_timer;
+  /// slots left before the RA process ends: contention resolution (CBRA) or wait on the RAR grant (CFRA)
+  int evict_timer;
   nr_ra_type_t ra_type;
   /// CFRA flag
   bool cfra;
