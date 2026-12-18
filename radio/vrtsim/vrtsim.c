@@ -147,7 +147,7 @@ typedef struct {
   _Alignas(64) _Atomic uint64_t seq;
 } vrtsim_seq_t;
 
-// One server read, split by samples: the reading thread posts it with a new sequence number and copies chunk 0;
+// One server read, split in chunks: the reading thread posts it with a new sequence number and copies chunk 0;
 // helper h copies chunk h + 1 and reports the sequence it finished. Each sequence number on its own cache line.
 typedef struct {
   ShmTDIQChannel *channel;
@@ -1113,20 +1113,29 @@ static inline void vrtsim_spin_pause(void)
 #endif
 }
 
-// Reads samples [n0, n1) of the posted read on all antennas, summed over the UEs (stream u * nb_ant + aarx) with
-// saturation, as the air sums them. A stream that cannot be read adds nothing. Splitting by samples, not antennas, lets
-// more helpers than antennas share the read. Bounds are multiples of 16 samples (64 B). Returns the status of UE 0 on
-// antenna 0.
+// Reads one chunk of the posted read, summed over the UEs (stream u * nb_ant + aarx) with saturation, as the air sums
+// them. A stream that cannot be read adds nothing. Chunks tile the read: min(nb_ant, num_chunks) antenna groups, each cut
+// into num_chunks / groups sample ranges; leftover chunks do no work. Each stream range has a fixed cost, so whole
+// antennas per chunk are cheaper with many UEs, and sample ranges let more helpers than antennas share the read. Sample
+// bounds are multiples of 16 samples (64 B). Returns the status of UE 0 on antenna 0 (chunk 0).
 static IQChannelErrorType vrtsim_rx_chunk(const vrtsim_rx_split_t *s, int chunk)
 {
-  const int n0 = (int)((int64_t)chunk * s->nsamps / s->num_chunks) & ~15;
-  const int n1 = chunk == s->num_chunks - 1 ? s->nsamps : (int)((int64_t)(chunk + 1) * s->nsamps / s->num_chunks) & ~15;
+  const int groups = min(s->nb_ant, s->num_chunks);
+  const int parts = s->num_chunks / groups;
+  const int g = chunk / parts;
+  const int p = chunk % parts;
+  if (g >= groups)
+    return CHANNEL_NO_ERROR;
+  const int a0 = g * s->nb_ant / groups;
+  const int a1 = (g + 1) * s->nb_ant / groups;
+  const int n0 = (int)((int64_t)p * s->nsamps / parts) & ~15;
+  const int n1 = p == parts - 1 ? s->nsamps : (int)((int64_t)(p + 1) * s->nsamps / parts) & ~15;
   IQChannelErrorType first = CHANNEL_NO_ERROR;
   if (n1 <= n0)
     return first;
   const int n = n1 - n0;
   const uint64_t ts = s->timestamp + n0;
-  for (int aarx = 0; aarx < s->nb_ant; aarx++) {
+  for (int aarx = a0; aarx < a1; aarx++) {
     sample_t *out = (sample_t *)s->samples[aarx] + n0;
     IQChannelErrorType ret = shm_td_iq_channel_rx(s->channel, ts, n, aarx, out);
     if (aarx == 0)
@@ -1277,7 +1286,7 @@ static int vrtsim_read(openair0_device_t *device, openair0_timestamp_t *ptimesta
   }
   if (vrtsim_state->role == ROLE_SERVER) {
     if (vrtsim_state->rx_split) {
-      /* Server UL read, split by samples over the RX helpers; each sums the UEs for its samples */
+      /* Server UL read, split over the RX helpers; each sums the UEs for its chunk */
       IQChannelErrorType ret = vrtsim_rx_split_read(vrtsim_state->rx_split,
                                                     vrtsim_state->last_received_sample,
                                                     nsamps,
