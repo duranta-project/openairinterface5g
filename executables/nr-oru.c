@@ -9,6 +9,7 @@
 #include "openair1/PHY/defs_nr_common.h"
 #include "PHY/NR_TRANSPORT/nr_transport_proto.h"
 #include "oru_packet_processor.h"
+#include "xran_pkt_ulpi.h"
 #include "common/utils/threadPool/thread-pool.h"
 #include "common/utils/ds/work_q.h"
 #include <stdatomic.h>
@@ -175,6 +176,49 @@
   {CONFIG_STRING_EAXC_UL,                    HLP_EAXC_UL,           0,                      .iptr=NULL,       .defintarrayval=NULL,         TYPE_INTARRAY,     0}, \
   {CONFIG_STRING_EAXC_PRACH,                 HLP_EAXC_PRACH,        0,                      .iptr=NULL,       .defintarrayval=NULL,         TYPE_INTARRAY,     0}, \
   {CONFIG_STRING_EAXC_SRS,                   HLP_EAXC_SRS,          0,                      .iptr=NULL,       .defintarrayval=NULL,         TYPE_INTARRAY,     0}  \
+}
+// clang-format on
+
+// Static DMRS-BF config (xran_pkt_dmrs_bf_cfg.h). The O-DU needs the same values. DMRS-BF is off without this section.
+#define CONFIG_STRING_DMRS_BF "dmrs_bf"
+#define CONFIG_SECTION_ORU_DMRS_BF CONFIG_SECTION_ORU "." CONFIG_STRING_DMRS_BF
+#define CONFIG_STRING_DMRS_BF_MODE "mode"
+#define CONFIG_STRING_DMRS_BF_LAYER_BITS "ue_id_layer_bits"
+#define CONFIG_STRING_DMRS_BF_BGT "se10_beam_group_type"
+#define CONFIG_STRING_DMRS_BF_WGS "weight_group_size"
+#define CONFIG_STRING_DMRS_BF_B "continuity_block_prbs"
+#define CONFIG_STRING_DMRS_BF_POINT_A "point_a_offset_prbs"
+#define CONFIG_STRING_DMRS_BF_PORT_LISTS "port_lists"
+#define CONFIG_STRING_DMRS_BF_REPRESENTATIVE "representative"
+#define CONFIG_STRING_DMRS_BF_MEMBERS "members"
+
+#define DMRS_BF_MODE_CHECK                                                                                                    \
+  &(checkedparam_t)                                                                                                           \
+  {                                                                                                                           \
+    .s3a = { config_checkstr_assign_integer, {"off", "neq", "eq"}, {XRAN_DMRS_BF_OFF, XRAN_DMRS_BF_NEQ, XRAN_DMRS_BF_EQ}, 3 } \
+  }
+
+#define DMRS_BF_BGT_CHECK                                                                                \
+  &(checkedparam_t)                                                                                      \
+  {                                                                                                      \
+    .s3a = { config_checkstr_assign_integer, {"10b", "11b"}, {XRAN_SE10_BGT_10B, XRAN_SE10_BGT_11B}, 2 } \
+  }
+
+// clang-format off
+#define CMDLINE_PARAMS_DESC_ORU_DMRS_BF \
+{ \
+  {CONFIG_STRING_DMRS_BF_MODE,       "DMRS-BF mode: off, neq or eq",                             0, .strptr=NULL, .defstrval="off", TYPE_STRING, 0, DMRS_BF_MODE_CHECK}, \
+  {CONFIG_STRING_DMRS_BF_LAYER_BITS, "low ueId bits that give the UE layer (0 to 4)",            0, .iptr=NULL,   .defintval=3,     TYPE_INT,    0}, \
+  {CONFIG_STRING_DMRS_BF_BGT,        "SE 10 beamGroupType sent by the O-DU: 10b or 11b",          0, .strptr=NULL, .defstrval="10b", TYPE_STRING, 0, DMRS_BF_BGT_CHECK}, \
+  {CONFIG_STRING_DMRS_BF_WGS,        "subcarriers that share one DMRS-BF weight, a divisor of 12", 0, .iptr=NULL,   .defintval=12,    TYPE_INT,    0}, \
+  {CONFIG_STRING_DMRS_BF_B,          "continuity block size B in PRBs (CUS 12.6.1.2.1)",         0, .iptr=NULL,   .defintval=1,     TYPE_INT,    0}, \
+  {CONFIG_STRING_DMRS_BF_POINT_A,    "PRBs from Point A to PRB 0 (UL offsetToCarrier), 0 to 2199", 0, .iptr=NULL,   .defintval=0,     TYPE_INT,    0}, \
+}
+
+#define CMDLINE_PARAMS_DESC_ORU_DMRS_BF_PORT_LIST \
+{ \
+  {CONFIG_STRING_DMRS_BF_REPRESENTATIVE, "representative eAxC ID of an SE 10 port list",        PARAMFLAG_MANDATORY, .iptr=NULL, .defintval=0,         TYPE_INT,      0}, \
+  {CONFIG_STRING_DMRS_BF_MEMBERS,        "member eAxC IDs, in port-list order, without the representative", 0, .iptr=NULL, .defintarrayval=NULL, TYPE_INTARRAY, 0}, \
 }
 // clang-format on
 
@@ -465,6 +509,85 @@ static void read_codebook_weights(const paramdef_t *wgt, int nb_tx, oru_codebook
       }
 }
 
+// Reads the static DMRS-BF config to cfg->dmrs_bf and logs its hash. A wrong value stops the start-up.
+static void read_dmrs_bf_config(oru_fh_config_t *cfg)
+{
+  paramdef_t param[] = CMDLINE_PARAMS_DESC_ORU_DMRS_BF;
+  const int nump = sizeofArray(param);
+  AssertFatal(config_get(config_get_if(), param, nump, CONFIG_SECTION_ORU_DMRS_BF) >= 0,
+              "problem reading section \"%s\"\n",
+              CONFIG_SECTION_ORU_DMRS_BF);
+  xran_dmrs_bf_cfg_t *d = &cfg->dmrs_bf;
+  memset(d, 0, sizeof(*d));
+  d->mode = config_get_processedint(config_get_if(), &param[config_paramidx_fromname(param, nump, CONFIG_STRING_DMRS_BF_MODE)]);
+  d->se10_beam_group_type =
+      config_get_processedint(config_get_if(), &param[config_paramidx_fromname(param, nump, CONFIG_STRING_DMRS_BF_BGT)]);
+  d->ue_id_layer_bits = *gpd(param, nump, CONFIG_STRING_DMRS_BF_LAYER_BITS)->iptr;
+  d->weight_group_size = *gpd(param, nump, CONFIG_STRING_DMRS_BF_WGS)->iptr;
+  d->continuity_block_prbs = *gpd(param, nump, CONFIG_STRING_DMRS_BF_B)->iptr;
+  d->point_a_offset_prbs = *gpd(param, nump, CONFIG_STRING_DMRS_BF_POINT_A)->iptr;
+
+  paramdef_t list_param[] = CMDLINE_PARAMS_DESC_ORU_DMRS_BF_PORT_LIST;
+  const int nump_list = sizeofArray(list_param);
+  paramlist_def_t lists = {CONFIG_STRING_DMRS_BF_PORT_LISTS};
+  config_getlist(config_get_if(), &lists, list_param, nump_list, CONFIG_SECTION_ORU_DMRS_BF);
+  AssertFatal(lists.numelt <= XRAN_DMRS_BF_MAX_PORT_LISTS,
+              "%s.%s: %d lists, at most %d\n",
+              CONFIG_SECTION_ORU_DMRS_BF,
+              CONFIG_STRING_DMRS_BF_PORT_LISTS,
+              lists.numelt,
+              XRAN_DMRS_BF_MAX_PORT_LISTS);
+  d->num_port_lists = lists.numelt;
+  for (int i = 0; i < lists.numelt; i++) {
+    xran_dmrs_bf_port_list_t *l = &d->port_lists[i];
+    const int rep = *gpd(lists.paramarray[i], nump_list, CONFIG_STRING_DMRS_BF_REPRESENTATIVE)->iptr;
+    AssertFatal(rep >= 0 && rep <= UINT16_MAX,
+                "%s.%s.[%d].%s: %d is not an eAxC ID\n",
+                CONFIG_SECTION_ORU_DMRS_BF,
+                CONFIG_STRING_DMRS_BF_PORT_LISTS,
+                i,
+                CONFIG_STRING_DMRS_BF_REPRESENTATIVE,
+                rep);
+    l->representative = rep;
+    const paramdef_t *members = gpd(lists.paramarray[i], nump_list, CONFIG_STRING_DMRS_BF_MEMBERS);
+    AssertFatal(members->numelt <= XRAN_DMRS_BF_MAX_MEMBERS,
+                "%s.%s.[%d].%s: %d members, at most %d\n",
+                CONFIG_SECTION_ORU_DMRS_BF,
+                CONFIG_STRING_DMRS_BF_PORT_LISTS,
+                i,
+                CONFIG_STRING_DMRS_BF_MEMBERS,
+                members->numelt,
+                XRAN_DMRS_BF_MAX_MEMBERS);
+    l->num_members = members->numelt;
+    for (int m = 0; m < members->numelt; m++) {
+      AssertFatal(members->iptr[m] >= 0 && members->iptr[m] <= UINT16_MAX,
+                  "%s.%s.[%d].%s: %d is not an eAxC ID\n",
+                  CONFIG_SECTION_ORU_DMRS_BF,
+                  CONFIG_STRING_DMRS_BF_PORT_LISTS,
+                  i,
+                  CONFIG_STRING_DMRS_BF_MEMBERS,
+                  members->iptr[m]);
+      l->members[m] = members->iptr[m];
+    }
+  }
+
+  const char *wrong = xran_dmrs_bf_cfg_check(d);
+  AssertFatal(wrong == NULL, "%s: invalid value of %s\n", CONFIG_SECTION_ORU_DMRS_BF, wrong);
+  if (d->mode == XRAN_DMRS_BF_OFF)
+    return;
+  LOG_I(NR_PHY,
+        "DMRS-BF %s: config hash %08x (ue_id_layer_bits %d, SE 10 %s, %d port lists, weight group %d SC, B %d PRB, Point A "
+        "offset %d PRB)\n",
+        d->mode == XRAN_DMRS_BF_EQ ? "EQ" : "NEQ",
+        xran_dmrs_bf_cfg_hash(d),
+        d->ue_id_layer_bits,
+        d->se10_beam_group_type == XRAN_SE10_BGT_11B ? "11b" : "10b",
+        d->num_port_lists,
+        d->weight_group_size,
+        d->continuity_block_prbs,
+        d->point_a_offset_prbs);
+}
+
 int get_oru_options(ORU_t *oru)
 {
   int DEFBW[] = {273};
@@ -662,6 +785,8 @@ int get_oru_options(ORU_t *oru)
   int num_period_frame = get_nb_periods_per_frame(oru->tdd_period);
   int num_slots_period = num_slots_frame / num_period_frame;
   tdd_pattern->tdd_pattern_length_slots = num_slots_period;
+
+  read_dmrs_bf_config(fh_cfg);
 
   paramdef_t common_param[] = CMDLINE_PARAMS_DESC_ORU_COMMON;
   nump = sizeofArray(common_param);

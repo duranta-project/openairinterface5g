@@ -6,6 +6,7 @@
 #include "xran_pkt_api.h"
 #include "xran_pkt_ext.h"
 #include "xran_pkt_bfw.h"
+#include "xran_pkt_dmrs_bf_cfg.h"
 #include "oru_packet_processor.h"
 #include "oru_pcap.h"
 #include "fh_symbol.h"
@@ -36,6 +37,7 @@
 
 #define DL_JOB_RING_SIZE 1024
 #define UL_JOB_RING_SIZE 1024
+#define UG_JOB_RING_SIZE 64 // user groups not polled yet, across slots
 #define MAX_CONCURRENT_DL_JOBS (DL_JOB_RING_SIZE - 1)
 #define NUM_CONCURRENT_DL_SYMBOL_WINDOWS MAX_CONCURRENT_DL_JOBS
 #define NUM_CONCURRENT_UL_SYMBOL_WINDOWS 128
@@ -126,6 +128,9 @@ typedef struct {
   struct rte_ring *ul_free_jobs;
   struct rte_ring *ul_ready_jobs;
   ul_job_t ul_jobs_pool[UL_JOB_RING_SIZE];
+  struct rte_ring *ug_free_jobs;
+  struct rte_ring *ug_ready_jobs;
+  ug_job_t ug_jobs_pool[UG_JOB_RING_SIZE];
   uint32_t T2a_min_cp_sym_diff;
   uint32_t T2a_max_cp_sym_diff;
   uint32_t T2a_min_up_dl_sym_diff;
@@ -157,6 +162,8 @@ typedef struct {
   int ext11_max_bundles;
   uint16_t *ext11_beam_ids;
   c16_t *ext11_weights;
+  xran_dmrs_bf_cfg_t dmrs_bf;
+  bool st5_cfg_warned;
 } oru_packet_processor_context_t;
 
 // U-Plane packets carry (eaxc, section_id) - find which beam-stream declared that section_id.
@@ -266,6 +273,13 @@ void *init_packet_processor(int numerology,
   AssertFatal(ctx->ul_free_jobs != NULL, "Failed to create ring ul_free_jobs\n");
   for (int i = 0; i < UL_JOB_RING_SIZE - 1; i++) {
     rte_ring_enqueue(ctx->ul_free_jobs, (void *)&ctx->ul_jobs_pool[i]);
+  }
+  ctx->ug_ready_jobs = rte_ring_create("ug_ready_jobs", UG_JOB_RING_SIZE, rte_socket_id(), 0);
+  AssertFatal(ctx->ug_ready_jobs != NULL, "Failed to create ring ug_ready_jobs\n");
+  ctx->ug_free_jobs = rte_ring_create("ug_free_jobs", UG_JOB_RING_SIZE, rte_socket_id(), 0);
+  AssertFatal(ctx->ug_free_jobs != NULL, "Failed to create ring ug_free_jobs\n");
+  for (int i = 0; i < UG_JOB_RING_SIZE - 1; i++) {
+    rte_ring_enqueue(ctx->ug_free_jobs, (void *)&ctx->ug_jobs_pool[i]);
   }
 
   ctx->eaxcid_config = (struct xran_eaxcid_config){.mask_cuPortId = 0xF000,
@@ -386,6 +400,13 @@ static uint8_t *put_ul_comp_hdr(const oru_packet_processor_context_t *ctx, uint8
   return (uint8_t *)(hdr + 1);
 }
 
+void set_dmrs_bf_config(void *context, const xran_dmrs_bf_cfg_t *cfg)
+{
+  oru_packet_processor_context_t *ctx = (oru_packet_processor_context_t *)context;
+  AssertFatal(xran_dmrs_bf_cfg_check(cfg) == NULL, "invalid DMRS-BF config\n");
+  ctx->dmrs_bf = *cfg;
+}
+
 void cleanup_packet_processor(void *context)
 {
   oru_packet_processor_context_t *ctx = (oru_packet_processor_context_t *)context;
@@ -402,6 +423,12 @@ void cleanup_packet_processor(void *context)
     }
     if (ctx->ul_free_jobs) {
       rte_ring_free(ctx->ul_free_jobs);
+    }
+    if (ctx->ug_ready_jobs) {
+      rte_ring_free(ctx->ug_ready_jobs);
+    }
+    if (ctx->ug_free_jobs) {
+      rte_ring_free(ctx->ug_free_jobs);
     }
     free(ctx->ext11_beam_ids);
     free(ctx->ext11_weights);
@@ -1202,6 +1229,272 @@ static void handle_section1_message(oru_packet_processor_context_t *ctx,
   count_section1_errors(ctx, errors, is_dl);
 }
 
+// SE 10 and SE 24 of a Section Type 5 section: where each one is, NULL and 0 if absent
+typedef struct {
+  const uint8_t *se10;
+  size_t se10_len;
+  const uint8_t *se24;
+  size_t se24_len;
+} st5_extensions_t;
+
+// Walks the extension chain in [ext, end) of a Section Type 5 section whose header has the given ef. Writes where its
+// SE 10 and SE 24 are to exts. Counts errors as follows (CUS v16.01 12.6.1.3.1.2):
+// - a malformed extension: as parse_section_extensions() does
+// - a second SE 10, or an SE 10 after SE 24: cplane_err_st5_se10
+// - a second SE 24: cplane_err_st5_se24
+// - an SE 25 to SE 27 before SE 24, or any other extension type: cplane_err_st5_ext
+// Returns the end of the chain, or NULL at the first error.
+static const uint8_t *parse_st5_extensions(oru_packet_processor_context_t *ctx,
+                                           const uint8_t *ext,
+                                           const uint8_t *end,
+                                           bool ef,
+                                           st5_extensions_t *exts)
+{
+  *exts = (st5_extensions_t){0};
+  while (ef) {
+    if (ext >= end) {
+      ctx->stats.cplane_err_sect_ext_chain++;
+      return NULL;
+    }
+    uint8_t ext_type = ext[0] & 0x7F;
+    ef = ext[0] & 0x80;
+    size_t ext_len;
+    if (xran_section_ext_len(ext_type, ext, end - ext, &ext_len) != XRAN_EXT_OK) {
+      count_section_ext_error(ctx, ext_type);
+      return NULL;
+    }
+    if (ext_type == XRAN_CP_SECTIONEXTCMD_10) {
+      if (exts->se10 != NULL || exts->se24 != NULL) {
+        ctx->stats.cplane_err_st5_se10++;
+        return NULL;
+      }
+      exts->se10 = ext;
+      exts->se10_len = ext_len;
+    } else if (ext_type == XRAN_CP_SECTIONEXTCMD_24) {
+      if (exts->se24 != NULL) {
+        ctx->stats.cplane_err_st5_se24++;
+        return NULL;
+      }
+      exts->se24 = ext;
+      exts->se24_len = ext_len;
+    } else if (ext_type == XRAN_CP_SECTIONEXTCMD_25 || ext_type == XRAN_CP_SECTIONEXTCMD_26
+               || ext_type == XRAN_CP_SECTIONEXTCMD_27) {
+      // Symbol reordering, frequency offset and port reduction: allowed after SE 24, not used by nr-oru yet
+      if (exts->se24 == NULL) {
+        ctx->stats.cplane_err_st5_ext++;
+        return NULL;
+      }
+    } else {
+      ctx->stats.cplane_err_st5_ext++;
+      return NULL;
+    }
+    ext += ext_len;
+  }
+  return ext;
+}
+
+// Finds the UE layers of a Section Type 5 section on eAxC eaxc, with its SE 10 at se10 (NULL without SE 10), into
+// layers. Returns the number of layers, or -1 after counting a malformed SE 10, one that doesn't fit the port lists,
+// or a section without a scheduled UE layer.
+static int st5_section_layers(oru_packet_processor_context_t *ctx,
+                              const struct xran_cp_radioapp_section5 *section,
+                              uint16_t eaxc,
+                              const uint8_t *se10,
+                              size_t se10_len,
+                              xran_dmrs_bf_layer_t layers[ORU_UG_MAX_LAYERS])
+{
+  xran_se10_hdr_t hdr;
+  xran_se10_port_t ports[XRAN_SE10_MAX_PORTS];
+  if (se10 != NULL && xran_decode_se10(se10, se10_len, XRAN_SE10_MAX_PORTS, &hdr, ports) != XRAN_EXT_OK) {
+    ctx->stats.cplane_err_st5_se10++;
+    return -1;
+  }
+  int n = xran_dmrs_bf_map_layers(&ctx->dmrs_bf,
+                                  eaxc,
+                                  section->hdr.u.s5.ueId,
+                                  se10 ? &hdr : NULL,
+                                  se10 ? ports : NULL,
+                                  ORU_UG_MAX_LAYERS,
+                                  layers);
+  if (n < 0) {
+    ctx->stats.cplane_err_st5_se10++;
+    return -1;
+  }
+  if (n == 0) {
+    ctx->stats.cplane_err_st5_no_layer++;
+    return -1;
+  }
+  return n;
+}
+
+// True if the SE 24 entries dmrs, with the implicit values applied, have values in range (CUS v16.01 7.7.24.9,
+// 7.7.24.15, 7.7.24.16, 7.7.24.18) and a PRB range firstPrb to lastPrb in the carrier (7.7.24.19, 7.7.24.20)
+static bool se24_entries_valid(const oru_packet_processor_context_t *ctx, const xran_se24_entry_t *dmrs, int n)
+{
+  for (int i = 0; i < n; i++) {
+    const xran_se24_entry_t *e = &dmrs[i];
+    if (e->dmrsPortNumber > 11 || e->firstPrb > e->lastPrb || e->lastPrb >= ctx->num_prb)
+      return false;
+    if (e->entryType == XRAN_SE24_ENTRY_CP_OFDM && (e->cdmWithoutData == 0 || e->lambda > 1))
+      return false;
+    if (e->entryType == XRAN_SE24_ENTRY_DFT_S_OFDM && e->hoppingMode == 3)
+      return false;
+  }
+  return true;
+}
+
+// Queues the user-group job of a Section Type 5 section with its n UE layers and its SE 24 at se24 (CUS v16.01
+// 12.6.1.3.1.2: exactly one SE 24, with one entry for each UE layer, 7.7.24.3). Returns false after counting an error.
+static bool queue_ug_job(oru_packet_processor_context_t *ctx,
+                         const struct xran_cp_radioapp_section5 *section,
+                         uint64_t target_absolute_symbol,
+                         const xran_dmrs_bf_layer_t *layers,
+                         int n,
+                         const uint8_t *se24,
+                         size_t se24_len)
+{
+  xran_se24_hdr_t se24_hdr;
+  xran_se24_entry_t entries[ORU_UG_MAX_LAYERS];
+  if (se24 == NULL || xran_decode_se24(se24, se24_len, n, &se24_hdr, entries) != XRAN_EXT_OK) {
+    ctx->stats.cplane_err_st5_se24++;
+    return false;
+  }
+  xran_se24_entry_t dmrs[ORU_UG_MAX_LAYERS];
+  xran_dmrs_bf_resolve_se24(entries, n, dmrs);
+  if (!se24_entries_valid(ctx, dmrs, n)) {
+    ctx->stats.cplane_err_st5_se24++;
+    return false;
+  }
+  ug_job_t *job = NULL;
+  if (rte_ring_dequeue(ctx->ug_free_jobs, (void **)&job) != 0) {
+    ctx->stats.ug_jobs_pool_exhausted++;
+    return false;
+  }
+  const uint64_t symbols_per_frame = 10 * (1 << ctx->numerology) * NR_SYMBOLS_PER_SLOT;
+  *job = (ug_job_t){
+      .hyper_frame = target_absolute_symbol / (1024 * symbols_per_frame),
+      .frame = (target_absolute_symbol / symbols_per_frame) % 1024,
+      .slot_in_frame = (target_absolute_symbol % symbols_per_frame) / NR_SYMBOLS_PER_SLOT,
+      .symbol = target_absolute_symbol % NR_SYMBOLS_PER_SLOT,
+      .num_symbols = section->hdr.u.s5.numSymbol,
+      .section_id = section->hdr.u1.common.sectionId,
+      // numPrbc 0 is all PRBs: the receiver assumes startPrbc 0 (7.5.3.6)
+      .start_prb = section->hdr.u1.common.numPrbc == 0 ? 0 : section->hdr.u1.common.startPrbc,
+      .num_prb = section->hdr.u1.common.numPrbc == 0 ? ctx->num_prb : section->hdr.u1.common.numPrbc,
+      .re_mask = section->hdr.u.s5.reMask,
+      .a_ipn_per_sym = se24_hdr.aIpnPerSym,
+      .ant_dmrs_snr = se24_hdr.antDmrsSnr,
+      .user_group_size = se24_hdr.userGroupSize,
+      .user_group_id = se24_hdr.userGroupId,
+      .num_layers = n,
+  };
+  const int layer_bits = ctx->dmrs_bf.ue_id_layer_bits;
+  for (int i = 0; i < n; i++)
+    job->layers[i] = (ug_layer_t){.eaxc = layers[i].eaxc,
+                                  .ue_id = layers[i].ue_id,
+                                  .ue = layers[i].ue_id >> layer_bits,
+                                  .layer = layers[i].ue_id & ((1 << layer_bits) - 1),
+                                  .dmrs = dmrs[i]};
+  int ret = rte_ring_enqueue(ctx->ug_ready_jobs, (void *)job);
+  AssertFatal(ret == 0, "Failed to enqueue ug_job to ug_ready_jobs ring\n");
+  return true;
+}
+
+// Registers the sections of a Section Type 5 C-Plane message (CUS v16.01 7.4.7). nr-oru uses Section Type 5 only for
+// UL DMRS-BF (clause 12.6), so it drops a DL message. Timing and TDD are checked once for the message, with the same
+// rules as handle_section1_message().
+static void handle_section5_message(oru_packet_processor_context_t *ctx,
+                                    void *pkt,
+                                    struct xran_cp_radioapp_section5_header *hdr,
+                                    uint16_t eaxc,
+                                    oru_pcap_cplane_snap_t *snap)
+{
+  uint8_t *sect = (void *)rte_pktmbuf_adj(pkt, sizeof(*hdr));
+  if (sect == NULL) {
+    ctx->stats.cplane_err_hdr++;
+    return;
+  }
+  const uint8_t *end = sect + rte_pktmbuf_data_len((struct rte_mbuf *)pkt);
+  ctx->stats.cplane_received_st5++;
+  if (hdr->cmnhdr.field.dataDirection != XRAN_DIR_UL) {
+    ctx->stats.cplane_err_st5_dir++;
+    return;
+  }
+  // DMRS-BF is only for PUSCH (CUS v16.01 12.6.1.1): the eAxC must be on the UL eAxC list, not the SRS one
+  if (oru_eaxc_index(&ctx->eaxc_map, ORU_EAXC_UL, eaxc) < 0) {
+    ctx->stats.invalid_eaxc_id++;
+    return;
+  }
+  if (ctx->dmrs_bf.mode == XRAN_DMRS_BF_OFF) {
+    ctx->stats.cplane_err_st5_cfg++;
+    // The DU sends DMRS-BF to an O-RU without it: every Section Type 5 is dropped, so log the first
+    if (!ctx->st5_cfg_warned)
+      LOG_W(HW, "UL CP: Section Type 5 dropped, DMRS-BF is off in the O-RU config\n");
+    ctx->st5_cfg_warned = true;
+    return;
+  }
+  if (hdr->cmnhdr.numOfSections == 0) {
+    ctx->stats.cplane_err_hdr++;
+    return;
+  }
+  const int32_t diff = cplane_symbol_diff(ctx, &hdr->cmnhdr);
+  fh_histogram_count(&ctx->stats.ul_cplane_hist, diff);
+  if (diff > (int32_t)ctx->T2a_max_cp_sym_diff) {
+    ctx->stats.cplane_err_early++;
+    return;
+  }
+  if (diff < (int32_t)ctx->T2a_min_cp_sym_diff) {
+    ctx->stats.cplane_err_late++;
+    return;
+  }
+  const uint64_t target_absolute_symbol = ctx->current_absolute_symbol + diff;
+  if (!fh_bitmap_test(ctx->ul_symbol_bitmask, target_absolute_symbol % ctx->symbol_bitmask_length)) {
+    ctx->stats.ul_tdd_mismatch++;
+    return;
+  }
+
+  uint8_t cited[NUM_SECTION_IDS / 8] = {0};
+  for (int i = 0; i < hdr->cmnhdr.numOfSections; i++) {
+    if ((size_t)(end - sect) < sizeof(struct xran_cp_radioapp_section5)) {
+      ctx->stats.cplane_err_hdr++;
+      break;
+    }
+    struct xran_cp_radioapp_section5 *section = (struct xran_cp_radioapp_section5 *)sect;
+    xran_swap_be64_inplace(section);
+    st5_extensions_t exts;
+    const uint8_t *next = parse_st5_extensions(ctx, sect + sizeof(*section), end, section->hdr.u.s5.ef, &exts);
+    // A malformed chain hides the DMRS configuration of the section and where the next section starts
+    if (next == NULL)
+      break;
+    sect = (uint8_t *)next;
+    const uint16_t section_id = section->hdr.u1.common.sectionId;
+    if (section_id != SECTION_ID_UNCOUPLED && fh_bitmap_test(cited, section_id)) {
+      ctx->stats.cplane_section_repeated++;
+      continue;
+    }
+    fh_bitmap_set(cited, section_id);
+    // rb 1 (every other PRB) and symInc 1 are not supported. numSymbol 0 and 15 are reserved without SE 6, 12 and 19
+    // (7.5.3.7). The PRBs must be on the carrier.
+    const int num_symbols = section->hdr.u.s5.numSymbol;
+    const int num_prbc = section->hdr.u1.common.numPrbc;
+    if (section->hdr.u1.common.rb || section->hdr.u1.common.symInc || num_symbols == 0
+        || target_absolute_symbol % NR_SYMBOLS_PER_SLOT + num_symbols > NR_SYMBOLS_PER_SLOT
+        || (num_prbc != 0 && section->hdr.u1.common.startPrbc + num_prbc > ctx->num_prb)) {
+      ctx->stats.cplane_err_st5_section++;
+      continue;
+    }
+    xran_dmrs_bf_layer_t layers[ORU_UG_MAX_LAYERS];
+    const int n = st5_section_layers(ctx, section, eaxc, exts.se10, exts.se10_len, layers);
+    if (n < 0)
+      continue;
+    if (queue_ug_job(ctx, section, target_absolute_symbol, layers, n, exts.se24, exts.se24_len)) {
+      ctx->stats.cplane_st5_sections++;
+      // PUSCH C-Plane, like a Section Type 1 UL message. The first queued section writes the message to the capture.
+      oru_pcap_cplane_commit_pusch(snap);
+    }
+  }
+}
+
 void handle_cplane_packet(void *context, void *pkt)
 {
   oru_packet_processor_context_t *ctx = (oru_packet_processor_context_t *)context;
@@ -1244,6 +1537,10 @@ void handle_cplane_packet(void *context, void *pkt)
       rte_pktmbuf_free(pkt);
       return;
     }
+    case XRAN_CP_SECTIONTYPE_5:
+      handle_section5_message(ctx, pkt, (struct xran_cp_radioapp_section5_header *)apphdr, eaxc, &snap);
+      rte_pktmbuf_free(pkt);
+      return;
     default:
       ctx->stats.cplane_received_other++;
       rte_pktmbuf_free(pkt);
@@ -1292,6 +1589,21 @@ void print_packet_processor_stats(void *context)
           ctx->stats.cplane_err_dup_dl,
           ctx->stats.cplane_err_dup_ul,
           ctx->stats.cplane_err_dup_prach);
+  if (ctx->stats.cplane_received_st5 > 0)
+    LOG_I(HW,
+          "  C-Plane Section Type 5: %lu messages, %lu sections, %lu DL dropped, %lu with DMRS-BF off, %lu bad SE 10, "
+          "%lu without a scheduled UE layer, %lu bad SE 24, %lu bad extensions, %lu bad section fields, "
+          "%lu user-group jobs not polled\n",
+          ctx->stats.cplane_received_st5,
+          ctx->stats.cplane_st5_sections,
+          ctx->stats.cplane_err_st5_dir,
+          ctx->stats.cplane_err_st5_cfg,
+          ctx->stats.cplane_err_st5_se10,
+          ctx->stats.cplane_err_st5_no_layer,
+          ctx->stats.cplane_err_st5_se24,
+          ctx->stats.cplane_err_st5_ext,
+          ctx->stats.cplane_err_st5_section,
+          ctx->stats.ug_jobs_pool_exhausted);
   if (ctx->stats.cplane_section_repeated > 0)
     LOG_I(HW, "  C-Plane Repeated sectionIds (first citation used): %lu\n", ctx->stats.cplane_section_repeated);
   if (ctx->stats.uplane_err_early > 0)
@@ -1482,6 +1794,19 @@ int poll_ul_job(void *context, ul_job_t *job)
     return 0;
   }
   return -1;
+}
+
+int poll_ug_job(void *context, ug_job_t *job)
+{
+  oru_packet_processor_context_t *ctx = (oru_packet_processor_context_t *)context;
+  if (ctx == NULL || job == NULL)
+    return -1;
+  ug_job_t *dequeued_job = NULL;
+  if (rte_ring_dequeue(ctx->ug_ready_jobs, (void **)&dequeued_job) != 0)
+    return -1;
+  *job = *dequeued_job;
+  rte_ring_enqueue(ctx->ug_free_jobs, (void *)dequeued_job);
+  return 0;
 }
 
 // Send a batch of U-plane packets. The eCPRI sequence numbers are assigned here, per eAxC, under the

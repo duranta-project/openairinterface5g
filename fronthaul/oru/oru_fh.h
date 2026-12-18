@@ -11,6 +11,8 @@
 #include <stdint.h>
 #include "fh_compression.h"
 #include "oru_packet_processor.h"
+#include "xran_pkt_dmrs_bf_cfg.h"
+#include <stdbool.h>
 
 // Presence of the udCompHdr in the U-Plane sections
 typedef enum {
@@ -45,6 +47,7 @@ typedef struct {
   fh_tdd_pattern_t tdd_pattern;
   oru_eaxc_lists_t eaxc_lists; // the configured lists, or oru_eaxc_ru_port_lists(prach_eaxc_offset)
   int prach_kbar;
+  xran_dmrs_bf_cfg_t dmrs_bf; // mode XRAN_DMRS_BF_OFF (0) turns DMRS-BF off
 } oru_fh_config_t;
 
 /**
@@ -141,6 +144,15 @@ void oru_fh_rx_send_prach(void *handle, uint32_t **prachF, int nb_rx, int frame,
  * @returns 0 if successful, -1 otherwise
  */
 int oru_fh_poll_ul_job(void *handle, ul_job_t *job);
+
+/**
+ * @brief Polls for the next user-group job (one Section Type 5 section, DMRS-BF).
+ *
+ * @param handle Pointer to the fronthaul handle.
+ * @param job Pointer to store the job.
+ * @returns 0 if successful, -1 otherwise
+ */
+int oru_fh_poll_ug_job(void *handle, ug_job_t *job);
 
 /**
  * @brief Beam the DU declared for a PRACH stream (C-Plane section type 3 beamId).
