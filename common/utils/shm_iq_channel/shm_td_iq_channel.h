@@ -23,7 +23,8 @@
  * the sample are available using shm_td_iq_channel_wait or poll using shm_td_iq_channel_rx until the return
  * value is not CHANNEL_ERROR_TOO_EARLY.
  * To indicate that samples are ready to be read by the client, call shm_td_iq_channel_produce_samples
- * or shm_td_iq_channel_produce_until (server only).
+ * (server only). Or call shm_td_iq_channel_advance, which moves the time without the wake-up, and then
+ * shm_td_iq_channel_notify, which wakes the waiters, from another thread.
  *
  * The timestamps used in the API are in absolute samples from the time the client/server connection started.
  */
@@ -119,11 +120,19 @@ void shm_td_iq_channel_produce_samples(ShmTDIQChannel *channel, uint64_t num_sam
  * @brief Advances the time in the channel to timestamp. Does nothing if the channel is already there.
  * More than one thread can call it on one channel. Do not also call shm_td_iq_channel_produce_samples
  * on that channel: a relative advance that runs at the same time can skip or repeat samples.
+ * Does not wake the waiters: call shm_td_iq_channel_notify to wake them.
  *
  * @param channel The ShmTDIQChannel structure.
  * @param timestamp The new current sample.
  */
-void shm_td_iq_channel_produce_until(ShmTDIQChannel *channel, uint64_t timestamp);
+void shm_td_iq_channel_advance(ShmTDIQChannel *channel, uint64_t timestamp);
+
+/**
+ * @brief Wakes the waiters if the channel time changed since the last call. Call it from one thread only.
+ *
+ * @param channel The ShmTDIQChannel structure.
+ */
+void shm_td_iq_channel_notify(ShmTDIQChannel *channel);
 
 /**
  * @brief Wait until sample at the specified timestamp is available

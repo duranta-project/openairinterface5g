@@ -287,7 +287,9 @@ static void *vrtsim_timing_job(void *arg)
     // A CLOCK_REALTIME step back past start_ts gives n < 0. As unsigned it would move channel time far ahead for good.
     const int64_t n = ts_to_samples(vrtsim_state->clock_rate, &vrtsim_state->start_ts, &current_time);
     if (n > 0)
-      shm_td_iq_channel_produce_until(vrtsim_state->channel, n);
+      shm_td_iq_channel_advance(vrtsim_state->channel, n);
+    // Also wakes the clients for the time that the server read advanced
+    shm_td_iq_channel_notify(vrtsim_state->channel);
     usleep(20);
   }
   return 0;
@@ -1081,7 +1083,8 @@ static int vrtsim_read(openair0_device_t *device, openair0_timestamp_t *ptimesta
       while ((ret = clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &wake, NULL)) == EINTR)
         ;
       AssertFatal(ret == 0, "clock_nanosleep failed: %s\n", strerror(ret));
-      shm_td_iq_channel_produce_until(vrtsim_state->channel, target);
+      // No wake-up here: waking many clients costs the read up to hundreds of us. The timing thread wakes them.
+      shm_td_iq_channel_advance(vrtsim_state->channel, target);
     } else {
       uint64_t timeout_uS = 0; // 0 means no timeout
       shm_td_iq_channel_wait(vrtsim_state->channel, target, timeout_uS);

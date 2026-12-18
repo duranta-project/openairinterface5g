@@ -10,3 +10,8 @@ add_executable(test_shm_td_iq_channel_tx_ptr test_shm_td_iq_channel_tx_ptr.cpp)
 target_link_libraries(test_shm_td_iq_channel_tx_ptr PRIVATE shm_td_iq_channel minimal_lib GTest::gtest)
 add_dependencies(tests test_shm_td_iq_channel_tx_ptr)
 add_test(NAME test_shm_td_iq_channel_tx_ptr COMMAND ./test_shm_td_iq_channel_tx_ptr)
+
+add_executable(test_shm_td_iq_channel_wake test_shm_td_iq_channel_wake.c)
+target_link_libraries(test_shm_td_iq_channel_wake shm_td_iq_channel minimal_lib pthread)
+add_dependencies(tests test_shm_td_iq_channel_wake)
+add_test(test_shm_td_iq_channel_wake ./test_shm_td_iq_channel_wake)
