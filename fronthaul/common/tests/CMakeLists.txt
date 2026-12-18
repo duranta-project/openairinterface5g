@@ -51,8 +51,23 @@ add_dependencies(tests test_fh_symbol)
 add_test(NAME test_fh_symbol COMMAND test_fh_symbol)
 set_property(TEST test_fh_symbol PROPERTY LABELS fronthaul)
 
+# The same source without the aarch64 NEON kernels, renamed: the bit-exact reference for them.
+add_library(fh_compression_ref STATIC ../fh_compression.cpp)
+target_include_directories(fh_compression_ref PRIVATE ../)
+target_compile_definitions(fh_compression_ref PRIVATE FH_COMPRESSION_NO_NEON
+                           fh_compress_prbs=ref_fh_compress_prbs fh_decompress_prbs=ref_fh_decompress_prbs
+                           fh_compress_prach=ref_fh_compress_prach fh_decompress_block=ref_fh_decompress_block
+                           fh_unpack_prbs=ref_fh_unpack_prbs unpack_bits=ref_unpack_bits)
+target_link_libraries(fh_compression_ref PRIVATE UTIL)
+
 add_executable(test_fh_compression test_fh_compression.c)
-target_link_libraries(test_fh_compression PRIVATE fh_compression)
+target_link_libraries(test_fh_compression PRIVATE fh_compression fh_compression_ref)
 add_dependencies(tests test_fh_compression)
 add_test(NAME test_fh_compression COMMAND test_fh_compression)
 set_property(TEST test_fh_compression PROPERTY LABELS fronthaul)
+
+add_executable(benchmark_fh_compression benchmark_fh_compression.cpp)
+target_link_libraries(benchmark_fh_compression PRIVATE fh_compression benchmark::benchmark)
+add_dependencies(tests benchmark_fh_compression)
+add_test(NAME benchmark_fh_compression COMMAND benchmark_fh_compression)
+set_property(TEST benchmark_fh_compression PROPERTY LABELS fronthaul)

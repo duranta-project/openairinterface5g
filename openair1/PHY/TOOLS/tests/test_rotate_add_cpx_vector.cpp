@@ -3,6 +3,7 @@
  */
 
 #include <stdint.h>
+#include <random>
 #include <string>
 #include <vector>
 extern "C" {
@@ -191,6 +192,79 @@ TEST(RotateAddCpxVector, AccumulatesAcrossMultipleCalls)
   for (int i = 0; i < N; i++) {
     EXPECT_EQ(y[i].r, y_ref[i].r) << "index " << i;
     EXPECT_EQ(y[i].i, y_ref[i].i) << "index " << i;
+  }
+}
+
+// The portable SIMDe 128-bit tier plus scalar tail, kept verbatim as the bit-exact reference for the
+// architecture-specific tiers. Note it differs from c16mulShiftSat() for alpha.i == -32768 (negated in int16)
+// and for a 32-bit madd_epi16 wraparound (x = alpha = -32768): the wider tiers must reproduce that too.
+static void rotate_add_cpx_vector_simde128(const c16_t *x, c16_t alpha, c16_t *y, uint32_t N, int output_shift)
+{
+  uint32_t i = 0;
+  const int32_t *xd = (const int32_t *)x;
+  const simde__m128i shift = simde_mm_cvtsi32_si128(output_shift);
+  const simde__m128i alpha_128 =
+      simde_mm_setr_epi16(alpha.r, (int16_t)-alpha.i, alpha.i, alpha.r, alpha.r, (int16_t)-alpha.i, alpha.i, alpha.r);
+  for (; i < (N & ~3u); i += 4) {
+    simde__m128i term = simde_mm_packs_epi32(
+        simde_mm_sra_epi32(simde_mm_madd_epi16(simde_mm_setr_epi32(xd[i], xd[i], xd[i + 1], xd[i + 1]), alpha_128), shift),
+        simde_mm_sra_epi32(simde_mm_madd_epi16(simde_mm_setr_epi32(xd[i + 2], xd[i + 2], xd[i + 3], xd[i + 3]), alpha_128), shift));
+    const simde__m128i y128 = simde_mm_loadu_si128((const simde__m128i *)(y + i));
+    simde_mm_storeu_si128((simde__m128i *)(y + i), simde_mm_adds_epi16(y128, term));
+  }
+  for (; i < N; i++) {
+    c16_t term = c16mulShiftSat(x[i], alpha, output_shift);
+    y[i].r = sat16_ref((int32_t)y[i].r + term.r);
+    y[i].i = sat16_ref((int32_t)y[i].i + term.i);
+  }
+}
+
+// Random int16 biased towards the saturation and wraparound corners.
+static int16_t edge_biased_s16(std::mt19937 &rng)
+{
+  static const int16_t corners[] = {INT16_MIN, INT16_MIN + 1, -1, 0, 1, INT16_MAX - 1, INT16_MAX};
+  const uint32_t r = rng();
+  if (r % 4 == 0)
+    return corners[(r >> 8) % (sizeof(corners) / sizeof(corners[0]))];
+  return (int16_t)(r >> 16);
+}
+
+TEST(RotateAddCpxVector, BitExactWithSimde128Tier)
+{
+  std::mt19937 rng(1234);
+  const c16_t alphas[] = {{INT16_MIN, INT16_MIN},
+                          {INT16_MIN, 0},
+                          {0, INT16_MIN},
+                          {INT16_MAX, INT16_MIN},
+                          {INT16_MIN, INT16_MAX},
+                          {INT16_MAX, INT16_MAX},
+                          {23170, -12000}};
+  const int n_alphas = sizeof(alphas) / sizeof(alphas[0]);
+  std::vector<uint32_t> sizes;
+  for (uint32_t n = 1; n <= 64; n++)
+    sizes.push_back(n);
+  sizes.insert(sizes.end(), {1023, 3276, 3277});
+
+  for (int shift = 0; shift < 32; shift++) {
+    for (uint32_t N : sizes) {
+      for (int trial = 0; trial < 10; trial++) {
+        const int off = trial & 1; // odd trials start one sample off a 16-byte boundary
+        std::vector<c16_t> x(N + off), y(N + off);
+        for (auto &v : x)
+          v = {edge_biased_s16(rng), edge_biased_s16(rng)};
+        for (auto &v : y)
+          v = {edge_biased_s16(rng), edge_biased_s16(rng)};
+        const c16_t alpha = trial < n_alphas ? alphas[trial] : c16_t{edge_biased_s16(rng), edge_biased_s16(rng)};
+        std::vector<c16_t> y_ref = y;
+
+        rotate_add_cpx_vector(x.data() + off, alpha, y.data() + off, N, shift);
+        rotate_add_cpx_vector_simde128(x.data() + off, alpha, y_ref.data() + off, N, shift);
+        for (uint32_t k = 0; k < N + off; k++) {
+          ASSERT_EQ(y[k].r, y_ref[k].r) << "shift " << shift << " N " << N << " trial " << trial << " k " << k;
+          ASSERT_EQ(y[k].i, y_ref[k].i) << "shift " << shift << " N " << N << " trial " << trial << " k " << k;
+        }
+      }
+    }
   }
 }
 

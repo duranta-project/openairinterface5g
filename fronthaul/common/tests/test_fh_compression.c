@@ -9,6 +9,16 @@
 #include <stdlib.h>
 #include "fh_compression.h"
 
+/* fh_compression.cpp built without its aarch64 NEON kernels (see CMakeLists.txt): the bit-exact reference. */
+void ref_fh_compress_prbs(fh_comp_method_t method, int iq_bits, int n_prb, const int16_t *src, int8_t *dst);
+void ref_fh_decompress_prbs(fh_comp_method_t method, int iq_bits, int n_prb, const int8_t *src, int16_t *dst);
+
+void exit_function(const char *file, const char *function, const int line, const char *s, const int assertflag)
+{
+  fprintf(stderr, "Error at %s:%s:%d - %s\n", file, function, line, s ? s : "None");
+  exit(1);
+}
+
 static void test_bfp_roundtrip(void)
 {
   printf("Testing BFP compress/decompress round-trip...\n");
@@ -57,10 +67,95 @@ static void test_bfp_known_vector(void)
   printf("BFP known-vector check passed!\n");
 }
 
+#define BFP9_MAX_PRB 273
+#define BFP9_PRB_BYTES FH_COMP_PRB_BYTES(9)
+
+static int16_t rand_i16(void)
+{
+  return (int16_t)(rand() & 0xFFFF);
+}
+
+/* Random PRBs, many of them edge cases: all zero, all INT16_MIN / INT16_MAX, extremes mixed, and
+ * every amplitude so that every exponent (0..7 at 9 bits) occurs. */
+static void fill_bfp_prbs(int16_t *iq, int n_prb)
+{
+  static const int16_t extremes[] = {INT16_MIN, INT16_MIN + 1, -256, -255, -1, 0, 1, 255, 256, INT16_MAX};
+  for (int p = 0; p < n_prb; p++) {
+    int16_t *v = iq + p * FH_VALS_PER_PRB;
+    const int kind = rand() % 6;
+    const int amplitude_bits = rand() % 16;
+    for (int i = 0; i < FH_VALS_PER_PRB; i++) {
+      switch (kind) {
+        case 0:
+          v[i] = 0;
+          break;
+        case 1:
+          v[i] = INT16_MIN;
+          break;
+        case 2:
+          v[i] = INT16_MAX;
+          break;
+        case 3:
+          v[i] = extremes[rand() % (sizeof(extremes) / sizeof(extremes[0]))];
+          break;
+        case 4:
+          v[i] = (int16_t)(rand_i16() >> (15 - amplitude_bits));
+          break;
+        default:
+          v[i] = rand_i16();
+      }
+    }
+  }
+}
+
+static void test_bfp9_vs_reference(void)
+{
+  printf("Testing BFP9 compress/decompress against the reference implementation...\n");
+  static const int sizes[] = {1, 2, 3, 4, 5, 106, 273};
+  static int16_t iq[BFP9_MAX_PRB * FH_VALS_PER_PRB];
+  static int8_t packed[BFP9_MAX_PRB * BFP9_PRB_BYTES];
+  static int8_t ref_packed[BFP9_MAX_PRB * BFP9_PRB_BYTES];
+  static int16_t out[BFP9_MAX_PRB * FH_VALS_PER_PRB];
+  static int16_t ref_out[BFP9_MAX_PRB * FH_VALS_PER_PRB];
+  srand(1);
+  for (int iter = 0; iter < 200; iter++) {
+    for (size_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++) {
+      const int n_prb = sizes[s];
+      const size_t n_bytes = (size_t)n_prb * BFP9_PRB_BYTES;
+      const size_t n_vals = (size_t)n_prb * FH_VALS_PER_PRB;
+
+      fill_bfp_prbs(iq, n_prb);
+      fh_compress_prbs(FH_COMP_BFP, 9, n_prb, iq, packed);
+      ref_fh_compress_prbs(FH_COMP_BFP, 9, n_prb, iq, ref_packed);
+      assert(memcmp(packed, ref_packed, n_bytes) == 0);
+
+      /* Round trip: each value comes back as (x >> exponent) << exponent. */
+      fh_decompress_prbs(FH_COMP_BFP, 9, n_prb, packed, out);
+      ref_fh_decompress_prbs(FH_COMP_BFP, 9, n_prb, packed, ref_out);
+      assert(memcmp(out, ref_out, n_vals * sizeof(int16_t)) == 0);
+      for (size_t i = 0; i < n_vals; i++) {
+        const int exponent = (uint8_t)packed[(i / FH_VALS_PER_PRB) * BFP9_PRB_BYTES];
+        assert(out[i] == (int16_t)((iq[i] >> exponent) * (1 << exponent)));
+      }
+
+      /* Arbitrary packed bytes, with every exponent a 4-bit udCompParam can carry. */
+      for (size_t i = 0; i < n_bytes; i++)
+        packed[i] = (int8_t)rand();
+      for (int p = 0; p < n_prb; p++)
+        packed[p * BFP9_PRB_BYTES] = (int8_t)(rand() % 16);
+      fh_decompress_prbs(FH_COMP_BFP, 9, n_prb, packed, out);
+      ref_fh_decompress_prbs(FH_COMP_BFP, 9, n_prb, packed, ref_out);
+      assert(memcmp(out, ref_out, n_vals * sizeof(int16_t)) == 0);
+    }
+  }
+  printf("BFP9 reference check passed!\n");
+}
+
 int main(void)
 {
   test_bfp_roundtrip();
   test_bfp_known_vector();
+  test_bfp9_vs_reference();
   printf("All compression tests passed!\n");
   return 0;
 }
