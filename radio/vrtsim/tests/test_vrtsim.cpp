@@ -8,6 +8,7 @@
 #include <thread>
 #include <vector>
 #include <string>
+#include "../vrtsim_time.h"
 
 configmodule_interface_t *uniqCfg = NULL;
 
@@ -29,6 +30,7 @@ struct VRTSIMTestCase {
   int client_tx;
   int client_rx;
   std::string ue_antennas;
+  std::string rx_helper_cores = ""; // server RX helpers ("-1": not pinned); empty: none
 };
 
 class VRTSIMTest : public ::testing::TestWithParam<VRTSIMTestCase> {
@@ -61,6 +63,10 @@ class VRTSIMTest : public ::testing::TestWithParam<VRTSIMTestCase> {
                                              shm_name.c_str(),
                                              "--vrtsim.ue_config.[0].antennas",
                                              param.ue_antennas.c_str()};
+    if (!param.rx_helper_cores.empty()) {
+      server_argv.push_back("--vrtsim.rx_helper_cores");
+      server_argv.push_back(param.rx_helper_cores.c_str());
+    }
     cfg1 = load_configmodule(server_argv.size(), (char **)server_argv.data(), CONFIG_ENABLECMDLINEONLY);
     uniqCfg = cfg1;
     server_config.tx_num_channels = param.server_tx;
@@ -174,13 +180,17 @@ INSTANTIATE_TEST_SUITE_P(AntennaVariations,
                          ::testing::Values(VRTSIMTestCase{2, 2, 1, 1, "1x1"},
                                            VRTSIMTestCase{8, 8, 1, 1, "1x1"},
                                            VRTSIMTestCase{8, 8, 2, 2, "2x2"},
-                                           VRTSIMTestCase{1, 1, 2, 2, "2x2"}));
+                                           VRTSIMTestCase{1, 1, 2, 2, "2x2"},
+                                           VRTSIMTestCase{8, 8, 4, 4, "4x4", "-1"},
+                                           VRTSIMTestCase{8, 8, 4, 4, "4x4", "-1,-1,-1"},
+                                           VRTSIMTestCase{8, 8, 1, 1, "1x1", "-1,-1,-1"}));
 
 struct VRTSIMMultiTestCase {
   int server_tx;
   int server_rx;
   int num_ues;
   std::vector<std::string> ue_antennas;
+  std::string rx_helper_cores = ""; // server RX helpers ("-1": not pinned); empty: none
 };
 
 class VRTSIMMultiUETest : public ::testing::TestWithParam<VRTSIMMultiTestCase> {
@@ -217,6 +227,10 @@ class VRTSIMMultiUETest : public ::testing::TestWithParam<VRTSIMMultiTestCase> {
     for (int i = 0; i < param.num_ues; i++) {
       server_args_store.push_back("--vrtsim.ue_config.[" + std::to_string(i) + "].antennas");
       server_args_store.push_back(param.ue_antennas[i]);
+    }
+    if (!param.rx_helper_cores.empty()) {
+      server_args_store.push_back("--vrtsim.rx_helper_cores");
+      server_args_store.push_back(param.rx_helper_cores);
     }
 
     std::vector<const char *> server_argv;
@@ -392,7 +406,34 @@ TEST_P(VRTSIMMultiUETest, TransparentChannel)
 INSTANTIATE_TEST_SUITE_P(MultiUEVariations,
                          VRTSIMMultiUETest,
                          ::testing::Values(VRTSIMMultiTestCase{2, 2, 2, {"2x2", "1x2"}},
-                                           VRTSIMMultiTestCase{2, 2, 2, {"1x2", "1x2"}}));
+                                           VRTSIMMultiTestCase{2, 2, 2, {"1x2", "1x2"}},
+                                           VRTSIMMultiTestCase{2, 2, 2, {"2x2", "1x2"}, "-1"},
+                                           VRTSIMMultiTestCase{4, 4, 3, {"4x4", "2x4", "1x4"}, "-1,-1,-1"},
+                                           VRTSIMMultiTestCase{2, 2, 2, {"1x2", "1x2"}, "-1,-1,-1,-1,-1,-1,-1"},
+                                           VRTSIMMultiTestCase{8, 8, 2, {"8x8", "8x8"}, "-1,-1,-1,-1,-1,-1,-1"},
+                                           VRTSIMMultiTestCase{8, 8, 2, {"8x8", "4x8"}, "-1,-1,-1"},
+                                           VRTSIMMultiTestCase{4, 4, 2, {"4x4", "4x4"}, "-1,-1,-1,-1,-1"}));
+
+// The server read sleeps to samples_to_ts(n), so the wake must never be before sample n is due.
+TEST(VRTSIMTime, WakeTimeCoversSample)
+{
+  const double rate = 30.72e6 * 0.37; // timescale != 1, sample period about 88 ns
+  const struct timespec start = {1000, 999999990}; // first wake times carry into tv_sec
+  const uint64_t one_hour = rate * 3600;
+  for (uint64_t base : {(uint64_t)0, (uint64_t)1000000, one_hour}) {
+    for (uint64_t n = base + 1; n < base + 200000; n++) {
+      const struct timespec wake = samples_to_ts(rate, &start, n);
+      const struct timespec prev = samples_to_ts(rate, &start, n - 1);
+      ASSERT_GE(wake.tv_nsec, 0);
+      ASSERT_LT(wake.tv_nsec, 1000000000);
+      const int64_t wake_ns = (wake.tv_sec - start.tv_sec) * 1000000000LL + wake.tv_nsec - start.tv_nsec;
+      const int64_t prev_ns = (prev.tv_sec - start.tv_sec) * 1000000000LL + prev.tv_nsec - start.tv_nsec;
+      ASSERT_GE((long double)wake_ns, n * 1e9L / rate) << "n " << n;
+      ASSERT_LT(prev_ns, wake_ns) << "n " << n;
+    }
+  }
+  EXPECT_EQ(samples_to_ts(rate, &start, 1).tv_sec, 1001);
+}
 
 int main(int argc, char **argv)
 {

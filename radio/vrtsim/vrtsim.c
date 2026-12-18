@@ -14,6 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <stdbool.h>
+#include <stdatomic.h>
 #include <errno.h>
 #include <sys/epoll.h>
 #include <netdb.h>
@@ -35,6 +36,7 @@
 #include "taps_client.h"
 #include "cirdb_provider.h"
 #include "cirdb_yaml.h"
+#include "vrtsim_time.h"
 #include "channel_pipeline.h"
 #include "thread-pool.h"
 
@@ -63,6 +65,11 @@ typedef enum { ROLE_SERVER = 1, ROLE_CLIENT } role;
 #define CHANMOD_MAX_SAMPLES_HLP                                                                                \
   "Split each channel-modelled write into calls of at most this many samples. Short GPU calls let the peer's " \
   "calls run in between. 0: one call per write.\n"
+#define RX_HELPER_CORES_HLP                                                                                          \
+  "Server only: comma-separated CPU cores of busy-polling helper threads. The reading thread and its helpers split " \
+  "each read by antennas, or by samples with fewer antennas than threads; each sums the UEs for its part. Empty: "   \
+  "the reading thread reads all antennas.\n"
+#define VRTSIM_MAX_RX_HELPERS 15
 
 // clang-format off
 #define VRTSIM_PARAMS_DESC \
@@ -89,7 +96,8 @@ typedef enum { ROLE_SERVER = 1, ROLE_CLIENT } role;
      {"shm_channel_name",       "Shared memory channel name\n", 0, .strptr = &vrtsim_state->shm_channel_name, .defstrval = DEFAULT_CHANNEL_NAME, TYPE_STRING, 0}, \
      {"timing-thread-core",     "clock core", 0, .iptr = &vrtsim_state->timing_thread_core, .defintval = -1, TYPE_INT, 0}, \
      {"disable-timing-thread",  "Disable timing thread for testing", 0, .iptr = &vrtsim_state->disable_timing_thread, .defintval = 0, TYPE_INT, 0}, \
-     {"chanmod_max_samples",    CHANMOD_MAX_SAMPLES_HLP, 0, .iptr = &vrtsim_state->chanmod_max_samples, .defintval = 0, TYPE_INT, 0} \
+     {"chanmod_max_samples",    CHANMOD_MAX_SAMPLES_HLP, 0, .iptr = &vrtsim_state->chanmod_max_samples, .defintval = 0, TYPE_INT, 0}, \
+     {"rx_helper_cores",        RX_HELPER_CORES_HLP, 0, .strptr = &vrtsim_state->rx_helper_cores, .defstrval = NULL, TYPE_STRING, 0} \
   };
 // clang-format on
 
@@ -137,6 +145,31 @@ typedef struct client_info_s {
 } client_info_t;
 
 typedef struct {
+  _Alignas(64) _Atomic uint64_t seq;
+} vrtsim_seq_t;
+
+// One server read, split in chunks: the reading thread posts it with a new sequence number and copies chunk 0;
+// helper h copies chunk h + 1 and reports the sequence it finished. Each sequence number on its own cache line.
+typedef struct {
+  ShmTDIQChannel *channel;
+  int num_chunks;
+  uint64_t timestamp;
+  int nsamps;
+  int nb_ant;
+  int num_ues;
+  void **samples;
+  vrtsim_seq_t posted;
+  vrtsim_seq_t done[VRTSIM_MAX_RX_HELPERS];
+  _Atomic bool run;
+  pthread_t threads[VRTSIM_MAX_RX_HELPERS];
+} vrtsim_rx_split_t;
+
+typedef struct {
+  vrtsim_rx_split_t *split;
+  int chunk;
+} vrtsim_rx_helper_arg_t;
+
+typedef struct {
   int role;
   char *connection_descriptor;
   uint32_t connection_timeout;
@@ -146,6 +179,7 @@ typedef struct {
   bool run_timing_thread;
   double timescale;
   double sample_rate;
+  double clock_rate; // samples per second of wall clock: sample_rate * timescale
   uint64_t rx_samples_late;
   uint64_t rx_early;
   uint64_t rx_samples_total;
@@ -190,12 +224,16 @@ typedef struct {
   int disable_timing_thread;
   int timing_thread_core;
   int chanmod_max_samples;
+  char *rx_helper_cores;
+  vrtsim_rx_split_t *rx_split; // NULL: no RX helpers
 
   client_info_t client_info;
   pthread_t ipc_thread;
   bool run_ipc_thread;
   int ipc_listen_fd;
 } vrtsim_state_t;
+
+static void vrtsim_start_rx_helpers(vrtsim_state_t *vrtsim_state);
 
 static void histogram_add(histogram_t *histogram, double diff)
 {
@@ -276,25 +314,18 @@ static void vrtsim_readconfig(vrtsim_state_t *vrtsim_state)
 static void *vrtsim_timing_job(void *arg)
 {
   vrtsim_state_t *vrtsim_state = arg;
-  if (clock_gettime(CLOCK_REALTIME, &vrtsim_state->start_ts)) {
-    LOG_E(UTIL, "clock_gettime failed\n");
-    exit(1);
-  }
-  int64_t last_sample_index = 0;
   while (vrtsim_state->run_timing_thread) {
     struct timespec current_time;
     if (clock_gettime(CLOCK_REALTIME, &current_time)) {
       LOG_E(UTIL, "clock_gettime failed\n");
       exit(1);
     }
-    int64_t diff = (current_time.tv_sec - vrtsim_state->start_ts.tv_sec) * 1000000000
-                   + (current_time.tv_nsec - vrtsim_state->start_ts.tv_nsec);
-    double sample_index = vrtsim_state->sample_rate * vrtsim_state->timescale * diff / 1e9;
-    int64_t samples_to_produce = sample_index - last_sample_index;
-    if (samples_to_produce > 0) {
-      shm_td_iq_channel_produce_samples(vrtsim_state->channel, samples_to_produce);
-      last_sample_index = sample_index;
-    }
+    // A CLOCK_REALTIME step back past start_ts gives n < 0. As unsigned it would move channel time far ahead for good.
+    const int64_t n = ts_to_samples(vrtsim_state->clock_rate, &vrtsim_state->start_ts, &current_time);
+    if (n > 0)
+      shm_td_iq_channel_advance(vrtsim_state->channel, n);
+    // Also wakes the clients for the time that the server read advanced
+    shm_td_iq_channel_notify(vrtsim_state->channel);
     usleep(20);
   }
   return 0;
@@ -579,7 +610,10 @@ static int vrtsim_connect(openair0_device_t *device)
       vrtsim_state->peer_rx_ant = vrtsim_state->ue_conf[0].rx_ant;
     }
     vrtsim_state->last_received_sample = shm_td_iq_channel_get_current_sample(vrtsim_state->channel);
+    vrtsim_start_rx_helpers(vrtsim_state);
     if (!vrtsim_state->disable_timing_thread) {
+      // Set before the thread starts: vrtsim_read() and get_timestamp() use it from other threads
+      AssertFatal(clock_gettime(CLOCK_REALTIME, &vrtsim_state->start_ts) == 0, "clock_gettime failed\n");
       vrtsim_state->run_timing_thread = true;
       threadCreate(&vrtsim_state->timing_thread,
                    vrtsim_timing_job,
@@ -1071,6 +1105,148 @@ static int vrtsim_write(openair0_device_t *device,
   }
 }
 
+static inline void vrtsim_spin_pause(void)
+{
+#if defined(__aarch64__)
+  __asm__ volatile("yield");
+#elif defined(__x86_64__)
+  __builtin_ia32_pause();
+#endif
+}
+
+// Reads one chunk of the posted read, summed over the UEs (stream u * nb_ant + aarx) with saturation, as the air sums
+// them. A stream that cannot be read adds nothing. Chunks tile the read: min(nb_ant, num_chunks) antenna groups, each cut
+// into num_chunks / groups sample ranges; leftover chunks do no work. Each stream range has a fixed cost, so whole
+// antennas per chunk are cheaper with many UEs, and sample ranges let more helpers than antennas share the read. Sample
+// bounds are multiples of 16 samples (64 B). Returns the status of UE 0 on antenna 0 (chunk 0).
+static IQChannelErrorType vrtsim_rx_chunk(const vrtsim_rx_split_t *s, int chunk)
+{
+  const int groups = min(s->nb_ant, s->num_chunks);
+  const int parts = s->num_chunks / groups;
+  const int g = chunk / parts;
+  const int p = chunk % parts;
+  if (g >= groups)
+    return CHANNEL_NO_ERROR;
+  const int a0 = g * s->nb_ant / groups;
+  const int a1 = (g + 1) * s->nb_ant / groups;
+  const int n0 = (int)((int64_t)p * s->nsamps / parts) & ~15;
+  const int n1 = p == parts - 1 ? s->nsamps : (int)((int64_t)(p + 1) * s->nsamps / parts) & ~15;
+  IQChannelErrorType first = CHANNEL_NO_ERROR;
+  if (n1 <= n0)
+    return first;
+  const int n = n1 - n0;
+  const uint64_t ts = s->timestamp + n0;
+  for (int aarx = a0; aarx < a1; aarx++) {
+    sample_t *out = (sample_t *)s->samples[aarx] + n0;
+    IQChannelErrorType ret = shm_td_iq_channel_rx(s->channel, ts, n, aarx, out);
+    if (aarx == 0)
+      first = ret;
+    if (s->num_ues > 1 && ret != CHANNEL_NO_ERROR)
+      memset(out, 0, n * sizeof(sample_t));
+    for (int u = 1; u < s->num_ues; u++) {
+      sample_t buffer[n];
+      if (shm_td_iq_channel_rx(s->channel, ts, n, u * s->nb_ant + aarx, buffer) != CHANNEL_NO_ERROR)
+        continue;
+      int16_t *o = (int16_t *)out;
+      const int16_t *in = (const int16_t *)buffer;
+      for (int i = 0; i < n * 2; i++) {
+        const int32_t sum = (int32_t)o[i] + (int32_t)in[i];
+        o[i] = (int16_t)((sum > 32767) ? 32767 : (sum < -32768) ? -32768 : sum);
+      }
+    }
+  }
+  return first;
+}
+
+static void *vrtsim_rx_helper(void *arg)
+{
+  vrtsim_rx_helper_arg_t *h = arg;
+  vrtsim_rx_split_t *s = h->split;
+  uint64_t seen = 0;
+  while (atomic_load_explicit(&s->run, memory_order_relaxed)) {
+    const uint64_t seq = atomic_load_explicit(&s->posted.seq, memory_order_acquire);
+    if (seq == seen) {
+      vrtsim_spin_pause();
+      continue;
+    }
+    seen = seq;
+    vrtsim_rx_chunk(s, h->chunk);
+    atomic_store_explicit(&s->done[h->chunk - 1].seq, seq, memory_order_release);
+  }
+  free(h);
+  return NULL;
+}
+
+static void vrtsim_start_rx_helpers(vrtsim_state_t *vrtsim_state)
+{
+  if (vrtsim_state->rx_helper_cores == NULL || vrtsim_state->rx_helper_cores[0] == '\0')
+    return;
+  int cores[VRTSIM_MAX_RX_HELPERS];
+  int n = 0;
+  char *list = strdup(vrtsim_state->rx_helper_cores);
+  AssertFatal(list != NULL, "strdup failed\n");
+  char *save = NULL;
+  for (char *tok = strtok_r(list, ",", &save); tok != NULL; tok = strtok_r(NULL, ",", &save)) {
+    AssertFatal(n < VRTSIM_MAX_RX_HELPERS, "rx_helper_cores: more than %d cores\n", VRTSIM_MAX_RX_HELPERS);
+    cores[n++] = atoi(tok);
+  }
+  free(list);
+  if (n == 0)
+    return;
+
+  vrtsim_rx_split_t *s = aligned_alloc(64, sizeof(*s));
+  AssertFatal(s != NULL, "rx split allocation failed\n");
+  memset(s, 0, sizeof(*s));
+  s->channel = vrtsim_state->channel;
+  s->num_chunks = n + 1;
+  atomic_store(&s->run, true);
+  for (int h = 0; h < n; h++) {
+    vrtsim_rx_helper_arg_t *arg = malloc(sizeof(*arg));
+    AssertFatal(arg != NULL, "rx helper argument allocation failed\n");
+    *arg = (vrtsim_rx_helper_arg_t){.split = s, .chunk = h + 1};
+    char name[32];
+    snprintf(name, sizeof(name), "vrtsim_rx_%d", h);
+    threadCreate(&s->threads[h], vrtsim_rx_helper, arg, name, cores[h], OAI_PRIORITY_RT_MAX);
+  }
+  vrtsim_state->rx_split = s;
+  LOG_I(HW, "VRTSIM: server reads split over the reading thread and %d helpers (cores %s)\n", n, vrtsim_state->rx_helper_cores);
+}
+
+static void vrtsim_stop_rx_helpers(vrtsim_state_t *vrtsim_state)
+{
+  vrtsim_rx_split_t *s = vrtsim_state->rx_split;
+  if (s == NULL)
+    return;
+  atomic_store(&s->run, false);
+  for (int h = 0; h < s->num_chunks - 1; h++)
+    pthread_join(s->threads[h], NULL);
+  free(s);
+  vrtsim_state->rx_split = NULL;
+}
+
+// Server read on the reading thread (chunk 0) and the RX helpers. Returns the status of UE 0 on antenna 0.
+static IQChannelErrorType vrtsim_rx_split_read(vrtsim_rx_split_t *s,
+                                               uint64_t timestamp,
+                                               int nsamps,
+                                               int nb_ant,
+                                               int num_ues,
+                                               void **samples)
+{
+  s->timestamp = timestamp;
+  s->nsamps = nsamps;
+  s->nb_ant = nb_ant;
+  s->num_ues = num_ues;
+  s->samples = samples;
+  const uint64_t seq = atomic_load_explicit(&s->posted.seq, memory_order_relaxed) + 1;
+  atomic_store_explicit(&s->posted.seq, seq, memory_order_release);
+  IQChannelErrorType ret = vrtsim_rx_chunk(s, 0);
+  for (int h = 0; h < s->num_chunks - 1; h++)
+    while (atomic_load_explicit(&s->done[h].seq, memory_order_acquire) != seq
+           && atomic_load_explicit(&s->run, memory_order_relaxed))
+      vrtsim_spin_pause();
+  return ret;
+}
+
 static int vrtsim_read(openair0_device_t *device, openair0_timestamp_t *ptimestamp, void **samplesVoid, int nsamps, int nbAnt)
 {
   vrtsim_state_t *vrtsim_state = (vrtsim_state_t *)device->priv;
@@ -1078,8 +1254,20 @@ static int vrtsim_read(openair0_device_t *device, openair0_timestamp_t *ptimesta
     return 0;
   }
   if (vrtsim_state->role == ROLE_SERVER) {
-    uint64_t timeout_uS = 0; // 0 means no timeout
-    shm_td_iq_channel_wait(vrtsim_state->channel, vrtsim_state->last_received_sample + nsamps, timeout_uS);
+    const uint64_t target = vrtsim_state->last_received_sample + nsamps;
+    if (!vrtsim_state->disable_timing_thread) {
+      // Wake at the due time: the timing thread lags by up to one poll tick, and Ta4 absorbs that lag.
+      const struct timespec wake = samples_to_ts(vrtsim_state->clock_rate, &vrtsim_state->start_ts, target);
+      int ret;
+      while ((ret = clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &wake, NULL)) == EINTR)
+        ;
+      AssertFatal(ret == 0, "clock_nanosleep failed: %s\n", strerror(ret));
+      // No wake-up here: waking many clients costs the read up to hundreds of us. The timing thread wakes them.
+      shm_td_iq_channel_advance(vrtsim_state->channel, target);
+    } else {
+      uint64_t timeout_uS = 0; // 0 means no timeout
+      shm_td_iq_channel_wait(vrtsim_state->channel, target, timeout_uS);
+    }
   } else {
     uint64_t start_sample = shm_td_iq_channel_get_current_sample(vrtsim_state->channel);
     uint64_t timeout_uS = 2 * 1000 * 1000; // 2 seconds timeout waiting for sample number to change
@@ -1098,7 +1286,20 @@ static int vrtsim_read(openair0_device_t *device, openair0_timestamp_t *ptimesta
     }
   }
   if (vrtsim_state->role == ROLE_SERVER) {
-    if (vrtsim_state->num_ues > 1) {
+    if (vrtsim_state->rx_split) {
+      /* Server UL read, split over the RX helpers; each sums the UEs for its chunk */
+      IQChannelErrorType ret = vrtsim_rx_split_read(vrtsim_state->rx_split,
+                                                    vrtsim_state->last_received_sample,
+                                                    nsamps,
+                                                    nbAnt,
+                                                    vrtsim_state->num_ues,
+                                                    samplesVoid);
+      if (ret == CHANNEL_ERROR_TOO_LATE) {
+        vrtsim_state->rx_samples_late += nsamps;
+      } else if (ret == CHANNEL_ERROR_TOO_EARLY) {
+        vrtsim_state->rx_early += 1;
+      }
+    } else if (vrtsim_state->num_ues > 1) {
       /* Multi-UE UL combining */
       for (int aarx = 0; aarx < nbAnt; aarx++)
         memset(samplesVoid[aarx], 0, nsamps * sizeof(sample_t));
@@ -1159,6 +1360,7 @@ static void vrtsim_end(openair0_device_t *device)
     int ret = pthread_join(vrtsim_state->timing_thread, NULL);
     AssertFatal(ret == 0, "pthread_join() failed: errno: %d, %s\n", errno, strerror(errno));
   }
+  vrtsim_stop_rx_helpers(vrtsim_state);
 
   tx_timing_t *tx_timing = &vrtsim_state->tx_timing;
   if (vrtsim_state->chanmod || vrtsim_state->taps_socket || vrtsim_state->use_cirdb) {
@@ -1250,9 +1452,7 @@ __attribute__((__visibility__("default"))) void vrtsim_produce_samples(openair0_
 openair0_timestamp_t vrtsim_get_timestamp(openair0_device_t *device, struct timespec *ts)
 {
   vrtsim_state_t *vrtsim_state = (vrtsim_state_t *)device->priv;
-  int64_t diff = (ts->tv_sec - vrtsim_state->start_ts.tv_sec) * 1000000000 + (ts->tv_nsec - vrtsim_state->start_ts.tv_nsec);
-  double diff_samples = vrtsim_state->sample_rate * vrtsim_state->timescale * diff / 1e9;
-  return diff_samples;
+  return ts_to_samples(vrtsim_state->clock_rate, &vrtsim_state->start_ts, ts);
 }
 
 __attribute__((__visibility__("default"))) int device_init(openair0_device_t *device, openair0_config_t *openair0_cfg)
@@ -1283,6 +1483,11 @@ __attribute__((__visibility__("default"))) int device_init(openair0_device_t *de
   vrtsim_state->last_received_sample = 0;
   vrtsim_state->ipc_listen_fd = -1;
   vrtsim_state->sample_rate = openair0_cfg->sample_rate;
+  vrtsim_state->clock_rate = vrtsim_state->sample_rate * vrtsim_state->timescale;
+  AssertFatal(vrtsim_state->clock_rate > 0,
+              "sample_rate %f * timescale %f must be > 0\n",
+              vrtsim_state->sample_rate,
+              vrtsim_state->timescale);
   vrtsim_state->rx_freq = openair0_cfg->rx_freq[0];
   vrtsim_state->tx_bw = openair0_cfg->tx_bw;
   vrtsim_state->tx_num_channels = openair0_cfg->tx_num_channels;

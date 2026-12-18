@@ -37,6 +37,7 @@ typedef struct ShmTDIQChannel_s {
   int nb_tx_ant;
   int nb_rx_ant;
   _Atomic bool abort;
+  uint32_t notified_seq; // wake_seq at the last shm_td_iq_channel_notify() wake-up
 } ShmTDIQChannel;
 
 ShmTDIQChannel *shm_td_iq_channel_create(const char *name, int num_tx_ant, int num_rx_ant)
@@ -276,6 +277,43 @@ void shm_td_iq_channel_produce_samples(ShmTDIQChannel *channel, size_t num_sampl
   atomic_fetch_add_explicit(&data->timestamp, num_samples, memory_order_relaxed);
   atomic_fetch_add_explicit(&data->wake_seq, 1, memory_order_release);
   shm_futex_wake(&data->wake_seq);
+}
+
+// Moves the time forward only. Returns true if the time changed.
+static bool advance_time(ShmTDIQChannelData *data, uint64_t timestamp)
+{
+  uint64_t current = atomic_load_explicit(&data->timestamp, memory_order_relaxed);
+  while (timestamp > current) {
+    if (atomic_compare_exchange_weak_explicit(&data->timestamp, &current, timestamp, memory_order_relaxed, memory_order_relaxed))
+      return true;
+  }
+  return false;
+}
+
+void shm_td_iq_channel_produce_until(ShmTDIQChannel *channel, uint64_t timestamp)
+{
+  ShmTDIQChannelData *data = channel->data;
+  if (advance_time(data, timestamp)) {
+    atomic_fetch_add_explicit(&data->wake_seq, 1, memory_order_release);
+    shm_futex_wake(&data->wake_seq);
+  }
+}
+
+void shm_td_iq_channel_advance(ShmTDIQChannel *channel, uint64_t timestamp)
+{
+  // The release increment publishes the new time to a waiter that reads wake_seq, but no waiter is woken
+  if (advance_time(channel->data, timestamp))
+    atomic_fetch_add_explicit(&channel->data->wake_seq, 1, memory_order_release);
+}
+
+void shm_td_iq_channel_notify(ShmTDIQChannel *channel)
+{
+  ShmTDIQChannelData *data = channel->data;
+  const uint32_t seq = atomic_load_explicit(&data->wake_seq, memory_order_relaxed);
+  if (seq != channel->notified_seq) {
+    channel->notified_seq = seq;
+    shm_futex_wake(&data->wake_seq);
+  }
 }
 
 int shm_td_iq_channel_wait(ShmTDIQChannel *channel, uint64_t timestamp, uint64_t timeout_uS)
