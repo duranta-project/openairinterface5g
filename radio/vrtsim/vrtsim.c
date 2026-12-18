@@ -65,10 +65,13 @@ typedef enum { ROLE_SERVER = 1, ROLE_CLIENT } role;
 #define CHANMOD_MAX_SAMPLES_HLP                                                                                \
   "Split each channel-modelled write into calls of at most this many samples. Short GPU calls let the peer's " \
   "calls run in between. 0: one call per write.\n"
-#define RX_HELPER_CORES_HLP                                                                                          \
-  "Server only: comma-separated CPU cores of busy-polling helper threads. The reading thread and its helpers split " \
-  "each read's samples, and each sums the UEs for its samples. Empty: the reading thread reads all antennas.\n"
-#define VRTSIM_MAX_RX_HELPERS 7
+#define RX_HELPER_CORES_HLP                                                                                           \
+  "Server only: comma-separated CPU cores (>= 0) of busy-polling helper threads. The reading thread and its "         \
+  "helpers split each read into equal parts: antenna groups, each cut into sample ranges. Each sums the UEs for its " \
+  "part. Empty: the reading thread reads all antennas.\n"
+// 16 chunks = the reading thread + 15 helpers. 8 UEs on 16 RX antennas need 16 chunks to read a 35.7 us symbol in
+// about 15 us; the read time does not scale much further.
+#define VRTSIM_MAX_RX_HELPERS 15
 
 // clang-format off
 #define VRTSIM_PARAMS_DESC \
@@ -161,6 +164,10 @@ typedef struct {
   vrtsim_seq_t done[VRTSIM_MAX_RX_HELPERS];
   _Atomic bool run;
   pthread_t threads[VRTSIM_MAX_RX_HELPERS];
+  // Per chunk: the read of one UE stream before it is added to the sum. Only the reading thread resizes them,
+  // between reads, when no helper uses them.
+  sample_t *scratch[VRTSIM_MAX_RX_HELPERS + 1];
+  int scratch_len;
 } vrtsim_rx_split_t;
 
 typedef struct {
@@ -224,7 +231,7 @@ typedef struct {
   int timing_thread_core;
   int chanmod_max_samples;
   char *rx_helper_cores;
-  vrtsim_rx_split_t *rx_split; // NULL: no RX helpers
+  vrtsim_rx_split_t *rx_split; // server read, split over the reading thread and the RX helpers
 
   client_info_t client_info;
   pthread_t ipc_thread;
@@ -1113,37 +1120,44 @@ static inline void vrtsim_spin_pause(void)
 #endif
 }
 
+// Start of chunk c of the read, as an index into the antenna-major array of nb_ant x nsamps samples. The chunks share
+// the nb_ant * nsamps samples equally: antenna groups, each cut into sample ranges. A bound inside an antenna is rounded
+// up to 16 samples (64 B), so chunk 0 always starts the read and later chunks can be empty.
+static int64_t vrtsim_rx_chunk_start(const vrtsim_rx_split_t *s, int chunk)
+{
+  const int64_t total = (int64_t)s->nb_ant * s->nsamps;
+  const int64_t f = chunk * total / s->num_chunks;
+  int64_t a = f / s->nsamps;
+  int64_t n = (f % s->nsamps + 15) & ~15;
+  if (n >= s->nsamps) {
+    a++;
+    n = 0;
+  }
+  return a * s->nsamps + n;
+}
+
 // Reads one chunk of the posted read, summed over the UEs (stream u * nb_ant + aarx) with saturation, as the air sums
-// them. A stream that cannot be read adds nothing. Chunks tile the read: min(nb_ant, num_chunks) antenna groups, each cut
-// into num_chunks / groups sample ranges; leftover chunks do no work. Each stream range has a fixed cost, so whole
-// antennas per chunk are cheaper with many UEs, and sample ranges let more helpers than antennas share the read. Sample
-// bounds are multiples of 16 samples (64 B). Returns the status of UE 0 on antenna 0 (chunk 0).
+// them. A stream that cannot be read adds nothing. Returns the status of UE 0 at the start of the read: only chunk 0
+// reads it.
 static IQChannelErrorType vrtsim_rx_chunk(const vrtsim_rx_split_t *s, int chunk)
 {
-  const int groups = min(s->nb_ant, s->num_chunks);
-  const int parts = s->num_chunks / groups;
-  const int g = chunk / parts;
-  const int p = chunk % parts;
-  if (g >= groups)
-    return CHANNEL_NO_ERROR;
-  const int a0 = g * s->nb_ant / groups;
-  const int a1 = (g + 1) * s->nb_ant / groups;
-  const int n0 = (int)((int64_t)p * s->nsamps / parts) & ~15;
-  const int n1 = p == parts - 1 ? s->nsamps : (int)((int64_t)(p + 1) * s->nsamps / parts) & ~15;
+  const int64_t end = vrtsim_rx_chunk_start(s, chunk + 1);
   IQChannelErrorType first = CHANNEL_NO_ERROR;
-  if (n1 <= n0)
-    return first;
-  const int n = n1 - n0;
-  const uint64_t ts = s->timestamp + n0;
-  for (int aarx = a0; aarx < a1; aarx++) {
+  for (int64_t f = vrtsim_rx_chunk_start(s, chunk); f < end;) {
+    const int aarx = f / s->nsamps;
+    const int n0 = f % s->nsamps;
+    const int n1 = min(s->nsamps, end - (int64_t)aarx * s->nsamps);
+    const int n = n1 - n0;
+    f = (int64_t)aarx * s->nsamps + n1;
+    const uint64_t ts = s->timestamp + n0;
     sample_t *out = (sample_t *)s->samples[aarx] + n0;
     IQChannelErrorType ret = shm_td_iq_channel_rx(s->channel, ts, n, aarx, out);
-    if (aarx == 0)
+    if (aarx == 0 && n0 == 0)
       first = ret;
     if (s->num_ues > 1 && ret != CHANNEL_NO_ERROR)
       memset(out, 0, n * sizeof(sample_t));
+    sample_t *buffer = s->scratch[chunk];
     for (int u = 1; u < s->num_ues; u++) {
-      sample_t buffer[n];
       if (shm_td_iq_channel_rx(s->channel, ts, n, u * s->nb_ant + aarx, buffer) != CHANNEL_NO_ERROR)
         continue;
       int16_t *o = (int16_t *)out;
@@ -1157,6 +1171,9 @@ static IQChannelErrorType vrtsim_rx_chunk(const vrtsim_rx_split_t *s, int chunk)
   return first;
 }
 
+// Helpers spin on the posted sequence instead of waiting in a tpool_t: with a pinned pool (pushTpool_batch +
+// join_task_ans) the O-RU UL U-Plane send delay with 16 RX antennas at 40 MHz was 51.7 us avg instead of
+// 42.1 us. The cost is one full core per helper.
 static void *vrtsim_rx_helper(void *arg)
 {
   vrtsim_rx_helper_arg_t *h = arg;
@@ -1176,22 +1193,24 @@ static void *vrtsim_rx_helper(void *arg)
   return NULL;
 }
 
+// Sets up the server read. With no rx_helper_cores the reading thread reads all of it (one chunk, no helper).
 static void vrtsim_start_rx_helpers(vrtsim_state_t *vrtsim_state)
 {
-  if (vrtsim_state->rx_helper_cores == NULL || vrtsim_state->rx_helper_cores[0] == '\0')
-    return;
   int cores[VRTSIM_MAX_RX_HELPERS];
   int n = 0;
-  char *list = strdup(vrtsim_state->rx_helper_cores);
-  AssertFatal(list != NULL, "strdup failed\n");
-  char *save = NULL;
-  for (char *tok = strtok_r(list, ",", &save); tok != NULL; tok = strtok_r(NULL, ",", &save)) {
-    AssertFatal(n < VRTSIM_MAX_RX_HELPERS, "rx_helper_cores: more than %d cores\n", VRTSIM_MAX_RX_HELPERS);
-    cores[n++] = atoi(tok);
+  if (vrtsim_state->rx_helper_cores != NULL) {
+    char *list = strdup(vrtsim_state->rx_helper_cores);
+    AssertFatal(list != NULL, "strdup failed\n");
+    char *save = NULL;
+    for (char *tok = strtok_r(list, ",", &save); tok != NULL; tok = strtok_r(NULL, ",", &save)) {
+      AssertFatal(n < VRTSIM_MAX_RX_HELPERS, "rx_helper_cores: more than %d cores\n", VRTSIM_MAX_RX_HELPERS);
+      cores[n] = atoi(tok);
+      // A helper busy-polls: unpinned, it takes a core from any other thread
+      AssertFatal(cores[n] >= 0, "rx_helper_cores: core %d: each helper needs a core >= 0\n", cores[n]);
+      n++;
+    }
+    free(list);
   }
-  free(list);
-  if (n == 0)
-    return;
 
   vrtsim_rx_split_t *s = aligned_alloc(64, sizeof(*s));
   AssertFatal(s != NULL, "rx split allocation failed\n");
@@ -1208,9 +1227,11 @@ static void vrtsim_start_rx_helpers(vrtsim_state_t *vrtsim_state)
     threadCreate(&s->threads[h], vrtsim_rx_helper, arg, name, cores[h], OAI_PRIORITY_RT_MAX);
   }
   vrtsim_state->rx_split = s;
-  LOG_I(HW, "VRTSIM: server reads split over the reading thread and %d helpers (cores %s)\n", n, vrtsim_state->rx_helper_cores);
+  if (n > 0)
+    LOG_I(HW, "VRTSIM: server reads split over the reading thread and %d helpers (cores %s)\n", n, vrtsim_state->rx_helper_cores);
 }
 
+// Call it only when no server read runs: it frees the read state. nr-oru joins its reading threads before trx_end_func.
 static void vrtsim_stop_rx_helpers(vrtsim_state_t *vrtsim_state)
 {
   vrtsim_rx_split_t *s = vrtsim_state->rx_split;
@@ -1219,11 +1240,13 @@ static void vrtsim_stop_rx_helpers(vrtsim_state_t *vrtsim_state)
   atomic_store(&s->run, false);
   for (int h = 0; h < s->num_chunks - 1; h++)
     pthread_join(s->threads[h], NULL);
+  for (int c = 0; c < s->num_chunks; c++)
+    free(s->scratch[c]);
   free(s);
   vrtsim_state->rx_split = NULL;
 }
 
-// Server read on the reading thread (chunk 0) and the RX helpers. Returns the status of UE 0 on antenna 0.
+// Server read on the reading thread (chunk 0) and the RX helpers. Returns the status of UE 0 at the start of the read.
 static IQChannelErrorType vrtsim_rx_split_read(vrtsim_rx_split_t *s,
                                                uint64_t timestamp,
                                                int nsamps,
@@ -1231,6 +1254,15 @@ static IQChannelErrorType vrtsim_rx_split_read(vrtsim_rx_split_t *s,
                                                int num_ues,
                                                void **samples)
 {
+  if (num_ues > 1 && nsamps > s->scratch_len) {
+    // The helpers finished the previous read and wait for the next sequence number: they do not use the buffers now
+    for (int c = 0; c < s->num_chunks; c++) {
+      free(s->scratch[c]);
+      s->scratch[c] = aligned_alloc(64, ((nsamps * sizeof(sample_t) + 63) & ~(size_t)63));
+      AssertFatal(s->scratch[c] != NULL, "rx scratch allocation failed\n");
+    }
+    s->scratch_len = nsamps;
+  }
   s->timestamp = timestamp;
   s->nsamps = nsamps;
   s->nb_ant = nb_ant;
@@ -1285,53 +1317,17 @@ static int vrtsim_read(openair0_device_t *device, openair0_timestamp_t *ptimesta
     }
   }
   if (vrtsim_state->role == ROLE_SERVER) {
-    if (vrtsim_state->rx_split) {
-      /* Server UL read, split over the RX helpers; each sums the UEs for its chunk */
-      IQChannelErrorType ret = vrtsim_rx_split_read(vrtsim_state->rx_split,
-                                                    vrtsim_state->last_received_sample,
-                                                    nsamps,
-                                                    nbAnt,
-                                                    vrtsim_state->num_ues,
-                                                    samplesVoid);
-      if (ret == CHANNEL_ERROR_TOO_LATE) {
-        vrtsim_state->rx_samples_late += nsamps;
-      } else if (ret == CHANNEL_ERROR_TOO_EARLY) {
-        vrtsim_state->rx_early += 1;
-      }
-    } else if (vrtsim_state->num_ues > 1) {
-      /* Multi-UE UL combining */
-      for (int aarx = 0; aarx < nbAnt; aarx++)
-        memset(samplesVoid[aarx], 0, nsamps * sizeof(sample_t));
-      for (int u = 0; u < vrtsim_state->num_ues; u++) {
-        for (int aarx = 0; aarx < nbAnt; aarx++) {
-          int stream = u * nbAnt + aarx;
-          sample_t buffer[nsamps];
-          int ret = shm_td_iq_channel_rx(vrtsim_state->channel, vrtsim_state->last_received_sample, nsamps, stream, buffer);
-          if (ret == CHANNEL_ERROR_TOO_LATE) {
-            vrtsim_state->rx_samples_late += nsamps;
-          } else if (ret == CHANNEL_ERROR_TOO_EARLY) {
-            vrtsim_state->rx_early += 1;
-          }
-          int16_t *out = (int16_t *)samplesVoid[aarx];
-          int16_t *in = (int16_t *)buffer;
-          for (int i = 0; i < nsamps * 2; i++) {
-            int32_t sum = (int32_t)out[i] + (int32_t)in[i];
-            out[i] = (int16_t)((sum > 32767) ? 32767 : (sum < -32768) ? -32768 : sum);
-          }
-        }
-      }
-    } else {
-      /* Single-UE server UL read */
-      for (int aarx = 0; aarx < nbAnt; aarx++) {
-        int ret = shm_td_iq_channel_rx(vrtsim_state->channel, vrtsim_state->last_received_sample, nsamps, aarx, samplesVoid[aarx]);
-        if (aarx == 0) {
-          if (ret == CHANNEL_ERROR_TOO_LATE) {
-            vrtsim_state->rx_samples_late += nsamps;
-          } else if (ret == CHANNEL_ERROR_TOO_EARLY) {
-            vrtsim_state->rx_early += 1;
-          }
-        }
-      }
+    // UL read, summed over the UEs. Counts one late or early read per read, from UE 0 at the start of the read.
+    IQChannelErrorType ret = vrtsim_rx_split_read(vrtsim_state->rx_split,
+                                                  vrtsim_state->last_received_sample,
+                                                  nsamps,
+                                                  nbAnt,
+                                                  vrtsim_state->num_ues,
+                                                  samplesVoid);
+    if (ret == CHANNEL_ERROR_TOO_LATE) {
+      vrtsim_state->rx_samples_late += nsamps;
+    } else if (ret == CHANNEL_ERROR_TOO_EARLY) {
+      vrtsim_state->rx_early += 1;
     }
   } else {
     for (int aarx = 0; aarx < nbAnt; aarx++) {
