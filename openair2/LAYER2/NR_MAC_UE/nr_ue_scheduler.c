@@ -258,6 +258,19 @@ void remove_ul_config_last_item(fapi_nr_ul_config_request_pdu_t *pdu)
   (*pdu->privateNBpdus)--;
 }
 
+// Remove an item from the slot UL config list. Only valid on a list obtained through lockGet_ul_iterator()
+// (needs the FAPI_NR_END sentinel) and while holding its lock. On return, pdu points to the item that
+// followed the removed one (or to the end sentinel), with its lock still valid for release_ul_config().
+static void remove_ul_config_item(fapi_nr_ul_config_request_pdu_t *pdu)
+{
+  fapi_nr_ul_config_request_pdu_t *last = pdu;
+  while ((last + 1)->pdu_type != FAPI_NR_END)
+    last++;
+  memmove(pdu, pdu + 1, (last - pdu) * sizeof(*pdu));
+  last->pdu_type = FAPI_NR_END;
+  (*pdu->privateNBpdus)--;
+}
+
 void release_ul_config(fapi_nr_ul_config_request_pdu_t *configPerSlot, bool clearIt)
 {
   if (clearIt)
@@ -1902,7 +1915,7 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
   // If a UE would transmit on a serving cell a PUSCH without UL-SCH that overlaps with a PUCCH transmission
   // on a serving cell that includes positive SR information, the UE does not transmit the PUSCH.
   if (pusch_pdu->ulsch_indicator == 0 && pucch->n_sr > 0 && pucch->sr_payload == 1) {
-    // TODO remove pusch_pdu from ul_config (not just return false)
+    remove_ul_config_item(ulcfg_pdu);
     release_ul_config(ulcfg_pdu, false);
     return false;
   }
@@ -1979,7 +1992,6 @@ static void nr_ue_pucch_scheduler(NR_UE_MAC_INST_t *mac, frame_t frame, int slot
   // SR
   if (mac->state == UE_CONNECTED && trigger_periodic_scheduling_request(mac, &pucch[0], frame, slot)) {
     num_res++;
-    // TODO check if the PUCCH resource for the SR transmission occasion overlap with a UL-SCH resource
   }
 
   // CSI
@@ -2017,6 +2029,17 @@ static void nr_ue_pucch_scheduler(NR_UE_MAC_INST_t *mac, frame_t frame, int slot
   } else if (num_res > 1) {
     // multiplex dedicated PUCCH-Resource (TS 38.213 clause 9.2.5.1 / 9.2.5.2)
     multiplex_pucch_resource(mac, pucch, num_res);
+  }
+
+  // Handle the PUCCH with positive SR first: it can remove an overlapping PUSCH without UL-SCH,
+  // which must happen before multiplexing UCI from other PUCCHs on that PUSCH
+  for (int j = 1; j < num_res; j++) {
+    if (pucch[j].n_sr > 0 && pucch[j].sr_payload == 1) {
+      PUCCH_sched_t tmp = pucch[0];
+      pucch[0] = pucch[j];
+      pucch[j] = tmp;
+      break; // assuming at most one SR per slot
+    }
   }
 
   for (int j = 0; j < num_res; j++) {
