@@ -50,6 +50,7 @@
 #include "linear_alloc.h"
 #include "ngap_messages_types.h"
 #include "LAYER2/nr_pdcp/nr_pdcp_oai_api.h"
+#include "LAYER2/nr_pdcp/nr_pdcp_timer_thread.h"
 #include "nr_rrc_defs.h"
 #include "oai_asn1.h"
 #include "openair2/F1AP/f1ap_common.h"
@@ -148,6 +149,15 @@ void init_delayed_action(delayed_action_state_t *delayed_action)
 {
   delayed_action->ongoing_transaction = true;
   delayed_action->max_delays = MAX_DELAYS;
+}
+
+/* \brief checks if a transaction of this UE is in the given state */
+static bool rrc_has_action(const gNB_RRC_UE_t *UE, rrc_action_t action)
+{
+  for (int xid = 0; xid < NR_RRC_TRANSACTION_IDENTIFIER_NUMBER; xid++)
+    if (UE->xids[xid] == action)
+      return true;
+  return false;
 }
 
 /* \brief checks if any transaction is ongoing for any xid of this UE */
@@ -663,7 +673,7 @@ static void rrc_gNB_generate_RRCSetup(instance_t instance,
   gNB_RRC_INST *rrc = RC.nrrrc[instance];
   unsigned char buf[1024];
   uint8_t xid = rrc_gNB_get_next_transaction_identifier(instance);
-  ue_p->xids[xid] = RRC_SETUP;
+  rrc_start_transaction(ue_p, xid, RRC_SETUP);
   NR_SRB_ToAddModList_t *SRBs = createSRBlist(ue_p, false);
 
   int size = do_RRCSetup(buf, sizeof(buf), xid, masterCellGroup, masterCellGroup_len, SRBs);
@@ -1074,7 +1084,7 @@ static void rrc_gNB_generate_dedicatedRRCReconfiguration(gNB_RRC_INST *rrc, gNB_
   bool drb_reestablish = is_reestablishment;
   nr_rrc_reconfig_param_t params = get_RRCReconfiguration_params(rrc, ue_p, srb_reest_bitmap, drb_reestablish);
 
-  ue_p->xids[params.transaction_id] = rrc_gNB_action_from_pdusession_status(ue_p, &params, is_reestablishment);
+  rrc_start_transaction(ue_p, params.transaction_id, rrc_gNB_action_from_pdusession_status(ue_p, &params, is_reestablishment));
 
   byte_array_t msg = rrc_gNB_encode_RRCReconfiguration(ue_p, params);
   if (msg.len <= 0) {
@@ -1257,7 +1267,7 @@ static void rrc_gNB_generate_RRCReestablishment(rrc_gNB_ue_context_t *ue_context
   gNB_RRC_UE_t *ue_p = &ue_context_pP->ue_context;
   uint8_t buffer[NR_RRC_BUF_SIZE] = {0};
   uint8_t xid = rrc_gNB_get_next_transaction_identifier(module_id);
-  ue_p->xids[xid] = RRC_REESTABLISH;
+  rrc_start_transaction(ue_p, xid, RRC_REESTABLISH);
 
   nr_rrc_cell_container_t *pcell = rrc_get_pcell_for_ue(rrc, ue_p);
   DevAssert(pcell != NULL);
@@ -1332,7 +1342,7 @@ static void rrc_gNB_process_RRCReestablishmentComplete(gNB_RRC_INST *rrc, gNB_RR
 {
   LOG_I(NR_RRC, "UE %d Processing NR_RRCReestablishmentComplete from UE\n", ue_p->rrc_ue_id);
 
-  ue_p->xids[xid] = RRC_ACTION_NONE;
+  rrc_end_transaction(ue_p, xid);
 
   f1_ue_data_t ue_data = cu_get_f1_ue_data(ue_p->rrc_ue_id);
   RETURN_IF_INVALID_ASSOC_ID(ue_data.du_assoc_id);
@@ -1375,7 +1385,7 @@ static void rrc_gNB_process_RRCReestablishmentComplete(gNB_RRC_INST *rrc, gNB_RR
 static int nr_rrc_reconfiguration_req(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue_p)
 {
   uint8_t xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
-  ue_p->xids[xid] = RRC_DEDICATED_RECONF;
+  rrc_start_transaction(ue_p, xid, RRC_DEDICATED_RECONF);
   ue_p->ongoing_reconfiguration = true;
 
   nr_rrc_reconfig_param_t params = {.cgc = &ue_p->mcg, .transaction_id = xid};
@@ -1679,7 +1689,7 @@ static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
     // find the transaction of handover (the corresponding reconfig) and abort it
     for (int i = 0; i < NR_RRC_TRANSACTION_IDENTIFIER_NUMBER; ++i) {
       if (UE->xids[i] == RRC_DEDICATED_RECONF)
-        UE->xids[i] = RRC_ACTION_NONE;
+        rrc_end_transaction(UE, i);
     }
 
     source_ctx->ho_cancel(rrc, UE, HO_CAUSE_RADIO_INTERFACE_FAILURE);
@@ -1771,7 +1781,7 @@ static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
   for (int xid = 0; xid < NR_RRC_TRANSACTION_IDENTIFIER_NUMBER; ++xid) {
     if (UE->xids[xid] == RRC_PDUSESSION_ESTABLISH || UE->xids[xid] == RRC_PDUSESSION_MODIFY
         || UE->xids[xid] == RRC_PDUSESSION_RELEASE || UE->xids[xid] == RRC_PDUSESSION_RESOURCE_NOTIFY) {
-      UE->xids[xid] = RRC_ACTION_NONE;
+      rrc_end_transaction(UE, xid);
     }
   }
   rrc_gNB_generate_RRCReestablishment(ue_context_p, old_rnti, current_cell);
@@ -2095,7 +2105,7 @@ static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, 
 {
   int xid = ue_cap_info->rrc_TransactionIdentifier;
   rrc_action_t a = UE->xids[xid];
-  UE->xids[xid] = RRC_ACTION_NONE;
+  rrc_end_transaction(UE, xid);
 
   if (a == RRC_F1_NRDC_IN_PROGRESS) {
     rrc_gnb_nrdc_ue_capabilities_received(rrc, UE, ue_cap_info);
@@ -2231,7 +2241,10 @@ static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, 
 static void handle_rrcSetupComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const NR_RRCSetupComplete_t *setup_complete)
 {
   uint8_t xid = setup_complete->rrc_TransactionIdentifier;
-  UE->xids[xid] = RRC_ACTION_NONE;
+  if (UE->xids[xid] != RRC_SETUP) {
+    LOG_W(NR_RRC, "UE %d: ignoring unexpected RRCSetupComplete with xid %d\n", UE->rrc_ue_id, xid);
+    return;
+  }
 
   if (setup_complete->criticalExtensions.present != NR_RRCSetupComplete__criticalExtensions_PR_rrcSetupComplete) {
     LOG_E(NR_RRC, "malformed RRCSetupComplete received from UE %d\n", UE->rrc_ue_id);
@@ -2290,6 +2303,8 @@ static void handle_rrcSetupComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const N
       UE->random_ue_identity = fiveg_s_TMSI;
     }
   }
+
+  rrc_end_transaction(UE, xid);
 
 #ifdef E2_AGENT
   const uint32_t msg_id = NR_UL_DCCH_MessageType__c1_PR_rrcSetupComplete;
@@ -2354,7 +2369,7 @@ static void handle_rrcReconfigurationComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *U
       break;
   }
 
-  UE->xids[xid] = RRC_ACTION_NONE;
+  rrc_end_transaction(UE, xid);
   for (int i = 0; i < NR_RRC_TRANSACTION_IDENTIFIER_NUMBER; ++i) {
     if (UE->xids[i] != RRC_ACTION_NONE) {
       LOG_I(RRC, "UE %d: transaction %d still ongoing for action %d\n", UE->rrc_ue_id, i, UE->xids[i]);
@@ -2390,7 +2405,7 @@ static void rrc_gNB_generate_UECapabilityEnquiry(gNB_RRC_INST *rrc, gNB_RRC_UE_t
 
   T(T_ENB_RRC_UE_CAPABILITY_ENQUIRY, T_INT(rrc->module_id), T_INT(0), T_INT(0), T_INT(ue->rrc_ue_id));
   uint8_t xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
-  ue->xids[xid] = RRC_UECAPABILITY_ENQUIRY;
+  rrc_start_transaction(ue, xid, RRC_UECAPABILITY_ENQUIRY);
   nr_rrc_cell_container_t *pcell = rrc_get_pcell_for_ue(rrc, ue);
   DevAssert(pcell != NULL);
   const int band = pcell->info.mode == NR_MODE_TDD ? pcell->info.tdd.dlul.band : pcell->info.fdd.dl.band;
@@ -2479,7 +2494,7 @@ static int rrc_gNB_decode_dcch(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *m
           LOG_E(NR_RRC, "UE %d: SecurityModeComplete with xid %ld without SecurityModeCommand, ignoring\n", UE->rrc_ue_id, xid);
           break;
         }
-        UE->xids[xid] = RRC_ACTION_NONE;
+        rrc_end_transaction(UE, xid);
         /* configure ciphering */
         nr_rrc_pdcp_config_security(UE, true);
         UE->as_security_active = true;
@@ -3035,6 +3050,76 @@ static void rrc_CU_process_ue_context_release_complete(MessageDef *msg_p)
      * without AMF signalling. Only on the completion from the DU the release was sent to */
     rrc_gNB_send_NGAP_UE_CONTEXT_LOCAL_RELEASE(UE->rrc_ue_id);
     rrc_remove_ue(RC.nrrrc[0], ue_context_p);
+  } else if (rrc_has_action(UE, RRC_RELEASE_LOCAL)) {
+    const f1_ue_data_t ue_data = cu_get_f1_ue_data(UE->rrc_ue_id);
+    if (ue_data.du_assoc_id == msg_p->ittiMsgHeader.originInstance && ue_data.secondary_ue == complete->gNB_DU_ue_id)
+      rrc_remove_ue(rrc, ue_context_p);
+  }
+}
+
+/* Supervision of the RRC transactions: the network has no timer for them (TS 38.331), and a UE that does not answer
+ * kept its context and its resources for ever (in rfsim with 512 UEs, a RA from a preamble detected twice whose Msg4 HARQ
+ * ACK was wrongly decoded never sent its RRCSetupComplete). The guard runs on the PDCP time, the simulated time in rfsim,
+ * and covers the SRB1 RLC retransmissions and the scheduling delays with many UEs. */
+#define NR_RRC_TRANSACTION_GUARD_MS 5000
+
+void rrc_start_transaction(gNB_RRC_UE_t *UE, int xid, rrc_action_t action)
+{
+  UE->xids[xid] = action;
+  // the NR-DC transactions are F1 procedures with the secondary DU, not RRC exchanges with the UE
+  const bool supervised = action != RRC_ACTION_NONE && action != RRC_F1_NRDC_IN_PROGRESS;
+  UE->xid_deadline_ms[xid] = supervised ? nr_pdcp_current_time() + NR_RRC_TRANSACTION_GUARD_MS : 0;
+}
+
+void rrc_end_transaction(gNB_RRC_UE_t *UE, int xid)
+{
+  UE->xids[xid] = RRC_ACTION_NONE;
+  UE->xid_deadline_ms[xid] = 0;
+}
+
+/* A transaction without answer: before the RRCSetupComplete the UE has no NG context, the gNB releases it alone
+ * (F1AP UE Context Release, TS 38.473 8.3.3), and asks again if the DU does not complete. Otherwise the AMF is asked to
+ * release the UE (NGAP UE Context Release Request, TS 38.413 8.3.2), which releases the RRC connection and the DU. */
+static void rrc_transaction_timeout(gNB_RRC_INST *rrc, rrc_gNB_ue_context_t *ue_context_p, int xid)
+{
+  gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
+  LOG_W(NR_RRC,
+        "UE %d RNTI %04x: no answer to the transaction %d (action %d), release the UE\n",
+        UE->rrc_ue_id,
+        UE->rnti,
+        xid,
+        UE->xids[xid]);
+  if (UE->xids[xid] == RRC_SETUP || UE->xids[xid] == RRC_RELEASE_LOCAL) {
+    const f1_ue_data_t ue_data = cu_get_f1_ue_data(UE->rrc_ue_id);
+    rrc_start_transaction(UE, xid, RRC_RELEASE_LOCAL);
+    if (ue_data.du_assoc_id == 0)
+      return;
+    f1ap_ue_context_rel_cmd_t cmd = {
+        .gNB_CU_ue_id = UE->rrc_ue_id,
+        .gNB_DU_ue_id = ue_data.secondary_ue,
+        .cause = F1AP_CAUSE_RADIO_NETWORK,
+        .cause_value = 0, // F1AP_CauseRadioNetwork_unspecified
+    };
+    rrc->mac_rrc.ue_context_release_command(ue_data.du_assoc_id, &cmd);
+  } else {
+    rrc_end_transaction(UE, xid);
+    const ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_RADIO_CONNECTION_WITH_UE_LOST};
+    rrc_gNB_send_NGAP_UE_CONTEXT_RELEASE_REQ(rrc->module_id, ue_context_p, cause);
+  }
+}
+
+static void rrc_gNB_check_transactions(gNB_RRC_INST *rrc)
+{
+  const uint64_t now = nr_pdcp_current_time();
+  rrc_gNB_ue_context_t *ue_context_p;
+  RB_FOREACH (ue_context_p, rrc_nr_ue_tree_s, &rrc->rrc_ue_head) {
+    gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
+    for (int xid = 0; xid < NR_RRC_TRANSACTION_IDENTIFIER_NUMBER; xid++) {
+      if (UE->xid_deadline_ms[xid] != 0 && now >= UE->xid_deadline_ms[xid]) {
+        rrc_transaction_timeout(rrc, ue_context_p, xid);
+        break; // one release per UE
+      }
+    }
   }
 }
 
@@ -3976,6 +4061,9 @@ void *rrc_gnb_task(void *args_p)
     /* timer to write stats to file */
     timer_setup(1, 0, TASK_RRC_GNB, 0, TIMER_PERIODIC, NULL, &stats_timer_id);
   }
+  /* periodic check of the procedure guards running on the PDCP time */
+  long guard_timer_id = -1;
+  timer_setup(0, 100000, TASK_RRC_GNB, 0, TIMER_PERIODIC, NULL, &guard_timer_id);
 
   itti_mark_task_ready(TASK_RRC_GNB);
   LOG_I(NR_RRC,"Entering main loop of NR_RRC message task\n");
@@ -3994,6 +4082,7 @@ void *rrc_gnb_task(void *args_p)
       case TERMINATE_MESSAGE:
         LOG_W(NR_RRC, " *** Exiting NR_RRC thread\n");
         timer_remove(stats_timer_id);
+        timer_remove(guard_timer_id);
         itti_exit_task();
         break;
 
@@ -4002,7 +4091,10 @@ void *rrc_gnb_task(void *args_p)
         break;
 
       case TIMER_HAS_EXPIRED:
-        if (TIMER_HAS_EXPIRED(msg_p).timer_id == stats_timer_id) {
+        if (TIMER_HAS_EXPIRED(msg_p).timer_id == guard_timer_id) {
+          if (RC.nrrrc[0] && (NODE_IS_CU(RC.nrrrc[0]->node_type) || NODE_IS_MONOLITHIC(RC.nrrrc[0]->node_type)))
+            rrc_gNB_check_transactions(RC.nrrrc[0]);
+        } else if (!IS_SOFTMODEM_NOSTATS && TIMER_HAS_EXPIRED(msg_p).timer_id == stats_timer_id) {
           nr_rrc_sample_conn_count(RC.nrrrc[0]);
           if (!write_rrc_stats(RC.nrrrc[0]))
             timer_remove(stats_timer_id);
@@ -4296,7 +4388,7 @@ void rrc_gNB_generate_SecurityModeCommand(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue_p)
   T(T_ENB_RRC_SECURITY_MODE_COMMAND, T_INT(0), T_INT(0), T_INT(0), T_INT(ue_p->rrc_ue_id));
   NR_IntegrityProtAlgorithm_t integrity_algorithm = (NR_IntegrityProtAlgorithm_t)ue_p->integrity_algorithm;
   uint8_t xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
-  ue_p->xids[xid] = RRC_SECURITY_MODE_COMMAND;
+  rrc_start_transaction(ue_p, xid, RRC_SECURITY_MODE_COMMAND);
   int size = do_NR_SecurityModeCommand(buffer, xid, ue_p->ciphering_algorithm, integrity_algorithm);
   LOG_DUMPMSG(NR_RRC, DEBUG_RRC, (char *)buffer, size, "[MSG] RRC Security Mode Command\n");
   LOG_I(NR_RRC, "UE %u Logical Channel DL-DCCH, Generate SecurityModeCommand (bytes %d)\n", ue_p->rrc_ue_id, size);
