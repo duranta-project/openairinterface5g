@@ -1907,6 +1907,24 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
     return false;
   }
 
+  NR_PUSCH_Config_t *pusch_Config = mac->current_UL_BWP->pusch_Config;
+  if ((pucch->n_harq > 0 || pucch->csi_payload.p1_bits > 0) && !(pusch_Config && pusch_Config->uci_OnPUSCH)) {
+    LOG_E(NR_MAC,
+          "%d.%d uci-OnPUSCH not configured, PUCCH (HARQ-ACK %d bits, CSI %d bits) overlapping with PUSCH, transmitting both: "
+          "PUCCH %s symbols [%d,%d), PUSCH symbols [%d,%d)\n",
+          frame_tx,
+          slot_tx,
+          pucch->n_harq,
+          pucch->csi_payload.p1_bits,
+          pucch->pucch_resource ? "dedicated" : "common",
+          pucch_start,
+          pucch_start + pucch_length,
+          pusch_pdu->start_symbol_index,
+          pusch_pdu->start_symbol_index + pusch_pdu->nr_of_symbols);
+    release_ul_config(ulcfg_pdu, false);
+    return false;
+  }
+
   // Section 9 of 38.213 states:
   // - UE multiplexes only HARQ-ACK information, if any, from the UCI in the PUSCH transmission
   // and does not transmit the PUCCH if the UE multiplexes aperiodic or semi-persistent CSI reports in the PUSCH
@@ -1915,23 +1933,17 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
 
   // HARQ is then multiplexed on PUSCH in both scenarios
   if (pucch->n_harq > 0) {
-    NR_PUSCH_Config_t *pusch_Config = mac->current_UL_BWP->pusch_Config;
-    if (pusch_Config && pusch_Config->uci_OnPUSCH) {
-      NR_UCI_OnPUSCH_t *onPusch = pusch_Config->uci_OnPUSCH->choice.setup;
-      pusch_pdu->pusch_uci.harq_ack_bit_length = pucch->n_harq;
-      pusch_pdu->pusch_uci.harq_payload = pucch->ack_payload;
-      pusch_pdu->pusch_uci.beta_offset_harq_ack = configure_harq_beta_offset(onPusch, pucch->n_harq);
-      pusch_pdu->pusch_uci.alpha_scaling = onPusch->scaling;
-    } else {
-      LOG_E(NR_MAC, "uci-OnPUSCH not configured, dropping HARQ-ACK overlapping with PUSCH\n");
-    }
+    NR_UCI_OnPUSCH_t *onPusch = pusch_Config->uci_OnPUSCH->choice.setup;
+    pusch_pdu->pusch_uci.harq_ack_bit_length = pucch->n_harq;
+    pusch_pdu->pusch_uci.harq_payload = pucch->ack_payload;
+    pusch_pdu->pusch_uci.beta_offset_harq_ack = configure_harq_beta_offset(onPusch, pucch->n_harq);
+    pusch_pdu->pusch_uci.alpha_scaling = onPusch->scaling;
   }
 
   // CSI, if present on PUCCH, is transmitted only if there is no aperiodic/semi-persistent CSI report already
   bool csi_present = pusch_pdu->pusch_uci.csi_payload.p1_bits > 0 || pusch_pdu->pusch_uci.csi_payload.p2_bits > 0;
   if (pucch->csi_payload.p1_bits > 0 && !csi_present) {
     nfapi_nr_ue_csi_payload_t csi_payload = {0};
-    NR_PUSCH_Config_t *pusch_Config = mac->current_UL_BWP->pusch_Config;
     NR_PUCCH_Resource_t *csi_pucch = NULL;
     nr_get_csi_measurements(mac, frame_tx, slot_tx, &csi_payload, &csi_pucch);
     fill_pusch_uci_struct(pusch_Config, &csi_payload, pusch_pdu);
