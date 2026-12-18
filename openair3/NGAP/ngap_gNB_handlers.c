@@ -497,8 +497,9 @@ static int ngap_gNB_handle_initial_context_request(sctp_assoc_t assoc_id, uint16
   int nb_nssai = ie->value.choice.AllowedNSSAI.list.count;
   const int max_nssai = (int)(sizeof(msg->allowed_nssai) / sizeof(msg->allowed_nssai[0]));
   if (nb_nssai > max_nssai) {
-    NGAP_ERROR("AllowedNSSAI count %d exceeds max (%d), clamping\n", nb_nssai, max_nssai);
-    nb_nssai = max_nssai;
+    NGAP_ERROR("AllowedNSSAI count %d exceeds max (%d)\n", nb_nssai, max_nssai);
+    itti_free(ITTI_MSG_ORIGIN_ID(message_p), message_p);
+    return -1;
   }
   msg->nb_allowed_nssais = nb_nssai;
   for (i = 0; i < nb_nssai; i++) {
