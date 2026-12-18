@@ -409,7 +409,10 @@ INSTANTIATE_TEST_SUITE_P(MultiUEVariations,
                                            VRTSIMMultiTestCase{2, 2, 2, {"1x2", "1x2"}},
                                            VRTSIMMultiTestCase{2, 2, 2, {"2x2", "1x2"}, "-1"},
                                            VRTSIMMultiTestCase{4, 4, 3, {"4x4", "2x4", "1x4"}, "-1,-1,-1"},
-                                           VRTSIMMultiTestCase{2, 2, 2, {"1x2", "1x2"}, "-1,-1,-1,-1,-1,-1,-1"}));
+                                           VRTSIMMultiTestCase{2, 2, 2, {"1x2", "1x2"}, "-1,-1,-1,-1,-1,-1,-1"},
+                                           VRTSIMMultiTestCase{8, 8, 2, {"8x8", "8x8"}, "-1,-1,-1,-1,-1,-1,-1"},
+                                           VRTSIMMultiTestCase{8, 8, 2, {"8x8", "4x8"}, "-1,-1,-1"},
+                                           VRTSIMMultiTestCase{4, 4, 2, {"4x4", "4x4"}, "-1,-1,-1,-1,-1"}));
 
 // The server read sleeps to samples_to_ts(n), so the wake must never be before sample n is due.
 TEST(VRTSIMTime, WakeTimeCoversSample)
