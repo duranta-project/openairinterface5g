@@ -1048,7 +1048,9 @@ void generateRegistrationRequest(as_nas_info_t *initialNasMsg, nr_ue_nas_t *nas,
   }
 }
 
-void generateServiceRequest(as_nas_info_t *initialNasMsg, nr_ue_nas_t *nas, bool mo_ul_data)
+/** @param ul_data_psis bitmap of the PDU sessions with pending uplink user data (bit i for PSI i), only active
+ *         sessions are included in the Uplink data status IE */
+void generateServiceRequest(as_nas_info_t *initialNasMsg, nr_ue_nas_t *nas, uint8_t service_type, uint16_t ul_data_psis)
 {
   LOG_I(NAS, "Generate initial NAS message: Service Request\n");
   int size = 0;
@@ -1063,7 +1065,7 @@ void generateServiceRequest(as_nas_info_t *initialNasMsg, nr_ue_nas_t *nas, bool
   // Set plain FGMM Service Request
   fgs_service_request_msg_t *mm_msg = &plain.mm_msg.service_request;
   // Service Type
-  mm_msg->serviceType = SERVICE_TYPE_DATA;
+  mm_msg->serviceType = service_type;
   // NAS key set identifier
   mm_msg->naskeysetidentifier.tsc = NAS_KEY_SET_IDENTIFIER_NATIVE;
   mm_msg->naskeysetidentifier.naskeysetidentifier = set_fgs_ksi(nas);
@@ -1073,7 +1075,7 @@ void generateServiceRequest(as_nas_info_t *initialNasMsg, nr_ue_nas_t *nas, bool
 
   /* Optional non-cleartext IEs (TS 24.501 4.4.6, TS 33.501 6.4.6):
    * - PDU session status (8.2.16.3 / 9.11.3.44) from preserved 5GSM state
-   * - Uplink data status (8.2.16.2 / 9.11.3.57) if MO UL data pending */
+   * - Uplink data status (8.2.16.2 / 9.11.3.57) for the PDU sessions with MO UL data pending */
   uint8_t pdu_session_status[MAX_NUM_PSI] = {0};
   uint8_t uplink_data_status[MAX_NUM_PSI] = {0};
   bool has_pdu_session_status = false;
@@ -1083,12 +1085,60 @@ void generateServiceRequest(as_nas_info_t *initialNasMsg, nr_ue_nas_t *nas, bool
       continue;
     pdu_session_status[pdu_id] = PDU_SESSION_ACTIVE;
     has_pdu_session_status = true;
-    if (mo_ul_data) {
+    if (ul_data_psis & (1 << pdu_id)) {
       uplink_data_status[pdu_id] = PDU_SESSION_ACTIVE;
       has_uplink_data_status = true;
     }
   }
   const bool has_non_cleartext_ies = has_pdu_session_status || has_uplink_data_status;
+
+  /* In 5GMM-CONNECTED (TS 24.501 5.6.1.1 case e), the Service Request is not an initial NAS message: send all IEs in
+   * the plain message, cipher it as any other NAS message (4.4.5) and keep the current KgNB. */
+  if (security_protected && nas->fiveGMM_mode != FGS_IDLE) {
+    mm_msg->has_uplink_data_status = has_uplink_data_status;
+    memcpy(mm_msg->uplink_data_status, uplink_data_status, sizeof(mm_msg->uplink_data_status));
+    mm_msg->has_pdu_session_status = has_pdu_session_status;
+    memcpy(mm_msg->pdu_session_status, pdu_session_status, sizeof(mm_msg->pdu_session_status));
+    if (has_uplink_data_status)
+      size += MIN_PDU_SESSION_CONTENTS_LEN + 2;
+    if (has_pdu_session_status)
+      size += MIN_PDU_SESSION_CONTENTS_LEN + 2;
+
+    fgmm_nas_msg_security_protected_t sp = {0};
+    sp.header.protocol_discriminator = FGS_MOBILITY_MANAGEMENT_MESSAGE;
+    sp.header.security_header_type = INTEGRITY_PROTECTED_AND_CIPHERED;
+    sp.header.sequence_number = nas->security.nas_count_ul & 0xff;
+    sp.plain = plain;
+    size += 7;
+    initialNasMsg->nas_data = malloc_or_fail(size * sizeof(*initialNasMsg->nas_data));
+    const int security_header_len = nas_protected_security_header_encode(initialNasMsg->nas_data, &sp.header, size);
+    initialNasMsg->length =
+        security_header_len
+        + mm_msg_encode(&sp.plain, (uint8_t *)(initialNasMsg->nas_data + security_header_len), size - security_header_len);
+
+    /* ciphering */
+    nas_stream_cipher_t stream_cipher = {0};
+    uint8_t ciphered[initialNasMsg->length - 7];
+    AssertFatal(nas->security.nas_count_ul <= 0xffffff, "fatal: NAS COUNT UL too big (todo: fix that)\n");
+    stream_cipher.context = nas->security_container->ciphering_context;
+    stream_cipher.count = nas->security.nas_count_ul;
+    stream_cipher.bearer = 1;
+    stream_cipher.message = (unsigned char *)(initialNasMsg->nas_data + 7);
+    stream_cipher.blength = (initialNasMsg->length - 7) << 3;
+    stream_compute_encrypt(nas->security_container->ciphering_algorithm, &stream_cipher, ciphered);
+    memcpy(stream_cipher.message, ciphered, initialNasMsg->length - 7);
+
+    /* integrity protection */
+    uint8_t mac[NAS_INTEGRITY_SIZE];
+    stream_cipher.context = nas->security_container->integrity_context;
+    stream_cipher.count = nas->security.nas_count_ul++;
+    stream_cipher.message = (unsigned char *)(initialNasMsg->nas_data + 6);
+    stream_cipher.blength = (initialNasMsg->length - 6) << 3;
+    stream_compute_integrity(nas->security_container->integrity_algorithm, &stream_cipher, mac);
+    for (int i = 0; i < NAS_INTEGRITY_SIZE; i++)
+      initialNasMsg->nas_data[2 + i] = mac[i];
+    return;
+  }
 
   /* message encoding */
   if (security_protected) {
@@ -2392,6 +2442,16 @@ static void generatePduSessionEstablishRequest(nr_ue_nas_t *nas, as_nas_info_t *
   }
 }
 
+static void send_pdu_session_establish_request(nr_ue_nas_t *nas, nas_pdu_session_req_t *pdu_req)
+{
+  as_nas_info_t pduEstablishMsg = {0};
+  generatePduSessionEstablishRequest(nas, &pduEstablishMsg, pdu_req);
+  if (pduEstablishMsg.length > 0) {
+    send_nas_uplink_data_req(nas, &pduEstablishMsg);
+    LOG_I(NAS, "Send NAS_UPLINK_DATA_REQ message(PduSessionEstablishRequest)\n");
+  }
+}
+
 /** Send initial NAS to RRC as NAS_INITIAL_UL_TRANSFER_REQ (e.g. paging Service Request, TS 24.501 §5.6.1).
  *  RRC buffers for RRCSetupComplete dedicatedNAS when no SRB (TS 38.331 §5.3.3.4). */
 static void send_nas_initial_ul_transfer_req(nr_ue_nas_t *nas, const as_nas_info_t *initial_nas_msg)
@@ -2404,9 +2464,12 @@ static void send_nas_initial_ul_transfer_req(nr_ue_nas_t *nas, const as_nas_info
   itti_send_msg_to_task(TASK_RRC_NRUE, nas->UE_id, msg);
 }
 
-/** @brief Initiate Service Request and send it as initial NAS UL to RRC
- * Used for MT paging and MO UL-data indication */
-static bool initiate_service_request(nr_ue_nas_t *nas, bool mo_ul_data)
+/** @brief Initiate Service Request and send it to RRC
+ * Used for MT paging, MO UL-data indication and a PDU session request from 5GMM-IDLE: there, as initial NAS UL.
+ * Also for MO UL data of PDU sessions without user-plane resources in 5GMM-CONNECTED (TS 24.501 5.6.1.1 case e):
+ * there, as UL NAS data.
+ * @param ul_data_psis PDU sessions with pending uplink user data, see generateServiceRequest() */
+static bool initiate_service_request(nr_ue_nas_t *nas, uint8_t service_type, uint16_t ul_data_psis)
 {
   if (!nas->guti) {
     LOG_W(NAS, "[UE %ld] no GUTI available, cannot generate Service Request\n", nas->UE_id);
@@ -2425,22 +2488,29 @@ static bool initiate_service_request(nr_ue_nas_t *nas, bool mo_ul_data)
     return false;
   }
 
-  /* If UE is 5GMM-CONNECTED, Service Request is not needed (TS 24.501 §5.6.2.2.1) */
-  if (nas->fiveGMM_mode != FGS_IDLE) {
+  /* In 5GMM-CONNECTED, the UE requests only user-plane resources (TS 24.501 5.6.1.1 case e), in other cases the
+   * Service Request is not needed (TS 24.501 §5.6.2.2.1) */
+  const bool connected = nas->fiveGMM_mode != FGS_IDLE;
+  if (connected && (service_type != SERVICE_TYPE_DATA || ul_data_psis == 0)) {
     LOG_W(NAS, "[UE %ld] UE already in 5GMM-CONNECTED (mode=%d), dropping Service Request\n", nas->UE_id, nas->fiveGMM_mode);
     return false;
   }
 
   as_nas_info_t initialNasMsg = {0};
-  generateServiceRequest(&initialNasMsg, nas, mo_ul_data);
+  generateServiceRequest(&initialNasMsg, nas, service_type, ul_data_psis);
   if (initialNasMsg.length <= 0) {
     LOG_E(NAS, "[UE %ld] Failed to generate Service Request\n", nas->UE_id);
     return false;
   }
   /* TS 24.501 §5.6.1.2: send SERVICE REQUEST, enter 5GMM-SERVICE-REQUEST-INITIATED (§5.1.3.2.1.2.6) */
   nas->fiveGMM_state = FGS_SERVICE_REQUEST_INITIATED;
-  send_nas_initial_ul_transfer_req(nas, &initialNasMsg);
-  LOG_I(NAS, "[UE %ld] Service Request (%u B) sent to RRC (NAS_INITIAL_UL_TRANSFER_REQ)\n", nas->UE_id, initialNasMsg.length);
+  if (connected) {
+    send_nas_uplink_data_req(nas, &initialNasMsg);
+    LOG_I(NAS, "[UE %ld] Service Request (%u B) sent to RRC (NAS_UPLINK_DATA_REQ)\n", nas->UE_id, initialNasMsg.length);
+  } else {
+    send_nas_initial_ul_transfer_req(nas, &initialNasMsg);
+    LOG_I(NAS, "[UE %ld] Service Request (%u B) sent to RRC (NAS_INITIAL_UL_TRANSFER_REQ)\n", nas->UE_id, initialNasMsg.length);
+  }
   return true;
 }
 
@@ -2668,6 +2738,13 @@ static void abort_service_request(nr_ue_nas_t *nas)
   DevAssert(nas != NULL);
   if (nas->fiveGMM_state == FGS_SERVICE_REQUEST_INITIATED)
     nas->fiveGMM_state = FGS_REGISTERED;
+  if (nas->pdu_session_req_pending) {
+    LOG_W(NAS,
+          "[UE %ld] Service Request failed, dropping the request for PDU session %d\n",
+          nas->UE_id,
+          nas->pending_pdu_session_req.pdusession_id);
+    nas->pdu_session_req_pending = false;
+  }
 }
 
 static void handle_service_accept(nr_ue_nas_t *nas, const byte_array_t *buffer)
@@ -2711,15 +2788,26 @@ static void handle_service_accept(nr_ue_nas_t *nas, const byte_array_t *buffer)
           msg.cause[i].pdu_session_id,
           print_info(msg.cause[i].cause, cause_text_info, sizeofArray(cause_text_info)));
   free_fgs_service_accept(&msg);
+  /* The lower layers tell which PDU sessions have user-plane resources (TS 24.501 5.6.1.1 NOTE 1): RRC starts the
+   * reader only for a session with an SDAP entity. Even after a Service Request with the service type "signalling"
+   * (case c), the network can establish them. For a session without them, RRC starts the idle listener, and its uplink
+   * user data starts a Service Request in 5GMM-CONNECTED (case e). */
   send_nas_tun_req_action(nas, NAS_TUN_START_USER_PLANE);
+  if (nas->pdu_session_req_pending) {
+    nas->pdu_session_req_pending = false;
+    send_pdu_session_establish_request(nas, &nas->pending_pdu_session_req);
+  }
 }
 
 static void handle_service_reject(nr_ue_nas_t *nas, const byte_array_t *buffer)
 {
   abort_service_request(nas);
-  /* If still 5GMM-IDLE (MO path stopped them for SR), restart idle TUN listeners */
+  /* If still 5GMM-IDLE (MO path stopped them for SR), restart idle TUN listeners. In 5GMM-CONNECTED, keep the readers of
+   * the sessions with user-plane resources: RRC restarts the idle listener of a session without them. */
   if (nas->fiveGMM_mode == FGS_IDLE)
     send_nas_tun_req_action(nas, NAS_TUN_START_IDLE_LISTENER);
+  else
+    send_nas_tun_req_action(nas, NAS_TUN_START_USER_PLANE);
   // The buffer is the whole NAS PDU: skip the security protected header, if any, and the 5GMM header.
   uint8_t *pdu = buffer->buf;
   const uint8_t *end = buffer->buf + buffer->len;
@@ -2880,25 +2968,60 @@ void *nas_nrue(void *args_p)
          *  - Add explicit "suspend indication" handling for the 5GMM-IDLE-with-suspend case
          *    as per TS 24.501 §5.6.2.2.1 ("proceed as specified in subclause 5.3.1.5") */
         LOG_I(NAS, "[UE %ld] Paging: initiate Service Request\n", nas->UE_id);
-        initiate_service_request(nas, false);
+        // TS 24.501 5.6.1.2.1: service type "mobile terminated services" for a paging response (case a)
+        initiate_service_request(nas, SERVICE_TYPE_MOBILE_TERMINATED_SERVICES, 0);
         break;
       }
 
       case NAS_MO_UL_DATA_IND: {
-        /** MO Service Request for pending UL user data (TS 24.501 clause 5.6.1 case d)
-         * initiate Service Request and include Uplink data status */
-        LOG_D(NAS, "[UE %ld] MO UL data: request Service Request\n", nas->UE_id);
-        initiate_service_request(nas, true);
+        /** MO Service Request for pending UL user data (TS 24.501 clause 5.6.1.1 cases d and e)
+         * initiate Service Request and include Uplink data status. In 5GMM-IDLE, RRC stopped the idle listeners of
+         * all PDU sessions: ask user-plane resources for all of them. In 5GMM-CONNECTED, only for this session. */
+        const int psi = NAS_MO_UL_DATA_IND(msg_p).pdusession_id;
+        DevAssert(psi > 0 && psi < MAX_NUM_PSI);
+        LOG_D(NAS, "[UE %ld] MO UL data on PDU session %d: request Service Request\n", nas->UE_id, psi);
+        if (nas->fiveGMM_mode == FGS_IDLE) {
+          initiate_service_request(nas, SERVICE_TYPE_DATA, UINT16_MAX);
+          break;
+        }
+        /* The idle listener leaves the data in the TUN queue: if the network gives no user-plane resources, each
+         * Service Accept would start a new Service Request for the same data. Stop after a few attempts, until the
+         * connection release restarts the idle listeners.
+         * shortcut: fixed limit per connection, upgrade when T3517 and the attempt counter of 5.6.1.7 are implemented */
+        if (nas->connected_sr_count[psi] >= 5) {
+          LOG_W(NAS, "[UE %ld] PDU session %d still has no user-plane resources, no more Service Request\n", nas->UE_id, psi);
+          break;
+        }
+        if (initiate_service_request(nas, SERVICE_TYPE_DATA, 1 << psi))
+          nas->connected_sr_count[psi]++;
         break;
       }
 
       case NAS_PDU_SESSION_REQ: {
-        as_nas_info_t pduEstablishMsg = {0};
         nas_pdu_session_req_t *pduReq = &NAS_PDU_SESSION_REQ(msg_p);
-        generatePduSessionEstablishRequest(nas, &pduEstablishMsg, pduReq);
-        if (pduEstablishMsg.length > 0) {
-          send_nas_uplink_data_req(nas, &pduEstablishMsg);
-          LOG_I(NAS, "Send NAS_UPLINK_DATA_REQ message(PduSessionEstablishRequest)\n");
+        if (nas->fiveGMM_mode != FGS_IDLE) {
+          send_pdu_session_establish_request(nas, pduReq);
+          break;
+        }
+        /* TS 24.501 5.6.1.1 case c), 5.6.1.2.1: from 5GMM-IDLE, send a Service Request with service type "signalling"
+         * first, and the request after the Service Accept. Encode it only then, so its NAS COUNT follows the Service
+         * Request. */
+        if (nas->pdu_session_req_pending) {
+          LOG_W(NAS,
+                "[UE %ld] PDU session %d request already waits for the Service Request, dropping the request for PDU session %d\n",
+                nas->UE_id,
+                nas->pending_pdu_session_req.pdusession_id,
+                pduReq->pdusession_id);
+          break;
+        }
+        nas->pending_pdu_session_req = *pduReq;
+        nas->pdu_session_req_pending = true;
+        if (!initiate_service_request(nas, SERVICE_TYPE_SIGNALLING, 0) && nas->fiveGMM_state != FGS_SERVICE_REQUEST_INITIATED) {
+          LOG_E(NAS,
+                "[UE %ld] cannot send a Service Request, dropping the request for PDU session %d\n",
+                nas->UE_id,
+                pduReq->pdusession_id);
+          nas->pdu_session_req_pending = false;
         }
         break;
       }
@@ -2957,6 +3080,7 @@ void *nas_nrue(void *args_p)
            If SR incomplete (5GMM-SERVICE-REQUEST-INITIATED) §5.6.1.7 l): abort SR, enter 5GMM-REGISTERED */
         abort_service_request(nas);
         nas->fiveGMM_mode = FGS_IDLE;
+        memset(nas->connected_sr_count, 0, sizeof(nas->connected_sr_count));
         // TODO handle connection release
         if (nas->termination_procedure && !nas->terminated) {
           nas->terminated = true;
