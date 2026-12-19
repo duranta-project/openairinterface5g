@@ -148,6 +148,14 @@ typedef enum {
  * analogous to FAPI/FHI 7.2 */
 typedef enum { SYMBOL_DIR_DL = 0, SYMBOL_DIR_UL = 1, SYMBOL_DIR_GU = 2 } symbol_direction_t;
 
+/*! \brief TX power calibration: not a parameter, the device sets it for the stack above */
+typedef struct {
+  //! \brief the device knows its TX power (rfsimulator RF chain emulation): the PHY then applies the UL powers of the MAC
+  bool calibrated;
+  //! \brief power in dBm at the antenna of a full-scale TX sample, valid when calibrated
+  double full_scale_dBm;
+} openair0_tx_power_t;
+
 /*! \brief RF frontend parameters set by application */
 typedef struct openair0_config {
   //! RU ID of this device
@@ -198,6 +206,8 @@ typedef struct openair0_config {
   double rx_gain_offset[OPENAIR0_MAX_ANTENNAS];
   //! gain for TX in dB
   double tx_gain[OPENAIR0_MAX_ANTENNAS];
+  //! \brief output of the device, see openair0_tx_power_t
+  openair0_tx_power_t tx_power;
   //! RX bandwidth in Hz
   double rx_bw;
   //! TX bandwidth in Hz
