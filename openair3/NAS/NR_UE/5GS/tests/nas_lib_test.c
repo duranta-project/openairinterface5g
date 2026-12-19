@@ -673,15 +673,18 @@ static void test_configuration_update_command(void)
   orig.guti->guti.mncdigit2 = 9;
   orig.guti->guti.mncdigit3 = 0xf;
   orig.guti->guti.amfregionid = 0x01;
-  orig.guti->guti.amfsetid = 0x01;
-  orig.guti->guti.amfpointer = 0x01;
+  orig.guti->guti.amfsetid = 0x296;
+  orig.guti->guti.amfpointer = 0x1c;
   orig.guti->guti.tmsi = 0x12345678;
+
+  // Configuration update indication, 5G-GUTI
+  const uint8_t expected_enc[] = {0xd1, 0x77, 0x00, 0x0b, 0xf2, 0x02, 0xf8, 0x99, 0x01, 0xa5, 0x9c, 0x12, 0x34, 0x56, 0x78};
 
   uint8_t buf[64] = {0};
   byte_array_t buffer = {.buf = buf, .len = sizeof(buf)};
   int encoded_length = encode_fgmm_configuration_update_command(&buffer, &orig);
-  AssertFatal(encoded_length == 1 + 14, "encode_fgmm_configuration_update_command() failed (%d)\n", encoded_length);
-  AssertFatal(buf[0] == 0xd1, "Configuration update indication mismatch: 0x%02x\n", buf[0]);
+  AssertFatal(encoded_length == sizeof(expected_enc), "encode_fgmm_configuration_update_command() failed (%d)\n", encoded_length);
+  AssertFatal(memcmp(buf, expected_enc, encoded_length) == 0, "Encoding mismatch!\n");
 
   // IEs not used by the UE (Local time zone, Full name for network) follow the 5G-GUTI: decoding stops there
   const uint8_t unused[] = {0x46, 0x40, 0x43, 0x02, 0xaa, 0xbb};
