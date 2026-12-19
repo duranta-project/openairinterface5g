@@ -165,7 +165,8 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
     }
   }
 
-  if (rcvd_count < entity->rx_deliv || rx_list_has(entity, rcvd_count)) {
+  /* At HFN 0, subtracting one for the previous hyperframe gives UINT32_MAX (TS 38.323 clause 5.2.2.1). */
+  if (rcvd_hfn == UINT32_MAX || rcvd_count < entity->rx_deliv || rx_list_has(entity, rcvd_count)) {
     /* 1280 ms = 128 frames @ 10 ms, to match MAC cadence */
     if (entity->pdu_discarded != 0 && entity->t_current > entity->t_log_pdu_discard + 1280) {
       LOG_W(PDCP, "%d NR PDU discarded (rcvd_count < rx_deliv or duplicate)\n", entity->pdu_discarded);
