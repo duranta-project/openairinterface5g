@@ -217,4 +217,10 @@ int nr_max_pdcp_pdu_size(sdu_size_t sdu_size);
 
 void nr_pdcp_deliver_all_sdus(nr_pdcp_entity_t *entity);
 
+/* SRB specific API to process PDUs */
+bool nr_pdcp_entity_process_pdu_decode(nr_pdcp_entity_t *entity,
+                                       uint8_t *buffer, int size,
+                                       uint32_t *rcvd_count_ret);
+nr_pdcp_sdu_t *nr_pdcp_entity_srb_detach_in_order(nr_pdcp_entity_t *entity, uint32_t rcvd_count);
+
 #endif /* _NR_PDCP_ENTITY_H_ */

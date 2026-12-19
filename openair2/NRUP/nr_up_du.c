@@ -15,9 +15,9 @@
 #include "openair2/LAYER2/nr_rlc/nr_rlc_oai_api.h"
 
 /** @brief F1-U UL: send G-PDU, piggyback DDDS when policy requires (TS 38.425 clause 5.4.2.1) */
-static void nr_up_f1u_ddds_user_data(protocol_ctxt_t *ctxt, ue_id_t rlc_ue_id, rb_id_t drb_id, uint8_t *buf, size_t len, int tx_space)
+static void nr_up_f1u_ddds_user_data(ue_id_t pdcp_ue_id, ue_id_t rlc_ue_id, rb_id_t drb_id, uint8_t *buf, size_t len, int tx_space)
 {
-  UNUSED(ctxt);
+  UNUSED(pdcp_ue_id);
   uint32_t space = 0;
   if (tx_space > 0)
     space = tx_space;
@@ -95,7 +95,7 @@ bool nr_up_f1u_dl_user_data_recv(protocol_ctxt_t *ctxt_pP,
   }
 
   /* PDU: enqueue. NULL/0: DBS refresh only (same as mono RLC queue). */
-  const int dbs = nr_rlc_data_req(ctxt_pP, srb_flagP, rb_idP, muiP, sdu_buffer_sizeP, sdu);
+  const int dbs = nr_rlc_data_req(ctxt_pP->rntiMaybeUEid, srb_flagP, rb_idP, muiP, sdu_buffer_sizeP, sdu);
   const uint32_t space = dbs >= 0 ? (uint32_t)dbs : 0;
 
   nr_up_data_delivery_status(ue_id, rb_idP, space, is_poll, NULL, 0);
