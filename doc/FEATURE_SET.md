@@ -83,6 +83,7 @@ These modes of operation are supported:
    - Support for up to 4 TX antennas
    - Support for up to 4 layers
    - Support for 256 QAM
+   - Support for 1024 QAM (FR1, `enable_1024qam`)
 *  NR-CSIRS Generation of sequence at PHY
 *  NR-PUSCH (including Segmentation, LDPC encoding, rate matching, scrambling, modulation, RB mapping, etc).
    - PUSCH mapping type A and B
@@ -420,6 +421,7 @@ These modes of operation are supported:
    - Single and multiple DMRS symbols
    - PTRS support
    - Support for 256 QAM
+   - Support for 1024 QAM (FR1, if the UE capability has `pdsch-1024QAM-FR1-r17`)
    - Support for 1, 2 and 4 RX antennas
    - Support for up to 2 layers (currently limited to DMRS configuration type 2)
 * Measurements based on NR-CSIRS

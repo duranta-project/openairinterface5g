@@ -125,9 +125,23 @@ uint32_t nr_compute_tbs_sl(uint16_t Qm,
 
 }
 
-//tbslbrm calculation according to 5.4.2.1 of 38.212
-uint32_t nr_compute_tbslbrm(uint16_t table, uint16_t nb_rb, uint8_t Nl)
+// maximum modulation order of the PDSCH MCS table (index as nr_get_Qm_dl()), for TS 38.212 5.4.2.1
+uint8_t nr_get_max_Qm_dl(uint8_t table_idx)
 {
+  return table_idx == 3 ? 10 : table_idx == 1 ? 8 : 6;
+}
+
+// maximum modulation order of the PUSCH MCS table (index as nr_get_Qm_ul()), for TS 38.212 5.4.2.1
+uint8_t nr_get_max_Qm_ul(uint8_t table_idx)
+{
+  return table_idx == 1 ? 8 : 6;
+}
+
+//tbslbrm calculation according to 5.4.2.1 of 38.212
+uint32_t nr_compute_tbslbrm(uint8_t max_Qm, uint16_t nb_rb, uint8_t Nl)
+{
+  // the maximum modulation order of an MCS table, not the table index
+  AssertFatal(max_Qm == 6 || max_Qm == 8 || max_Qm == 10, "invalid maximum modulation order %d\n", max_Qm);
   uint16_t nb_rb_lbrm = 0;
   for (int i = 0; i < 7; i++) {
     if (NPRB_LBRM[i] >= nb_rb){
@@ -136,7 +150,7 @@ uint32_t nr_compute_tbslbrm(uint16_t table, uint16_t nb_rb, uint8_t Nl)
     }
   }
 
-  int Qm = (table == 1) ? 8 : 6;
+  int Qm = max_Qm;
   uint32_t R = 948;
   uint32_t nb_re = 156 * nb_rb_lbrm;
 

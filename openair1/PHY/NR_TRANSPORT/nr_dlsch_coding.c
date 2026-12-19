@@ -29,17 +29,22 @@
 // #define DEBUG_DLSCH_CODING
 // #define DEBUG_DLSCH_FREE 1
 
-void free_gNB_dlsch(NR_gNB_DLSCH_t *dlsch, uint16_t N_RB, const NR_DL_FRAME_PARMS *frame_parms)
+/* Number of code blocks the DLSCH buffers hold for a grid of N_RB PRBs and modulation orders up to max_qm: the maximum
+ * per layer is reached over 273 PRBs, smaller grids are scaled down */
+static uint16_t gNB_dlsch_max_segments(const NR_DL_FRAME_PARMS *frame_parms, uint16_t N_RB, int max_qm)
+{
+  const int max_layers = min(frame_parms->nb_antennas_tx, NR_MAX_NB_LAYERS);
+  const int max_segments = nr_max_dlsch_segments_per_layer(max_qm) * max_layers;
+  if (N_RB == 273)
+    return max_segments;
+  return max_segments * N_RB / 273 + 1;
+}
+
+void free_gNB_dlsch(NR_gNB_DLSCH_t *dlsch, uint16_t N_RB, const NR_DL_FRAME_PARMS *frame_parms, int max_qm)
 {
   free_and_zero(dlsch->f);
 #ifdef LDPC_CUDA
-  int max_layers = min(frame_parms->nb_antennas_tx, NR_MAX_NB_LAYERS);
-  uint16_t a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers;
-
-  if (N_RB != 273) {
-    a_segments = a_segments * N_RB;
-    a_segments = a_segments / 273 + 1;
-  }
+  const uint16_t a_segments = gNB_dlsch_max_segments(frame_parms, N_RB, max_qm);
 
   for (int r = 0; r < a_segments; r++) {
     gpuFreeHost(dlsch->c[r]);
@@ -47,23 +52,21 @@ void free_gNB_dlsch(NR_gNB_DLSCH_t *dlsch, uint16_t N_RB, const NR_DL_FRAME_PARM
   }
   free(dlsch->c);
   gpuFreeHost(dlsch->c_devh);
+#else
+  (void)N_RB;
+  (void)frame_parms;
+  (void)max_qm;
 #endif
 }
 
-NR_gNB_DLSCH_t new_gNB_dlsch(NR_DL_FRAME_PARMS *frame_parms, uint16_t N_RB)
+NR_gNB_DLSCH_t new_gNB_dlsch(NR_DL_FRAME_PARMS *frame_parms, uint16_t N_RB, int max_qm)
 {
   NR_gNB_DLSCH_t dlsch = {0};
 #ifdef LDPC_CUDA
   // the GPU encoder reads the segments from mapped memory
-  int max_layers = min(frame_parms->nb_antennas_tx, NR_MAX_NB_LAYERS);
-  uint16_t a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * max_layers; // number of segments to be allocated
+  const uint16_t a_segments = gNB_dlsch_max_segments(frame_parms, N_RB, max_qm); // number of segments to be allocated
 
-  if (N_RB != 273) {
-    a_segments = a_segments * N_RB;
-    a_segments = a_segments / 273 + 1;
-  }
-
-  LOG_D(PHY, "Allocating %d segments (MAX %d, N_PRB %d)\n", a_segments, MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER, N_RB);
+  LOG_D(PHY, "Allocating %d segments (max_qm %d, N_PRB %d)\n", a_segments, max_qm, N_RB);
 
   dlsch.c = (uint8_t **)malloc16(a_segments * sizeof(uint8_t *));
   dlsch.c_devh = gpuHostAlloc_or_fail(a_segments * sizeof(uint8_t *), gpuHostAllocMapped);
@@ -77,6 +80,10 @@ NR_gNB_DLSCH_t new_gNB_dlsch(NR_DL_FRAME_PARMS *frame_parms, uint16_t N_RB)
     ((uint8_t **)dlsch.c_devh)[r] = gpuHostGetDevicePointer_or_fail(dlsch.c[r]);
     bzero(dlsch.c[r], NR_MAX_BLOCK_LENGTH / 8);
   }
+#else
+  (void)frame_parms;
+  (void)N_RB;
+  (void)max_qm;
 #endif
   return (dlsch);
 }
@@ -130,8 +137,18 @@ int nr_dlsch_encoding(PHY_VARS_gNB *gNB,
       phy_stats->dlsch_stats.current_Qm = rel15->qamModOrder[0];
     }
 
+    // dlsch->f holds the coded bits of the modulation orders it was allocated for
+    const int max_qm = nr_max_dl_qm(gNB->enable_1024qam);
+    if (rel15->qamModOrder[0] > max_qm) {
+      LOG_E(PHY, "modulation order %d, but the DLSCH buffers are sized for at most %d\n", rel15->qamModOrder[0], max_qm);
+      return -1;
+    }
+
     start_meas(dlsch_crc_stats);
-    int max_bytes = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * rel15->nrOfLayers * 1056;
+    const uint16_t grid_size = gNB->gNB_config.carrier_config.dl_grid_size[gNB->frame_parms.numerology_index].value;
+    const int max_segments = min(gNB_dlsch_max_segments(&gNB->frame_parms, grid_size, max_qm),
+                                 nr_max_dlsch_segments_per_layer(max_qm) * rel15->nrOfLayers);
+    int max_bytes = max_segments * 1056; // as allocated in new_gNB_dlsch()
     int B;
     if (A > NR_MAX_PDSCH_TBS) {
       // Add 24-bit crc (polynomial A) to payload
@@ -171,9 +188,8 @@ int nr_dlsch_encoding(PHY_VARS_gNB *gNB,
                                         &TB_parameters->Z,
                                         &TB_parameters->F,
                                         TB_parameters->BG);
-
-    if (TB_parameters->C > MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * rel15->nrOfLayers) {
-      LOG_E(PHY, "nr_segmentation.c: too many segments %d, B %d\n", TB_parameters->C, B);
+    if (TB_parameters->C > max_segments) {
+      LOG_E(PHY, "too many code blocks %d, B %d (at most %d)\n", TB_parameters->C, B, max_segments);
       return (-1);
     }
     num_segments += TB_parameters->C;

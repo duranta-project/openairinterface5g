@@ -458,6 +458,8 @@ typedef struct PHY_VARS_NR_UE_s {
   /// NR LDPC coding related
   nrLDPC_coding_interface_t nrLDPC_coding_interface;
   uint8_t max_ldpc_iterations;
+  /// 1024QAM PDSCH may be received (UE capability pdsch-1024QAM-FR1-r17): the DLSCH buffers are sized for it
+  bool enable_1024qam;
 
   /// CSI variables
   nr_csi_info_t *nr_csi_info;
