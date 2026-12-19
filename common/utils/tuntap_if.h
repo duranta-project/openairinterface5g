@@ -59,8 +59,10 @@ bool tun_config(const char* ifname, const char *ipv4, const char *ipv6);
  * \brief Same as tun_config(), with the IPv4 network mask given by the caller
  * instead of 255.255.255.0.
  * \param[in] ipv4_netmask IPv4 network mask as a string
+ * \param[in] ue_route install the UE policy routing (see setup_ue_ipv4_route())
+ * before the IPv4 address, so it is in place once the address is visible
  */
-bool tun_config_netmask(const char *ifname, const char *ipv4, const char *ipv4_netmask, const char *ipv6);
+bool tun_config_netmask(const char *ifname, const char *ipv4, const char *ipv4_netmask, const char *ipv6, bool ue_route);
 
 /*!
  * \brief Initializes and activates the TAP interface.

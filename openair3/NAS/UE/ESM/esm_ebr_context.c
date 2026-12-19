@@ -189,8 +189,7 @@ int esm_ebr_context_create(
               const char *ifn = get_softmodem_params()->nsa ? "oaitun_nru" : "oaitun_ue";
               char ifname[IFNAMSIZ];
               tun_generate_ifname(ifname, ifn, 0);
-              tun_config(ifname, ip, NULL);
-              setup_ue_ipv4_route(ifname, ip);
+              tun_config_netmask(ifname, ip, "255.255.255.0", NULL, true);
             } break;
 
             case NET_PDN_TYPE_IPV6:
