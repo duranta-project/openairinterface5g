@@ -299,6 +299,8 @@ static int so_overlap(int s1, int e1, int s2, int e2)
   return 0;
 }
 
+static void schedule_poll_retransmission(nr_rlc_entity_am_t *entity);
+
 static void process_control_pdu(nr_rlc_entity_am_t *entity,
                                 char *buffer, int size)
 {
@@ -729,6 +731,11 @@ lists_over:
   if (sn_compare_tx(entity, ack_sn, tx_next_ack) < 0)
     tx_next_ack = ack_sn;
   entity->tx_next_ack = tx_next_ack;
+
+  /* A STATUS can acknowledge the last queued retransmission before the
+   * next grant. Another outstanding SDU may need to carry the poll. */
+  if (entity->force_poll && !entity->retransmit_list)
+    schedule_poll_retransmission(entity);
 
   return;
 
@@ -1863,8 +1870,6 @@ void nr_rlc_entity_am_recv_sdu(nr_rlc_entity_t *_entity,
 
 static void check_t_poll_retransmit(nr_rlc_entity_am_t *entity)
 {
-  nr_rlc_sdu_segment_t *cur;
-
   /* 38.322 5.3.3.4 */
   /* did t_poll_retransmit expire? */
   if (entity->t_poll_retransmit_start == 0 ||
@@ -1892,21 +1897,22 @@ static void check_t_poll_retransmit(nr_rlc_entity_am_t *entity)
   LOG_D(RLC, "%s:%d:%s: warning: t_poll_retransmit expired\n",
         __FILE__, __LINE__, __FUNCTION__);
 
+  schedule_poll_retransmission(entity);
+}
+
+static void schedule_poll_retransmission(nr_rlc_entity_am_t *entity)
+{
   /* do we meet conditions of 38.322 5.3.3.4? */
-  if (!check_poll_after_pdu_assembly(entity))
+  if (!entity->wait_list || !check_poll_after_pdu_assembly(entity))
     return;
 
   /* retransmit the SDU at the head of wait list, this is the case
    * "consider any RLC SDU which has not been positively acknowledged for
-   * retransmission" of 36.322 5.3.3.4.
+   * retransmission" of 38.322 5.3.3.4.
    * We don't search for the highest SN, it's simpler to just take the head
    * of wait list. This can be changed if needed.
    */
-  cur = entity->wait_list;
-
-  /* todo: do we need to for check cur == NULL?
-   * It seems that no, the wait list should not be empty here, but not sure.
-   */
+  nr_rlc_sdu_segment_t *cur = entity->wait_list;
 
   /* increase retx count. Don't care about segmentation, so maybe we
    * increase too much.
