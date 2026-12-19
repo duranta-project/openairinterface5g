@@ -75,7 +75,7 @@ Spectrum-SensingIndication ::= SEQUENCE {
 Spectrum-PRBBlacklistControl ::= SEQUENCE {
     blacklistedPRBs   SEQUENCE (SIZE (0..maxPRBs)) OF INTEGER (0..maxPRBIndex),     -- List of PRB indices
     samplingThreshold       INTEGER (0..100) OPTIONAL,                              -- Sampling ratio for the IQ captures, one delivery each samplingThreshold
-    validityPeriod          INTEGER (1..3600) OPTIONAL                              -- How long this blacklist is valid (seconds)
+    validityPeriod          INTEGER (1..maxValidityPeriod) OPTIONAL                 -- How long this blacklist is valid (milliseconds)
 }
 
 -- Sensing Policy Control: per-slot 14-bit symbol bitmap consumed by the
@@ -87,7 +87,7 @@ Spectrum-PRBBlacklistControl ::= SEQUENCE {
 Spectrum-SensingPolicyControl ::= SEQUENCE {
     maskPerSlot             SEQUENCE (SIZE (1..maxSlotsFrame)) OF INTEGER (0..maxSymbolMask),
     deactivate              BOOLEAN DEFAULT FALSE,
-    validityPeriod          INTEGER (1..3600) OPTIONAL
+    validityPeriod          INTEGER (1..maxValidityPeriod) OPTIONAL                 -- How long this policy is valid (milliseconds)
 }
 
 -- Extensibility marker (...) keeps the ASN.1 wire bit-width stable when new
@@ -208,5 +208,6 @@ maxPRBIndex                 INTEGER ::= 272                                 -- m
 maxSlotsFrame               INTEGER ::= 160                                 -- slots per frame at 3GPP numerology 4 (worst case); 20 at numerology 1 (30 kHz SCS)
 maxSlotIndex                INTEGER ::= 159                                 -- maxSlotsFrame - 1
 maxSymbolMask               INTEGER ::= 16383                               -- 14-bit symbol bitmap = (1 << 14) - 1
+maxValidityPeriod           INTEGER ::= 3600000                             -- milliseconds, one hour
 
 END

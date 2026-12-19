@@ -14,7 +14,7 @@ typedef struct spectrum_prb_control_s {
   uint16_t *blacklisted_prbs;
   uint32_t prb_count;
   uint32_t sampling_threshold; // 0 if not specified
-  uint32_t validity_period; // 0 if not specified
+  uint32_t validity_period; // milliseconds, 0 if not specified
 } spectrum_prb_control_t;
 
 /* Decoded sensing policy; mask_per_slot[i] is a 14-bit symbol bitmap, bit s set = keep symbol s free. */
@@ -22,7 +22,7 @@ typedef struct spectrum_sensing_policy_s {
   uint16_t *mask_per_slot;
   uint32_t n_slots;
   bool deactivate; // when true, clear the policy regardless of mask
-  uint32_t validity_period; // 0 if not specified
+  uint32_t validity_period; // milliseconds, 0 if not specified
 } spectrum_sensing_policy_t;
 
 /** @brief Returns NULL on error; free with spectrum_free_decoded_control(). */

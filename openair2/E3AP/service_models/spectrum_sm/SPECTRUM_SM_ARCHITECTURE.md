@@ -106,7 +106,7 @@ indices to block) plus optional `samplingThreshold` / `validityPeriod`.
 Spectrum-PRBBlacklistControl ::= SEQUENCE {
     blacklistedPRBs    SEQUENCE (SIZE (0..maxPRBs)) OF INTEGER (0..maxPRBIndex),
     samplingThreshold  INTEGER (0..100)   OPTIONAL,
-    validityPeriod     INTEGER (1..3600)  OPTIONAL
+    validityPeriod     INTEGER (1..maxValidityPeriod)  OPTIONAL   -- milliseconds, up to 3600000
 }
 ```
 
@@ -123,6 +123,14 @@ A non-empty list **replaces** the persistent block set; an **empty list clears**
 it. The dApp sends the full current list on every change. The UL and DL installs
 take the block lock separately, so a tick landing between them can see the new UL set
 with the old DL set for one slot.
+
+A block with `validityPeriod` ends when that many milliseconds have passed since
+it was installed: the SM clears it as an empty list would. A block without
+`validityPeriod` stays until the dApp replaces or clears it, or the SM stops. A
+new block replaces the deadline of the one before it. The validity thread
+(`spectrum_validity.c`) keeps one deadline per control kind on the monotonic
+clock; the handler installs the block and sets its deadline under the thread's
+lock, so an old deadline cannot clear a new block.
 
 The block is per-cell state owned by `ran_func_spectrum_prb_block.c`, allocated
 by `prb_block_attach()` from `e3_spectrum_mac_attach_cell()`; no block data lives
@@ -158,7 +166,7 @@ in the frame; a set bit means "keep this symbol free for sensing".
 Spectrum-SensingPolicyControl ::= SEQUENCE {
     maskPerSlot     SEQUENCE (SIZE (1..maxSlotsFrame)) OF INTEGER (0..maxSymbolMask),
     deactivate      BOOLEAN DEFAULT FALSE,
-    validityPeriod  INTEGER (1..3600) OPTIONAL
+    validityPeriod  INTEGER (1..maxValidityPeriod) OPTIONAL   -- milliseconds, up to 3600000
 }
 ```
 
@@ -167,6 +175,8 @@ and forwards it to `set_sensing_policy()` in `ran_func_spectrum.c`, which
 drives the mask-aware UL TDA selector. When `deactivate` is set, the policy is
 cleared regardless of the mask. `set_sensing_policy()` validates the mask length
 against the MAC's slots-per-frame and returns false (→ negative ACK) on mismatch.
+A policy with `validityPeriod` is deactivated when it runs out, by the same
+validity thread as the PRB block.
 The MAC sensing scan/reserve/publish machinery itself is documented in
 [README.md](README.md).
 

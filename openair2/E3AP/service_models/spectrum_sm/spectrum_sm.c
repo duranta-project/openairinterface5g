@@ -9,6 +9,9 @@
  * subscription periodicity throttles only the indications. The worker thread,
  * ring and encoders are driven from this SM's libe3 lifecycle callbacks. IQ
  * stays on the L1 path (/e3_ran_buffers, RF=2 L1-KPM SM).
+ *
+ * A PRB block or a sensing policy with a validityPeriod (milliseconds) ends
+ * when it runs out, as if the dApp had cleared it (spectrum_validity.c).
  */
 
 #include "spectrum_sm.h"
@@ -16,6 +19,7 @@
 #include "spectrum_enc.h"
 #include "spectrum_dec.h"
 #include "spectrum_sensing_ring.h"
+#include "spectrum_validity.h"
 
 #include "../../e3_agent.h"
 
@@ -313,6 +317,26 @@ static e3_error_t spectrum_sm_init(void *sm_context)
   return e3_sm_worker_init(&g_spectrum_telemetry);
 }
 
+/* Validity thread, lock held: a validityPeriod ran out. End the block or the
+ * policy as a clearing control from the dApp would. No xApp procedure goes
+ * with this clear. */
+static void spectrum_on_validity_expired(spectrum_validity_kind_t kind)
+{
+  struct gNB_MAC_INST_s *mac = NULL;
+  struct nr_cell_sched_s *cell = NULL;
+  if (!e3_spectrum_default_cell(&mac, &cell)) {
+    return;
+  }
+  if (kind == SPECTRUM_VALIDITY_PRB_BLOCK) {
+    const bool ok_ul = set_prb_block_mask(mac, cell, PRB_BLOCK_DIR_UL, NULL, 0);
+    const bool ok_dl = set_prb_block_mask(mac, cell, PRB_BLOCK_DIR_DL, NULL, 0);
+    SPEC_LOG_I("prbBlock: validityPeriod ran out, clear UL+DL -> ok=%d\n", (int)(ok_ul && ok_dl));
+  } else if (kind == SPECTRUM_VALIDITY_SENSING_POLICY) {
+    const bool ok = set_sensing_policy(cell, NULL, 0);
+    SPEC_LOG_I("sensingPolicy: validityPeriod ran out, deactivate -> ok=%d\n", (int)ok);
+  }
+}
+
 static e3_error_t spectrum_sm_start(void *sm_context)
 {
   spectrum_sm_context_t *ctx = (spectrum_sm_context_t *)sm_context;
@@ -327,6 +351,12 @@ static e3_error_t spectrum_sm_start(void *sm_context)
   if (err != E3_SUCCESS) {
     SPEC_LOG_E("telemetry worker failed to start (err=%d)\n", err);
     return err;
+  }
+
+  /* Without it a validityPeriod would never end its control. */
+  if (!spectrum_validity_start(spectrum_on_validity_expired)) {
+    e3_sm_worker_stop(&g_spectrum_telemetry);
+    return E3_INTERNAL_ERROR;
   }
 
   pthread_mutex_lock(&ctx->lock);
@@ -349,6 +379,10 @@ static void spectrum_sm_stop(void *sm_context)
 
   /* Join the telemetry worker and tear down the shm ring. */
   e3_sm_worker_stop(&g_spectrum_telemetry);
+
+  /* Drop the deadlines and join the validity thread; the clears below end
+   * whatever is still installed. */
+  spectrum_validity_stop();
 
   /* A stopped session must not keep actuating: clear the policy and the block (both idempotent). */
   struct gNB_MAC_INST_s *mac = NULL;
@@ -466,7 +500,11 @@ static e3_error_t spectrum_process_prb_block(e3_service_model_handle_t *sm_handl
   prb_block_set_pending_procedure(sequence_id);
 
   /* One list drives UL and DL (the wire has no direction field). The lock is taken per call, so
-   * a tick between the two may see UL-new/DL-old; the next tick applies both. */
+   * a tick between the two may see UL-new/DL-old; the next tick applies both.
+   * Install and set the deadline under the validity lock, so an older block's deadline cannot run
+   * out between the two and clear this block. A block without validityPeriod, and a clear, leave
+   * no deadline. A refused install keeps the deadline of the block before it. */
+  spectrum_validity_lock();
   bool ok_ul, ok_dl;
   if (n_prbs == 0) {
     ok_ul = set_prb_block_mask(mac, cell, PRB_BLOCK_DIR_UL, NULL, 0);
@@ -475,9 +513,17 @@ static e3_error_t spectrum_process_prb_block(e3_service_model_handle_t *sm_handl
   } else {
     ok_ul = set_prb_block_mask(mac, cell, PRB_BLOCK_DIR_UL, prb_block_mask, MAX_BWP_SIZE);
     ok_dl = set_prb_block_mask(mac, cell, PRB_BLOCK_DIR_DL, prb_block_mask, MAX_BWP_SIZE);
-    SPEC_LOG_I("prbBlock: set UL+DL mask n_prbs=%zu PRBs=[%s] -> ok=%d\n", n_prbs, prb_list_str, (int)(ok_ul && ok_dl));
+    SPEC_LOG_I("prbBlock: set UL+DL mask n_prbs=%zu PRBs=[%s] validity=%u ms -> ok=%d\n",
+               n_prbs,
+               prb_list_str,
+               control_payload->validity_period,
+               (int)(ok_ul && ok_dl));
   }
   bool ok = ok_ul && ok_dl;
+  if (ok) {
+    spectrum_validity_set_locked(SPECTRUM_VALIDITY_PRB_BLOCK, n_prbs == 0 ? 0 : control_payload->validity_period);
+  }
+  spectrum_validity_unlock();
 
   spectrum_free_decoded_control(control_payload);
   e3_service_model_emit_message_ack(sm_handle, request_message_id, ok ? SPECTRUM_SM_ACK_POSITIVE : SPECTRUM_SM_ACK_NEGATIVE);
@@ -503,15 +549,21 @@ static e3_error_t spectrum_process_sensing_policy(e3_service_model_handle_t *sm_
     return E3_SM_ERROR_INVALID_PARAM;
   }
 
-  /* set_sensing_policy() checks n_slots against the MAC and returns false on mismatch. */
+  /* set_sensing_policy() checks n_slots against the MAC and returns false on mismatch.
+   * Same rule as the PRB block: install and deadline under the validity lock. */
+  spectrum_validity_lock();
   bool ok;
   if (policy->deactivate) {
     ok = set_sensing_policy(cell, NULL, 0);
     SPEC_LOG_I("sensingPolicy: deactivate -> ok=%d\n", (int)ok);
   } else {
     ok = set_sensing_policy(cell, policy->mask_per_slot, (int)policy->n_slots);
-    SPEC_LOG_I("sensingPolicy: install mask n_slots=%u validity=%u -> ok=%d\n", policy->n_slots, policy->validity_period, (int)ok);
+    SPEC_LOG_I("sensingPolicy: install mask n_slots=%u validity=%u ms -> ok=%d\n", policy->n_slots, policy->validity_period, (int)ok);
   }
+  if (ok) {
+    spectrum_validity_set_locked(SPECTRUM_VALIDITY_SENSING_POLICY, policy->deactivate ? 0 : policy->validity_period);
+  }
+  spectrum_validity_unlock();
 
   spectrum_free_sensing_policy(policy);
   e3_service_model_emit_message_ack(sm_handle, request_message_id, ok ? SPECTRUM_SM_ACK_POSITIVE : SPECTRUM_SM_ACK_NEGATIVE);

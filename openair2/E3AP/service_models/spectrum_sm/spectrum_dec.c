@@ -31,6 +31,14 @@
 /* blacklistedPRBs is SIZE(0..273) OF INTEGER (0..272), absolute PRB indices. */
 #define SPECTRUM_MAX_PRB_COUNT 273u
 #define SPECTRUM_MAX_PRB_INDEX 272u
+/* validityPeriod of a PRB block or a sensing policy: milliseconds, 1..maxValidityPeriod. The
+ * grammar gives APER this range; JSON and Protobuf get the same check here. */
+#define SPECTRUM_MAX_VALIDITY_MS 3600000u
+
+static bool spectrum_validity_in_range(int64_t ms)
+{
+  return ms >= 1 && ms <= (int64_t)SPECTRUM_MAX_VALIDITY_MS;
+}
 
 static spectrum_prb_control_t *spectrum_extract_prb_control(const E3SM_Spectrum_PRBBlacklistControl_t *asn_control)
 {
@@ -80,10 +88,15 @@ static spectrum_prb_control_t *spectrum_extract_prb_control(const E3SM_Spectrum_
     prb_control->sampling_threshold = *(asn_control->samplingThreshold);
   }
   if (asn_control->validityPeriod) {
-    prb_control->validity_period = *(asn_control->validityPeriod);
+    if (!spectrum_validity_in_range(*(asn_control->validityPeriod))) {
+      SPEC_LOG_E("Invalid PRB-block validityPeriod %ld (1..%u ms)\n", *(asn_control->validityPeriod), SPECTRUM_MAX_VALIDITY_MS);
+      spectrum_free_decoded_control(prb_control);
+      return NULL;
+    }
+    prb_control->validity_period = (uint32_t)*(asn_control->validityPeriod);
   }
 
-  SPEC_LOG_D("Decoded PRB-block control: %u PRBs, sampling threshold %u, validity %u seconds\n",
+  SPEC_LOG_D("Decoded PRB-block control: %u PRBs, sampling threshold %u, validity %u ms\n",
              prb_control->prb_count,
              prb_control->sampling_threshold,
              prb_control->validity_period);
@@ -128,10 +141,15 @@ static spectrum_sensing_policy_t *spectrum_extract_sensing_policy(const E3SM_Spe
 
   policy->deactivate = (asn_policy->deactivate != 0);
   if (asn_policy->validityPeriod) {
+    if (!spectrum_validity_in_range(*(asn_policy->validityPeriod))) {
+      SPEC_LOG_E("Invalid sensing-policy validityPeriod %ld (1..%u ms)\n", *(asn_policy->validityPeriod), SPECTRUM_MAX_VALIDITY_MS);
+      spectrum_free_sensing_policy(policy);
+      return NULL;
+    }
     policy->validity_period = (uint32_t) * (asn_policy->validityPeriod);
   }
 
-  SPEC_LOG_D("Decoded sensingPolicy: n_slots=%u deactivate=%d validity=%u\n",
+  SPEC_LOG_D("Decoded sensingPolicy: n_slots=%u deactivate=%d validity=%u ms\n",
              policy->n_slots,
              (int)policy->deactivate,
              policy->validity_period);
@@ -292,10 +310,17 @@ static spectrum_prb_control_t *spectrum_decode_prb_control_json(uint8_t *encoded
   }
   json_object *jvp = NULL;
   if (json_object_object_get_ex(inner, "validityPeriod", &jvp)) {
-    prb_control->validity_period = (uint32_t)json_object_get_int(jvp);
+    const int64_t ms = json_object_is_type(jvp, json_type_int) ? json_object_get_int64(jvp) : -1;
+    if (!spectrum_validity_in_range(ms)) {
+      SPEC_LOG_E("Invalid PRB-block validityPeriod (JSON): not an integer in 1..%u ms\n", SPECTRUM_MAX_VALIDITY_MS);
+      spectrum_free_decoded_control(prb_control);
+      json_object_put(root);
+      return NULL;
+    }
+    prb_control->validity_period = (uint32_t)ms;
   }
 
-  SPEC_LOG_D("Decoded PRB-block (JSON): %u PRBs, sampling threshold %u, validity %u s\n",
+  SPEC_LOG_D("Decoded PRB-block (JSON): %u PRBs, sampling threshold %u, validity %u ms\n",
              prb_control->prb_count,
              prb_control->sampling_threshold,
              prb_control->validity_period);
@@ -356,10 +381,16 @@ static spectrum_prb_control_t *spectrum_decode_prb_control_protobuf(uint8_t *enc
     prb_control->sampling_threshold = pc->sampling_threshold;
   }
   if (pc->has_validity_period) {
+    if (!spectrum_validity_in_range(pc->validity_period)) {
+      SPEC_LOG_E("Invalid PRB-block validityPeriod (protobuf) %u (1..%u ms)\n", pc->validity_period, SPECTRUM_MAX_VALIDITY_MS);
+      spectrum_free_decoded_control(prb_control);
+      e3sm__spectrum__v1__spectrum_dapp_control_data__free_unpacked(env, NULL);
+      return NULL;
+    }
     prb_control->validity_period = pc->validity_period;
   }
 
-  SPEC_LOG_D("Decoded PRB-block (protobuf): %u PRBs, sampling threshold %u, validity %u s\n",
+  SPEC_LOG_D("Decoded PRB-block (protobuf): %u PRBs, sampling threshold %u, validity %u ms\n",
              prb_control->prb_count,
              prb_control->sampling_threshold,
              prb_control->validity_period);
@@ -456,10 +487,17 @@ static spectrum_sensing_policy_t *spectrum_decode_sensing_policy_json(uint8_t *e
 
   json_object *jvp = NULL;
   if (json_object_object_get_ex(inner, "validityPeriod", &jvp)) {
-    policy->validity_period = (uint32_t)json_object_get_int(jvp);
+    const int64_t ms = json_object_is_type(jvp, json_type_int) ? json_object_get_int64(jvp) : -1;
+    if (!spectrum_validity_in_range(ms)) {
+      SPEC_LOG_E("Invalid sensing-policy validityPeriod (JSON): not an integer in 1..%u ms\n", SPECTRUM_MAX_VALIDITY_MS);
+      spectrum_free_sensing_policy(policy);
+      json_object_put(root);
+      return NULL;
+    }
+    policy->validity_period = (uint32_t)ms;
   }
 
-  SPEC_LOG_D("Decoded sensingPolicy (JSON): n_slots=%u deactivate=%d validity=%u\n",
+  SPEC_LOG_D("Decoded sensingPolicy (JSON): n_slots=%u deactivate=%d validity=%u ms\n",
              policy->n_slots,
              (int)policy->deactivate,
              policy->validity_period);
@@ -517,10 +555,16 @@ static spectrum_sensing_policy_t *spectrum_decode_sensing_policy_protobuf(uint8_
     policy->deactivate = sp->deactivate ? true : false;
   }
   if (sp->has_validity_period) {
+    if (!spectrum_validity_in_range(sp->validity_period)) {
+      SPEC_LOG_E("Invalid sensing-policy validityPeriod (protobuf) %u (1..%u ms)\n", sp->validity_period, SPECTRUM_MAX_VALIDITY_MS);
+      spectrum_free_sensing_policy(policy);
+      e3sm__spectrum__v1__spectrum_dapp_control_data__free_unpacked(env, NULL);
+      return NULL;
+    }
     policy->validity_period = sp->validity_period;
   }
 
-  SPEC_LOG_D("Decoded sensingPolicy (protobuf): n_slots=%u deactivate=%d validity=%u\n",
+  SPEC_LOG_D("Decoded sensingPolicy (protobuf): n_slots=%u deactivate=%d validity=%u ms\n",
              policy->n_slots,
              (int)policy->deactivate,
              policy->validity_period);

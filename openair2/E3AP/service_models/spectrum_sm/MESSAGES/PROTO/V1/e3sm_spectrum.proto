@@ -39,13 +39,13 @@ message SpectrumPRBBlacklistControl {
   // only affects the JSON<->message bridge, not the binary wire.
   repeated uint32 blacklisted_prbs = 1 [json_name = "blacklistedPRBs"];
   optional uint32 sampling_threshold = 2;
-  optional uint32 validity_period = 3;
+  optional uint32 validity_period = 3;  // milliseconds, 1..3600000
 }
 
 message SpectrumSensingPolicyControl {
   repeated uint32 mask_per_slot = 1;
   optional bool deactivate = 2 [default = false];  // ASN.1 BOOLEAN DEFAULT FALSE
-  optional uint32 validity_period = 3;
+  optional uint32 validity_period = 3;  // milliseconds, 1..3600000
 }
 
 message SpectrumDAppControlData {

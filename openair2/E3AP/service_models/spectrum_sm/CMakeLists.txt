@@ -12,6 +12,7 @@ set(SPECTRUM_SM_SOURCES
     spectrum_enc.c
     spectrum_dec.c
     spectrum_sensing_ring.c
+    spectrum_validity.c
     ran_func_spectrum_stub.c
 )
 
@@ -34,6 +35,10 @@ endif()
 
 # Both encodings are compiled in; the active one is selected at runtime from
 # the config file (E3Configuration.encoding).
+
+if(ENABLE_TESTS)
+  add_subdirectory(tests)
+endif()
 
 # Export spectrum SM library
 set(SPECTRUM_SM_LIBRARY spectrum_sm PARENT_SCOPE)
