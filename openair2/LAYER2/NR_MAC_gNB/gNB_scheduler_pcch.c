@@ -162,7 +162,7 @@ static void nr_fill_nfapi_dl_PCCH_pdu(nr_cell_sched_t *cell,
 
   const uint16_t fapi_beam = convert_to_fapi_beam(beam_index, &cell->beam_info);
   nfapi_nr_dl_tti_pdsch_pdu_rel15_t *pdsch_pdu_rel15 =
-      prepare_pdsch_pdu(dl_tti_pdsch_pdu, cell, NULL, pdsch, NULL, false, 0, P_RNTI, fapi_beam, 1, pdu_index);
+      prepare_pdsch_pdu(dl_tti_pdsch_pdu, cell, NULL, NULL, pdsch, NULL, false, 0, P_RNTI, fapi_beam, 1, pdu_index);
 
   nfapi_nr_dl_dci_pdu_t *dci_pdu = prepare_dci_pdu(pdcch_pdu_rel15,
                                                    scc,

@@ -832,6 +832,7 @@ void ue_context_setup_request(const f1ap_ue_context_setup_req_t *req)
     // HO, NSA, phy-test, do-ra: the UE will come with the cellGroupConfig
     // applied, apply now new_CellGroup was cloned from UE->CellGroup, replace
     // the latter with the former
+    nr_stop_cfra_retry(UE);
     ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, UE->CellGroup);
     UE->CellGroup = new_CellGroup;
     UE->reconfigCellGroup = NULL;
@@ -937,6 +938,7 @@ void ue_context_modification_request(const f1ap_ue_context_mod_req_t *req)
     LOG_E(NR_MAC,
           "RRC reconfiguration outcome unsuccessful, but no rollback mechanism implemented to come back to old configuration\n");
   } else if (req->reconfig_compl) {
+    nr_stop_cfra_retry(UE);
     LOG_I(NR_MAC, "DU received confirmation of successful RRC Reconfiguration\n");
     if (UE->reconfigCellGroup) {
       /** During handover, target DU never sends RRC Reconfiguration (source DU does),
@@ -1125,6 +1127,7 @@ void ue_context_release_command(const f1ap_ue_context_rel_cmd_t *cmd)
     return;
   }
 
+  nr_stop_cfra_retry(UE);
   instance_t f1inst = get_f1_gtp_instance();
   if (f1inst >= 0)
     nr_mac_du_delete_all_f1u_tunnels(f1inst, cmd->gNB_DU_ue_id);
@@ -1170,6 +1173,8 @@ static void process_reestablishment(gNB_MAC_INST *mac, uint32_t new_dl_rrc_id, u
   // Per TS 38.401: "Find UE context based on old gNB-DU UE F1AP ID, replace old C-RNTI/PCI with new C-RNTI/PCI"
   // to do that, we have to remove the old UE from connected list first, as the
   // data structure in the connected list uses the RNTI for lookup
+  // An outstanding CFRA grant belongs to the old RNTI.
+  free_and_zero(oldUE->cfra_retry);
   oldUE = remove_connected_nr_ue(&mac->UE_info, oldUE->rnti);
 
   rnti_t new_rnti = UE->rnti;
