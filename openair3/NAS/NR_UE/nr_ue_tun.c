@@ -19,9 +19,7 @@ void nr_ue_tun_create_ip_if(nas_ue_pdu_tun_t *t, const char *ipv4, const char *i
     return;
 
   t->sock = tuntap_alloc(IFF_TUN, t->ifname);
-  tun_config_netmask(t->ifname, ipv4, ipv4_netmask, ipv6);
-  if (ipv4)
-    setup_ue_ipv4_route(t->ifname, ipv4);
+  tun_config_netmask(t->ifname, ipv4, ipv4_netmask, ipv6, true);
 }
 
 void nr_ue_tun_create_eth_if(nas_ue_pdu_tun_t *t)

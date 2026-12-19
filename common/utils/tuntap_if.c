@@ -281,10 +281,10 @@ short tuntap_set_up(const char *ifname, int sock_fd)
 
 bool tun_config(const char *ifname, const char *ipv4, const char *ipv6)
 {
-  return tun_config_netmask(ifname, ipv4, "255.255.255.0", ipv6);
+  return tun_config_netmask(ifname, ipv4, "255.255.255.0", ipv6, false);
 }
 
-bool tun_config_netmask(const char *ifname, const char *ipv4, const char *ipv4_netmask, const char *ipv6)
+bool tun_config_netmask(const char *ifname, const char *ipv4, const char *ipv4_netmask, const char *ipv6, bool ue_route)
 {
   AssertFatal(ipv4 != NULL || ipv6 != NULL, "need to have IP address, but none given\n");
 
@@ -294,34 +294,38 @@ bool tun_config_netmask(const char *ifname, const char *ipv4, const char *ipv4_n
     return false;
   }
 
-  bool success = true;
-  if (ipv4 != NULL)
+  // no IPv6 address: no IPv6 traffic (e.g., Router Solicitation) from the
+  // kernel. Best effort: the interface works without it (e.g., IPv6 disabled).
+  // Has to precede IFF_UP, which generates the link-local address.
+  if (ipv6 == NULL && !disable_ipv6_addr_gen(ifname))
+    LOG_W(OIP, "%s: IPv6 address generation not disabled, continuing\n", ifname);
+
+  const short flags = tuntap_set_up(ifname, sock_fd);
+  bool success = flags >= 0 && set_if_flags(sock_fd, ifname, (flags | IFF_NOARP | IFF_POINTOPOINT) & ~IFF_MULTICAST);
+
+  // The address makes the interface usable (source address selection, bind()): install the policy routing first, so
+  // no packet from the UE address leaves through another interface. Its route needs the interface up.
+  if (success && ipv4 != NULL && ue_route)
+    setup_ue_ipv4_route(ifname, ipv4);
+
+  if (success && ipv4 != NULL)
     success = setInterfaceParameter(sock_fd, ifname, AF_INET, ipv4, SIOCSIFADDR);
   // set the machine network mask for IPv4
   if (success && ipv4 != NULL)
     success = setInterfaceParameter(sock_fd, ifname, AF_INET, ipv4_netmask, SIOCSIFNETMASK);
 
-  if (ipv6 != NULL) {
+  if (success && ipv6 != NULL) {
     // for setting the IPv6 address, we need an IPv6 socket. For setting IPv4,
     // we need an IPv4 socket. So do all operations using IPv4 socket, except
     // for setting the IPv6
-    int sock_fd = socket(AF_INET6, SOCK_DGRAM, 0);
-    if (sock_fd < 0) {
+    int sock6_fd = socket(AF_INET6, SOCK_DGRAM, 0);
+    if (sock6_fd < 0) {
       LOG_E(UTIL, "Failed creating socket for interface management: %d, %s\n", errno, strerror(errno));
       success = false;
+    } else {
+      success = setInterfaceParameter(sock6_fd, ifname, AF_INET6, ipv6, SIOCSIFADDR);
+      close(sock6_fd);
     }
-    success = success && setInterfaceParameter(sock_fd, ifname, AF_INET6, ipv6, SIOCSIFADDR);
-    close(sock_fd);
-  } else {
-    // no IPv6 address: no IPv6 traffic (e.g., Router Solicitation) from the
-    // kernel. Best effort: the interface works without it (e.g., IPv6 disabled)
-    if (!disable_ipv6_addr_gen(ifname))
-      LOG_W(OIP, "%s: IPv6 address generation not disabled, continuing\n", ifname);
-  }
-
-  if (success) {
-    const short flags = tuntap_set_up(ifname, sock_fd);
-    success = flags >= 0 && set_if_flags(sock_fd, ifname, (flags | IFF_NOARP | IFF_POINTOPOINT) & ~IFF_MULTICAST);
   }
 
   // Note: only the link-local IPv6 address is available at this point.
