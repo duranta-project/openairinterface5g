@@ -922,6 +922,8 @@ typedef struct ngap_pdusession_setup_req_s {
   bool has_ue_ambr;
   ngap_ambr_t ueAggMaxBitRate;
 
+  /* NAS-PDU (optional, UE level) */
+  byte_array_t nas_pdu;
 } ngap_pdusession_setup_req_t;
 
 typedef struct ngap_pdusession_setup_resp_s {
