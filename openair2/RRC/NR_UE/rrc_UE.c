@@ -52,6 +52,50 @@
 #include "openair2/SDAP/nr_sdap/nr_sdap.h"
 #include "openair2/SDAP/nr_sdap/nr_sdap_entity.h"
 
+typedef enum { RECONFIG_OK, RECONFIG_FAIL, RECONFIG_IDLE, RECONFIG_UNSUPPORTED } reconfig_result_t;
+typedef struct {
+  reconfig_result_t res;
+  union {
+    // OK has no struct
+    // RLF has no struct
+    struct {
+      NR_Release_Cause_t cause;
+    } idle;
+    struct {
+      const char *reason;
+    } unsupported;
+  };
+} rcfg_ret_t;
+
+// reconfiguration applied cleanly
+#define RET_RECONFIG_OK do { return (rcfg_ret_t){ .res = RECONFIG_OK,  }; } while (0)
+
+#define RET_RECONFIG_FAILURE(reason) \
+  do { return (rcfg_ret_t) {.res = RECONFIG_FAIL}; } while (0)
+
+#define CHECK_RCFG_RET(eXpR) \
+  do { \
+    rcfg_ret_t R = eXpR; \
+    if (R.res != RECONFIG_OK) \
+      return R; \
+  } while (0)
+
+#define RET_RECONFIG_GOTO_IDLE(cAuSe) \
+  do {                                \
+    return (rcfg_ret_t){              \
+        .res = RECONFIG_IDLE,         \
+        .idle.cause = cAuSe,          \
+    };                                \
+  } while (0)
+
+#define RET_RECONFIG_UNSUPPORTED_FEATURE(reason) \
+  do {                                           \
+    return (rcfg_ret_t){                         \
+        .res = RECONFIG_UNSUPPERTED,             \
+        .unsupported.reason = reason,            \
+    };                                           \
+  } while (0)
+
 static NR_UE_RRC_INST_t *NR_UE_rrc_inst[MAX_NUM_NR_UE_INST] = {0};
 /* NAS Attach request with IMSI */
 static const char nr_nas_attach_req_imsi_dummy_NSA_case[] = {
@@ -1032,17 +1076,16 @@ static void nr_rrc_clear_ho_source(NR_UE_RRC_INST_t *rrc)
   memset(&rrc->ho_source, 0, sizeof(rrc->ho_source));
 }
 
-static void nr_rrc_process_reconfigurationWithSync(NR_UE_RRC_INST_t *rrc,
-                                                   NR_ReconfigurationWithSync_t *reconfigurationWithSync,
-                                                   int gNB_index)
+__attribute__ ((warn_unused_result))
+static rcfg_ret_t nr_rrc_process_reconfigurationWithSync(NR_UE_RRC_INST_t *rrc,
+                                                         NR_ReconfigurationWithSync_t *reconfigurationWithSync,
+                                                         int gNB_index)
 {
   // perform Reconfiguration with sync according to 5.3.5.5.2
   if (!rrc->as_security_activated && !(get_softmodem_params()->phy_test || get_softmodem_params()->do_ra)) {
     // if the AS security is not activated, perform the actions upon going to RRC_IDLE as specified in 5.3.11
     // with the release cause 'other' upon which the procedure ends
-    NR_Release_Cause_t release_cause = OTHER;
-    nr_rrc_going_to_IDLE(rrc, release_cause, NULL);
-    return;
+    RET_RECONFIG_GOTO_IDLE(OTHER);
   }
 
   // Clear neighbor cell lists from measurement objects during handover
@@ -1124,20 +1167,21 @@ static void nr_rrc_process_reconfigurationWithSync(NR_UE_RRC_INST_t *rrc,
     const int copy_result = asn_copy(&asn_DEF_NR_NTN_Config_r17, (void **)&rrc->target_ntncfg, ntncfg);
     AssertFatal(copy_result == 0, "unable to copy NR_NTN_Config_r17_t\n");
   }
+
+  RET_RECONFIG_OK;
 }
 
-static bool nr_rrc_cellgroup_configuration(NR_UE_RRC_INST_t *rrc,
-                                           NR_CellGroupConfig_t *cgConfig,
-                                           int gNB_index,
-                                           bool dedicatedsib1,
-                                           bool *reconf_with_sync_scc)
+__attribute__ ((warn_unused_result))
+static rcfg_ret_t nr_rrc_cellgroup_configuration(NR_UE_RRC_INST_t *rrc,
+                                                 NR_CellGroupConfig_t *cgConfig,
+                                                 int gNB_index,
+                                                 bool dedicatedsib1,
+                                                 bool *reconf_with_sync_scc)
 {
   if (!check_cellgroup_config(cgConfig)) {
-    // if we received a configuration not supported or with some wrong combination
-    // we call the function for RLF (re-establishment if security is activated, going to IDLE otherwise)
-    handle_rlf_detection(rrc);
-    return false;
+    RET_RECONFIG_FAILURE("cellgroup config validity failed");
   }
+
   NR_SpCellConfig_t *spCellConfig = cgConfig->spCellConfig;
   if(spCellConfig) {
     NR_ServingCellConfig_t *spCellConfigDedicated = spCellConfig->spCellConfigDedicated;
@@ -1152,7 +1196,7 @@ static bool nr_rrc_cellgroup_configuration(NR_UE_RRC_INST_t *rrc,
       RRCLOG_I("Processing reconfigurationWithSync\n");
       if (reconf_with_sync_scc)
         *reconf_with_sync_scc = reconfigurationWithSync->spCellConfigCommon != NULL;
-      nr_rrc_process_reconfigurationWithSync(rrc, reconfigurationWithSync, gNB_index);
+      CHECK_RCFG_RET(nr_rrc_process_reconfigurationWithSync(rrc, reconfigurationWithSync, gNB_index));
       // if RRCReconfiguration does not include dedicatedSIB1-Delivery
       // if the active downlink BWP, which is indicated by the firstActiveDownlinkBWP-Id for the target SpCell of the MCG,
       // has a common search space configured by searchSpaceSIB1
@@ -1191,15 +1235,16 @@ static bool nr_rrc_cellgroup_configuration(NR_UE_RRC_INST_t *rrc,
   }
 
   nr_rrc_manage_rlc_bearers(rrc, cgConfig);
-  return true;
+  RET_RECONFIG_OK;
 }
 
-static bool nr_rrc_ue_process_masterCellGroup(NR_UE_RRC_INST_t *rrc,
-                                              OCTET_STRING_t *masterCellGroup,
-                                              long *fullConfig,
-                                              int gNB_index,
-                                              bool dedicatedsib1,
-                                              bool *reconf_with_sync_scc)
+__attribute__ ((warn_unused_result))
+static rcfg_ret_t nr_rrc_ue_process_masterCellGroup(NR_UE_RRC_INST_t *rrc,
+                                                    OCTET_STRING_t *masterCellGroup,
+                                                    long *fullConfig,
+                                                    int gNB_index,
+                                                    bool dedicatedsib1,
+                                                    bool *reconf_with_sync_scc)
 {
   AssertFatal(!fullConfig, "fullConfig not supported yet\n");
   NR_CellGroupConfig_t *cellGroupConfig = NULL;
@@ -1209,19 +1254,13 @@ static bool nr_rrc_ue_process_masterCellGroup(NR_UE_RRC_INST_t *rrc,
                                         (uint8_t *)masterCellGroup->buf,
                                         masterCellGroup->size, 0, 0);
   if ((dec_rval.code != RC_OK) && (dec_rval.consumed == 0)) {
-    RRCLOG_E("CellGroupConfig decode error\n");
-    // if the ASN1 decoding fails for the received CellGroup configuration
-    // we call the function for RLF (re-establishment if security is activated, going to IDLE otherwise)
-    handle_rlf_detection(rrc);
-    return false;
+    RET_RECONFIG_FAILURE("CellGroupConfig decode error");
   }
   if (LOG_DEBUGFLAG(DEBUG_ASN1)) {
     xer_fprint(stdout, &asn_DEF_NR_CellGroupConfig, (const void *) cellGroupConfig);
   }
 
-  bool ret = nr_rrc_cellgroup_configuration(rrc, cellGroupConfig, gNB_index, dedicatedsib1, reconf_with_sync_scc);
-  if (!ret)
-    return false;
+  CHECK_RCFG_RET(nr_rrc_cellgroup_configuration(rrc, cellGroupConfig, gNB_index, dedicatedsib1, reconf_with_sync_scc));
 
   RRCLOG_D("Sending CellGroupConfig to MAC the pointer will be managed by mac\n");
   nr_mac_rrc_message_t rrc_msg = {0};
@@ -1232,10 +1271,11 @@ static bool nr_rrc_ue_process_masterCellGroup(NR_UE_RRC_INST_t *rrc,
   mac_msg->hfn = rrc->current_hfn;
   mac_msg->frame = rrc->current_frame;
   nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
-  return true;
+  RET_RECONFIG_OK;
 }
 
-static bool nr_rrc_process_reconfiguration_v1530(NR_UE_RRC_INST_t *rrc, NR_RRCReconfiguration_v1530_IEs_t *rec_1530, int gNB_index)
+__attribute__ ((warn_unused_result))
+static rcfg_ret_t nr_rrc_process_reconfiguration_v1530(NR_UE_RRC_INST_t *rrc, NR_RRCReconfiguration_v1530_IEs_t *rec_1530, int gNB_index, bool *dedicatedsib1_out)
 {
   if (rec_1530->fullConfig) {
     // TODO perform the full configuration procedure as specified in 5.3.5.11 of 331
@@ -1244,15 +1284,14 @@ static bool nr_rrc_process_reconfiguration_v1530(NR_UE_RRC_INST_t *rrc, NR_RRCRe
 
   bool reconf_with_sync_scc = false;
   const bool dedicatedsib1 = rec_1530->dedicatedSIB1_Delivery != NULL;
+  *dedicatedsib1_out = dedicatedsib1;
   if (rec_1530->masterCellGroup) {
-    bool ret = nr_rrc_ue_process_masterCellGroup(rrc,
-                                                 rec_1530->masterCellGroup,
-                                                 rec_1530->fullConfig,
-                                                 gNB_index,
-                                                 dedicatedsib1,
-                                                 &reconf_with_sync_scc);
-    if (!ret)
-      return false;
+    CHECK_RCFG_RET(nr_rrc_ue_process_masterCellGroup(rrc,
+                                                     rec_1530->masterCellGroup,
+                                                     rec_1530->fullConfig,
+                                                     gNB_index,
+                                                     dedicatedsib1,
+                                                     &reconf_with_sync_scc));
   }
   if (rec_1530->masterKeyUpdate) {
     as_security_key_update(rrc, rec_1530->masterKeyUpdate);
@@ -1326,7 +1365,7 @@ static bool nr_rrc_process_reconfiguration_v1530(NR_UE_RRC_INST_t *rrc, NR_RRCRe
       }
     }
   }
-  return dedicatedsib1;
+  RET_RECONFIG_OK;
 }
 
 static void handle_meas_reporting_remove(rrcPerNB_t *rrc, int id, NR_UE_Timers_Constants_t *timers)
@@ -1814,7 +1853,8 @@ static void nr_rrc_ue_process_measConfig(rrcPerNB_t *rrc,
   }
 }
 
-static void nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_index, NR_RRCReconfiguration_t *reconfiguration)
+__attribute__ ((warn_unused_result))
+static rcfg_ret_t nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_index, NR_RRCReconfiguration_t *reconfiguration)
 {
   rrcPerNB_t *rrcNB = rrc->perNB + gNB_index;
 
@@ -1824,7 +1864,7 @@ static void nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_
 
       bool dedicatedsib1 = false;
       if (ie->nonCriticalExtension)
-        dedicatedsib1 = nr_rrc_process_reconfiguration_v1530(rrc, ie->nonCriticalExtension, gNB_index);
+        CHECK_RCFG_RET(nr_rrc_process_reconfiguration_v1530(rrc, ie->nonCriticalExtension, gNB_index, &dedicatedsib1));
       if (rrc->ho_source.valid)
         rrc->ho_source.meas_config = ie->measConfig != NULL;
 
@@ -1854,15 +1894,12 @@ static void nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_
           RRCLOG_E("NR_CellGroupConfig decode error, size: %ld\n", ie->secondaryCellGroup->size);
           // free the memory
           SEQUENCE_free(&asn_DEF_NR_CellGroupConfig, (void *)cellGroupConfig, 1);
-          // if the ASN1 decoding fails for the received CellGroup configuration
-          // we call the function for RLF (re-establishment if security is activated, going to IDLE otherwise)
-          handle_rlf_detection(rrc);
+          RET_RECONFIG_FAILURE("NR_CellGroupConfig decode error");
         } else {
           if (LOG_DEBUGFLAG(DEBUG_ASN1))
             xer_fprint(stdout, &asn_DEF_NR_CellGroupConfig, (const void *) cellGroupConfig);
 
-          bool ret = nr_rrc_cellgroup_configuration(rrc, cellGroupConfig, gNB_index, dedicatedsib1, NULL);
-          AssertFatal(ret, "CellGroup has wrong configuration for the UE. Unexpected\n");
+          CHECK_RCFG_RET(nr_rrc_cellgroup_configuration(rrc, cellGroupConfig, gNB_index, dedicatedsib1, NULL));
           AssertFatal(!IS_SA_MODE(get_softmodem_params()), "secondaryCellGroup only used in NSA for now\n");
           nr_mac_rrc_message_t rrc_msg = {0};
           rrc_msg.payload_type = NR_MAC_RRC_CONFIG_CG;
@@ -1898,7 +1935,7 @@ static void nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_
     default:
       break;
   }
-  return;
+  RET_RECONFIG_OK;
 }
 
 void process_nsa_message(NR_UE_RRC_INST_t *rrc, nsa_message_t nsa_message_type, void *message, int msg_len)
@@ -1917,8 +1954,10 @@ void process_nsa_message(NR_UE_RRC_INST_t *rrc, nsa_message_t nsa_message_type, 
         SEQUENCE_free(&asn_DEF_NR_RRCReconfiguration, RRCReconfiguration, 1);
         return;
       }
-      nr_rrc_ue_process_rrcReconfiguration(rrc, 0, RRCReconfiguration);
+      rcfg_ret_t ret = nr_rrc_ue_process_rrcReconfiguration(rrc, 0, RRCReconfiguration);
       ASN_STRUCT_FREE(asn_DEF_NR_RRCReconfiguration, RRCReconfiguration);
+      if (ret.res != RECONFIG_OK)
+        LOG_E(NR_RRC, "Reconfiguration failed, no error handling implemented\n");
     }
     break;
 
@@ -2503,7 +2542,8 @@ static void nr_rrc_rrcsetup_fallback(NR_UE_RRC_INST_t *rrc)
   // TODO not implemented yet
 }
 
-static void nr_rrc_process_rrcsetup(NR_UE_RRC_INST_t *rrc, const NR_RRCSetup_t *rrcSetup)
+__attribute__ ((warn_unused_result))
+static rcfg_ret_t nr_rrc_process_rrcsetup(NR_UE_RRC_INST_t *rrc, const NR_RRCSetup_t *rrcSetup)
 {
   // if the RRCSetup is received in response to an RRCReestablishmentRequest
   // or RRCResumeRequest or RRCResumeRequest1
@@ -2511,9 +2551,8 @@ static void nr_rrc_process_rrcsetup(NR_UE_RRC_INST_t *rrc, const NR_RRCSetup_t *
     nr_rrc_rrcsetup_fallback(rrc);
 
   // perform the cell group configuration procedure in accordance with the received masterCellGroup
-  bool ret = nr_rrc_ue_process_masterCellGroup(rrc, &rrcSetup->criticalExtensions.choice.rrcSetup->masterCellGroup, NULL, 0, false, NULL);
-  if (!ret)
-    return;
+  CHECK_RCFG_RET(nr_rrc_ue_process_masterCellGroup(rrc, &rrcSetup->criticalExtensions.choice.rrcSetup->masterCellGroup, NULL, 0, false, NULL));
+
   // perform the radio bearer configuration procedure in accordance with the received radioBearerConfig
   nr_rrc_ue_process_RadioBearerConfig(rrc, &rrcSetup->criticalExtensions.choice.rrcSetup->radioBearerConfig);
 
@@ -2547,6 +2586,7 @@ static void nr_rrc_process_rrcsetup(NR_UE_RRC_INST_t *rrc, const NR_RRCSetup_t *
   // set the content of RRCSetupComplete message
   // TODO procedues described in 5.3.3.4 seems more complex than what we actualy do
   rrc_ue_generate_RRCSetupComplete(rrc, rrcSetup->rrc_TransactionIdentifier);
+  RET_RECONFIG_OK;
 }
 
 static void nr_rrc_process_rrcreject(NR_UE_RRC_INST_t *rrc, const NR_RRCReject_t *rrcReject)
@@ -2618,11 +2658,20 @@ static int8_t nr_rrc_ue_decode_ccch(NR_UE_RRC_INST_t *rrc, const NRRrcMacCcchDat
          rval = 0;
          break;
 
-       case NR_DL_CCCH_MessageType__c1_PR_rrcSetup:
+       case NR_DL_CCCH_MessageType__c1_PR_rrcSetup: {
          RRCLOG_I("[RAPROC] Logical Channel DL-CCCH (SRB0), Received NR_RRCSetup\n");
-         nr_rrc_process_rrcsetup(rrc, dl_ccch_msg->message.choice.c1->choice.rrcSetup);
+         rcfg_ret_t ret = nr_rrc_process_rrcsetup(rrc, dl_ccch_msg->message.choice.c1->choice.rrcSetup);
+         if (ret.res == RECONFIG_FAIL)
+           handle_rlf_detection(rrc);
+         else if (ret.res == RECONFIG_IDLE)
+           nr_rrc_going_to_IDLE(rrc, ret.idle.cause, NULL);
+         else if (ret.res == RECONFIG_UNSUPPORTED) {
+           RRCLOG_W("could not apply reconfig, unsupported: %s\n", ret.unsupported.reason);
+           nr_rrc_going_to_IDLE(rrc, OTHER, NULL);
+         } else if (ret.res != RECONFIG_OK)
+           RRCLOG_E("RRC Setup failed");
          rval = 0;
-         break;
+         } break;
 
        default:
          RRCLOG_E("Unknown message\n");
@@ -3059,8 +3108,18 @@ static int nr_rrc_ue_decode_dcch(NR_UE_RRC_INST_t *rrc,
             }
             rrc->reconfig_after_reestab = false;
           }
-          nr_rrc_ue_process_rrcReconfiguration(rrc, gNB_indexP, c1->choice.rrcReconfiguration);
-          nr_rrc_ue_generate_RRCReconfigurationComplete(rrc, Srb_id, c1->choice.rrcReconfiguration->rrc_TransactionIdentifier);
+          rcfg_ret_t ret = nr_rrc_ue_process_rrcReconfiguration(rrc, gNB_indexP, c1->choice.rrcReconfiguration);
+          if (ret.res == RECONFIG_FAIL)
+            handle_rlf_detection(rrc);
+          else if (ret.res == RECONFIG_IDLE)
+            nr_rrc_going_to_IDLE(rrc, ret.idle.cause, NULL);
+          else if (ret.res == RECONFIG_UNSUPPORTED) {
+            RRCLOG_W("could not apply reconfig, unsupported: %s\n", ret.unsupported.reason);
+            nr_rrc_going_to_IDLE(rrc, OTHER, NULL);
+          } else if (ret.res == RECONFIG_OK)
+            nr_rrc_ue_generate_RRCReconfigurationComplete(rrc, Srb_id, c1->choice.rrcReconfiguration->rrc_TransactionIdentifier);
+          else
+            RRCLOG_E("rrcReconfiguration failed\n");
         } break;
 
         case NR_DL_DCCH_MessageType__c1_PR_rrcResume:
