@@ -1910,7 +1910,7 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
     vrb_map[bwp_info.bwpStart + rb + rbStart] |= msg2_mask;
   }
 
-  // In CFRA: in Msg3 handling, will unconditionally mark succeeded
+  // In CFRA: Msg3 handling marks RA succeeded unless the PUSCH is DTX
   ra->ra_state = nrRA_WAIT_Msg3;
   return false;
 }
