@@ -364,6 +364,7 @@ void trigger_bearer_setup(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, uint64_t ueAggMax
 {
   if (ueAggMaxBitRateDownlink == UINT64_MAX) {
     LOG_E(NR_RRC, "UE %d: UE aggregate maximum bitrate must be known by the NG-RAN node\n", UE->rrc_ue_id);
+    rrc_forward_ue_nas_message(rrc, UE); // no RRCReconfiguration follows
     return;
   }
   AssertFatal(UE->as_security_active, "logic bug: security should be active when activating DRBs\n");
@@ -687,6 +688,15 @@ static void set_UE_security_algos(const gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, con
                integrityProtAlgorithm);
 }
 
+static void send_nas_non_delivery_ind(instance_t instance, uint32_t ue_id, byte_array_t nas_pdu)
+{
+  MessageDef *ind = itti_alloc_new_message(TASK_RRC_GNB, 0, NGAP_NAS_NON_DELIVERY_IND);
+  ngap_nas_non_delivery_ind_t *nas = &NGAP_NAS_NON_DELIVERY_IND(ind);
+  nas->gNB_ue_ngap_id = ue_id;
+  nas->nas_pdu = nas_pdu;
+  itti_send_msg_to_task(TASK_NGAP, instance, ind);
+}
+
 //------------------------------------------------------------------------------
 int rrc_gNB_process_NGAP_DOWNLINK_NAS(MessageDef *msg_p, instance_t instance)
 //------------------------------------------------------------------------------
@@ -697,14 +707,8 @@ int rrc_gNB_process_NGAP_DOWNLINK_NAS(MessageDef *msg_p, instance_t instance)
 
   if (ue_context_p == NULL) {
     /* Can not associate this message to an UE index, send a failure to NGAP and discard it! */
-    MessageDef *msg_fail_p;
     LOG_W(NR_RRC, "[gNB %ld] In NGAP_DOWNLINK_NAS: unknown UE from NGAP ids (%u)\n", instance, req->gNB_ue_ngap_id);
-    msg_fail_p = itti_alloc_new_message(TASK_RRC_GNB, 0, NGAP_NAS_NON_DELIVERY_IND);
-    ngap_nas_non_delivery_ind_t *msg = &NGAP_NAS_NON_DELIVERY_IND(msg_fail_p);
-    msg->gNB_ue_ngap_id = req->gNB_ue_ngap_id;
-    msg->nas_pdu = req->nas_pdu;
-    // TODO add failure cause when defined!
-    itti_send_msg_to_task(TASK_NGAP, instance, msg_fail_p);
+    send_nas_non_delivery_ind(instance, req->gNB_ue_ngap_id, req->nas_pdu);
     return (-1);
   }
 
@@ -714,8 +718,8 @@ int rrc_gNB_process_NGAP_DOWNLINK_NAS(MessageDef *msg_p, instance_t instance)
     UE->ambr.dl_br = req->ue_ambr.br_dl;
     UE->ambr.ul_br = req->ue_ambr.br_ul;
   }
-  UE->nas_pdu = req->nas_pdu;
-  rrc_forward_ue_nas_message(rrc, UE);
+  // send it directly: UE->nas_pdu can hold a NAS PDU that waits for the RRCReconfiguration
+  rrc_send_dl_information_transfer(rrc, UE, &req->nas_pdu);
   return 0;
 }
 
@@ -811,31 +815,27 @@ void rrc_gNB_process_NGAP_PDUSESSION_SETUP_REQ(MessageDef *msg_p, instance_t ins
   ngap_pdusession_setup_req_t* msg=&NGAP_PDUSESSION_SETUP_REQ(msg_p);
   rrc_gNB_ue_context_t *ue_context_p = rrc_gNB_get_ue_context(rrc, msg->gNB_ue_ngap_id);
   // Reject PDU Session Resource setup if no UE context is found
-  if (ue_context_p == NULL) {
+  if (ue_context_p == NULL || ue_context_p->ue_context.rrc_ue_id != msg->gNB_ue_ngap_id) {
     LOG_W(NR_RRC,
           "[gNB %ld] In NGAP_PDUSESSION_SETUP_REQ: no UE context found from UE NGAP ID (%u)\n",
           instance,
           msg->gNB_ue_ngap_id);
     ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_UNKNOWN_LOCAL_UE_NGAP_ID};
     send_ngap_pdu_session_setup_resp_fail(instance, msg, cause);
-    free_byte_array(msg->nas_pdu);
+    if (msg->nas_pdu.len > 0)
+      send_nas_non_delivery_ind(instance, msg->gNB_ue_ngap_id, msg->nas_pdu);
     return;
   }
 
   gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
   LOG_I(NR_RRC, "UE %d: received PDU Session Resource Setup Request\n", UE->rrc_ue_id);
-  // TS 38.413 8.2.1.2: pass the UE-level NAS-PDU to the UE, in the RRCReconfiguration, or in a DL Information
-  // Transfer if the request fails
-  if (msg->nas_pdu.len > 0)
-    UE->nas_pdu = msg->nas_pdu;
 
-  // Reject PDU Session Resource setup if gNB_ue_ngap_id is not matching
-  if (UE->rrc_ue_id != msg->gNB_ue_ngap_id) {
-    LOG_W(NR_RRC, "[gNB %ld] In NGAP_PDUSESSION_SETUP_REQ: unknown UE NGAP ID (%u)\n", instance, msg->gNB_ue_ngap_id);
-    ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_UNKNOWN_LOCAL_UE_NGAP_ID};
-    send_ngap_pdu_session_setup_resp_fail(instance, msg, cause);
-    rrc_forward_ue_nas_message(rrc, UE);
-    return;
+  // TS 38.413 8.2.1.2: pass the UE-level NAS-PDU to the UE. Keep it for the RRCReconfiguration, so that the UE gets
+  // it together with the DRBs (e.g. a Service Accept). If the RRC rejects the request, or the bearer setup cannot
+  // start or fails, send it in a DL Information Transfer.
+  if (msg->nas_pdu.len > 0) {
+    rrc_forward_ue_nas_message(rrc, UE); // do not overwrite a NAS PDU that still waits
+    UE->nas_pdu = msg->nas_pdu;
   }
 
   // Reject PDU Session Resource setup if there is no security context active

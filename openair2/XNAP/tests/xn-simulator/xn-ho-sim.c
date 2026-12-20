@@ -307,6 +307,7 @@ static void process_initial_context_setup(instance_t inst, ngap_initial_context_
 
 static void process_pdusession_setup(instance_t inst, ngap_pdusession_setup_req_t *req)
 {
+  forward_downlink_nas(req->nas_pdu.buf, req->nas_pdu.len);
   for (int i = 0; i < req->nb_pdusessions_tosetup; i++)
     forward_downlink_nas(req->pdusession[i].nas_pdu.buf, req->pdusession[i].nas_pdu.len);
 

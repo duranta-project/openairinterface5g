@@ -497,6 +497,7 @@ int ngap_gNB_nas_non_delivery_ind(instance_t instance,
     /* The context for this gNB ue ngap id doesn't exist in the map of gNB UEs */
     NGAP_WARN("Failed to find ue context associated with gNB ue ngap id: %08x\n",
               ngap_nas_non_delivery_ind->gNB_ue_ngap_id);
+    free_byte_array(ngap_nas_non_delivery_ind->nas_pdu);
     return -1;
   }
 

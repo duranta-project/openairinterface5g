@@ -2068,18 +2068,17 @@ static void handle_rrcReestablishmentComplete(gNB_RRC_INST *rrc,
  *        the NG-RAN node shall pass it transparently towards the UE.
  *        - 8.6.2: The NAS-PDU IE contains an AMF–UE message that is transferred without interpretation in the NG-RAN node.
  */
-void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
+void rrc_send_dl_information_transfer(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, byte_array_t *nas)
 {
-  if (UE->nas_pdu.buf == NULL || UE->nas_pdu.len == 0)
-    return; // no problem: the UE will re-request a NAS PDU
+  if (nas->buf == NULL || nas->len == 0)
+    return;
 
-  LOG_UE_DL_EVENT(UE, "Send DL Information Transfer [%ld bytes]\n", UE->nas_pdu.len);
+  LOG_UE_DL_EVENT(UE, "Send DL Information Transfer [%ld bytes]\n", nas->len);
 
   unsigned int xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
-  byte_array_t msg = do_NR_DLInformationTransfer(xid, UE->nas_pdu.len, UE->nas_pdu.buf);
+  byte_array_t msg = do_NR_DLInformationTransfer(xid, nas->len, nas->buf);
   /* do_NR_DLInformationTransfer() takes ownership of the NAS buffer */
-  UE->nas_pdu.buf = NULL;
-  UE->nas_pdu.len = 0;
+  *nas = (byte_array_t){0};
   if (msg.buf == NULL || msg.len <= 0) {
     LOG_E(NR_RRC, "UE %d: failed to encode DLInformationTransfer\n", UE->rrc_ue_id);
     return;
@@ -2089,6 +2088,11 @@ void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
   const uint32_t msg_id = NR_DL_DCCH_MessageType__c1_PR_dlInformationTransfer;
   nr_rrc_transfer_protected_rrc_message(rrc, UE, srb_id, msg_id, msg.buf, msg.len);
   free_byte_array(msg);
+}
+
+void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
+{
+  rrc_send_dl_information_transfer(rrc, UE, &UE->nas_pdu);
 }
 
 static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const NR_UECapabilityInformation_t *ue_cap_info)
@@ -3598,6 +3602,9 @@ void rrc_gNB_process_e1_bearer_context_setup_failure(e1ap_bearer_context_setup_f
         msg->gNB_cu_cp_ue_id,
         msg->cause.type,
         msg->cause.value);
+  rrc_gNB_ue_context_t *ue_context_p = rrc_gNB_get_ue_context(RC.nrrrc[0], msg->gNB_cu_cp_ue_id);
+  if (ue_context_p != NULL) // no RRCReconfiguration follows: send a waiting NAS PDU (e.g. a Service Accept) now
+    rrc_forward_ue_nas_message(RC.nrrrc[0], &ue_context_p->ue_context);
 }
 
 /**
