@@ -257,7 +257,7 @@ int ngap_gNB_pdusession_modify_resp(instance_t instance, ngap_pdusession_modify_
 
       NGAP_PDUSessionResourceModifyUnsuccessfulTransfer_t pdusessionTransfer = {0};
 
-      encode_ngap_cause(&pdusessionTransfer.cause, &pdusession_modify_resp_p->pdusessions_failed[i].cause);
+      pdusessionTransfer.cause = encode_ngap_cause(&pdusession_modify_resp_p->pdusessions_failed[i].cause);
 
       void *buf = NULL;
       ssize_t encoded =
@@ -479,7 +479,7 @@ int ngap_gNB_pdusession_resource_notify(instance_t instance, ngap_pdusession_res
       item->pDUSessionID = released->pdu_session_id;
 
       NGAP_PDUSessionResourceNotifyReleasedTransfer_t notifyTransfer = {0};
-      encode_ngap_cause(&notifyTransfer.cause, &released->cause);
+      notifyTransfer.cause = encode_ngap_cause(&released->cause);
       asn_encode_to_new_buffer_result_t res = asn_encode_to_new_buffer(NULL,
                                                                        ATS_ALIGNED_CANONICAL_PER,
                                                                        &asn_DEF_NGAP_PDUSessionResourceNotifyReleasedTransfer,

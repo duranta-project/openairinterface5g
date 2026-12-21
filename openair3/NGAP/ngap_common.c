@@ -34,32 +34,33 @@ void bitstring_to_tnl(transport_layer_addr_t *out, const BIT_STRING_t in)
   }
 }
 
-void encode_ngap_cause(NGAP_Cause_t *out, const ngap_cause_t *in)
+NGAP_Cause_t encode_ngap_cause(const ngap_cause_t *in)
 {
+  NGAP_Cause_t out = {0};
   switch (in->type) {
     case NGAP_CAUSE_RADIO_NETWORK:
-      out->present = NGAP_Cause_PR_radioNetwork;
-      out->choice.radioNetwork = in->value;
+      out.present = NGAP_Cause_PR_radioNetwork;
+      out.choice.radioNetwork = in->value;
       break;
 
     case NGAP_CAUSE_TRANSPORT:
-      out->present = NGAP_Cause_PR_transport;
-      out->choice.transport = in->value;
+      out.present = NGAP_Cause_PR_transport;
+      out.choice.transport = in->value;
       break;
 
     case NGAP_CAUSE_NAS:
-      out->present = NGAP_Cause_PR_nas;
-      out->choice.nas = in->value;
+      out.present = NGAP_Cause_PR_nas;
+      out.choice.nas = in->value;
       break;
 
     case NGAP_CAUSE_PROTOCOL:
-      out->present = NGAP_Cause_PR_protocol;
-      out->choice.protocol = in->value;
+      out.present = NGAP_Cause_PR_protocol;
+      out.choice.protocol = in->value;
       break;
 
     case NGAP_CAUSE_MISC:
-      out->present = NGAP_Cause_PR_misc;
-      out->choice.misc = in->value;
+      out.present = NGAP_Cause_PR_misc;
+      out.choice.misc = in->value;
       break;
 
     case NGAP_CAUSE_NOTHING:
@@ -67,43 +68,46 @@ void encode_ngap_cause(NGAP_Cause_t *out, const ngap_cause_t *in)
       AssertFatal(false, "Unknown failure cause %d\n", in->type);
       break;
   }
+  return out;
 }
 
-ngap_cause_t decode_ngap_cause(const NGAP_Cause_t *in)
+bool decode_ngap_cause(const NGAP_Cause_t *in, ngap_cause_t *out)
 {
-  ngap_cause_t out = {0};
+  ngap_cause_t zero = {0};
+  *out = zero;
   switch (in->present) {
     case NGAP_Cause_PR_radioNetwork:
-      out.type = NGAP_CAUSE_RADIO_NETWORK;
-      out.value = in->choice.radioNetwork;
+      out->value = in->choice.radioNetwork;
+      out->type = NGAP_CAUSE_RADIO_NETWORK;
       break;
 
     case NGAP_Cause_PR_transport:
-      out.type = NGAP_CAUSE_TRANSPORT;
-      out.value = in->choice.transport;
+      out->value = in->choice.transport;
+      out->type = NGAP_CAUSE_TRANSPORT;
       break;
 
     case NGAP_Cause_PR_nas:
-      out.type = NGAP_CAUSE_NAS;
-      out.value = in->choice.nas;
+      out->value = in->choice.nas;
+      out->type = NGAP_CAUSE_NAS;
       break;
 
     case NGAP_Cause_PR_protocol:
-      out.type = NGAP_CAUSE_PROTOCOL;
-      out.value = in->choice.protocol;
+      out->value = in->choice.protocol;
+      out->type = NGAP_CAUSE_PROTOCOL;
       break;
 
     case NGAP_Cause_PR_misc:
-      out.type = NGAP_CAUSE_MISC;
-      out.value = in->choice.misc;
+      out->value = in->choice.misc;
+      out->type = NGAP_CAUSE_MISC;
       break;
 
+    case NGAP_Cause_PR_NOTHING:
+    case NGAP_Cause_PR_choice_Extensions:
     default:
-      out.type = NGAP_CAUSE_NOTHING;
       NGAP_ERROR("Unknown failure cause %d\n", in->present);
-      break;
+      return false;
   }
-  return out;
+  return true;
 }
 
 const char *ngap_cause_to_string(const ngap_cause_t *cause)
@@ -425,7 +429,7 @@ byte_array_t encode_ngap_pdusession_setup_unsuccessful_transfer(const ngap_cause
   NGAP_PDUSessionResourceSetupUnsuccessfulTransfer_t transfer = {0};
   byte_array_t out = {0};
 
-  encode_ngap_cause(&transfer.cause, cause);
+  transfer.cause = encode_ngap_cause(cause);
 
   void *buf = NULL;
   ssize_t encoded = aper_encode_to_new_buffer(&asn_DEF_NGAP_PDUSessionResourceSetupUnsuccessfulTransfer, NULL, &transfer, &buf);

@@ -209,7 +209,7 @@ int ngap_ue_context_release_req(instance_t instance,
     ie->criticality = NGAP_Criticality_ignore;
     ie->value.present = NGAP_UEContextReleaseRequest_IEs__value_PR_Cause;
     DevAssert(ue_release_req_p->cause.type <= NGAP_CAUSE_MISC);
-    encode_ngap_cause(&ie->value.choice.Cause, &ue_release_req_p->cause);
+    ie->value.choice.Cause = encode_ngap_cause(&ue_release_req_p->cause);
   }
 
   if (ngap_gNB_encode_pdu(&pdu, &buffer, &length) < 0) {
