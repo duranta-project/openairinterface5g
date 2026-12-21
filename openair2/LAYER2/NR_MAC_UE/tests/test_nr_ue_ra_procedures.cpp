@@ -16,10 +16,11 @@ softmodem_params_t *get_softmodem_params(void)
 {
   return &softmodem_params;
 }
-void nr_mac_rrc_ra_ind(const module_id_t mod_id, bool success)
+void nr_mac_rrc_ra_ind(const module_id_t mod_id, bool success, int rnti)
 {
   UNUSED(mod_id);
   UNUSED(success);
+  UNUSED(rnti);
 }
 void nr_mac_rrc_msg3_ind(const module_id_t mod_id, const int rnti, bool prepare_payload)
 {

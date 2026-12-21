@@ -3502,6 +3502,9 @@ void *rrc_nrue(void *notUsed)
 
   case NR_RRC_MAC_RA_IND:
     RRCLOG_D("Received %s: RA %s\n", ITTI_MSG_NAME(msg_p), NR_RRC_MAC_RA_IND(msg_p).RA_succeeded ? "successful" : "failed");
+    // the C-RNTI of a 2-step RA is only known at the successRAR
+    if (NR_RRC_MAC_RA_IND(msg_p).RA_succeeded)
+      rrc->rnti = NR_RRC_MAC_RA_IND(msg_p).rnti;
     nr_rrc_handle_ra_indication(rrc, NR_RRC_MAC_RA_IND(msg_p).RA_succeeded, NR_RRC_MAC_RA_IND(msg_p).gnb_index);
     break;
 

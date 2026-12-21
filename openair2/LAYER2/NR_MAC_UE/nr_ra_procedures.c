@@ -1041,7 +1041,7 @@ void nr_ra_succeeded(NR_UE_MAC_INST_t *mac, const frame_t frame, const int slot)
   ra->ra_state = nrRA_SUCCEEDED;
   mac->state = UE_CONNECTED;
   free_and_zero(ra->Msg3_buffer);
-  nr_mac_rrc_ra_ind(mac->ue_id, true);
+  nr_mac_rrc_ra_ind(mac->ue_id, true, mac->crnti);
 }
 
 void nr_ra_backoff_setting(RA_config_t *ra)
@@ -1069,7 +1069,7 @@ void nr_ra_contention_resolution_failed(NR_UE_MAC_INST_t *mac)
   prach_resources->preamble_tx_counter++;
   if (prach_resources->preamble_tx_counter == ra->preambleTransMax + 1) {
     // indicate a Random Access problem to upper layers
-    nr_mac_rrc_ra_ind(mac->ue_id, false);
+    nr_mac_rrc_ra_ind(mac->ue_id, false, 0);
   } else {
     // TODO handle msgA-TransMax (go back to 4-step if the threshold is reached)
     // starting backoff time
@@ -1092,7 +1092,7 @@ void nr_rar_not_successful(NR_UE_MAC_INST_t *mac)
     // TODO to be verified, this means SA if I'm not mistaken
     if (IS_SA_MODE(get_softmodem_params())) {
       // indicate a Random Access problem to upper layers
-      nr_mac_rrc_ra_ind(mac->ue_id, false);
+      nr_mac_rrc_ra_ind(mac->ue_id, false, 0);
     } else {
       // if the Random Access Preamble is transmitted on an SCell:
       // consider the Random Access procedure unsuccessfully completed.
