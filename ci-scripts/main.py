@@ -24,6 +24,7 @@ from cls_ci_helper import TestCaseCtx, branchToImageTag
 import ran
 import cls_cmd
 import cls_oai_html
+import cls_oai_json
 import args_parse
 
 
@@ -33,6 +34,7 @@ import args_parse
 import sys		# arg
 import time		# sleep
 import os
+from datetime import datetime, timezone
 import lxml.etree as ET
 from collections import namedtuple
 import logging
@@ -241,11 +243,12 @@ def ShowTestID(ctx, desc, file, line):
 
 def run_tests(g_ctx, logPath, HTML, all_tests, filename):
 	task_set_succeeded = True
+	kpis = []
 	for index, test in enumerate(all_tests, start=1):
 		if test_runner_abort:
 			task_set_succeeded = False
 		test_case_idx = f"{index:06d}"
-		ctx = TestCaseCtx(int(test_case_idx), logPath, g_ctx)
+		ctx = TestCaseCtx(int(test_case_idx), logPath, g_ctx, [])
 		desc = test.findtext('desc')
 		node = test.findtext('node') if not force_local else 'localhost'
 		always_exec = test.findtext('always_exec') in ['True', 'true', 'Yes', 'yes']
@@ -273,8 +276,11 @@ def run_tests(g_ctx, logPath, HTML, all_tests, filename):
 			logging.error(f'while running CI, an exception occurred:\n{s}')
 			HTML.CreateHtmlTestRowQueue("N/A", 'KO', [f"CI test code encountered an exception:\n{s}"])
 			task_set_succeeded = False
-			continue
-	return task_set_succeeded
+		now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+		for kpi in ctx.kpis:
+			kpi.update(time=now, xml=filename, test_idx=test_case_idx, desc=desc)
+		kpis += ctx.kpis
+	return task_set_succeeded, kpis
 
 #-----------------------------------------------------------
 # MAIN PART
@@ -316,6 +322,7 @@ if __name__ == "__main__":
 	signal.signal(signal.SIGINT, receive_signal)
 
 	final_status = True
+	kpis = []
 	for i, xml in enumerate(test_xmls):
 		logging.info('\u001B[1m----------------------------------------\u001B[0m')
 		logging.info(f'\u001B[1m {xml}\u001B[0m')
@@ -328,7 +335,8 @@ if __name__ == "__main__":
 		HTML.CreateHtmlTabHeader(xml.filename, i)
 		HTML.startTime=int(round(time.time() * 1000))
 
-		success = run_tests(g_ctx, xml.logPath, HTML, all_tests, xml.filename)
+		success, xml_kpis = run_tests(g_ctx, xml.logPath, HTML, all_tests, xml.filename)
+		kpis += xml_kpis
 
 		if not success:
 			logging.error(f'\u001B[1;37;41mScenario {xml.filename} failed\u001B[0m')
@@ -339,5 +347,6 @@ if __name__ == "__main__":
 			HTML.CreateHtmlTabFooter(True, i)
 
 	HTML.CreateHtmlFooter(final_status)
+	cls_oai_json.WriteKpis('kpi.jsonl', g_ctx, kpis)
 	ret = 0 if final_status else 1
 	sys.exit(ret)

@@ -26,9 +26,10 @@ class TestCaseCtx(NamedTuple):
     test_idx: int
     logPath: str
     g: GlobalTestCtx
+    kpis: list # filled by the test action, see cls_oai_json.py
 
     def Default(logPath, g=None):
-        return TestCaseCtx(112233, logPath, g if g is not None else GlobalTestCtx.Default())
+        return TestCaseCtx(112233, logPath, g if g is not None else GlobalTestCtx.Default(), [])
     def baseFilename(self):
         # typically, the test ID is of form 001234 (6 digits)
         return f"{self.logPath}/{self.test_idx:06d}"
