@@ -1893,6 +1893,29 @@ void rrc_gNB_send_NGAP_PDUSESSION_RELEASE_RESPONSE(gNB_RRC_INST *rrc, gNB_RRC_UE
     rrc_gNB_cleanup_srb2_only_connected(rrc, UE);
 }
 
+/** @brief Answer a PDU Session Resource Release Command at once, for sessions with no bearer to release
+ * (unknown PDU session IDs, sessions without DRB, UE without CU-UP): no RRC procedure follows, so list
+ * the sessions as released, remove them from the UE context, and pass the NAS-PDU to the UE */
+static void rrc_gNB_release_pdusessions_now(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, int n, const int *ids)
+{
+  MessageDef *msg_p = itti_alloc_new_message(TASK_RRC_GNB, rrc->module_id, NGAP_PDUSESSION_RELEASE_RESPONSE);
+  ngap_pdusession_release_resp_t *resp = &NGAP_PDUSESSION_RELEASE_RESPONSE(msg_p);
+  resp->gNB_ue_ngap_id = UE->rrc_ue_id;
+  DevAssert(n <= NR_MAX_NB_PDU_SESSIONS);
+  for (int i = 0; i < n; ++i) {
+    resp->pdusession_release[i].pdusession_id = ids[i];
+    if (find_pduSession(&UE->pduSessions, ids[i]))
+      rm_pduSession(&UE->pduSessions, &UE->drbs, ids[i]);
+  }
+  resp->nb_of_pdusessions_released = n;
+  LOG_I(NR_RRC,
+        "NGAP PDUSESSION RELEASE RESPONSE: rrc_ue_id %u release_pdu_sessions %d (no bearer to release)\n",
+        resp->gNB_ue_ngap_id,
+        n);
+  itti_send_msg_to_task(TASK_NGAP, rrc->module_id, msg_p);
+  rrc_forward_ue_nas_message(rrc, UE);
+}
+
 /** @brief Process NG PDU Session Resource Release command (8.2.2 of 3GPP TS 38.413)
  * upon reception the NG-RAN node shall execute the release of the requested PDU sessions.
  * For each PDU session to be released the NG-RAN node shall release the corresponding
@@ -1916,10 +1939,14 @@ int rrc_gNB_process_NGAP_PDUSESSION_RELEASE_COMMAND(ngap_pdusession_release_comm
   if (cmd->nb_pdusessions_torelease > 0) {
     req.pduSessionRem = calloc_or_fail(cmd->nb_pdusessions_torelease, sizeof(*req.pduSessionRem));
   }
+  /* PDU session IDs that the gNB does not know: nothing to release, report them as released */
+  int unknown[NR_MAX_NB_PDU_SESSIONS];
+  int n_unknown = 0;
   for (int pdusession = 0; pdusession < cmd->nb_pdusessions_torelease; pdusession++) {
     rrc_pdu_session_param_t *pduSession = find_pduSession(&UE->pduSessions, cmd->pdusession_ids[pdusession]);
     if (!pduSession) {
-      LOG_E(NR_RRC, "Failed to release non-existing PDU Session %d\n", cmd->pdusession_ids[pdusession]);
+      LOG_W(NR_RRC, "PDU Session %d to release does not exist: report it as released\n", cmd->pdusession_ids[pdusession]);
+      unknown[n_unknown++] = cmd->pdusession_ids[pdusession];
       continue;
     }
     if (pduSession->status == PDU_SESSION_STATUS_TORELEASE) {
@@ -1935,24 +1962,57 @@ int rrc_gNB_process_NGAP_PDUSESSION_RELEASE_COMMAND(ngap_pdusession_release_comm
     pduSession->status = PDU_SESSION_STATUS_TORELEASE;
   }
 
-  if (req.numPDUSessionsRem == 0) {
+  if (req.numPDUSessionsRem == 0 && n_unknown == 0) {
     LOG_E(NR_RRC, "Received NG PDU Session Release Command but no PDU Sessions to release\n");
     free_e1ap_context_mod_request(&req);
     return -1;
-  } else if (!ue_associated_to_cuup(UE)) {
-    LOG_E(NR_RRC, "UE %d is not associated to CU-UP\n", UE->rrc_ue_id);
-    // TODO handle, e.g., only trigger F1 release
-  } else {
-    /* If present, store NAS-PDU in the UE context for later inclusion in RRCReconfiguration */
-    if (cmd->nas_pdu.len > 0) {
-      UE->nas_pdu = copy_byte_array(cmd->nas_pdu);
-    }
-    LOG_I(NR_RRC, "Send F1 Bearer Context Modification Request with PDU Session release \n");
-    req.gNB_cu_cp_ue_id = UE->rrc_ue_id;
-    req.gNB_cu_up_ue_id = UE->rrc_ue_id;
-    sctp_assoc_t assoc_id = get_existing_cuup_for_ue(UE);
-    rrc->cucp_cuup.bearer_context_mod(assoc_id, &req);
   }
+
+  /* If present, store NAS-PDU in the UE context for later inclusion in RRCReconfiguration */
+  if (cmd->nas_pdu.len > 0) {
+    UE->nas_pdu = copy_byte_array(cmd->nas_pdu);
+  }
+
+  bool any_drb = false;
+  for (int i = 0; i < req.numPDUSessionsRem; i++)
+    any_drb |= find_drb_by_pdusession_id(&UE->drbs, req.pduSessionRem[i].sessionId) != NULL;
+  const bool cuup = ue_associated_to_cuup(UE);
+
+  if (!any_drb || !cuup) {
+    /* No DRB to release (or no CU-UP): no RRCReconfiguration follows, so answer now */
+    if (!cuup)
+      LOG_W(NR_RRC, "UE %d is not associated to CU-UP: no bearer to release\n", UE->rrc_ue_id);
+    int ids[NR_MAX_NB_PDU_SESSIONS];
+    int n = 0;
+    for (int i = 0; i < n_unknown; i++)
+      ids[n++] = unknown[i];
+    for (int i = 0; i < req.numPDUSessionsRem; i++)
+      ids[n++] = req.pduSessionRem[i].sessionId;
+    rrc_gNB_release_pdusessions_now(rrc, UE, n, ids);
+    if (!cuup || req.numPDUSessionsRem == 0) {
+      free_e1ap_context_mod_request(&req);
+      init_delayed_action(&UE->delayed_action);
+      return 0;
+    }
+    /* still tell the CU-UP to remove what it may have for these sessions */
+  } else {
+    /* unknown sessions go in the release response after the RRCReconfigurationComplete */
+    for (int i = 0; i < n_unknown; i++) {
+      pdusession_t param = {.pdusession_id = unknown[i]};
+      seq_arr_init(&param.qos, sizeof(nr_rrc_qos_t)); // rm_pduSession() frees it
+      rrc_pdu_session_param_t *session = add_pduSession(&UE->pduSessions, &param);
+      if (!session)
+        seq_arr_free(&param.qos, NULL); // empty list
+      else
+        session->status = PDU_SESSION_STATUS_TORELEASE;
+    }
+  }
+
+  LOG_I(NR_RRC, "Send F1 Bearer Context Modification Request with PDU Session release \n");
+  req.gNB_cu_cp_ue_id = UE->rrc_ue_id;
+  req.gNB_cu_up_ue_id = UE->rrc_ue_id;
+  sctp_assoc_t assoc_id = get_existing_cuup_for_ue(UE);
+  rrc->cucp_cuup.bearer_context_mod(assoc_id, &req);
   free_e1ap_context_mod_request(&req);
   init_delayed_action(&UE->delayed_action);
   return 0;
