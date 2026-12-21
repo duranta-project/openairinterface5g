@@ -454,6 +454,9 @@ int32_t LDPCdecoder_cuda(t_nrLDPC_dec_params* p_decParams,
     AssertFatal(false, "Format cuda not support, only support BG = 1, Zc >= 128 and R = 13, 23, 89 right now\n");
     return 0;
   }
+  AssertFatal(p_decParams->numMaxIter > 0,
+              "Invalid numMaxIter %d: LDPC decoder requires at least one iteration\n",
+              p_decParams->numMaxIter);
   // Launch LDPC decoder core for all segments
   int n_segments = p_decParams->n_segments;
 
@@ -654,7 +657,7 @@ static inline uint32_t nrLDPC_decoder_core_dynamic(int8_t* p_llr,
  *
  * Early termination: every nrLDPC_coding_cuda.crc_check_interval iterations, a kernel checks the CRC of every code
  * block not yet decoded (the test of check_crc()); a code block that passes keeps that hard decision and is skipped by
- * every later kernel. The decode stops when all code blocks passed or the iteration budget (numMaxIter + 1
+ * every later kernel. The decode stops when all code blocks passed or the iteration budget (numMaxIter
  * check/bit-node rounds, as the full-length path) is used up. See LDPCdecoder_cuda_ctx().
  * ------------------------------------------------------------------------------------------------------------------- */
 #include <pthread.h>
@@ -1084,7 +1087,10 @@ int LDPCdecoder_cuda_ctx(int ci, t_nrLDPC_dec_params* p_decParams, uint8_t* p_ou
   const uint32_t K = 22 * Z;
   const uint32_t Kb = K >> 3;
   const uint32_t numLLR = (R == 13) ? NR_LDPC_NCOL_BG1_R13 * Z : ((R == 89) ? NR_LDPC_NCOL_BG1_R89 * Z : NR_LDPC_NCOL_BG1_R23 * Z);
-  const int budget = p_decParams->numMaxIter + 1;
+  AssertFatal(p_decParams->numMaxIter > 0,
+            "Invalid numMaxIter %d: LDPC decoder requires at least one iteration\n",
+            p_decParams->numMaxIter);
+  const int budget = p_decParams->numMaxIter;
   const int chunk = ldpc_chunk < budget ? ldpc_chunk : budget;
   const int crc =
       p_decParams->crc_type == CRC24_A ? 0 : (p_decParams->crc_type == CRC24_B ? 1 : (p_decParams->crc_type == CRC16 ? 2 : -1));

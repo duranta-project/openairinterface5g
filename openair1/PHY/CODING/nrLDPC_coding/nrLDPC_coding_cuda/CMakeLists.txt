@@ -97,9 +97,9 @@ if(ENABLE_PHYSIM_TESTS)
   # openair1/SIMULATION/tests/CMakeLists.txt to run them with ldpc_cuda
 
   add_physim_test(ldpctest.ldpc_cuda.simple "ldpctest: simple CUDA load check" ldpctest -v _cuda -l8448 -s10 -n300)
-  add_physim_test(ldpctest.ldpc_cuda.r13 "ldpctest: base graph 1, rate 1/3" ldpctest -v _cuda -r1 -n300 -S64 -s4 -i4)
-  add_physim_test(ldpctest.ldpc_cuda.r23 "ldpctest: base graph 1, rate 2/3" ldpctest -v _cuda -r2 -n300 -S64 -s5 -i4)
-  add_physim_test(ldpctest.ldpc_cuda.r89 "ldpctest: base graph 1, rate 8/9" ldpctest -v _cuda -r22 -d25 -n300 -S64 -s6 -i4)
+  add_physim_test(ldpctest.ldpc_cuda.r13 "ldpctest: base graph 1, rate 1/3" ldpctest -v _cuda -r1 -n300 -S64 -s4 -i5)
+  add_physim_test(ldpctest.ldpc_cuda.r23 "ldpctest: base graph 1, rate 2/3" ldpctest -v _cuda -r2 -n300 -S64 -s5 -i5)
+  add_physim_test(ldpctest.ldpc_cuda.r89 "ldpctest: base graph 1, rate 8/9" ldpctest -v _cuda -r22 -d25 -n300 -S64 -s6 -i5)
 
   # one test per BG1 lifting size a parity check kernel is generated for. The
   # block lengths are those of physim.5g.ldpctest.test1..10, which cover Zc=176
@@ -138,6 +138,6 @@ if(ENABLE_PHYSIM_TESTS)
   add_physim_test(nr_ulschsim.ldpc_cuda.alternating_c "nr_ulschsim: 273 PRBs, 2 layers, LBRM, 6 and 34 code blocks alternating, 1 context" nr_ulschsim -R 273 -r 273 -W2 -y2 -z2 -L -m4 -A22 -s6 -S6.1 -n20 --loader.ldpc.shlibversion _cuda --nrLDPC_coding_cuda.num_contexts 1)
 
   # non-default library parameters: 1 context, CRC check every 3 of 10 iterations (last chunk shorter), blocking wait
-  add_physim_test(nr_dlsim.ldpc_cuda.18seg_r23_options "nr_dlsim: 18 segments, rate 2/3, 1 context, CRC check every 3 iterations, blocking wait" nr_dlsim -n100 -s20 -e22 -R273 -b273 -x1 -y1 -z1 -I9 -P --loader.ldpc.shlibversion _cuda --nrLDPC_coding_cuda.num_contexts 1 --nrLDPC_coding_cuda.crc_check_interval 3 --nrLDPC_coding_cuda.wait_mode block)
+  add_physim_test(nr_dlsim.ldpc_cuda.18seg_r23_options "nr_dlsim: 18 segments, rate 2/3, 1 context, CRC check every 3 iterations, blocking wait" nr_dlsim -n100 -s20 -e22 -R273 -b273 -x1 -y1 -z1 -I10 -P --loader.ldpc.shlibversion _cuda --nrLDPC_coding_cuda.num_contexts 1 --nrLDPC_coding_cuda.crc_check_interval 3 --nrLDPC_coding_cuda.wait_mode block)
 
 endif()

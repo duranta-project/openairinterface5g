@@ -1246,9 +1246,9 @@ static inline uint32_t get_lut_col_index_host(uint32_t Zc)
     uint8_t ZcIdx = get_lut_col_index_host(Z);                                                                      \
     nrLDPC_llrPreProc_BG1_cuda_stream_core(buffer, numLLR, llrProcBuf, cnProcBuf, Z, ZcIdx, R, q_streams, q_idx);   \
     if (R == 13) {                                                                                                  \
-      for (int i = 0; i <= numMaxIter; i++) {                                                                       \
+      for (int i = 0; i < numMaxIter; i++) {                                                                       \
         nrLDPC_cnProc_BG1_R13_cuda_stream_core(cnProcBuf, bnProcBuf, n_segments, Z, ZcIdx, q_streams, q_idx, NULL); \
-        if (i == numMaxIter)                                                                                        \
+        if (i == numMaxIter - 1)                                                                                        \
           nrLDPC_bnProc_BG1_R13_cuda_stream_core_last(bnProcBuf,                                                    \
                                                       cnProcBuf,                                                    \
                                                       llrProcBuf,                                                   \
@@ -1272,9 +1272,9 @@ static inline uint32_t get_lut_col_index_host(uint32_t Zc)
                                                  NULL);                                                             \
       }                                                                                                             \
     } else if (R == 23) {                                                                                           \
-      for (int i = 0; i <= numMaxIter; i++) {                                                                       \
+      for (int i = 0; i < numMaxIter; i++) {                                                                       \
         nrLDPC_cnProc_BG1_R23_cuda_stream_core(cnProcBuf, bnProcBuf, n_segments, Z, ZcIdx, q_streams, q_idx, NULL); \
-        if (i == numMaxIter)                                                                                        \
+        if (i == numMaxIter - 1)                                                                                        \
           nrLDPC_bnProc_BG1_R23_cuda_stream_core_last(bnProcBuf,                                                    \
                                                       cnProcBuf,                                                    \
                                                       llrProcBuf,                                                   \
@@ -1298,9 +1298,9 @@ static inline uint32_t get_lut_col_index_host(uint32_t Zc)
                                                  NULL);                                                             \
       }                                                                                                             \
     } else if (R == 89) {                                                                                           \
-      for (int i = 0; i <= numMaxIter; i++) {                                                                       \
+      for (int i = 0; i < numMaxIter; i++) {                                                                       \
         nrLDPC_cnProc_BG1_R89_cuda_stream_core(cnProcBuf, bnProcBuf, n_segments, Z, ZcIdx, q_streams, q_idx, NULL); \
-        if (i == numMaxIter)                                                                                        \
+        if (i == numMaxIter - 1)                                                                                        \
           nrLDPC_bnProc_BG1_R89_cuda_stream_core_last(bnProcBuf,                                                    \
                                                       cnProcBuf,                                                    \
                                                       llrProcBuf,                                                   \

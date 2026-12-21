@@ -159,8 +159,7 @@ The resulting `libldpc_cuda.so` links against `libamdhip64.so`; verify with `ldd
 * `-n`: Number of trials (e.g., `-n300` runs 300 trials).
 * `-S`: Number of segments (determines the workload size).
 * `-s`: Starting SNR in dBm.
-* `-i`: Maximum number of iterations. (Note: Due to internal index offset
-  implementation, the parameter `-i4` executes 5 decoding iterations.)
+* `-i`: Maximum number of decoding iterations (must be at least 1).
 * `-v _cuda `: Enable GPU decoder (loads `libldpc_cuda.so`, whether built with CUDA or HIP). Omit this parameter for CPU baseline.
 
 #### Latency & Baseline Test
@@ -169,18 +168,18 @@ To compare the single-segment processing capability between CPU and GPU, set the
 
 **BG1 Rate 1/3:**
 
-* CPU: `./ldpctest -r1 -n300 -S1 -s4 -i4`
-* GPU: `./ldpctest -r1 -n300 -S1 -s4 -i4 -v _cuda`
+* CPU: `./ldpctest -r1 -n300 -S1 -s4 -i5`
+* GPU: `./ldpctest -r1 -n300 -S1 -s4 -i5 -v _cuda`
 
 **BG1 Rate 2/3:**
 
-* CPU: `./ldpctest -r2 -n300 -S1 -s4 -i4`
-* GPU: `./ldpctest -r2 -n300 -S1 -s4 -i4 -v _cuda`
+* CPU: `./ldpctest -r2 -n300 -S1 -s4 -i5`
+* GPU: `./ldpctest -r2 -n300 -S1 -s4 -i5 -v _cuda`
 
 **BG1 Rate 8/9:**
 
-* CPU: `./ldpctest -r22 -d25 -n300 -S1 -s4 -i4`
-* GPU: `./ldpctest -r22 -d25 -n300 -S1 -s4 -i4 -v _cuda`
+* CPU: `./ldpctest -r22 -d25 -n300 -S1 -s4 -i5`
+* GPU: `./ldpctest -r22 -d25 -n300 -S1 -s4 -i5 -v _cuda`
 
 #### Maximum Throughput Test
 
@@ -192,11 +191,11 @@ Run the following commands to benchmark the maximum GPU throughput:
 
 ```bash
 # BG1 R13 Max Throughput
-./ldpctest -r1 -n30 -S128 -s4 -i4 -v _cuda
+./ldpctest -r1 -n30 -S128 -s4 -i5 -v _cuda
 # BG1 R23 Max Throughput
-./ldpctest -r2 -n30 -S128 -s4 -i4 -v _cuda
+./ldpctest -r2 -n30 -S128 -s4 -i5 -v _cuda
 # BG1 R89 Max Throughput
-./ldpctest -r22 -d25 -n30 -S128 -s4 -i4 -v _cuda
+./ldpctest -r22 -d25 -n30 -S128 -s4 -i5 -v _cuda
 ```
 
 ### Downlink Simulator (dlsim)
