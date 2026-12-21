@@ -57,6 +57,15 @@ TEST(dB_fixed, sweep)
     check(x);
 }
 
+TEST(dB_fixed, x10_to_dB)
+{
+  EXPECT_EQ(dB_x10_to_dB(14), 1);
+  EXPECT_EQ(dB_x10_to_dB(15), 2);
+  EXPECT_EQ(dB_x10_to_dB(-14), -1);
+  EXPECT_EQ(dB_x10_to_dB(-15), -2);
+  EXPECT_EQ(dB_x10_to_dB(0), 0);
+}
+
 TEST(dB_fixed, ratio)
 {
   for (uint32_t x = 1; x < 1000; x += 37)

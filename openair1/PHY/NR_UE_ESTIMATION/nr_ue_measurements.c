@@ -97,10 +97,11 @@ void nr_ue_measurements(PHY_VARS_NR_UE *ue,
     ue->measurements.rx_power_avg_dB[gNB_id] = dB_fixed( ue->measurements.rx_power_avg[gNB_id]);
     ue->measurements.wideband_cqi_tot[gNB_id] = ue->measurements.rx_power_tot_dB[gNB_id] - ue->measurements.n0_power_tot_dB;
     ue->measurements.wideband_cqi_avg[gNB_id] = ue->measurements.rx_power_avg_dB[gNB_id] - ue->measurements.n0_power_avg_dB;
-    ue->measurements.rx_rssi_dBm[gNB_id] =
-        ue->measurements.rx_power_avg_dB[gNB_id] + 30 - SQ15_SQUARED_NORM_FACTOR_DB
-        - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
-        - dB_fixed(ue->frame_parms.ofdm_symbol_size);
+    const int rssi_per_re_dB_x10 =
+        dB_fixed64_x10(ue->measurements.rx_power_avg[gNB_id]) - dB_fixed_x10(ue->frame_parms.ofdm_symbol_size);
+    const openair0_config_t *cfg = &openair0_cfg_g[ue->rf_map.card];
+    const int gain_dB = (int)cfg->rx_gain[0] - (int)cfg->rx_gain_offset[0];
+    ue->measurements.rx_rssi_dBm[gNB_id] = lround(rssi_per_re_dB_x10 / 10.0 + 30 - SQ15_SQUARED_NORM_FACTOR_DB - gain_dB);
 
     LOG_D(PHY, "[gNB %d] Slot %d, RSSI %d dB (%d dBm/RE), WBandCQI %d dB, rxPwrAvg %d, n0PwrAvg %d\n",
       gNB_id,

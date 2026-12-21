@@ -47,8 +47,7 @@ int8_t dB_fixed2(uint32_t x, uint32_t y)
     return 127;
   if (x == 0)
     return -128;
-  const int dB10_ratio = dB10(x) - dB10(y);
-  return (dB10_ratio + (dB10_ratio >= 0 ? 5 : -5)) / 10;
+  return dB_x10_to_dB(dB10(x) - dB10(y));
 }
 
 // 10*log10(x) in tenths of a dB; 0 for x = 0

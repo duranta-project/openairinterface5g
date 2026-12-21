@@ -82,25 +82,26 @@ void nr_est_srs_timing_advance_offset(uint16_t ofdm_symbol_size,
 
 void dump_nr_I0_stats(FILE *fd, PHY_VARS_gNB *gNB)
 {
-  int min_I0 = 1000, max_I0 = 0;
+  const PHY_MEASUREMENTS_gNB *m = &gNB->measurements;
+  int min_I0 = 10000, max_I0 = -10000;
   int amin = 0, amax = 0;
   fprintf(fd, "Blacklisted PRBs %d/%d\n", gNB->num_ulprbbl, gNB->frame_parms.N_RB_UL);
   for (int i = 0; i < gNB->frame_parms.N_RB_UL; i++) {
     if (gNB->ulprbbl[i] > 0)
       continue;
-    if (gNB->measurements.n0_subband_power_tot_dB[i] < min_I0) {
-      min_I0 = gNB->measurements.n0_subband_power_tot_dB[i];
+    if (m->n0_subband_power_tot_dB_x10[i] < min_I0) {
+      min_I0 = m->n0_subband_power_tot_dB_x10[i];
       amin = i;
     }
-    if (gNB->measurements.n0_subband_power_tot_dB[i] > max_I0) {
-      max_I0 = gNB->measurements.n0_subband_power_tot_dB[i];
+    if (m->n0_subband_power_tot_dB_x10[i] > max_I0) {
+      max_I0 = m->n0_subband_power_tot_dB_x10[i];
       amax = i;
     }
   }
 
   for (int i = 0; i < gNB->frame_parms.N_RB_UL; i++) {
     if (gNB->ulprbbl[i] == 0)
-      fprintf(fd, "%2d.", gNB->measurements.n0_subband_power_tot_dB[i] - gNB->measurements.n0_subband_power_avg_dB);
+      fprintf(fd, "%2d.", dB_x10_to_dB(m->n0_subband_power_tot_dB_x10[i] - m->n0_subband_power_avg_dB_x10));
     else
       fprintf(fd, " X.");
     if (i % 25 == 24)
@@ -108,16 +109,16 @@ void dump_nr_I0_stats(FILE *fd, PHY_VARS_gNB *gNB)
   }
   fprintf(fd, "\n");
   fprintf(fd,
-          "max_IO = %d (%d), min_I0 = %d (%d), avg_I0 = %d dB",
-          max_I0,
+          "max_IO = %.1f (%d), min_I0 = %.1f (%d), avg_I0 = %.1f dB",
+          max_I0 / 10.0,
           amax,
-          min_I0,
+          min_I0 / 10.0,
           amin,
-          gNB->measurements.n0_subband_power_avg_dB);
+          m->n0_subband_power_avg_dB_x10 / 10.0);
   if (gNB->frame_parms.nb_antennas_rx > 1) {
     fprintf(fd, "(");
     for (int aarx = 0; aarx < gNB->frame_parms.nb_antennas_rx; aarx++)
-      fprintf(fd, "%d.", gNB->measurements.n0_subband_power_avg_perANT_dB[aarx]);
+      fprintf(fd, "%.1f ", m->n0_subband_power_avg_perANT_dB_x10[aarx] / 10.0);
     fprintf(fd, ")");
   }
   fprintf(fd, "\nPRACH I0 = %.1f dB\n", gNB->measurements.prach_I0 / 10.0);
@@ -155,7 +156,7 @@ void gNB_I0_measurements(PHY_VARS_gNB *gNB, int slot, int first_symb, int num_sy
     } // symb
   } // antenna
 
-  int32_t n0_subband_tot_perANT[frame_parms->nb_antennas_rx];
+  uint64_t n0_subband_tot_perANT[frame_parms->nb_antennas_rx];
   memset(n0_subband_tot_perANT, 0, sizeof(n0_subband_tot_perANT));
 
   bool init_meas = measurements->n0_subband_power == NULL;
@@ -166,7 +167,7 @@ void gNB_I0_measurements(PHY_VARS_gNB *gNB, int slot, int first_symb, int num_sy
               frame_parms->N_RB_UL,
               false);
 
-  int32_t n0_subband_tot_perPRB[frame_parms->N_RB_UL];
+  uint64_t n0_subband_tot_perPRB[frame_parms->N_RB_UL];
   memset(n0_subband_tot_perPRB, 0, sizeof(n0_subband_tot_perPRB));
   for (int aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++) {
     for (int rb = 0; rb < frame_parms->N_RB_UL; rb++) {
@@ -189,7 +190,7 @@ void gNB_I0_measurements(PHY_VARS_gNB *gNB, int slot, int first_symb, int num_sy
     if (nb_symb[rb] == 0)
       continue;
     n0_subband_tot_perPRB[rb] /= frame_parms->nb_antennas_rx;
-    measurements->n0_subband_power_tot_dB[rb] = dB_fixed(n0_subband_tot_perPRB[rb]);
+    measurements->n0_subband_power_tot_dB_x10[rb] = dB_fixed64_x10(n0_subband_tot_perPRB[rb]);
     nb_rb++;
   }
 
@@ -197,20 +198,20 @@ void gNB_I0_measurements(PHY_VARS_gNB *gNB, int slot, int first_symb, int num_sy
     /* the middle PRB is never measured: give it the noise of its neighbours, else its 0 lowers the noise of the
      * PUSCH covering it (higher SNR, missed DTX) */
     const int dc = frame_parms->N_RB_UL >> 1;
-    int32_t n0_dc_perPRB = 0;
+    uint64_t n0_dc_perPRB = 0;
     for (int aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++) {
-      n0_subband_power[aarx][dc] = (n0_subband_power[aarx][dc - 1] + n0_subband_power[aarx][dc + 1]) / 2;
+      n0_subband_power[aarx][dc] = ((uint64_t)n0_subband_power[aarx][dc - 1] + n0_subband_power[aarx][dc + 1]) / 2;
       n0_dc_perPRB += n0_subband_power[aarx][dc];
     }
-    measurements->n0_subband_power_tot_dB[dc] = dB_fixed(n0_dc_perPRB / frame_parms->nb_antennas_rx);
+    measurements->n0_subband_power_tot_dB_x10[dc] = dB_fixed64_x10(n0_dc_perPRB / frame_parms->nb_antennas_rx);
   }
 
   if (nb_rb>0) {
-    int64_t n0_subband_tot = 0;
+    uint64_t n0_subband_tot = 0;
     for (int aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++) {
-      measurements->n0_subband_power_avg_perANT_dB[aarx] = dB_fixed(n0_subband_tot_perANT[aarx] / nb_rb);
+      measurements->n0_subband_power_avg_perANT_dB_x10[aarx] = dB_fixed64_x10(n0_subband_tot_perANT[aarx] / nb_rb);
       n0_subband_tot += n0_subband_tot_perANT[aarx];
     }
-    measurements->n0_subband_power_avg_dB = dB_fixed(n0_subband_tot / nb_rb);
+    measurements->n0_subband_power_avg_dB_x10 = dB_fixed64_x10(n0_subband_tot / nb_rb);
   }
 }
