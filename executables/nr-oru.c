@@ -1367,6 +1367,30 @@ void *oru_south_write_thread(void *arg)
   return NULL;
 }
 
+// Allocate before the south read thread starts. Free only after the UL pool is stopped: abortTpool() runs the tasks
+// still queued, and they release their slots in these queues.
+void oru_alloc_ul_queues(ORU_t *oru)
+{
+  RU_t *ru = oru->ru;
+  NR_DL_FRAME_PARMS *fp = ru->nr_frame_parms;
+  AssertFatal(work_q_alloc(&oru->ul_beam_queue, UL_WORK_QUEUE_DEPTH, sizeof(ul_work_item_t)),
+              "[ORU south] failed to allocate UL work queue\n");
+
+  // One FFT item per symbol, shared by up to one FFT task per pool thread: each RX antenna's FFT is computed once, and
+  // the task that finishes the last FFT dispatches the symbol's beam jobs; the FFT payload lives in the item's own queue
+  // slot (refcounted).
+  AssertFatal(ru->nb_rx <= ORU_CODEBOOK_MAX_NB_TX, "nb_rx %d exceeds maximum %d\n", ru->nb_rx, ORU_CODEBOOK_MAX_NB_TX);
+  const size_t fft_payload = (size_t)ru->nb_rx * fp->ofdm_symbol_size * sizeof(c16_t);
+  AssertFatal(work_q_alloc(&oru->ul_fft_queue, UL_FFT_QUEUE_DEPTH, ul_fft_item_size(fft_payload)),
+              "[ORU south] failed to allocate UL FFT queue\n");
+}
+
+void oru_free_ul_queues(ORU_t *oru)
+{
+  work_q_free(&oru->ul_beam_queue);
+  work_q_free(&oru->ul_fft_queue);
+}
+
 void *oru_south_read_thread(void *arg)
 {
   ORU_t *oru = arg;
@@ -1435,19 +1459,6 @@ void *oru_south_read_thread(void *arg)
   slot = start_slot;
   frame = start_frame;
 
-  work_q_t beam_queue;
-  AssertFatal(work_q_alloc(&beam_queue, UL_WORK_QUEUE_DEPTH, sizeof(ul_work_item_t)),
-              "[ORU south] failed to allocate UL work queue\n");
-
-  // One FFT item per symbol, shared by up to one FFT task per pool thread: each RX antenna's FFT is computed once, and
-  // the task that finishes the last FFT dispatches the symbol's beam jobs; the FFT payload lives in the item's own queue
-  // slot (refcounted).
-  AssertFatal(ru->nb_rx <= ORU_CODEBOOK_MAX_NB_TX, "nb_rx %d exceeds maximum %d\n", ru->nb_rx, ORU_CODEBOOK_MAX_NB_TX);
-  work_q_t fft_queue;
-  const size_t fft_payload = (size_t)ru->nb_rx * fp->ofdm_symbol_size * sizeof(c16_t);
-  AssertFatal(work_q_alloc(&fft_queue, UL_FFT_QUEUE_DEPTH, ul_fft_item_size(fft_payload)),
-              "[ORU south] failed to allocate UL FFT queue\n");
-
   ul_calendar_t *ul_cal = calloc_or_fail(1, sizeof(*ul_cal)); // about 1.4 MB: too big for the thread stack
 
   while (!oai_exit) {
@@ -1476,7 +1487,7 @@ void *oru_south_read_thread(void *arg)
       const uint64_t reader_abs = ((uint64_t)frame * fp->slots_per_frame + slot) * NR_SYMBOLS_PER_SLOT + symbol;
       ul_job_t new_job;
       while (oru_fh_poll_ul_job(oru->fronthaul, &new_job) == 0) {
-        ul_calendar_add(ul_cal, &beam_queue, &fft_queue, oru, reader_abs, &new_job);
+        ul_calendar_add(ul_cal, &oru->ul_beam_queue, &oru->ul_fft_queue, oru, reader_abs, &new_job);
       }
 
       const bool ul_symbol = rx_slot_type == NR_UPLINK_SLOT || rx_slot_type == NR_MIXED_SLOT;
@@ -1489,7 +1500,7 @@ void *oru_south_read_thread(void *arg)
       south_abs++;
       if (ul_symbol) {
         // Dispatch the jobs parked on this symbol's calendar entry
-        ul_calendar_tick(ul_cal, &beam_queue, &fft_queue, oru, reader_abs);
+        ul_calendar_tick(ul_cal, &oru->ul_beam_queue, &oru->ul_fft_queue, oru, reader_abs);
       }
       if (prach_symbol != -1)
         receive_prach(oru, frame, slot, symbol, prach_symbol);

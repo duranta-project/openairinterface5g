@@ -11,6 +11,7 @@
 #include "openair2/LAYER2/NR_MAC_COMMON/nr_prach_config.h"
 #include "openair1/PHY/defs_gNB.h"
 #include "oru_beamforming.h"
+#include "common/utils/ds/work_q.h"
 
 #define MAX_DL_READ_THREADS 8
 #define MAX_ORU_UL_WORKERS 8
@@ -50,6 +51,9 @@ typedef struct {
 
   int num_dl_read_threads;
   pthread_t dl_read_threads[MAX_DL_READ_THREADS];
+  // UL work queues: their items are in flight on the UL pool, so they live until the pool is stopped
+  work_q_t ul_beam_queue;
+  work_q_t ul_fft_queue;
   pthread_t south_read_thread;
   pthread_t south_write_thread;
 
@@ -94,6 +98,8 @@ typedef struct {
 int get_oru_options(ORU_t *oru);
 void oru_init_frame_parms(ORU_t *oru);
 void *oru_north_read_worker(void *arg);
+void oru_alloc_ul_queues(ORU_t *oru);
+void oru_free_ul_queues(ORU_t *oru);
 void *oru_south_read_thread(void *arg);
 void *oru_south_write_thread(void *arg);
 void prepare_prach_item(ORU_t *oru);
