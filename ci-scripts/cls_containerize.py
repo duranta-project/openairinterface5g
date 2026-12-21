@@ -172,14 +172,14 @@ class Containerize():
 		forceBaseImageBuild = False
 		imageTag = 'develop'
 
-		result = re.search('native_cuda_armv8', image_kind)
-		if result is not None:
-			baseImage = 'ran-base-cuda'
+		cudaOption = ''
+		if re.search('native_cuda_armv8', image_kind) is not None:
+			cudaOption = '--build-arg CUDA_VERSION=13.2'
+			# own local name, as the non-CUDA Jetson job builds ran-build on the same node
 			buildImage = 'ran-build-cuda'
-			dockerfileprefix = '.cuda.ubuntu'
 		# we always build the ran-build image with all targets
 		# Creating a tupple with the imageName, the DockerFile prefix pattern, targetName and sanitized option
-		imageNames = [(buildImage, 'build', f'{buildImage}', '')]
+		imageNames = [('ran-build', 'build', f'{buildImage}', cudaOption)]
 		result = re.search('eNB', image_kind)
 		if result is not None:
 			imageNames.append(('oai-enb', 'eNB', 'oai-enb', ''))
@@ -210,7 +210,8 @@ class Containerize():
 		result = re.search('native_armv9', image_kind)
 		if result is not None:
 			imageNames.append(('oai-gnb', 'gNB', 'oai-gnb', ''))
-			imageNames.append(('ran-build-fhi72', 'build.fhi72.native_arm', 'ran-build-fhi72', ''))
+			imageNames.append(('ran-build-fhi72', 'build.fhi72', 'ran-build-fhi72', '--build-arg CUDA_VERSION=13.2'))
+			imageNames.append(('oai-gnb', 'gNB.fhi72', 'oai-gnb-fhi72', ''))
 			imageNames.append(('oai-nr-cuup', 'nr-cuup', 'oai-nr-cuup', ''))
 			imageNames.append(('oai-nr-ue', 'nrUE', 'oai-nr-ue', ''))
 			imageNames.append(('oai-gnb-aerial', 'gNB.aerial', 'oai-gnb-aerial', ''))
@@ -298,7 +299,7 @@ class Containerize():
 			elif "fhi72" in name or name == "oai-nr-oru":
 				cmd.run(f'sed -i -e "s#ran-build-fhi72:latest#ran-build-fhi72:{imageTag}#" docker/Dockerfile.{pattern}{dockerfileprefix}')
 			elif image != 'ran-build':
-				cmd.run(f'sed -i -e "s#{buildImage}:latest#{buildImage}:{imageTag}#" docker/Dockerfile.{pattern}{dockerfileprefix}')
+				cmd.run(f'sed -i -e "s#ran-build:latest#{buildImage}:{imageTag}#" docker/Dockerfile.{pattern}{dockerfileprefix}')
 			if image == 'oai-gnb-aerial':
 				cmd.run('cp -f /opt/nvidia-ipc/nvipc_src.2026.10.28.tar.gz .')
 			if image == 'ran-build-fhi72-t2':
@@ -337,7 +338,7 @@ class Containerize():
 			cmd.run(f"docker image prune --force")
 		cmd.run(f'docker logout {DEFAULT_REGISTRY}')
 		# Remove all intermediate build images and clean up
-		cmd.run(f"docker image rm ran-build:{imageTag} ran-build-asan:{imageTag} ran-build-fhi72:{imageTag} || true")
+		cmd.run(f"docker image rm {buildImage}:{imageTag} ran-build-asan:{imageTag} ran-build-fhi72:{imageTag} || true")
 		cmd.run(f"docker volume prune --force")
 
 		# Remove some cached artifacts to prevent out of diskspace problem
