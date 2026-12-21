@@ -1089,9 +1089,7 @@ void nr_rar_not_successful(NR_UE_MAC_INST_t *mac)
   prach_resources->preamble_tx_counter++;
   bool ra_completed = false;
   if (prach_resources->preamble_tx_counter == ra->preambleTransMax + 1) {
-    if (ra->ra_type == RA_2_STEP) {
-      AssertFatal(false, "Fallback to 4-Step RA not implemented\n");
-    }
+    // preambleTransMax also ends a 2-step RA; the fallback to 4-step RA follows msgA-TransMax (TS 38.321 5.1.4a)
     // if the Random Access Preamble is transmitted on the SpCell
     // TODO to be verified, this means SA if I'm not mistaken
     if (IS_SA_MODE(get_softmodem_params())) {
