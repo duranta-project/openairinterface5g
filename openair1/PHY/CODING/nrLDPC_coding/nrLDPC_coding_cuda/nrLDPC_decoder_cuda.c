@@ -54,9 +54,49 @@ int8_t* p_out_dev;
 
 extern int pageable, integrated, pageable_uses_host;
 
+nodeEdge_switch_t nodeEdge_switch;
+
 int cuda_support_init_decoder()
 {
-  // use gpuMalloc for all inner buffers
+  const ldpc_cuda_config_t *cfg = ldpc_cuda_get_config();
+
+  AssertFatal(cfg->block_scale >= 0 &&
+                  cfg->block_scale <= LDPC_CUDA_BLOCK_SCALE_MAX,
+              "Invalid block_scale %d: expected a value in [0, %d]\n",
+              cfg->block_scale,
+              LDPC_CUDA_BLOCK_SCALE_MAX);
+
+  int sm_count = 0;
+  gpuError_t err = gpuDeviceGetAttribute(&sm_count,
+                                         gpuDevAttrMultiProcessorCount,
+                                         0);
+
+  if (err != gpuSuccess) {
+    LOG_W(NR_PHY,
+          "CUDA LDPC: failed to query multiprocessor count: %s\n",
+          gpuGetErrorString(err));
+    sm_count = 0;
+  }
+
+  nodeEdge_switch = ldpc_cuda_resolve_node_edge_switch(sm_count);
+
+  LOG_I(NR_PHY,
+        "CUDA LDPC: %d SMs, block_scale %d, %u messages/nodes per block\n",
+        sm_count,
+        cfg->block_scale,
+        1u << cfg->block_scale);
+
+  LOG_I(NR_PHY,
+        "CUDA LDPC: Node/Edge thresholds: R13 (CN %d, BN %d), "
+        "R23 (CN %d, BN %d), R89 (CN %d, BN %d)\n",
+        nodeEdge_switch.cn_r13,
+        nodeEdge_switch.bn_r13,
+        nodeEdge_switch.cn_r23,
+        nodeEdge_switch.bn_r23,
+        nodeEdge_switch.cn_r89,
+        nodeEdge_switch.bn_r89);
+
+  // Use gpuMalloc for all inner buffers
   cnProcBuf_dev = gpuMalloc_or_fail(sizeof(int8_t) * MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4 * NR_LDPC_SIZE_CN_PROC_BUF);
   bnProcBuf_dev = gpuMalloc_or_fail(sizeof(int8_t) * MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4 * NR_LDPC_SIZE_BN_PROC_BUF);
   llrRes_dev = gpuMalloc_or_fail(sizeof(int8_t) * MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4 * NR_LDPC_MAX_NUM_LLR);

@@ -116,6 +116,8 @@ if(ENABLE_PHYSIM_TESTS)
   add_physim_test(ldpctest.ldpc_cuda.zc352 "ldpctest: base graph 1, Zc = 352 (block length 7744)" ldpctest -v _cuda -l7744 -n300 -S64 -s10)
   add_physim_test(ldpctest.ldpc_cuda.zc384 "ldpctest: base graph 1, Zc = 384 (block length 8448)" ldpctest -v _cuda -l8448 -n300 -S64 -s10)
 
+  add_physim_test(ldpctest.ldpc_cuda.kernel_options "ldpctest: non-default CUDA kernel launch and dispatch parameters" ldpctest -v _cuda -r1 -l7744 -n30 -S33 -s10 -i5 --nrLDPC_coding_cuda.block_scale 0 --nrLDPC_coding_cuda.cn_r13_switch 255 --nrLDPC_coding_cuda.bn_r13_switch 255)
+
   add_physim_test(nr_dlsim.ldpc_cuda.9seg_r13 "nr_dlsim: 9 segments, rate 1/3" nr_dlsim -n100 -s20 -e13 -R273 -b273 -x1 -y1 -z1 -P --loader.ldpc.shlibversion _cuda)
   add_physim_test(nr_dlsim.ldpc_cuda.18seg_r23 "nr_dlsim: 18 segments, rate 2/3" nr_dlsim -n100 -s20 -e22 -R273 -b273 -x1 -y1 -z1 -P --loader.ldpc.shlibversion _cuda)
   add_physim_test(nr_dlsim.ldpc_cuda.50seg_r89 "nr_dlsim: 50 segments, rate 8/9" nr_dlsim -n100 -s40 -e27 -R273 -b273 -z2 -x2 -y2 -Q32 -P --loader.ldpc.shlibversion _cuda)
@@ -138,6 +140,6 @@ if(ENABLE_PHYSIM_TESTS)
   add_physim_test(nr_ulschsim.ldpc_cuda.alternating_c "nr_ulschsim: 273 PRBs, 2 layers, LBRM, 6 and 34 code blocks alternating, 1 context" nr_ulschsim -R 273 -r 273 -W2 -y2 -z2 -L -m4 -A22 -s6 -S6.1 -n20 --loader.ldpc.shlibversion _cuda --nrLDPC_coding_cuda.num_contexts 1)
 
   # non-default library parameters: 1 context, CRC check every 3 of 10 iterations (last chunk shorter), blocking wait
-  add_physim_test(nr_dlsim.ldpc_cuda.18seg_r23_options "nr_dlsim: 18 segments, rate 2/3, 1 context, CRC check every 3 iterations, blocking wait" nr_dlsim -n100 -s20 -e22 -R273 -b273 -x1 -y1 -z1 -I10 -P --loader.ldpc.shlibversion _cuda --nrLDPC_coding_cuda.num_contexts 1 --nrLDPC_coding_cuda.crc_check_interval 3 --nrLDPC_coding_cuda.wait_mode block)
+  add_physim_test(nr_dlsim.ldpc_cuda.18seg_r23_options "nr_dlsim: 18 segments, rate 2/3, 1 context, CRC check every 3 iterations, blocking wait" nr_dlsim -n100 -s20 -e22 -R273 -b273 -x1 -y1 -z1 -I10 -P --loader.ldpc.shlibversion _cuda --nrLDPC_coding_cuda.num_contexts 1 --nrLDPC_coding_cuda.crc_check_interval 3 --nrLDPC_coding_cuda.wait_mode block --nrLDPC_coding_cuda.block_scale 3 --nrLDPC_coding_cuda.cn_r23_switch 0 --nrLDPC_coding_cuda.bn_r23_switch 255)
 
 endif()

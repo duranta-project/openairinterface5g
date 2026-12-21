@@ -76,7 +76,7 @@ __device__ void llr2bit_Kernel_BG1_int8(uint32_t R,
                                         uint32_t Zc)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t outColIdx = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t outColIdx = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   if (outColIdx >= num_TotalBlocks_llr_llrRes)
     return;
@@ -127,7 +127,7 @@ __device__ void llr2bitPacked_Kernel_BG1_int8(uint32_t R,
                                               uint32_t Zc)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t outColIdx = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t outColIdx = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   if (outColIdx >= num_TotalBlocks_llr_llrRes)
     return;

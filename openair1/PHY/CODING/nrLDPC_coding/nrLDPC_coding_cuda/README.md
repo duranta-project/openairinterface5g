@@ -81,7 +81,9 @@ The AMD equivalents of the NVIDIA tools above are:
 
 The library is selected with `--loader.ldpc.shlibversion _cuda`. The following optional parameters of the
 `nrLDPC_coding_cuda` section can be set on the command line of the PHY simulators, nr-softmodem and
-nr-uesoftmodem, or in a configuration file:
+nr-uesoftmodem, or in a configuration file.
+
+### Library Execution Parameters
 
 - `nrLDPC_coding_cuda.num_contexts` - number of decoder contexts, i.e. transport blocks decoded concurrently, each
   with its own buffers and CUDA stream (1 to 8, default *4*).
@@ -99,12 +101,76 @@ nr-uesoftmodem, or in a configuration file:
   Blocking costs a wake-up latency at least once per transport block (about 100 us on a DGX Spark). This setting
   applies to the whole process, i.e. also to other CUDA code running in it.
 
-`ldpctest` uses the code block decoder (`LDPCdecoder_cuda()`), to which only `wait_mode` applies.
+### Decoder Kernel Tuning Parameters
 
-Example:
-```
+- `nrLDPC_coding_cuda.block_scale` - controls the number of messages or nodes assigned to each GPU thread block
+  (0 to 3, default **1**). The number of messages or nodes per block is `2^block_scale`.
+
+| `block_scale` | Messages/nodes per block | Threads per block (Zc = 384) |
+| --- | ---: | ---: |
+| 0 | 1 | 96 |
+| 1 | 2 | 192 |
+| 2 | 4 | 384 |
+| 3 | 8 | 768 |
+
+The optimal block scale depends on the GPU architecture, lifting size and decoding workload.
+
+The decoder provides two kernel mappings: edge-based kernels expose more parallelism at the cost of redundant
+computation, while node-based kernels reduce redundant computation. The switching thresholds determine when
+node-based kernels are selected based on the number of code blocks processed in a kernel launch.
+
+By default, the thresholds are selected at initialization according to the GPU multiprocessor count.
+Two predefined profiles are provided, based on the Jetson Orin and GH200 configurations.
+
+| Configuration parameter | Small GPU (< 64) | Large GPU (>= 64) |
+| --- | ---: | ---: |
+| `cn_r13_switch` | 3 | 32 |
+| `bn_r13_switch` | 1 | 10 |
+| `cn_r23_switch` | 3 | 32 |
+| `bn_r23_switch` | 1 | 12 |
+| `cn_r89_switch` | 4 | 48 |
+| `bn_r89_switch` | 2 | 24 |
+
+Each threshold can be overridden independently through the `nrLDPC_coding_cuda` configuration section.
+The supported range is -1 to 255, where **-1** (default) selects the corresponding value from the automatic
+GPU profile.
+
+These profiles are intended as starting points for performance tuning rather than optimal configurations
+for every GPU architecture.
+
+### Parameter Applicability
+
+`ldpctest` uses the fixed-iteration decoder (`LDPCdecoder_cuda()`), while the PHY simulators and the
+gNB/UE use the context-based decoder for PDSCH/PUSCH processing.
+
+| Parameter | `ldpctest` | Context-based decoder |
+| --- | --- | --- |
+| `wait_mode` | Yes | Yes |
+| `num_contexts` | No | Yes |
+| `crc_check_interval` | No | Yes |
+| `crc_check` | No | Yes |
+| `block_scale` | Yes | Yes |
+| Node/Edge switching thresholds | Yes | Yes |
+
+All parameters are read during library initialization and remain unchanged during execution.
+
+### Configuration Example
+
+```ini
 nrLDPC_coding_cuda : {
+  wait_mode : "yield";
   num_contexts : 8;
+  crc_check_interval : 2;
+  crc_check : "gpu";
+
+  block_scale : 1;
+
+  cn_r13_switch : 32;
+  bn_r13_switch : 10;
+  cn_r23_switch : 32;
+  bn_r23_switch : 12;
+  cn_r89_switch : 48;
+  bn_r89_switch : 24;
 };
 
 loader : {
@@ -112,6 +178,18 @@ loader : {
     shlibversion : "_cuda";
   };
 };
+```
+
+This example explicitly configures all library execution and decoder kernel tuning parameters.
+The Node/Edge switching thresholds correspond to the GH200 profile. Set any threshold to `-1`
+or omit it to use the corresponding value from the automatic GPU profile.
+
+The kernel tuning parameters can also be passed directly to `ldpctest`:
+
+```bash
+./ldpctest -r1 -n300 -S1 -s4 -i5 -v _cuda \
+  --nrLDPC_coding_cuda.block_scale 1 \
+  --nrLDPC_coding_cuda.cn_r13_switch 40
 ```
 
 ## Unit Test
