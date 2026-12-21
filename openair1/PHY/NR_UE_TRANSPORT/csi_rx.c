@@ -81,15 +81,15 @@ static int nr_get_csi_rs_signal(const PHY_VARS_NR_UE *ue,
                                 const UE_nr_rxtx_proc_t *proc,
                                 const fapi_nr_dl_config_csirs_pdu_rel15_t *csirs_config_pdu,
                                 const csi_mapping_parms_t *csi_mapping,
-                                const int CDM_group_size,
                                 uint32_t *rsrp,
                                 int *rsrp_dBm,
                                 uint32_t *noise_power,
                                 const c16_t rxdataF[][ue->frame_parms.samples_per_slot_wCP])
 {
   const NR_DL_FRAME_PARMS *fp = &ue->frame_parms;
-  uint16_t meas_count = 0;
-  uint32_t rsrp_sum = 0;
+  // up to 32 ports x 273 RBs x 8 RX REs
+  uint32_t meas_count = 0;
+  uint64_t rsrp_sum = 0;
 
   // Variables for calculating noise power
   int64_t sum_nr = 0;
@@ -108,45 +108,44 @@ static int nr_get_csi_rs_signal(const PHY_VARS_NR_UE *ue,
       }
 
       for (int cdm_id = 0; cdm_id < csi_mapping->size; cdm_id++) {
-        for (int s = 0; s < CDM_group_size; s++) {
-          // loop over frequency resource elements within a group
-          for (int kp = 0; kp <= csi_mapping->kprime; kp++) {
-            const uint k = rb * NR_NB_SC_PER_RB + csi_mapping->koverline[cdm_id] + kp;
+        // loop over frequency resource elements within a group
+        for (int kp = 0; kp <= csi_mapping->kprime; kp++) {
+          const uint k = rb * NR_NB_SC_PER_RB + csi_mapping->koverline[cdm_id] + kp;
 
-            // loop over time resource elements within a group
-            for (int lp = 0; lp <= csi_mapping->lprime; lp++) {
-              uint16_t symb = lp + csi_mapping->loverline[cdm_id];
-              uint64_t symbol_offset = symb * fp->ofdm_symbol_size;
-              const c16_t *rx_signal = &rxdataF[ant_rx][symbol_offset];
-              rsrp_sum += squaredMod(rx_signal[k]);
+          // loop over time resource elements within a group
+          for (int lp = 0; lp <= csi_mapping->lprime; lp++) {
+            uint16_t symb = lp + csi_mapping->loverline[cdm_id];
+            uint64_t symbol_offset = symb * fp->ofdm_symbol_size;
+            const c16_t *rx_signal = &rxdataF[ant_rx][symbol_offset];
+            // unsigned: |-32768 - 32768i|^2 = 2^31
+            rsrp_sum += (uint32_t)(rx_signal[k].r * rx_signal[k].r) + (uint32_t)(rx_signal[k].i * rx_signal[k].i);
 
-              meas_count++;
+            meas_count++;
 
-              // For calculating noise power
-              for (int kh = k_prev + 1; kh < k; kh++) {
-                sum_nr += rx_signal[kh].r;
-                sum_nr2 += rx_signal[kh].r * rx_signal[kh].r;
-                sum_ni += rx_signal[kh].i;
-                sum_ni2 += rx_signal[kh].i * rx_signal[kh].i;
-                n_count++;
-              }
-              k_prev = k;
+            // For calculating noise power
+            for (int kh = k_prev + 1; kh < k; kh++) {
+              sum_nr += rx_signal[kh].r;
+              sum_nr2 += rx_signal[kh].r * rx_signal[kh].r;
+              sum_ni += rx_signal[kh].i;
+              sum_ni2 += rx_signal[kh].i * rx_signal[kh].i;
+              n_count++;
+            }
+            k_prev = k;
 
 #ifdef NR_CSIRS_DEBUG
-              LOG_I(NR_PHY,
-                    "%d.%d l,k (%2d,%4d) |\tport_tx %d\tant_rx %d (%4d,%4d)\n",
-                    proc->frame_rx,
-                    proc->nr_slot_rx,
-                    symb,
-                    k,
-                    s + csi_mapping->j[cdm_id] * CDM_group_size + 3000,
-                    ant_rx,
-                    rx_signal[k].r,
-                    rx_signal[k].i);
+            LOG_I(NR_PHY,
+                  "%d.%d l,k (%2d,%4d) |\tcdm %d\tant_rx %d (%4d,%4d)\n",
+                  proc->frame_rx,
+                  proc->nr_slot_rx,
+                  symb,
+                  k,
+                  cdm_id,
+                  ant_rx,
+                  rx_signal[k].r,
+                  rx_signal[k].i);
 #else
-              UNUSED(proc);
+            UNUSED(proc);
 #endif
-            }
           }
         }
       }
@@ -555,12 +554,11 @@ void nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
                                                     csirs_config_pdu->power_control_offset_ss,
                                                     csirs_config_pdu->cdm_type);
 
-  int CDM_group_size = get_cdm_group_size(csirs_config_pdu->cdm_type);
   uint32_t rsrp = 0;
   int rsrp_dBm = 0;
   uint32_t noise_power = 0;
   const int noise_samples =
-      nr_get_csi_rs_signal(ue, proc, csirs_config_pdu, &mapping_parms, CDM_group_size, &rsrp, &rsrp_dBm, &noise_power, rxdataF);
+      nr_get_csi_rs_signal(ue, proc, csirs_config_pdu, &mapping_parms, &rsrp, &rsrp_dBm, &noise_power, rxdataF);
 
   int trs_cfo = 0;
   const bool do_trs_est = (csirs_config_pdu->csi_type == 0) && (res_idx == 1);
