@@ -60,6 +60,7 @@
 
 typedef struct NRRrcMacRaInd_s {
   bool RA_succeeded;
+  int rnti; // C-RNTI of the UE, valid when RA_succeeded
   int gnb_index;
 } NRRrcMacRaInd;
 
