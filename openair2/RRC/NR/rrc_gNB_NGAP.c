@@ -639,13 +639,17 @@ void rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(gNB_RRC_INST *rrc, gNB_RRC_UE_
     if (session->status == PDU_SESSION_STATUS_NEW) {
       resp->pdusessions[pdu_sessions_done++] = fill_ngap_pdusession_setup(&session->param);
       session->status = PDU_SESSION_STATUS_ESTABLISHED;
-    } else if (session->status != PDU_SESSION_STATUS_ESTABLISHED) {
-      session->status = PDU_SESSION_STATUS_FAILED;
-      ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_UNKNOWN_PDU_SESSION_ID};
+    } else if (session->status == PDU_SESSION_STATUS_FAILED) {
       fill_pdu_session_resource_failed_to_setup_item(&resp->pdusessions_failed[pdu_sessions_failed],
                                                      session->param.pdusession_id,
-                                                     cause);
+                                                     session->cause);
       pdu_sessions_failed++;
+    } else {
+      AssertFatal(session->status == PDU_SESSION_STATUS_ESTABLISHED,
+                  "UE %d: unexpected PDU Session status %d for PDU Session %d\n",
+                  UE->rrc_ue_id,
+                  session->status,
+                  session->param.pdusession_id);
     }
   }
 
@@ -764,13 +768,17 @@ void rrc_gNB_send_NGAP_PDUSESSION_SETUP_RESP(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE
     if (session->status == PDU_SESSION_STATUS_NEW) {
       resp->pdusessions[pdu_sessions_done++] = fill_ngap_pdusession_setup(&session->param);
       session->status = PDU_SESSION_STATUS_ESTABLISHED;
-    } else if (session->status != PDU_SESSION_STATUS_ESTABLISHED) {
-      session->status = PDU_SESSION_STATUS_FAILED;
+    } else if (session->status == PDU_SESSION_STATUS_FAILED) {
       pdusession_failed_t *fail = &resp->pdusessions_failed[pdu_sessions_failed];
       fail->pdusession_id = session->param.pdusession_id;
-      fail->cause.type = NGAP_CAUSE_RADIO_NETWORK;
-      fail->cause.value = NGAP_CAUSE_RADIO_NETWORK_UNKNOWN_PDU_SESSION_ID;
+      fail->cause = session->cause;
       pdu_sessions_failed++;
+    } else {
+      AssertFatal(session->status == PDU_SESSION_STATUS_ESTABLISHED,
+                  "UE %d: unexpected PDU Session status %d for PDU Session %d\n",
+                  UE->rrc_ue_id,
+                  session->status,
+                  session->param.pdusession_id);
     }
     resp->nb_of_pdusessions = pdu_sessions_done;
     resp->nb_of_pdusessions_failed = pdu_sessions_failed;
