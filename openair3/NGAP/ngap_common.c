@@ -63,7 +63,6 @@ NGAP_Cause_t encode_ngap_cause(const ngap_cause_t *in)
       out.choice.misc = in->value;
       break;
 
-    case NGAP_CAUSE_NOTHING:
     default:
       AssertFatal(false, "Unknown failure cause %d\n", in->type);
       break;
@@ -152,7 +151,6 @@ const char *ngap_cause_to_string(const ngap_cause_t *cause)
       break;
     }
 
-    case NGAP_CAUSE_NOTHING:
     default:
       return "UNKNOWN";
   }

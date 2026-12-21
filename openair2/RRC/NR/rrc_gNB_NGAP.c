@@ -1248,7 +1248,6 @@ int rrc_gNB_process_NGAP_PDUSESSION_MODIFY_REQ(const ngap_pdusession_modify_req_
       all_failed = false;
       session->status = PDU_SESSION_STATUS_TOMODIFY;
       session->xid = xid;
-      session->cause.type = NGAP_CAUSE_NOTHING;
       nr_rrc_update_pdusession(rrc, UE, session, sessMod, &e1_req);
     }
   }
@@ -1308,7 +1307,6 @@ int rrc_gNB_send_NGAP_PDUSESSION_MODIFY_RESP(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE
       LOG_I(NR_RRC, "PDU Session Modify successful (pdusession_id=%d) \n", session->param.pdusession_id);
       // Update status
       session->status = PDU_SESSION_STATUS_ESTABLISHED;
-      session->cause.type = NGAP_CAUSE_NOTHING;
       // Fill response
       DevAssert(resp->nb_of_pdusessions <= NR_MAX_NB_PDU_SESSIONS);
       pdusession_modify_t *p = &resp->pdusessions[resp->nb_of_pdusessions++];

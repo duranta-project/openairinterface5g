@@ -233,7 +233,6 @@ typedef struct pdusession_modify_s {
 
 /* Cause Group (9.3.1.2 of 3GPP TS 38.413) */
 #define FOREACH_CAUSE_GROUP(CAUSE_DEF)   \
-  CAUSE_DEF(NGAP_CAUSE_NOTHING, 0)       \
   CAUSE_DEF(NGAP_CAUSE_RADIO_NETWORK, 1) \
   CAUSE_DEF(NGAP_CAUSE_TRANSPORT, 2)     \
   CAUSE_DEF(NGAP_CAUSE_NAS, 3)           \
