@@ -19,8 +19,6 @@
 extern "C" {
 #endif
 
-#define RowLength 96 //Zc = 384/4 = 96
-
 #define num_TotalBlocks_BG1_R13_Edge 316//based on number of Cn2Bn Msgs
 #define num_TotalBlocks_BG1_R23_Edge 144
 #define num_TotalBlocks_BG1_R89_Edge 79
@@ -60,14 +58,6 @@ typedef struct KernelLaunchConfig {
   dim3 grid;
   dim3 block;
 } KernelLaunchConfig;
-
-typedef struct {
-  int idxBn;
-  int idxCn;
-  int preBuf;
-  int circShift;
-  int8_t dd;
-} DumpEntry;
 
 typedef struct {
   int8_t* p_llr_ptr;

@@ -19,15 +19,6 @@
 #include "nrLDPC_CUDA_shared_param.h"
 #include "nrLDPC_coding_cuda_ctx.h"
 
-#ifndef JETSON_TARGET
-#define CUDA_THREADS 1024
-#define CUDA_BLOCKS_R13 30
-#define CUDA_BLOCKS_R23 14
-#else
-#define CUDA_THREADS 128
-#define CUDA_BLOCKS_R13 237 // ceil(30336/128)
-#define CUDA_BLOCKS_R23 108 // ceil(13824/128)
-#endif
 // Edge
 KernelLaunchConfig Kdim_R13_Edge[LDPC_CUDA_KDIM_SLOTS]; //
 KernelLaunchConfig Kdim_R23_Edge[LDPC_CUDA_KDIM_SLOTS];
