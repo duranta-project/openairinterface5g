@@ -236,6 +236,7 @@ int main(int argc, char **argv)
   ru->threadPool = malloc(sizeof(tpool_t));
   initNamedTpool(pool, ru->threadPool, false, "ul_worker");
 
+  oru_alloc_ul_queues(&oru);
   /* Create south before north so TX/RX start even if a north reader stalls. */
   threadCreate(&oru.south_read_thread,
                oru_south_read_thread,
@@ -285,6 +286,7 @@ int main(int argc, char **argv)
     free(ru->threadPool);
     ru->threadPool = NULL;
   }
+  oru_free_ul_queues(&oru);
 
   pthread_mutex_destroy(&oru.tx_write.mutex);
   pthread_cond_destroy(&oru.tx_write.cond);
