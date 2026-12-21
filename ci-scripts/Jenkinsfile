@@ -8,10 +8,9 @@ def testXMLFile = params.pythonTestXmlFile
 def mainPythonAllXmlFiles = ""
 def buildStageStatus = true
 
-// Name of the resource
+// lock one free resource labelled RAN-CI-<name> for each name in LockResources
 def lockResources = []
-if (params.LockResources != null && params.LockResources.trim().length() > 0)
-  params.LockResources.trim().split(",").each{lockResources += [resource: it.trim()]}
+params.LockResources?.split(',')?.each { lockResources += [label: "RAN-CI-${it.trim()}".toString(), quantity: 1] }
 
 // Global Parameters. Normally they should be populated when the upstream job
 // triggers the downstream job with parameters
@@ -24,6 +23,7 @@ def sourceBranch = params.sourceBranch ?: testBranch
 
 def flexricOption = ""
 def runWithOC = false
+def ciWorkspace = ""
 
 //-------------------------------------------------------------------------------
 // Pipeline start
@@ -34,7 +34,7 @@ pipeline {
   options {
     timestamps()
     ansiColor('xterm')
-    lock(extra: lockResources)
+    lock(extra: lockResources, variable: 'LOCKED_RESOURCES')
     skipDefaultCheckout()
   }
 
@@ -61,10 +61,14 @@ pipeline {
             echo "no LockResources given"
             allParametersPresent = false
           }
-          if (params.workspace == null) {
-            echo "no workspace given"
-            allParametersPresent = false
-          }
+          echo "Locked resources    :   ${env.LOCKED_RESOURCES}"
+          // LockResources == pythonExecutor: XMLs use only localhost, run in the Jenkins checkout;
+          // otherwise remote hosts get a copy in /tmp
+          if (params.LockResources?.trim() == pythonExecutor)
+            ciWorkspace = env.WORKSPACE
+          else
+            ciWorkspace = "/tmp/${env.WORKSPACE.tokenize('/').last()}"
+          echo "Workspace           :   ${ciWorkspace}"
           if (params.OC_Credentials != null) {
             echo "This pipeline is configured to run with Openshift Cluster."
             runWithOC = true
@@ -114,7 +118,7 @@ pipeline {
                       python3 main.py --repository=${testRepository} \
                                       --branch=${testBranch} \
                                       ${mergeWithTarget} --targetBranch=${targetBranch} \
-                                      --workspace=${params.workspace} \
+                                      --workspace=${ciWorkspace} \
                                       --OCUserName=${OC_Username} --OCPassword=${OC_Password} --OCProjectName=${OC_ProjectName} \
                                       ${flexricOption} \
                                       ${mainPythonAllXmlFiles}
@@ -132,7 +136,7 @@ pipeline {
                     python3 main.py --repository=${testRepository} \
                                     --branch=${testBranch} \
                                     ${mergeWithTarget} --targetBranch=${targetBranch} \
-                                    --workspace=${params.workspace} \
+                                    --workspace=${ciWorkspace} \
                                     ${flexricOption} \
                                     ${mainPythonAllXmlFiles}
                   """
