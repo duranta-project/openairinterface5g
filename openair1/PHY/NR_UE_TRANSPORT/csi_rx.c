@@ -65,7 +65,8 @@ bool is_csi_rs_in_symbol(const fapi_nr_dl_config_csirs_pdu_rel15_t csirs_config_
       break;
     case 15:
     case 18:
-      if(symbol == csirs_config_pdu.symb_l0 || symbol == (csirs_config_pdu.symb_l0+1) || symbol == (csirs_config_pdu.symb_l0+2) ) {
+      // CDM8 with 4 time-domain REs: l0 to l0 + 3
+      if (symbol >= csirs_config_pdu.symb_l0 && symbol <= csirs_config_pdu.symb_l0 + 3) {
         ret = true;
       }
       break;
