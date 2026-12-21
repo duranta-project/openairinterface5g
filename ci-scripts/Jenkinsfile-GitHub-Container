@@ -9,6 +9,7 @@ import groovy.transform.Field
 @Field def gitLocalBranch = ''
 @Field def downstreamResults = [:]
 @Field def downstreamUrls = [:]
+@Field def downstreamBuildNumbers = [:]
 @Field def downstreamReportUrls = [:]
 
 // Location of the executor node
@@ -38,6 +39,7 @@ pipeline {
       steps {
         script {
           echo '\u2705 \u001B[32mGet Parameters\u001B[0m'
+          sh 'rm -f kpi*.jsonl'
           // GIT_BRANCH is prefixed with "origin/" by Jenkins - stripped version for use in tags and params in case of PUSH event
           gitLocalBranch = env.GIT_BRANCH.replace('origin/', '')
           if (env.GITHUB_PR_NUMBER) {
@@ -691,6 +693,14 @@ pipeline {
     }
   }
   post {
+    always {
+      script {
+        // KPIs of all downstream jobs, collected by finalizeDownstreamJob()
+        if (sh(script: 'cat kpi-*.jsonl > kpi.jsonl', returnStatus: true) == 0) {
+          archiveArtifacts artifacts: 'kpi.jsonl'
+        }
+      }
+    }
     success {
       script {
         if (env.GITHUB_PR_NUMBER) {
@@ -787,6 +797,7 @@ def triggerDownstreamJob (jobName) {
       string(name: 'branch', value: String.valueOf(branch))
     ], propagate: false
   downstreamUrls[jobName] = localStatus.getAbsoluteUrl()
+  downstreamBuildNumbers[jobName] = localStatus.getNumber()
   def localResult = localStatus.getResult()
   echo "${jobName} Downstream Job status is ${localResult}"
   downstreamResults[jobName] = localStatus.resultIsBetterOrEqualTo('SUCCESS') ? 'SUCCESS' : 'FAILURE'
@@ -842,6 +853,12 @@ def finalizeDownstreamJob(jobName) {
       artifactUrl += 'artifact/' + fileName
     }
     downstreamReportUrls[jobName] = artifactUrl
+    if (downstreamBuildNumbers[jobName]) {
+      copyArtifacts(projectName: jobName,
+        filter: 'kpi-*.jsonl',
+        selector: specific("${downstreamBuildNumbers[jobName]}"),
+        optional: true)
+    }
     if (env.GITHUB_PR_NUMBER) {
       githubNotify account: params.gitAccount,
                    repo: params.gitRepo,

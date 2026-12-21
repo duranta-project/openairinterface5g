@@ -184,6 +184,11 @@ pipeline {
 	      """
               archiveArtifacts artifacts: "${reportName}"
             }
+            if (fileExists("kpi.jsonl")) {
+              def kpiName = "kpi-${env.JOB_NAME}.jsonl"
+              sh "mv kpi.jsonl ${kpiName}"
+              archiveArtifacts artifacts: "${kpiName}"
+            }
           }
         }
       }
