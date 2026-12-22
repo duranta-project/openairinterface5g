@@ -801,12 +801,8 @@ static NR_UE_info_t *get_ra_UE_waiting_pusch(gNB_MAC_INST *mac, rnti_t rnti)
   return UE;
 }
 
-static void nr_rx_ra_sdu_crc(gNB_MAC_INST *mac, const nfapi_nr_crc_t *crc)
+static void nr_rx_ra_sdu_crc(NR_UE_info_t *UE, const nfapi_nr_crc_t *crc)
 {
-  NR_UE_info_t *UE = get_ra_UE_waiting_pusch(mac, crc->rnti);
-  if (!UE)
-    return;
-
   if (crc->ul_cqi != 0xff && crc->rssi != 0xffff) {
     nr_mac_pc_snr(&UE->UE_sched_ctrl.pusch_pc, crc->ul_cqi * 5 - 640, crc->rssi);
     UE->ra->msg3_TPC = nr_mac_get_tpc(&UE->UE_sched_ctrl.pusch_pc);
@@ -993,8 +989,7 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
   return;
 }
 
-static void nr_ul_harq_cleanup_stale(const nr_cell_sched_t *cell, NR_UE_info_t *UE,
-                                     frame_t frame, slot_t slot)
+static void nr_ul_harq_cleanup_stale(const nr_cell_sched_t *cell, NR_UE_info_t *UE, frame_t frame, slot_t slot, int rx_pid)
 {
   NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
   const int slots_per_frame = cell->frame_structure.numb_slots_frame;
@@ -1008,7 +1003,8 @@ static void nr_ul_harq_cleanup_stale(const nr_cell_sched_t *cell, NR_UE_info_t *
   const int abs_slot = frame * slots_per_frame + slot;
 
   int harq_pid = sched_ctrl->feedback_ul_harq.head;
-  while (harq_pid >= 0) {
+  // Age is measured from the DCI. A long scheduling delay must not expire the PUSCH we just received.
+  while (harq_pid >= 0 && harq_pid != rx_pid) {
     NR_UE_ul_harq_t *harq = &sched_ctrl->ul_harq_processes[harq_pid];
     int expected = harq->feedback_frame * slots_per_frame + harq->feedback_slot;
     int delta = abs_slot - expected;
@@ -1094,11 +1090,6 @@ static void _nr_rx_sdu_crc(gNB_MAC_INST *gNB_mac,
       nr_mac_trigger_link_failure(UE);
     }
   }
-
-  // Note: don't call handle_nr_ul_harq() here yet. RX_data.indication handling
-  // needs the HARQ PID for power control-related changes, which we can
-  // therefore not free here. I leave this for future work, it has been like
-  // this for years.
 }
 
 static void _nr_rx_sdu_rx(gNB_MAC_INST *gNB_mac,
@@ -1134,7 +1125,7 @@ static void _nr_rx_sdu_rx(gNB_MAC_INST *gNB_mac,
       T_BUFFER(rx->pdu, rx->pdu_length));
 
   UE->mac_stats.ul.total_bytes += rx->pdu_length;
-  nr_ul_harq_cleanup_stale(cell, UE, frameP, slotP);
+  nr_ul_harq_cleanup_stale(cell, UE, frameP, slotP, rx->harq_id);
   // TODO: the only reason this is here is that nr_process_mac_pdu() needs HARQ
   // PDU for power control -- can we move this to the sending side?
   // ideally, free the HARQ process in CRC handling.
@@ -1148,11 +1139,34 @@ void nr_rx_sdu_crc(gNB_MAC_INST *mac,
                    const nfapi_nr_crc_t *crc)
 {
   NR_UE_info_t *UE = find_connected_nr_ue(&mac->UE_info, crc->rnti);
+  const bool failed = crc->tb_crc_status == 1;
   if (UE) {
     DevAssert(UE->rnti == crc->rnti);
+    if (crc->harq_id >= NR_MAX_HARQ_PROCESSES || UE->pcell != cell)
+      return;
+    if (failed && !cell->radio_config.disable_harq) {
+      const NR_UE_ul_harq_t *harq = &UE->UE_sched_ctrl.ul_harq_processes[crc->harq_id];
+      if (!harq->is_waiting || harq->sched_pusch.frame != frameP || harq->sched_pusch.slot != slotP)
+        return;
+    }
     _nr_rx_sdu_crc(mac, cell, frameP, slotP, UE, crc);
   } else {
-    nr_rx_ra_sdu_crc(mac, crc);
+    NR_UE_info_t *ra_UE = get_ra_UE_waiting_pusch(mac, crc->rnti);
+    if (!ra_UE || ra_UE->pcell != cell)
+      return;
+    const NR_RA_t *ra = ra_UE->ra;
+    if (failed && ra->ra_type == RA_4_STEP && (frameP != ra->Msg3_frame || slotP != ra->Msg3_slot))
+      return;
+    nr_rx_ra_sdu_crc(ra_UE, crc);
+  }
+
+  // SCF222 section 3.4.7 only includes decoded transport blocks in RX_DATA.indication.
+  if (failed) {
+    const nfapi_nr_rx_data_pdu_t nack = {.rnti = crc->rnti, .harq_id = crc->harq_id};
+    if (UE)
+      _nr_rx_sdu_rx(mac, cell, frameP, slotP, UE, &nack, NULL, NULL, NULL);
+    else
+      nr_rx_ra_sdu_rx(mac, cell, frameP, slotP, &nack, NULL, NULL, NULL);
   }
 }
 
@@ -1164,6 +1178,10 @@ rnti_t nr_rx_sdu_rx(gNB_MAC_INST *mac,
                     nr_rlc_data_ind_t *data_ind,
                     int *num_data_ind)
 {
+  // The integrated PHY also sends an empty RX entry for a failed CRC.
+  if (!rx->pdu || rx->pdu_length == 0)
+    return 0;
+
   rnti_t rlc_rnti = 0;
   NR_UE_info_t *UE = find_connected_nr_ue(&mac->UE_info, rx->rnti);
   if (UE) {
