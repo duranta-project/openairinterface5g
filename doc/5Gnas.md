@@ -192,6 +192,13 @@ Based on:
 
 (currently not supported)
 
+## PDU session modification
+
+On PDU Session Modification Command (TS 24.501 §6.3.2), NAS applies the rule
+operations to the SDAP table. If adding a rule fails, the current implementation
+logs the failure, processes the remaining rules and sends PDU Session Modification
+Complete. The UE does not yet support PDU Session Modification Command Reject.
+
 ## UE-initiated Service Request (MO UL in 5GMM-IDLE)
 
 TS 23.502 clause 4.2.3.2 and TS 24.501 clause 5.6.1 (case d: UL user data pending). Contrast with network-triggered (paging) SR in [`doc/RRC/rrc-dev.md`](RRC/rrc-dev.md).

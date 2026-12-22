@@ -2083,7 +2083,7 @@ static void handle_pdu_session_modification_command(nr_ue_nas_t *nas, uint8_t *p
       qos_rule_t *rule = &qos_rules->rule[i];
 
       switch (rule->oc) {
-        case ROC_CREATE_NEW_QOS_RULE:
+        case ROC_CREATE_NEW_QOS_RULE: {
           LOG_I(NAS,
                 "PDU session %d: CREATE new QoS rule %d with QFI %d (precedence %d, %d filters)\n",
                 sm_header.pdu_session_id,
@@ -2091,20 +2091,23 @@ static void handle_pdu_session_modification_command(nr_ue_nas_t *nas, uint8_t *p
                 rule->qfi,
                 rule->precedence,
                 rule->nb_pf);
-          // Only update the legacy entity QFI when this is the default QoS rule
+          if (!nr_sdap_qos_rule_add(nas->UE_id,
+                                   sm_header.pdu_session_id,
+                                   rule->id,
+                                   rule->qfi,
+                                   rule->precedence,
+                                   rule->dqr,
+                                   rule->packet_filters,
+                                   rule->num_packet_filters)) {
+            LOG_W(NAS, "PDU session %d: skipping QoS rule %d after installation failure\n", sm_header.pdu_session_id, rule->id);
+            break;
+          }
           if (rule->dqr) {
             nr_ue_tun_store_qfi(&nas->pdu_tun[sm_header.pdu_session_id], rule->qfi);
             LOG_I(NAS, "PDU session %d: set default QFI to %d\n", sm_header.pdu_session_id, rule->qfi);
           }
-          nr_sdap_qos_rule_add(nas->UE_id,
-                               sm_header.pdu_session_id,
-                               rule->id,
-                               rule->qfi,
-                               rule->precedence,
-                               rule->dqr,
-                               rule->packet_filters,
-                               rule->num_packet_filters);
           break;
+        }
 
         case ROC_DELETE_QOS_RULE:
           LOG_I(NAS, "PDU session %d: DELETE QoS rule %d\n", sm_header.pdu_session_id, rule->id);
