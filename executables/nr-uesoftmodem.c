@@ -285,7 +285,7 @@ int main(int argc, char **argv)
              get_nrUE_params()->ue_capability_rx2tx,
              nrue_get_ru(0)->cell[0].numerology);
 
-  // after init_NR_UE(), which reads the UE capability: the LDPC library sizes its buffers for 1024QAM only if a UE has it
+  // after init_NR_UE(), which loads the UE capability and --enable-1024qam: size the LDPC library for 1024QAM only if a UE has it
   bool enable_1024qam = false;
   for (int inst = 0; inst < NB_UE_INST; inst++)
     enable_1024qam |= nr_rrc_ue_cap_pdsch_1024qam(inst);

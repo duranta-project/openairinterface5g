@@ -135,6 +135,7 @@ Here are some useful command line options for the NR UE:
 | `--clock-source`         | Sets the clock source (internal or external).                                                                 |
 | `--time-source`          | Sets the time source (internal or external).                                                                  |
 | `--ue-capability-rx2tx`  | Sets the minimum number of slots for the UE between RX command and TX of corresponding channel.               |
+| `--enable-1024qam`       | Enables 1024QAM PDSCH reception and advertises `pdsch-1024QAM-FR1-r17` in UE capabilities (FR1 only).         |
 
 You can view all available options by typing:
 

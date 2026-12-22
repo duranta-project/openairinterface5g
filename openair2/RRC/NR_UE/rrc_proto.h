@@ -19,7 +19,7 @@
 #include "executables/nr-uesoftmodem.h"
 #include "LAYER2/nr_pdcp/nr_pdcp_oai_api.h"
 
-NR_UE_RRC_INST_t *nr_rrc_init_ue(char* uecap_file, int nb_inst, int num_ant_tx);
+NR_UE_RRC_INST_t *nr_rrc_init_ue(char *uecap_file, int nb_inst, int num_ant_tx, bool enable_1024qam);
 bool nr_rrc_ue_cap_pdsch_1024qam(int instance_id);
 NR_UE_RRC_INST_t* get_NR_UE_rrc_inst(int instance);
 void init_nsa_message (NR_UE_RRC_INST_t *rrc, char* reconfig_file, char* rbconfig_file);
@@ -43,7 +43,8 @@ void nr_rrc_ue_update_capability(OAI_NR_UECapability_t *UECap,
                                  int nr_band,
                                  int scs,
                                  const NR_FreqBandList_t *filter,
-                                 const OCTET_STRING_t *ue_CapEnquiryExt);
+                                 const OCTET_STRING_t *ue_CapEnquiryExt,
+                                 bool enable_1024qam);
 void nr_rrc_handle_timers(NR_UE_RRC_INST_t *rrc);
 void handle_rlf_detection(NR_UE_RRC_INST_t *rrc);
 void handle_302_expired_stopped(NR_UE_RRC_INST_t *rrc);
