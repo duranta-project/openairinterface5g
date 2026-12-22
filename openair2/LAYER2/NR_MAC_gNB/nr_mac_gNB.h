@@ -811,6 +811,7 @@ typedef struct {
   int16_t ta_update;
   bool ta_apply;
   int pusch_consecutive_dtx_cnt;
+  /// consecutive PUCCH occasions with HARQ feedback expected and nothing detected
   int pucch_consecutive_dtx_cnt;
   bool link_failure;
   int link_failure_timer;
@@ -845,6 +846,10 @@ typedef struct {
   /// Timer for timeout before UE is set to link failure (e.g.,
   /// "TransmissionActionIndicator" handling
   NR_timer_t transm_timeout;
+
+  /// RRC procedure delay (TS 38.331 Table 12.1-1). Started with RRCSetup: when it expires, the UE has applied
+  /// the masterCellGroup of RRCSetup and monitors its UE specific search space
+  NR_timer_t rrc_processing_timer;
 
   /// sri, ul_ri and tpmi based on SRS
   nr_srs_feedback_t srs_feedback;
