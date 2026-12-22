@@ -2292,6 +2292,8 @@ void nr_schedule_RA(gNB_MAC_INST *mac,
       // After expiry, wait only for the Msg4 already sent. A NACK must not trigger another transmission.
       if (ra->contention_resolution_timer == 0 && !msg4_feedback_pending(UE, frameP, slotP)) {
         ra->ra_state = nrRA_WAIT_RELEASE;
+        if (UE->UE_sched_ctrl.release_timer) // The CU already ordered release.
+          continue;
         LOG_W(NR_MAC, "(%d.%d) RA Contention Resolution timer expired for UE 0x%04x, RA procedure failed...\n", frameP, slotP, UE->rnti);
         bool requested = false;
         if (UE->CellGroup) // request if we did not reject the UE
