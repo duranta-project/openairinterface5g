@@ -41,6 +41,7 @@ pipelines:
 |            | `nr_psbchsim`                             | Sidelink simulation              |
 |            | `nr_srssim`                               | SRS simulation                   |
 |            | `nr_prssim`                               | PRS simulation                   |
+|            | `nr_csirssim`                             | CSI-RS simulation                |
 | Coding     | `ldpctest`, `polartest`, `smallblocktest` | LDPC, Polar, and other FEC tests |
 
 ### Source Locations
