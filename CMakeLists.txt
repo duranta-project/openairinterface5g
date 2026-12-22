@@ -2086,6 +2086,14 @@ target_link_libraries(nr_prssim PRIVATE
   SCHED_NR_LIB SCHED_NR_UE_LIB PHY_NR PHY_NR_UE SCHED_NR_UE_LIB SCHED_NR_LIB PHY_NR SIMU ds ITTI m physim_common softmodem_common
   )
 
+add_executable(nr_csirssim ${OPENAIR1_DIR}/SIMULATION/NR_PHY/csirssim.c)
+add_dependencies(nr_csirssim dfts ldpc)
+
+target_link_libraries(nr_csirssim PRIVATE
+  SCHED_NR_LIB SCHED_NR_UE_LIB PHY_NR PHY_NR_UE SCHED_NR_UE_LIB SCHED_NR_LIB
+  PHY_NR SIMU ds ITTI m physim_common softmodem_common log_headers
+)
+
 add_executable(nr_ulsim_mu_mimo
   ${OPENAIR1_DIR}/SIMULATION/NR_PHY/ulsim_mu_mimo.c
   )
