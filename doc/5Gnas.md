@@ -42,7 +42,7 @@ The following table lists NAS messages with dedicated `encode_*` / `decode_*` co
 | 5GMM  | Configuration Update Complete             | yes      | no       | no         |
 | 5GSM  | PDU Session Establishment Request         | yes      | no       | no         |
 | 5GSM  | PDU Session Establishment Accept          | no       | yes      | no         |
-| 5GSM  | PDU Session Modification Command          | no       | yes      | no         |
+| 5GSM  | PDU Session Modification Command          | no       | yes      | yes        |
 | 5GSM  | PDU Session Modification Complete         | yes      | no       | no         |
 
 ### Runtime-handled messages

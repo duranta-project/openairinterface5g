@@ -95,4 +95,8 @@ qos_rule_t decode_qos_rule(uint8_t *buf);
  */
 uint16_t get_len_qos_rule(qos_rule_t *rule);
 
+/** @brief Decode the length and contents of a QoS rules IE (TS 24.501 §9.11.4.13).
+ * @return Bytes consumed, or -1 if the rules exceed the buffer or local storage. */
+int decode_qos_rules(auth_qos_rule_t *rules, uint8_t *buffer, uint32_t length);
+
 #endif /* FGSM_LIB_H */

@@ -19,6 +19,7 @@
 #include "fgmm_authentication_reject.h"
 #include "fgmm_configuration_update_command.h"
 #include "nr_nas_msg.h"
+#include "PduSessionModificationCommand.h"
 
 configmodule_interface_t *uniqCfg = NULL;
 
@@ -731,6 +732,55 @@ static void test_configuration_update_command(void)
   free_fgmm_configuration_update_command(&orig);
 }
 
+static void test_pdu_session_modification_command(void)
+{
+  // Create, delete, add/replace/delete filters and modify without filters (TS 24.501 §9.11.4.13).
+  uint8_t rules[] = {0, 0,
+                    7, 0, 8, 0x21, 0x31, 3, 0x40, 0xc3, 0x50, 7, 5,
+                    7, 0, 1, 0x40,
+                    7, 0, 8, 0x61, 0x31, 3, 0x40, 0xc3, 0x50, 7, 5,
+                    7, 0, 8, 0x81, 0x31, 3, 0x40, 0xc3, 0x50, 7, 5,
+                    7, 0, 4, 0xa1, 1, 7, 5,
+                    7, 0, 3, 0xc0, 7, 5};
+  rules[1] = sizeof(rules) - 2;
+  pdu_session_modification_command_msg_t *msg = calloc_or_fail(1, sizeof(*msg));
+  uint8_t body[1 + sizeof(rules)];
+  body[0] = IEI_MOD_AUTH_QOS_RULES;
+  memcpy(body + 1, rules, sizeof(rules));
+  AssertFatal(decode_pdu_session_modification_command(msg, body, sizeof(body)) == sizeof(body),
+              "Shared QoS decoder rejected a modification command\n");
+  AssertFatal(msg->qos_rules_present && msg->qos_rules.num_rules == 6, "Modification operations lost\n");
+  for (int i = 0; i < 6; i++)
+    AssertFatal(msg->qos_rules.rule[i].oc == i + 1, "Modification operation %d changed\n", i + 1);
+  AssertFatal(msg->qos_rules.rule[1].length == 1 && msg->qos_rules.rule[4].pf_delete_ids[0] == 1,
+              "Delete operation decoded incorrectly\n");
+  for (size_t size = 1; size < sizeof(body); size++) {
+    uint8_t *truncated = malloc_or_fail(size);
+    memcpy(truncated, body, size);
+    AssertFatal(decode_pdu_session_modification_command(msg, truncated, size) < 0,
+                "QoS decoder accepted truncated modification (%zu bytes)\n", size);
+    free(truncated);
+  }
+  uint8_t empty_rule[] = {0, 3, 7, 0, 0};
+  AssertFatal(decode_qos_rules(&msg->qos_rules, empty_rule, sizeof(empty_rule)) < 0, "Empty rule accepted\n");
+  uint8_t overlong_rule[] = {0, 4, 7, 0, 2, 0x40};
+  AssertFatal(decode_qos_rules(&msg->qos_rules, overlong_rule, sizeof(overlong_rule)) < 0, "Overlong rule accepted\n");
+  uint8_t many_rules[2 + 4 * (MAX_NUM_QOS_RULES + 1)] = {0};
+  for (int i = 0; i <= MAX_NUM_QOS_RULES; i++) {
+    many_rules[2 + 4 * i] = i + 1;
+    many_rules[4 + 4 * i] = 1;
+    many_rules[5 + 4 * i] = ROC_DELETE_QOS_RULE << 5;
+  }
+  many_rules[0] = (4 * MAX_NUM_QOS_RULES) >> 8;
+  many_rules[1] = (4 * MAX_NUM_QOS_RULES) & 0xff;
+  AssertFatal(decode_qos_rules(&msg->qos_rules, many_rules, sizeof(many_rules) - 4) == sizeof(many_rules) - 4,
+              "Maximum supported rule count rejected\n");
+  many_rules[0] = (4 * (MAX_NUM_QOS_RULES + 1)) >> 8;
+  many_rules[1] = (4 * (MAX_NUM_QOS_RULES + 1)) & 0xff;
+  AssertFatal(decode_qos_rules(&msg->qos_rules, many_rules, sizeof(many_rules)) < 0, "Rule storage limit exceeded\n");
+  free(msg);
+}
+
 int main()
 {
   // Initialize logging system
@@ -749,5 +799,6 @@ int main()
   test_security_mode_reject();
   test_msg_headers();
   test_configuration_update_command();
+  test_pdu_session_modification_command();
   return 0;
 }
