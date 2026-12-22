@@ -280,6 +280,18 @@ bool eq_config_request(const nfapi_nr_config_request_scf_t *unpacked_req, const 
     }
   }
 
+  EQ(unpacked_req->uci_config.num_uci2_maps, req->uci_config.num_uci2_maps);
+  for (int i = 0; i < req->uci_config.num_uci2_maps; i++) {
+    const nfapi_nr_uci_part2_map_t *req_map = &req->uci_config.uci2_maps[i];
+    const nfapi_nr_uci_part2_map_t *unpacked_map = &unpacked_req->uci_config.uci2_maps[i];
+    EQ(unpacked_map->num_part1_params, req_map->num_part1_params);
+    for (int j = 0; j < req_map->num_part1_params; j++)
+      EQ(unpacked_map->sizes_part1_params[j], req_map->sizes_part1_params[j]);
+    const int n = nfapi_nr_uci_part2_map_entries(req_map);
+    for (int j = 0; j < n; j++)
+      EQ(unpacked_map->map[j], req_map->map[j]);
+  }
+
   EQ(unpacked_req->nfapi_config.p7_vnf_address_ipv4.tl.tag, req->nfapi_config.p7_vnf_address_ipv4.tl.tag);
   for (int i = 0; i < NFAPI_IPV4_ADDRESS_LENGTH; ++i) {
     EQ(unpacked_req->nfapi_config.p7_vnf_address_ipv4.address[i], req->nfapi_config.p7_vnf_address_ipv4.address[i]);
@@ -445,6 +457,12 @@ void free_config_request(nfapi_nr_config_request_scf_t *msg)
   free(msg->dbt_config.dig_beam_list);
 
   free(msg->pmi_list.pmi_pdu);
+
+  if (msg->uci_config.uci2_maps) {
+    for (int i = 0; i < msg->uci_config.num_uci2_maps; i++)
+      free(msg->uci_config.uci2_maps[i].map);
+    free(msg->uci_config.uci2_maps);
+  }
 }
 
 void free_config_response(nfapi_nr_config_response_scf_t *msg)
@@ -832,6 +850,20 @@ void copy_config_request(const nfapi_nr_config_request_scf_t *src, nfapi_nr_conf
           dst_pmi_pdu->weights[j][k] = src_pmi_pdu->weights[j][k];
         }
       }
+    }
+  }
+
+  dst->uci_config.num_uci2_maps = src->uci_config.num_uci2_maps;
+  if (dst->uci_config.num_uci2_maps > 0) {
+    dst->uci_config.uci2_maps = calloc(dst->uci_config.num_uci2_maps, sizeof(*dst->uci_config.uci2_maps));
+    for (int i = 0; i < dst->uci_config.num_uci2_maps; i++) {
+      nfapi_nr_uci_part2_map_t *dst_map = &dst->uci_config.uci2_maps[i];
+      const nfapi_nr_uci_part2_map_t *src_map = &src->uci_config.uci2_maps[i];
+      *dst_map = *src_map;
+      const int n = nfapi_nr_uci_part2_map_entries(src_map);
+      DevAssert(n > 0);
+      dst_map->map = calloc(n, sizeof(*dst_map->map));
+      memcpy(dst_map->map, src_map->map, n * sizeof(*dst_map->map));
     }
   }
 
@@ -1292,6 +1324,26 @@ void dump_config_request(const nfapi_nr_config_request_scf_t *msg)
   }
   depth--;
   depth--;
+  /* UCI configuration */
+  const nfapi_nr_uci_config_t *uci_config = &msg->uci_config;
+  if (uci_config->num_uci2_maps > 0) {
+    INDENTED_PRINTF("UCI Configuration\n");
+    depth++;
+    INDENTED_GENERIC_PRINT("Num UCI Part 2 maps", "%d", uci_config->num_uci2_maps);
+    for (int i = 0; i < uci_config->num_uci2_maps; i++) {
+      const nfapi_nr_uci_part2_map_t *map = &uci_config->uci2_maps[i];
+      INDENTED_PRINTF("UCI Part 2 map #%d\n", i);
+      depth++;
+      INDENTED_GENERIC_PRINT("Num Part 1 params", "%d", map->num_part1_params);
+      for (int j = 0; j < map->num_part1_params; j++)
+        INDENTED_GENERIC_PRINT("Size Part 1 param", "%d", map->sizes_part1_params[j]);
+      const int n = nfapi_nr_uci_part2_map_entries(map);
+      for (int j = 0; j < n; j++)
+        INDENTED_GENERIC_PRINT("Part 2 size", "%d", map->map[j]);
+      depth--;
+    }
+    depth--;
+  }
   /* nFAPI Config */
   const nfapi_nr_nfapi_t *nfapi_config = &msg->nfapi_config;
   if (nfapi_config->p7_vnf_address_ipv4.tl.tag) {

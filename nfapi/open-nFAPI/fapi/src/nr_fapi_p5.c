@@ -777,6 +777,27 @@ static uint8_t pack_nr_tdd_table_aerial(void *tlv, uint8_t **ppWritePackedMsg, u
   return 1;
 }
 #endif
+// UCI configuration TLV: the UCI Part 2 size maps (SCF222.10.02 onwards)
+static uint8_t pack_uci_config_tlv_value(void *tlv, uint8_t **ppWritePackedMsg, uint8_t *end)
+{
+  const nfapi_nr_uci_config_t *uci_config = &((nfapi_nr_uci_config_tlv_t *)tlv)->value;
+  if (!push16(uci_config->num_uci2_maps, ppWritePackedMsg, end))
+    return 0;
+  for (int i = 0; i < uci_config->num_uci2_maps; i++) {
+    const nfapi_nr_uci_part2_map_t *map = &uci_config->uci2_maps[i];
+    const int n = nfapi_nr_uci_part2_map_entries(map);
+    if (n < 0) {
+      NFAPI_TRACE(NFAPI_TRACE_ERROR, "UCI Part 2 map %d: Part 1 parameters out of range\n", i);
+      return 0;
+    }
+    if (!(push8(map->num_part1_params, ppWritePackedMsg, end)
+          && pusharray8((uint8_t *)map->sizes_part1_params, NFAPI_NR_MAX_NUM_PART1_PARAMS, map->num_part1_params, ppWritePackedMsg, end)
+          && pusharray16(map->map, n, n, ppWritePackedMsg, end)))
+      return 0;
+  }
+  return 1;
+}
+
 uint8_t pack_nr_config_request(void *msg, uint8_t **ppWritePackedMsg, uint8_t *end, nfapi_p4_p5_codec_config_t *config)
 {
   uint8_t *pNumTLVFields = (uint8_t *)*ppWritePackedMsg;
@@ -1133,6 +1154,14 @@ uint8_t pack_nr_config_request(void *msg, uint8_t **ppWritePackedMsg, uint8_t *e
   }
   // END Digital Beam Table (DBT) PDU
 
+  // START UCI configuration
+  if (pNfapiMsg->uci_config.num_uci2_maps != 0) {
+    nfapi_nr_uci_config_tlv_t uci_tlv = {.tl.tag = NFAPI_NR_CONFIG_UCI_CONFIGURATION_TAG, .value = pNfapiMsg->uci_config};
+    retval &= pack_nr_tlv(NFAPI_NR_CONFIG_UCI_CONFIGURATION_TAG, &uci_tlv, ppWritePackedMsg, end, &pack_uci_config_tlv_value);
+    numTLVs++;
+  }
+  // END UCI configuration
+
 #ifdef ENABLE_AERIAL
   UNUSED(config);
   retval &= pack_nr_tlv(NFAPI_NR_CONFIG_NUM_TX_PORT_TAG,
@@ -1322,6 +1351,38 @@ static uint8_t unpack_nr_tdd_table_aerial(void *tlv, uint8_t **ppReadPackedMsg, 
   return 1;
 }
 #endif
+static uint8_t unpack_uci_config_tlv_value(void *tlv, uint8_t **ppReadPackedMsg, uint8_t *end)
+{
+  nfapi_nr_uci_config_t *uci_config = (nfapi_nr_uci_config_t *)tlv;
+  if (!pull16(ppReadPackedMsg, &uci_config->num_uci2_maps, end))
+    return 0;
+  if (uci_config->num_uci2_maps == 0)
+    return 1;
+  // freed by free_config_request(), also after a failure below
+  uci_config->uci2_maps = calloc(uci_config->num_uci2_maps, sizeof(*uci_config->uci2_maps));
+  for (int i = 0; i < uci_config->num_uci2_maps; i++) {
+    nfapi_nr_uci_part2_map_t *map = &uci_config->uci2_maps[i];
+    if (!pull8(ppReadPackedMsg, &map->num_part1_params, end))
+      return 0;
+    if (map->num_part1_params > NFAPI_NR_MAX_NUM_PART1_PARAMS) {
+      NFAPI_TRACE(NFAPI_TRACE_ERROR, "UCI Part 2 map %d: %d Part 1 parameters, max %d\n", i, map->num_part1_params, NFAPI_NR_MAX_NUM_PART1_PARAMS);
+      return 0;
+    }
+    if (!pullarray8(ppReadPackedMsg, map->sizes_part1_params, NFAPI_NR_MAX_NUM_PART1_PARAMS, map->num_part1_params, end))
+      return 0;
+    // the sizes come from the message and set the map allocation: bounded
+    const int n = nfapi_nr_uci_part2_map_entries(map);
+    if (n < 0) {
+      NFAPI_TRACE(NFAPI_TRACE_ERROR, "UCI Part 2 map %d: Part 1 parameter sizes above %d bits\n", i, NFAPI_NR_MAX_UCI_PART2_MAP_BITS);
+      return 0;
+    }
+    map->map = calloc(n, sizeof(*map->map));
+    if (!pullarray16(ppReadPackedMsg, map->map, n, n, end))
+      return 0;
+  }
+  return 1;
+}
+
 uint8_t unpack_nr_config_request(uint8_t **ppReadPackedMsg, uint8_t *end, void *msg, nfapi_p4_p5_codec_config_t *config)
 {
   // Helper vars for indexed TLVs
@@ -1399,6 +1460,7 @@ uint8_t unpack_nr_config_request(uint8_t **ppReadPackedMsg, uint8_t *end, void *
       {NFAPI_NR_CONFIG_RSSI_MEASUREMENT_TAG, &(pNfapiMsg->measurement_config.rssi_measurement), &unpack_uint8_tlv_value},
       {NFAPI_NR_CONFIG_BEAMFORMING_TABLE_TAG, NULL, &unpack_dbt_table_tlv_value},
       {NFAPI_NR_CONFIG_PRECODING_TABLE_V6_TAG, NULL, &unpack_pm_table_tlv_value},
+      {NFAPI_NR_CONFIG_UCI_CONFIGURATION_TAG, NULL, &unpack_uci_config_tlv_value},
       {NFAPI_NR_NFAPI_P7_VNF_ADDRESS_IPV4_TAG, &(pNfapiMsg->nfapi_config.p7_vnf_address_ipv4), &unpack_ipv4_address_value},
       {NFAPI_NR_NFAPI_P7_VNF_ADDRESS_IPV6_TAG, &(pNfapiMsg->nfapi_config.p7_vnf_address_ipv6), &unpack_ipv6_address_value},
       {NFAPI_NR_NFAPI_P7_VNF_PORT_TAG, &(pNfapiMsg->nfapi_config.p7_vnf_port), &unpack_uint16_tlv_value},
@@ -1441,6 +1503,10 @@ uint8_t unpack_nr_config_request(uint8_t **ppReadPackedMsg, uint8_t *end, void *
           case NFAPI_NR_CONFIG_PRECODING_TABLE_V6_TAG:
             unpack_fns[idx].tlv = &generic_tl;
             result = (*unpack_fns[idx].unpack_func)(&pNfapiMsg->pmi_list, ppReadPackedMsg, end);
+            break;
+          case NFAPI_NR_CONFIG_UCI_CONFIGURATION_TAG:
+            unpack_fns[idx].tlv = &generic_tl;
+            result = (*unpack_fns[idx].unpack_func)(&pNfapiMsg->uci_config, ppReadPackedMsg, end);
             break;
 #ifdef ENABLE_AERIAL
           case NFAPI_NR_CONFIG_SLOT_CONFIG_TAG:
