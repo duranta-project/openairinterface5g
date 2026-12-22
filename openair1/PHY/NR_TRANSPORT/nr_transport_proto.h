@@ -82,8 +82,10 @@ NR_gNB_DLSCH_t new_gNB_dlsch(NR_DL_FRAME_PARMS *frame_parms, uint16_t N_RB);
 
 void free_gNB_dlsch(NR_gNB_DLSCH_t *dlsch, uint16_t N_RB, const NR_DL_FRAME_PARMS *frame_parms);
 
-/// LLR storage including short HARQ-ACK overlap and alignment, before PTRS removal.
-int nr_get_pusch_llr_size(const nfapi_nr_pusch_pdu_t *p);
+/// Maximum number of LLRs nr_rx_pusch_group_tp() writes in each LLR buffer of a PUSCH, from the PDU alone
+nr_pusch_llr_max_t nr_get_pusch_llr_max(const nfapi_nr_pusch_pdu_t *p);
+/// Maximum number of UL-SCH LLRs of all the PUSCH of a slot, each buffer 64 bytes aligned
+int nr_get_ulsch_llr_slot_max(const NR_DL_FRAME_PARMS *fp);
 
 /** \brief This function is the top-level entry point to PUSCH demodulation, after frequency-domain transformation and channel estimation.  It performs
     - RB extraction (signal and channel estimates)
