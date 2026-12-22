@@ -507,6 +507,7 @@ typedef struct PHY_VARS_NR_UE_s {
   pthread_t stat_thread;
   // Per-DL-actor pre-allocated PDSCH scratch buffers (one set per actor to avoid races)
   struct pdsch_scratch_s {
+    NR_DL_UE_HARQ_t common_harq; // One single-layer SI, paging or RAR reception at a time per worker
     // 1-symbol-wide: channel compensation writes into these and LLR+demapping consumes
     // them within the same nr_rx_pdsch() call, so no per-symbol slot-wide storage is kept.
     c16_t   *rxdataF_comp;          // [max_layers][pdsch_buf_size_max]

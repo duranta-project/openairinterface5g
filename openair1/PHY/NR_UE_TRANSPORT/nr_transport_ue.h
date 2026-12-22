@@ -96,6 +96,7 @@ typedef struct {
 
 typedef struct {
   fapi_nr_dl_cw_info_t cw_info;
+  NR_DL_UE_HARQ_t *harq; // Selected once for this reception, also used to report the CRC to MAC
   /// RNTI
   uint16_t rnti;
   /// RNTI type

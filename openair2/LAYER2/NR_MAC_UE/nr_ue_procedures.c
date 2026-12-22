@@ -827,7 +827,7 @@ static int nr_ue_process_dci_dl_10_p_rnti(NR_UE_MAC_INST_t *mac,
                                           fapi_nr_dl_config_dlsch_pdu_rel15_t *dlsch_pdu,
                                           const NR_UE_DL_BWP_t *current_DL_BWP)
 {
-  static NR_UE_DL_HARQ_STATUS_t prnti_harq;
+  NR_UE_DL_HARQ_STATUS_t prnti_harq = {0};
 
   const int nb_rb_oh = mac->sc_info.xOverhead_PDSCH ? 6 * (1 + *mac->sc_info.xOverhead_PDSCH) : 0;
   const int nb_re_dmrs = ((dlsch_pdu->dmrsConfigType == NFAPI_NR_DMRS_TYPE1) ? 6 : 4) * dlsch_pdu->n_dmrs_cdm_groups;
@@ -1123,8 +1123,10 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
 
   int nb_re_dmrs = ((dlsch_pdu->dmrsConfigType == NFAPI_NR_DMRS_TYPE1) ? 6 : 4) * dlsch_pdu->n_dmrs_cdm_groups;
   int nb_rb_oh = mac->sc_info.xOverhead_PDSCH ? nb_rb_oh = 6 * (1 + *mac->sc_info.xOverhead_PDSCH) : 0;
-  NR_UE_DL_HARQ_STATUS_t *current_harq = &mac->dl_harq_info[dci->harq_pid.val][0];
-  NR_UE_DL_HARQ_STATUS_t harq_history = *current_harq;
+  // SI and RAR grants have no HARQ process number. Keep their rate and TBS local to this grant.
+  const bool unicast = dl_conf_req->pdu_type == FAPI_NR_DL_CONFIG_TYPE_DLSCH;
+  NR_UE_DL_HARQ_STATUS_t *current_harq = unicast ? &mac->dl_harq_info[dci->harq_pid.val][0] : NULL;
+  NR_UE_DL_HARQ_STATUS_t harq_history = unicast ? *current_harq : (NR_UE_DL_HARQ_STATUS_t){0};
   // TS 38.321 5.3.1: the NDI of the first downlink assignment for this Temporary C-RNTI is considered toggled
   const bool first_tc_rnti_assignment = rnti_type == TYPE_TC_RNTI_ && !mac->msg3_C_RNTI && !mac->ra.t_crnti_dl_assigned;
   if (first_tc_rnti_assignment)
@@ -1167,7 +1169,7 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
   }
 
   // SI-RNTI and RA-RNTI DCI 1_0 do not carry a PUCCH resource indicator.
-  bool valid = rnti_type == TYPE_SI_RNTI_ || rnti_type == TYPE_RA_RNTI_;
+  bool valid = !unicast;
   NR_PUCCH_Config_t *pucch_Config = mac->current_UL_BWP ? mac->current_UL_BWP->pucch_Config : NULL;
 
   if (!valid && pucch_Config && pucch_Config->resourceSetToAddModList) {
@@ -1203,22 +1205,20 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
                       get_delta_for_k2(mac->current_UL_BWP->scs) + get_j_for_k2(mac->current_UL_BWP->scs));
   }
 
-  if (rnti_type != TYPE_RA_RNTI_ && rnti_type != TYPE_SI_RNTI_) {
-    if (!get_FeedbackDisabled(mac->sc_info.downlinkHARQ_FeedbackDisabled_r17, dci->harq_pid.val)) {
+  if (unicast) {
+    const bool feedback = !get_FeedbackDisabled(mac->sc_info.downlinkHARQ_FeedbackDisabled_r17, dci->harq_pid.val);
+    if (feedback) {
       feedback_ti = 1 + dci->pdsch_to_harq_feedback_timing_indicator.val + ntn_ue_koffset;
       AssertFatal(feedback_ti >= GET_DURATION_RX_TO_TX(mac, dlsch_pdu->SubcarrierSpacing),
                   "PDSCH to HARQ feedback time (%d) needs to be higher than DURATION_RX_TO_TX (%ld).\n",
                   feedback_ti,
                   GET_DURATION_RX_TO_TX(mac, dlsch_pdu->SubcarrierSpacing));
     }
-  }
+    commit_dl_harq_history(current_harq, &harq_history);
+    if (first_tc_rnti_assignment)
+      mac->ra.t_crnti_dl_assigned = true;
 
-  commit_dl_harq_history(current_harq, &harq_history);
-  if (first_tc_rnti_assignment)
-    mac->ra.t_crnti_dl_assigned = true;
-
-  if (rnti_type != TYPE_RA_RNTI_ && rnti_type != TYPE_SI_RNTI_) {
-    if (!get_FeedbackDisabled(mac->sc_info.downlinkHARQ_FeedbackDisabled_r17, dci->harq_pid.val)) {
+    if (feedback) {
       // set the harq status at MAC for feedback
       const int tpc[] = {-1, 0, 1, 3};
       set_harq_status(mac,
