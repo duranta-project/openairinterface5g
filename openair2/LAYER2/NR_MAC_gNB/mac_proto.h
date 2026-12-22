@@ -315,6 +315,13 @@ bool add_connected_nr_ue(gNB_MAC_INST *nr_mac, NR_UE_info_t *UE);
 NR_UE_info_t *remove_connected_nr_ue(NR_UEs_t *UEs, rnti_t rnti);
 
 bool nr_check_Msg4_MsgB_Ack(gNB_MAC_INST *nr_mac, nr_cell_sched_t *cell, frame_t frame, slot_t slot, NR_UE_info_t *UE, bool success);
+// SCF222 section 3.4.3.2: PHY returns this opaque handle with each decoded PUSCH.
+// RB count (9 bits), SCS (3 bits), and data REs per RB (8 bits, zero when delta_TF is zero).
+static inline uint32_t nr_pusch_handle(uint32_t rb, uint32_t scs, uint32_t re_per_rb)
+{
+  return rb | (scs << 9) | (re_per_rb << 12);
+}
+
 nfapi_nr_pusch_pdu_t *prepare_pusch_pdu(nfapi_nr_ul_tti_request_t *future_ul_tti_req,
                                         const NR_UE_info_t *UE,
                                         const NR_ServingCellConfigCommon_t *scc,

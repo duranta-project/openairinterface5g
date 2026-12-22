@@ -672,6 +672,7 @@ typedef struct NR_UE_ul_harq {
   uint16_t feedback_frame;
   uint16_t feedback_slot;
 
+  uint32_t pusch_handle; ///< PHR information from the first transmission
   /// sched_pusch keeps information on MCS etc used for the initial transmission
   NR_sched_pusch_t sched_pusch;
 } NR_UE_ul_harq_t;

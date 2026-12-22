@@ -177,20 +177,24 @@ static float compute_ph_rb_factor(int mu, int rb)
   return roundf(10 * log10(rb << mu));
 }
 
-static float compute_ph_mcs_factor(const NR_sched_pusch_t *pusch)
+static int pusch_re_per_rb(const NR_sched_pusch_t *pusch)
 {
-  // 38.213 7.1.1
-  // if the PUSCH transmission is over more than one layer delta_tf = 0
-  if (pusch->nrOfLayers != 1)
-    return 0.0f;
-
   const NR_pusch_dmrs_t *dmrs = &pusch->dmrs_info;
-  const int n_dmrs = dmrs->num_dmrs_symb * dmrs->N_PRB_DMRS;
-  const int n_re = (NR_NB_SC_PER_RB * pusch->tda_info.nrOfSymbols - n_dmrs) * pusch->rbSize;
-  const float BPRE = (float)(pusch->tb_size << 3) / n_re; // TODO change for PUSCH with CSI
+  return NR_NB_SC_PER_RB * pusch->tda_info.nrOfSymbols - dmrs->num_dmrs_symb * dmrs->N_PRB_DMRS;
+}
+
+static float ph_mcs_factor(int tb_size, int n_re)
+{
+  const float BPRE = (float)(tb_size << 3) / n_re; // TODO change for PUSCH with CSI
   const float f = pow(2, BPRE * 1.25);
   const float beta = 1.0f; // TODO change for PUSCH with CSI
   return 10 * log10((f - 1) * beta);
+}
+
+static float compute_ph_mcs_factor(const NR_sched_pusch_t *pusch)
+{
+  // 38.213 7.1.1: delta_tf is zero for more than one layer.
+  return pusch->nrOfLayers == 1 ? ph_mcs_factor(pusch->tb_size, pusch_re_per_rb(pusch) * pusch->rbSize) : 0.0f;
 }
 
 /* \brief over-estimate the BSR index, given real_index.
@@ -252,16 +256,16 @@ static int estimate_ul_buffer_long_bsr(const NR_BSR_LONG *bsr)
   return estim_size;
 }
 
-static void handle_single_entry_phr(const NR_UE_UL_BWP_t *ul_bwp,
-                                    NR_UE_sched_ctrl_t *sched_ctrl,
-                                    int harq_pid,
+static void handle_single_entry_phr(NR_UE_sched_ctrl_t *sched_ctrl,
+                                    const nfapi_nr_rx_data_pdu_t *rx,
                                     const NR_SINGLE_ENTRY_PHR_MAC_CE *phr)
 {
-  if (harq_pid < 0) {
-    LOG_E(NR_MAC, "Invalid HARQ PID %d\n", harq_pid);
+  // The original allocation travels with the TB even if MAC has already reused its HARQ process.
+  const int rb = rx->handle & 0x1ff;
+  const int scs = (rx->handle >> 9) & 7;
+  const int re_per_rb = (rx->handle >> 12) & 0xff;
+  if (!rb)
     return;
-  }
-  NR_sched_pusch_t *sched_pusch = &sched_ctrl->ul_harq_processes[harq_pid].sched_pusch;
 
   /* Save the phr info */
   int PH;
@@ -275,10 +279,9 @@ static void handle_single_entry_phr(const NR_UE_UL_BWP_t *ul_bwp,
     PH = 38;
   }
   // in sched_ctrl we set normalized PH wrt MCS and PRBs
-  sched_ctrl->ph = PH + compute_ph_rb_factor(ul_bwp->scs, sched_pusch->rbSize);
-  bool hasDeltaMCS = ul_bwp->pusch_Config && ul_bwp->pusch_Config->pusch_PowerControl->deltaMCS;
-  if (hasDeltaMCS)
-    sched_ctrl->ph += compute_ph_mcs_factor(sched_pusch);
+  sched_ctrl->ph = PH + compute_ph_rb_factor(scs, rb);
+  if (re_per_rb)
+    sched_ctrl->ph += ph_mcs_factor(rx->pdu_length, re_per_rb * rb);
   /* 38.133 Table10.1.18.1-1 */
   sched_ctrl->pcmax = PCMAX - 29;
   LOG_D(NR_MAC,
@@ -421,14 +424,13 @@ static int nr_process_mac_pdu(gNB_MAC_INST *nrmac,
                               NR_UE_info_t *UE,
                               frame_t frameP,
                               slot_t slot,
-                              uint8_t *pduP,
-                              uint32_t pdu_len,
-                              const int8_t harq_pid,
+                              const nfapi_nr_rx_data_pdu_t *rx,
                               nr_rlc_data_ind_t *data_ind,
                               int *num_data_ind)
 {
   int sdus = 0;
-  NR_UE_UL_BWP_t *ul_bwp = &UE->current_UL_BWP;
+  uint8_t *pduP = rx->pdu;
+  uint32_t pdu_len = rx->pdu_length;
   NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
 
   if (pduP[0] != UL_SCH_LCID_PADDING) {
@@ -442,7 +444,7 @@ static int nr_process_mac_pdu(gNB_MAC_INST *nrmac,
                       .rnti = UE->rnti,
                       .sysFrame = frameP,
                       .subframe = slot,
-                      .harq_pid = harq_pid};
+                      .harq_pid = rx->harq_id};
     trace_pdu(&tmp);
   }
 
@@ -598,7 +600,7 @@ static int nr_process_mac_pdu(gNB_MAC_INST *nrmac,
         /* Extract SINGLE ENTRY PHR elements for PHR calculation */
         ce_ptr = &pduP[mac_subheader_len];
         NR_SINGLE_ENTRY_PHR_MAC_CE *phr = (NR_SINGLE_ENTRY_PHR_MAC_CE *)ce_ptr;
-        handle_single_entry_phr(ul_bwp, sched_ctrl, harq_pid, phr);
+        handle_single_entry_phr(sched_ctrl, rx, phr);
         break;
 
       case UL_SCH_LCID_C_RNTI:
@@ -966,13 +968,13 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
     // Decode the entire MAC PDU
     // It may have multiple MAC subPDUs, for example, a MAC subPDU with LCID 1 caring a RRCReestablishmentComplete
     *rlc_rnti = old_UE->rnti;
-    nr_process_mac_pdu(mac, cell, old_UE, frame, slot, rx->pdu, rx->pdu_length, rx->harq_id, data_ind, num_data_ind);
+    nr_process_mac_pdu(mac, cell, old_UE, frame, slot, rx, data_ind, num_data_ind);
     return;
   }
 
   // Decode MAC PDU
   *rlc_rnti = UE->rnti;
-  nr_process_mac_pdu(mac, cell, UE, frame, slot, rx->pdu, rx->pdu_length, rx->harq_id, data_ind, num_data_ind);
+  nr_process_mac_pdu(mac, cell, UE, frame, slot, rx, data_ind, num_data_ind);
 
   if (cfra)
     return; // rest not relevant for CFRA
@@ -1125,7 +1127,7 @@ static void _nr_rx_sdu_rx(gNB_MAC_INST *gNB_mac,
       UE->UE_sched_ctrl.sched_ul_bytes = 0;
 
     *rlc_rnti = UE->rnti;
-    nr_process_mac_pdu(gNB_mac, cell, UE, frameP, slotP, rx->pdu, rx->pdu_length, rx->harq_id, data_ind, num_data_ind);
+    nr_process_mac_pdu(gNB_mac, cell, UE, frameP, slotP, rx, data_ind, num_data_ind);
   }
 
   if (crc_ok)
@@ -2463,7 +2465,7 @@ nfapi_nr_pusch_pdu_t *prepare_pusch_pdu(nfapi_nr_ul_tti_request_t *future_ul_tti
 
   pusch_pdu->pdu_bit_map = PUSCH_PDU_BITMAP_PUSCH_DATA;
   pusch_pdu->rnti = rnti;
-  pusch_pdu->handle = 0; //not yet used
+  pusch_pdu->handle = nr_pusch_handle(sched_pusch->rbSize, ul_bwp->scs, 0);
   pusch_pdu->bwp_size = sched_pusch->bwp_info.bwpSize;
   pusch_pdu->bwp_start = sched_pusch->bwp_info.bwpStart;
   pusch_pdu->subcarrier_spacing = ul_bwp->scs;
@@ -2655,6 +2657,12 @@ void post_process_ulsch(gNB_MAC_INST *nr_mac,
   // Calculate the normalized tx_power for PHR
   bool hasDeltaMCS = current_BWP->pusch_Config && current_BWP->pusch_Config->pusch_PowerControl->deltaMCS;
   sched_pusch->phr_txpower_calc = hasDeltaMCS ? compute_ph_mcs_factor(sched_pusch) : 0;
+  // Retransmissions carry the original MAC PDU, including its power headroom report.
+  if (cur_harq->round == 0) {
+    int re_per_rb = hasDeltaMCS && sched_pusch->nrOfLayers == 1 ? pusch_re_per_rb(sched_pusch) : 0;
+    cur_harq->pusch_handle = nr_pusch_handle(sched_pusch->rbSize, current_BWP->scs, re_per_rb);
+  }
+  pusch_pdu->handle = cur_harq->pusch_handle;
 
   int tpc = nr_mac_get_tpc(&sched_ctrl->pusch_pc);
   LOG_D(NR_MAC,
