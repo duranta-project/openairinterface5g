@@ -59,6 +59,10 @@ void nr_channel_compensation(uint32_t buffer_length,
       QAM_ampa_256 = simde_mm256_set1_epi16(QAM256_n1);
       QAM_ampb_256 = simde_mm256_set1_epi16(QAM256_n2);
       QAM_ampc_256 = simde_mm256_set1_epi16(QAM256_n3);
+    } else if (layer_mod_order == 10) {
+      QAM_ampa_256 = simde_mm256_set1_epi16(QAM1024_n1);
+      QAM_ampb_256 = simde_mm256_set1_epi16(QAM1024_n2);
+      QAM_ampc_256 = simde_mm256_set1_epi16(QAM1024_n3);
     }
 
     simde__m256i *rxComp_256 = (simde__m256i *)&rxComp[aatx][symbol * buffer_length];
@@ -151,6 +155,10 @@ void nr_channel_compensation(uint32_t buffer_length,
       QAM_ampa_128 = simde_mm_set1_epi16(QAM256_n1);
       QAM_ampb_128 = simde_mm_set1_epi16(QAM256_n2);
       QAM_ampc_128 = simde_mm_set1_epi16(QAM256_n3);
+    } else if (layer_mod_order == 10) {
+      QAM_ampa_128 = simde_mm_set1_epi16(QAM1024_n1);
+      QAM_ampb_128 = simde_mm_set1_epi16(QAM1024_n2);
+      QAM_ampc_128 = simde_mm_set1_epi16(QAM1024_n3);
     }
 
     simde__m128i *rxComp_128 = (simde__m128i *)&rxComp[aatx][symbol * buffer_length];

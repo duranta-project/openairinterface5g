@@ -41,7 +41,8 @@
  * \var F filler bits size
  * \var C number of segments 
  * \var segments array of segments parameters
- * \var ts_ldpc_decode decoding times
+ * \var decodeSuccess array of C flags, set by the decoder for each segment that passes its CRC (provided by the caller)
+ * \var ts_ldpc_decode array of C segment decoding times (provided by the caller)
  */
 typedef struct nrLDPC_TB_decoding_parameters_s{
 
@@ -75,8 +76,8 @@ typedef struct nrLDPC_TB_decoding_parameters_s{
   uint8_t *c;
   int16_t *d;
   bool d_to_be_cleared;
-  bool decodeSuccess[NR_LDPC_MAX_NUM_CB];
-  time_single_t ts_ldpc_decode[NR_LDPC_MAX_NUM_CB];
+  bool *decodeSuccess;
+  time_single_t *ts_ldpc_decode;
 } nrLDPC_TB_decoding_parameters_t;
 
 /**
@@ -186,7 +187,12 @@ typedef struct nrLDPC_slot_encoding_parameters_s{
   nrLDPC_TB_encoding_parameters_t *TBs;
 } nrLDPC_slot_encoding_parameters_t;
 
-typedef int32_t(nrLDPC_coding_init_t)(int);
+/**
+ * \brief library initialization
+ * \param max_num_pxsch maximum number of PDSCH or PUSCH coded at once
+ * \param max_qm highest modulation order of the TBs coded: the library may size its buffers for it
+ */
+typedef int32_t(nrLDPC_coding_init_t)(int max_num_pxsch, int max_qm);
 typedef int32_t(nrLDPC_coding_shutdown_t)(void);
 
 /**
@@ -208,7 +214,7 @@ typedef struct nrLDPC_coding_interface_s {
   nrLDPC_coding_encoder_t *nrLDPC_coding_encoder;
 } nrLDPC_coding_interface_t;
 
-int load_nrLDPC_coding_interface(char *version, nrLDPC_coding_interface_t *interface, int);
+int load_nrLDPC_coding_interface(char *version, nrLDPC_coding_interface_t *interface, int max_num_pxsch, int max_qm);
 int free_nrLDPC_coding_interface(nrLDPC_coding_interface_t *interface);
 
 #endif

@@ -177,7 +177,7 @@ int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *slot_params)
     LOG_E(NR_PHY, "could not open %s: %s\n", SYMB, dlerror()); \
     return false;                                              \
   }
-static bool open_default_ldpc(nrLDPC_coding_interface_t *ldpc, int max_num_pxsch)
+static bool open_default_ldpc(nrLDPC_coding_interface_t *ldpc, int max_num_pxsch, int max_qm)
 {
   const char *default_ldpc = "libldpc.so";
   if (ldpc_lib_handle) {
@@ -202,7 +202,7 @@ static bool open_default_ldpc(nrLDPC_coding_interface_t *ldpc, int max_num_pxsch
   ldpc->nrLDPC_coding_encoder = dlsym(ldpc_lib_handle, "nrLDPC_coding_encoder");
   CHECK_DLFCN_ERROR(ldpc->nrLDPC_coding_encoder, "nrLDPC_coding_encoder");
 
-  bool success = ldpc->nrLDPC_coding_init(max_num_pxsch) == 0;
+  bool success = ldpc->nrLDPC_coding_init(max_num_pxsch, max_qm) == 0;
   if (!success)
     LOG_E(NR_PHY, "could not initialize %s\n", default_ldpc);
   return success;
@@ -220,8 +220,8 @@ static void close_default_ldpc(nrLDPC_coding_interface_t *ldpc)
   ldpc_lib_handle = NULL;
 }
 
-extern int32_t nrLDPC_coding_init_cuda(int max_num_pxsch);
-int32_t nrLDPC_coding_init(int max_num_pxsch)
+extern int32_t nrLDPC_coding_init_cuda(int max_num_pxsch, int max_qm);
+int32_t nrLDPC_coding_init(int max_num_pxsch, int max_qm)
 {
   // we can't use load_nrLDPC_coding_interface() because:
   // 1. it caches the lib under the "ldpc" name, but links to "ldpc_cuda", so
@@ -229,9 +229,9 @@ int32_t nrLDPC_coding_init(int max_num_pxsch)
   // 2. the global --loader.ldpc.shlibversion _cuda would be reapplied => we
   //    cannot actually load ourselves
   // hence use dlsym() directly.
-  bool success = open_default_ldpc(&ldpc_cpu, max_num_pxsch);
+  bool success = open_default_ldpc(&ldpc_cpu, max_num_pxsch, max_qm);
   AssertFatal(success, "error loading LDPC library\n");
-  return nrLDPC_coding_init_cuda(max_num_pxsch);
+  return nrLDPC_coding_init_cuda(max_num_pxsch, max_qm);
 }
 
 extern int32_t nrLDPC_coding_shutdown_cuda(void);

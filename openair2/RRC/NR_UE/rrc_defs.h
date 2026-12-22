@@ -221,6 +221,7 @@ typedef struct NR_UE_RRC_INST_s {
 
   rrc_cell_info_t cell_info;
   OAI_NR_UECapability_t UECap;
+  bool enable_1024qam;
   NR_UE_Timers_Constants_t timers_and_constants;
 
   RA_trigger_t ra_trigger;

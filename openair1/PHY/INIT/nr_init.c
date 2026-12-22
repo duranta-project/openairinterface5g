@@ -210,7 +210,10 @@ void phy_init_nr_gNB(PHY_VARS_gNB *gNB)
 
   // split 7.2: split7_thread() loads it, nested in the xran lifetime, as an offload (AAL) uses xran's DPDK EAL
   if (!gNB->fhi72_transport) {
-    int ret_loader = load_nrLDPC_coding_interface(NULL, &gNB->nrLDPC_coding_interface, 16 * gNB->max_nb_pusch);
+    int ret_loader = load_nrLDPC_coding_interface(NULL,
+                                                  &gNB->nrLDPC_coding_interface,
+                                                  16 * gNB->max_nb_pusch,
+                                                  nr_max_dl_qm(gNB->enable_1024qam));
     AssertFatal(ret_loader == 0, "error loading LDPC library\n");
   }
 
@@ -416,7 +419,7 @@ static void init_DLSCH_struct(PHY_VARS_gNB *gNB)
   gNB->dlsch = calloc(gNB->max_nb_pdsch, sizeof(*gNB->dlsch));
   for (int i = 0; i < gNB->max_nb_pdsch; i++) {
     LOG_D(PHY, "Allocating Transport Channel Buffers for DLSCH %d/%d\n", i, gNB->max_nb_pdsch);
-    gNB->dlsch[i] = new_gNB_dlsch(fp, grid_size);
+    gNB->dlsch[i] = new_gNB_dlsch(fp, grid_size, nr_max_dl_qm(gNB->enable_1024qam));
   }
 }
 
@@ -426,7 +429,7 @@ static void destroy_DLSCH_struct(const PHY_VARS_gNB *gNB)
   const nfapi_nr_config_request_scf_t *cfg = &gNB->gNB_config;
   const uint16_t grid_size = cfg->carrier_config.dl_grid_size[fp->numerology_index].value;
   for (int i = 0; i < gNB->max_nb_pdsch; i++) {
-    free_gNB_dlsch(&gNB->dlsch[i], grid_size, fp);
+    free_gNB_dlsch(&gNB->dlsch[i], grid_size, fp, nr_max_dl_qm(gNB->enable_1024qam));
   }
   free(gNB->dlsch);
 }

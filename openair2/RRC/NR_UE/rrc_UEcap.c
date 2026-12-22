@@ -252,7 +252,8 @@ void nr_rrc_ue_update_capability(OAI_NR_UECapability_t *UECap,
                                  int nr_band,
                                  int scs,
                                  const NR_FreqBandList_t *filter,
-                                 const OCTET_STRING_t *ue_CapEnquiryExt)
+                                 const OCTET_STRING_t *ue_CapEnquiryExt,
+                                 bool enable_1024qam)
 {
   const bool allowed = band_passes_filter(filter, nr_band);
   if (!allowed)
@@ -283,6 +284,25 @@ void nr_rrc_ue_update_capability(OAI_NR_UECapability_t *UECap,
     ASN_STRUCT_FREE(asn_DEF_NR_BandNR, rf->supportedBandListNR.list.array[i]);
   rf->supportedBandListNR.list.count = 1;
   rf->supportedBandListNR.list.array[0]->bandNR = nr_band;
+  if (enable_1024qam) {
+    if (is_fr2) {
+      LOG_W(NR_RRC, "1024QAM is FR1 only; not advertising pdsch-1024QAM-FR1-r17 for FR2 band n%d\n", nr_band);
+    } else {
+      /* 3GPP TS 38.306: pdsch-1024QAM-FR1-r17 is a per-band FR1 capability on top of pdsch-256QAM-FR1 */
+      if (!cap->phy_Parameters.phy_ParametersFR1)
+        cap->phy_Parameters.phy_ParametersFR1 = CALLOC(1, sizeof(*cap->phy_Parameters.phy_ParametersFR1));
+      if (!cap->phy_Parameters.phy_ParametersFR1->pdsch_256QAM_FR1)
+        cap->phy_Parameters.phy_ParametersFR1->pdsch_256QAM_FR1 =
+            CALLOC(1, sizeof(*cap->phy_Parameters.phy_ParametersFR1->pdsch_256QAM_FR1));
+      *cap->phy_Parameters.phy_ParametersFR1->pdsch_256QAM_FR1 = NR_Phy_ParametersFR1__pdsch_256QAM_FR1_supported;
+      NR_BandNR_t *band = rf->supportedBandListNR.list.array[0];
+      if (!band->ext12)
+        band->ext12 = CALLOC(1, sizeof(*band->ext12));
+      if (!band->ext12->pdsch_1024QAM_FR1_r17)
+        band->ext12->pdsch_1024QAM_FR1_r17 = CALLOC(1, sizeof(*band->ext12->pdsch_1024QAM_FR1_r17));
+      *band->ext12->pdsch_1024QAM_FR1_r17 = NR_BandNR__ext12__pdsch_1024QAM_FR1_r17_supported;
+    }
+  }
   /* band combinations: the (single) band of each combination */
   if (rf->supportedBandCombinationList) {
     for (int i = 0; i < rf->supportedBandCombinationList->list.count; i++) {
