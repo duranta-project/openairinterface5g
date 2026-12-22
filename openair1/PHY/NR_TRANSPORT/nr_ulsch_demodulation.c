@@ -531,20 +531,6 @@ typedef struct puschSymbolProc_s {
   int layers_attenuation;
 } puschSymbolProc_t;
 
-/* n LLRs from the slot LLR buffer (a stack array of phy_procedures_gNB_uespec_RX()), 64 bytes aligned */
-static int16_t *pusch_llr_slice(PHY_VARS_gNB *gNB, int n)
-{
-  n = ceil_mod(n, 32);
-  AssertFatal(gNB->pusch_llr_pool_used + n <= gNB->pusch_llr_pool_size,
-              "PUSCH LLR pool too small: %d used, %d more, size %d\n",
-              gNB->pusch_llr_pool_used,
-              n,
-              gNB->pusch_llr_pool_size);
-  int16_t *p = gNB->pusch_llr_pool + gNB->pusch_llr_pool_used;
-  gNB->pusch_llr_pool_used += n;
-  return p;
-}
-
 static inline void unscramble_helper(const int16_t *llr_in, const int16_t *seq, int16_t *llr_out, int num_llr)
 {
   int i = 0;
@@ -758,6 +744,18 @@ static uint32_t average_u32(const uint32_t *x, uint16_t size)
   return (uint32_t)(sum_x / size);
 }
 
+// Sum of the sizes K_r of the UL-SCH code blocks, for the number of coded UCI symbols (TS 38.212 section 6.3.2.4.1)
+static uint32_t get_pusch_sumKr(const nfapi_nr_pusch_pdu_t *pusch_pdu)
+{
+  int kcb = pusch_pdu->maintenance_parms_v3.ldpcBaseGraph == 1 ? 8448 : 3840;
+  int B = lenWithCrc(1, pusch_pdu->pusch_data.tb_size << 3);
+  int C = get_C(B, kcb);
+  int Bprime = B <= kcb ? B : B + (C * 24);
+  int Kprime = Bprime / C;
+  int Zout = get_Zout(get_Kb(pusch_pdu->maintenance_parms_v3.ldpcBaseGraph, B), Kprime);
+  return get_K(Zout, pusch_pdu->maintenance_parms_v3.ldpcBaseGraph) * C;
+}
+
 static rate_match_info_uci_t get_uci_on_pusch_info(const nfapi_nr_pusch_pdu_t *pusch_pdu, const nr_ptrs_info_t *ptrs_info, int G)
 {
   rate_match_info_uci_t uci_info = {0};
@@ -794,14 +792,7 @@ static rate_match_info_uci_t get_uci_on_pusch_info(const nfapi_nr_pusch_pdu_t *p
       && pusch_uci->csi_part2_bit_length == 0)
     uci_info.O_ack = 2;
   double alpha = get_alpha_scaling_value(pusch_uci->alpha_scaling);
-  // Calculate sumKr (total bits in all code blocks)
-  int kcb = pusch_pdu->maintenance_parms_v3.ldpcBaseGraph == 1 ? 8448 : 3840;
-  int B = lenWithCrc(1, pusch_pdu->pusch_data.tb_size << 3);
-  int C = get_C(B, kcb);
-  int Bprime = B <= kcb ? B : B + (C * 24);
-  int Kprime = Bprime / C;
-  int Zout = get_Zout(get_Kb(pusch_pdu->maintenance_parms_v3.ldpcBaseGraph, B), Kprime);
-  uint32_t sumKr = get_K(Zout, pusch_pdu->maintenance_parms_v3.ldpcBaseGraph) * C;
+  uint32_t sumKr = get_pusch_sumKr(pusch_pdu);
 
   // get the number of coded HARQ-ACK symbols and bits, TS 38.212 section 6.3.2.4.1.1
   double beta = get_beta_offset_harq_ack(pusch_uci->beta_offset_harq_ack);
@@ -826,17 +817,43 @@ static rate_match_info_uci_t get_uci_on_pusch_info(const nfapi_nr_pusch_pdu_t *p
   return uci_info;
 }
 
-int nr_get_pusch_llr_size(const nfapi_nr_pusch_pdu_t *p)
+/*
+ * PTRS only removes REs, so the maxima are computed without PTRS:
+ * - UL-SCH: at most all the data REs of the PUSCH (G)
+ * - HARQ-ACK: its number of REs only grows with the REs of the PUSCH (TS 38.212 6.3.2.4.1.1)
+ * - CSI part 1 and 2: same, without subtracting the REs taken by the other UCI (TS 38.212 6.3.2.4.1.2 and 6.3.2.4.1.3)
+ */
+nr_pusch_llr_max_t nr_get_pusch_llr_max(const nfapi_nr_pusch_pdu_t *p)
 {
-  const int bits = p->rb_size * NR_NB_SC_PER_RB * p->nr_of_symbols * p->qam_mod_order * p->nrOfLayers;
-  int ack_bits = 0;
-  if ((p->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_UCI) && p->pusch_uci.harq_ack_bit_length > 0
-      && p->pusch_uci.harq_ack_bit_length <= 2) {
-    // Short ACK punctures data, so its LLRs need a second copy. Ignoring PTRS bounds the required space from above.
-    const nr_ptrs_info_t no_ptrs = {0};
-    ack_bits = get_uci_on_pusch_info(p, &no_ptrs, bits).E_uci_ACK_actual;
-  }
-  return bits + ack_bits + 4 * 32; // alignment of the data, ACK and two CSI slices
+  const int number_dmrs_symbols = count_bits64_with_mask(p->ul_dmrs_symb_pos, p->start_symbol_index, p->nr_of_symbols);
+  const int nb_re_dmrs = (p->dmrs_config_type == pusch_dmrs_type1 ? 6 : 4) * p->num_dmrs_cdm_grps_no_data;
+  nr_pusch_llr_max_t max = {
+      .ulsch = nr_get_G(p->rb_size, p->nr_of_symbols, nb_re_dmrs, number_dmrs_symbols, 0, p->qam_mod_order, p->nrOfLayers)};
+  if (!(p->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_UCI))
+    return max;
+
+  int s1 = 0;
+  int s2 = 0;
+  get_s1_s2(&s1, &s2, p->rb_size, p->nr_of_symbols, p->start_symbol_index, p->ul_dmrs_symb_pos, 0, 0);
+  const nfapi_nr_pusch_uci_t *uci = &p->pusch_uci;
+  const double alpha = get_alpha_scaling_value(uci->alpha_scaling);
+  const uint32_t sumKr = get_pusch_sumKr(p);
+  const uint32_t bits_per_re = p->qam_mod_order * p->nrOfLayers;
+  // UCI is always with UL-SCH (see get_uci_on_pusch_info()): the actual HARQ-ACK bits
+  const double beta_ack = get_beta_offset_harq_ack(uci->beta_offset_harq_ack);
+  max.ack = get_Qd(uci->harq_ack_bit_length, beta_ack, alpha, sumKr, s1, s2, 0) * bits_per_re;
+  const double beta_csi1 = get_beta_offset_csi(uci->beta_offset_csi1);
+  max.csi1 = get_Qd(uci->csi_part1_bit_length, beta_csi1, alpha, sumKr, s1, s1, 0) * bits_per_re;
+  const double beta_csi2 = get_beta_offset_csi(uci->beta_offset_csi2);
+  max.csi2 = get_Qd(uci->csi_part2_bit_length, beta_csi2, alpha, sumKr, s1, s1, 0) * bits_per_re;
+  return max;
+}
+
+int nr_get_ulsch_llr_slot_max(const NR_DL_FRAME_PARMS *fp)
+{
+  // The PUSCH of a slot share the grid and the layers of a MU-MIMO group add up to at most NR_MAX_NB_LAYERS, so their G
+  // add up to at most the grid at 8 bits per RE and layer (256QAM), plus the 64 bytes alignment of each UL-SCH buffer
+  return fp->N_RB_UL * NR_NB_SC_PER_RB * fp->symbols_per_slot * 8 * NR_MAX_NB_LAYERS + 32 * MAX_UL_PDUS_PER_SLOT;
 }
 
 int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
@@ -1212,17 +1229,24 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
     map_uci[u] = init_nr_uci_pusch_demux(rel15_ul_group[u], &pusch_vars_group[u]->uci_info, frame_parms, ul_valid_re_per_slot);
   }
 
-  // LLR buffers of this slot, as written by symbol_unscrambling_demux()
+  // The LLR buffers written by symbol_unscrambling_demux() are set by phy_procedures_gNB_uespec_RX(), each of its maximum
+  // size from the PDU: check that the actual sizes fit
   for (int u = 0; u < group_size; u++) {
-    NR_gNB_PUSCH *pv = pusch_vars_group[u];
-    const rate_match_info_uci_t *ui = &pv->uci_info;
-    pv->ulsch_llrs = pusch_llr_slice(gNB, map_uci[u].ulsch_total);
-#ifdef LDPC_CUDA
-    pv->llr_dev = gNB->pusch_llr_pool_dev + (pv->ulsch_llrs - gNB->pusch_llr_pool);
-#endif
-    pv->ack_llrs = pusch_llr_slice(gNB, ui->E_uci_ACK_actual);
-    pv->csi1_llrs = pusch_llr_slice(gNB, ui->E_uci_CSI1);
-    pv->csi2_llrs = pusch_llr_slice(gNB, ui->E_uci_CSI2);
+    const rate_match_info_uci_t *ui = &pusch_vars_group[u]->uci_info;
+    const nr_pusch_llr_max_t *max = &pusch_vars_group[u]->llr_max;
+    AssertFatal(map_uci[u].ulsch_total <= max->ulsch
+                && ui->E_uci_ACK_actual <= max->ack
+                && ui->E_uci_CSI1 <= max->csi1
+                && ui->E_uci_CSI2 <= max->csi2,
+                "PUSCH LLRs above their maximum: UL-SCH %d/%u, HARQ-ACK %u/%u, CSI part 1 %u/%u, CSI part 2 %u/%u\n",
+                map_uci[u].ulsch_total,
+                max->ulsch,
+                ui->E_uci_ACK_actual,
+                max->ack,
+                ui->E_uci_CSI1,
+                max->csi1,
+                ui->E_uci_CSI2,
+                max->csi2);
   }
   stop_meas(&gNB->rx_pusch_init_stats);
 
