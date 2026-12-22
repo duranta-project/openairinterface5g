@@ -2250,6 +2250,20 @@ bool nr_check_Msg4_MsgB_Ack(gNB_MAC_INST *nr_mac, nr_cell_sched_t *cell, frame_t
   return false;
 }
 
+static bool msg4_feedback_pending(const NR_UE_info_t *UE, frame_t frame, slot_t slot)
+{
+  const NR_RA_t *ra = UE->ra;
+  const NR_UE_sched_ctrl_t *sched = &UE->UE_sched_ctrl;
+  if (!UE->CellGroup || ra->ra_state != nrRA_WAIT_Msg4_MsgB_ACK || sched->feedback_dl_harq.head != ra->harq_pid)
+    return false;
+
+  const NR_UE_harq_t *harq = &sched->harq_processes[ra->harq_pid];
+  const fsn_t now = {frame, slot, UE->current_UL_BWP.scs};
+  const fsn_t feedback = {harq->feedback_frame, harq->feedback_slot, now.mu};
+  // MAC schedules ahead of reception. Allow two frames after PUCCH for PHY to report the result.
+  return harq->is_waiting && fsn_get_diff(now, feedback) < 2 * UE->pcell->frame_structure.numb_slots_frame;
+}
+
 void nr_schedule_RA(gNB_MAC_INST *mac,
                     nr_cell_sched_t *cell,
                     frame_t frameP,
@@ -2266,13 +2280,18 @@ void nr_schedule_RA(gNB_MAC_INST *mac,
     if (UE->pcell != cell)
       continue;
     NR_RA_t *ra = UE->ra;
+    if (ra->ra_state == nrRA_WAIT_RELEASE)
+      continue;
     if (ra->ra_state != nrRA_gNB_IDLE)
       LOG_D(NR_MAC, "UE %04x frame.slot %d.%d RA state: %d\n", UE->rnti, frameP, slotP, ra->ra_state);
 
     // Check RA Contention Resolution timer
-    if (ra->ra_type == RA_4_STEP && ra->ra_state >= nrRA_WAIT_Msg3) {
-      ra->contention_resolution_timer--;
-      if (ra->contention_resolution_timer == 0) {
+    if (ra->ra_type == RA_4_STEP && !ra->cfra && ra->ra_state >= nrRA_WAIT_Msg3) {
+      if (ra->contention_resolution_timer > 0)
+        ra->contention_resolution_timer--;
+      // After expiry, wait only for the Msg4 already sent. A NACK must not trigger another transmission.
+      if (ra->contention_resolution_timer == 0 && !msg4_feedback_pending(UE, frameP, slotP)) {
+        ra->ra_state = nrRA_WAIT_RELEASE;
         LOG_W(NR_MAC, "(%d.%d) RA Contention Resolution timer expired for UE 0x%04x, RA procedure failed...\n", frameP, slotP, UE->rnti);
         bool requested = false;
         if (UE->CellGroup) // request if we did not reject the UE
