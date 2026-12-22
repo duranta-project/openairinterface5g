@@ -1021,9 +1021,7 @@ static NR_UE_harq_t *setup_dl_harq_process(NR_UE_sched_ctrl_t *sched_ctrl, NR_sc
 
   NR_UE_harq_t *harq = &sched_ctrl->harq_processes[current_harq_pid];
   DevAssert(!harq->is_waiting);
-  if (sched_pdsch->pucch_allocation < 0) {
-    finish_nr_dl_harq(sched_ctrl, current_harq_pid);
-  } else {
+  if (sched_pdsch->pucch_allocation >= 0) {
     NR_sched_pucch_t *pucch = &sched_ctrl->sched_pucch[sched_pdsch->pucch_allocation];
     id_list_push_back(&sched_ctrl->feedback_dl_harq, current_harq_pid);
     harq->feedback_frame = pucch->frame;
@@ -1451,6 +1449,9 @@ void post_process_dlsch(gNB_MAC_INST *nr_mac,
 
   generate_dl_mac_pdu(nr_mac, UE, harq, sched_pdsch, candidate, frame, slot);
   fill_dl_tx_request(pdsch, harq->transportBlock.buf, pduindex, TBS, frame, slot);
+  // HARQ feedback disabled: the process is free again. After the DCI, which carries the NDI of this TB
+  if (!pucch)
+    finish_nr_dl_harq(sched_ctrl, current_harq_pid);
 }
 
 void nr_schedule_ue_spec(gNB_MAC_INST *gNB_mac,
