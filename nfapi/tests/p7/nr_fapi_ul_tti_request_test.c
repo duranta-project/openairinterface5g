@@ -106,6 +106,23 @@ static void fill_ul_tti_request_pusch_pdu(nfapi_nr_pusch_pdu_t *pdu)
     pusch_uci->beta_offset_harq_ack = rand8_range(0, 15);
     pusch_uci->beta_offset_csi1 = rand8_range(0, 18);
     pusch_uci->beta_offset_csi2 = rand8_range(0, 18);
+    if (rand8_range(0, 1)) {
+      // CSI Part 2 size from the Part 1 to Part 2 correspondence
+      pusch_uci->csi_part2_bit_length = NFAPI_NR_DYNAMIC_CSI_PART2;
+      nfapi_nr_uci_p1top2_maps_v7 *maps = &pdu->bc_ext_v7.uci_p1top2_map;
+      maps->num_part2s = rand16_range(1, NFAPI_NR_MAX_NUM_UCI_PART2);
+      for (int i = 0; i < maps->num_part2s; i++) {
+        nfapi_nr_uci_part1_to_part2_t *p = &maps->p1top2[i];
+        p->priority = rand16();
+        p->num_part1_params = rand8_range(1, NFAPI_NR_MAX_NUM_PART1_PARAMS);
+        for (int j = 0; j < p->num_part1_params; j++) {
+          p->param_offsets[j] = rand16();
+          p->param_sizes[j] = rand8();
+        }
+        p->part2_size_map_index = rand16();
+        p->part2_size_map_scope = rand8_range(0, 1);
+      }
+    }
   }
 
   // Check if PUSCH_PDU_BITMAP_PUSCH_PTRS bit is set

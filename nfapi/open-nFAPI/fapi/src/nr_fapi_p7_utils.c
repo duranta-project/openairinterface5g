@@ -305,7 +305,10 @@ static bool eq_ul_tti_request_pusch_pdu(const nfapi_nr_pusch_pdu_t *a, const nfa
     const nfapi_nr_pusch_uci_t *b_pusch_uci = &b->pusch_uci;
     EQ(a_pusch_uci->harq_ack_bit_length, b_pusch_uci->harq_ack_bit_length);
     EQ(a_pusch_uci->csi_part1_bit_length, b_pusch_uci->csi_part1_bit_length);
-#ifndef ENABLE_10_04
+#ifdef ENABLE_10_04
+    // flagCsiPart2: only whether the CSI Part 2 size is dynamic is signaled
+    EQ(a_pusch_uci->csi_part2_bit_length == NFAPI_NR_DYNAMIC_CSI_PART2, b_pusch_uci->csi_part2_bit_length == NFAPI_NR_DYNAMIC_CSI_PART2);
+#else
     EQ(a_pusch_uci->csi_part2_bit_length, b_pusch_uci->csi_part2_bit_length);
 #endif
     EQ(a_pusch_uci->alpha_scaling, b_pusch_uci->alpha_scaling);
@@ -350,6 +353,23 @@ static bool eq_ul_tti_request_pusch_pdu(const nfapi_nr_pusch_pdu_t *a, const nfa
   EQ(a->maintenance_parms_v3.groupOrSequenceHopping, b->maintenance_parms_v3.groupOrSequenceHopping);
   EQ(a->maintenance_parms_v3.puschSecondHopPRB, b->maintenance_parms_v3.puschSecondHopPRB);
 #endif
+  if ((a->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_UCI) && a->pusch_uci.csi_part2_bit_length == NFAPI_NR_DYNAMIC_CSI_PART2) {
+    const nfapi_nr_uci_p1top2_maps_v7 *a_maps = &a->bc_ext_v7.uci_p1top2_map;
+    const nfapi_nr_uci_p1top2_maps_v7 *b_maps = &b->bc_ext_v7.uci_p1top2_map;
+    EQ(a_maps->num_part2s, b_maps->num_part2s);
+    for (int i = 0; i < a_maps->num_part2s; i++) {
+      const nfapi_nr_uci_part1_to_part2_t *a_p = &a_maps->p1top2[i];
+      const nfapi_nr_uci_part1_to_part2_t *b_p = &b_maps->p1top2[i];
+      EQ(a_p->priority, b_p->priority);
+      EQ(a_p->num_part1_params, b_p->num_part1_params);
+      for (int j = 0; j < a_p->num_part1_params; j++) {
+        EQ(a_p->param_offsets[j], b_p->param_offsets[j]);
+        EQ(a_p->param_sizes[j], b_p->param_sizes[j]);
+      }
+      EQ(a_p->part2_size_map_index, b_p->part2_size_map_index);
+      EQ(a_p->part2_size_map_scope, b_p->part2_size_map_scope);
+    }
+  }
   return true;
 }
 
@@ -1237,6 +1257,7 @@ static void copy_ul_tti_request_pusch_pdu(const nfapi_nr_pusch_pdu_t *src, nfapi
   const nfapi_nr_spatial_stream_index_t *s = &src->param_v4;
   nfapi_nr_spatial_stream_index_t *d = &dst->param_v4;
   COPY_STRUCT_ARRAY(d, s, spatialStreamIndices, numSpatialStreamIndices);
+  dst->bc_ext_v7 = src->bc_ext_v7;
 }
 
 static void copy_ul_tti_request_pucch_pdu(const nfapi_nr_pucch_pdu_t *src, nfapi_nr_pucch_pdu_t *dst)
@@ -2345,6 +2366,22 @@ static void dump_ul_tti_request_PUSCH_PDU(const nfapi_nr_pusch_pdu_t *pdu, int d
     INDENTED_PRINTF("betaOffsetHarqAck = %d\n", pdu->pusch_uci.beta_offset_harq_ack);
     INDENTED_PRINTF("betaOffsetCsi1 = %d\n", pdu->pusch_uci.beta_offset_csi1);
     INDENTED_PRINTF("betaOffsetCsi2 = %d\n", pdu->pusch_uci.beta_offset_csi2);
+    if (pdu->pusch_uci.csi_part2_bit_length == NFAPI_NR_DYNAMIC_CSI_PART2) {
+      const nfapi_nr_uci_p1top2_maps_v7 *maps = &pdu->bc_ext_v7.uci_p1top2_map;
+      INDENTED_PRINTF("numPart2s = %d\n", maps->num_part2s);
+      for (int i = 0; i < maps->num_part2s; i++) {
+        const nfapi_nr_uci_part1_to_part2_t *p = &maps->p1top2[i];
+        INDENTED_PRINTF("part2 #%d\n", i);
+        depth++;
+        INDENTED_PRINTF("priority = %d\n", p->priority);
+        INDENTED_PRINTF("numPart1Params = %d\n", p->num_part1_params);
+        for (int j = 0; j < p->num_part1_params; j++)
+          INDENTED_PRINTF("paramOffset[%d] = %d, paramSize[%d] = %d\n", j, p->param_offsets[j], j, p->param_sizes[j]);
+        INDENTED_PRINTF("part2SizeMapIndex = %d\n", p->part2_size_map_index);
+        INDENTED_PRINTF("part2SizeMapScope = %d\n", p->part2_size_map_scope);
+        depth--;
+      }
+    }
     depth--;
   }
 

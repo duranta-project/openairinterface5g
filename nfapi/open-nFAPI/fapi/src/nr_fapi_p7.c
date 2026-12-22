@@ -1042,6 +1042,38 @@ static uint8_t pack_ul_tti_request_prach_pdu(const nfapi_nr_prach_pdu_t *prach_p
   return 1;
 }
 
+/* UCI information for determining UCI Part1 to Part2 correspondence (backwardCompatibleExtension-v7, SCF222.10
+   Table 3-95): present when the CSI Part 2 size comes from decoded CSI Part 1 */
+static bool pusch_pdu_has_uci_p1top2(const nfapi_nr_pusch_pdu_t *pusch_pdu)
+{
+  return (pusch_pdu->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_UCI)
+         && pusch_pdu->pusch_uci.csi_part2_bit_length == NFAPI_NR_DYNAMIC_CSI_PART2;
+}
+
+static uint8_t pack_uci_p1top2_maps(const nfapi_nr_uci_p1top2_maps_v7 *maps, uint8_t **ppWritePackedMsg, uint8_t *end)
+{
+  NR_FAPI_CHECK_COUNT(maps->num_part2s, maps->p1top2);
+  if (!(push16(maps->num_part2s, ppWritePackedMsg, end) && push8(NFAPI_NR_FAPI_MAX_NUM_PART1_PARAMS, ppWritePackedMsg, end)))
+    return 0;
+  for (int i = 0; i < maps->num_part2s; i++) {
+    const nfapi_nr_uci_part1_to_part2_t *p = &maps->p1top2[i];
+    NR_FAPI_CHECK_COUNT(p->num_part1_params, p->param_offsets);
+    if (!(push16(p->priority, ppWritePackedMsg, end) && push8(0, ppWritePackedMsg, end) // reserved-v7
+          && push8(p->num_part1_params, ppWritePackedMsg, end)))
+      return 0;
+    // paramOffsets and paramSizes have the fixed size maxNumPart1Params: zero beyond numPart1Params
+    for (int j = 0; j < NFAPI_NR_FAPI_MAX_NUM_PART1_PARAMS; j++)
+      if (!push16(j < p->num_part1_params ? p->param_offsets[j] : 0, ppWritePackedMsg, end))
+        return 0;
+    for (int j = 0; j < NFAPI_NR_FAPI_MAX_NUM_PART1_PARAMS; j++)
+      if (!push8(j < p->num_part1_params ? p->param_sizes[j] : 0, ppWritePackedMsg, end))
+        return 0;
+    if (!(push16(p->part2_size_map_index, ppWritePackedMsg, end) && push8(p->part2_size_map_scope, ppWritePackedMsg, end)))
+      return 0;
+  }
+  return 1;
+}
+
 static uint8_t pack_ul_tti_request_pusch_pdu(nfapi_nr_pusch_pdu_t *pusch_pdu, uint8_t **ppWritePackedMsg, uint8_t *end)
 {
   if (!(push16(pusch_pdu->pdu_bit_map, ppWritePackedMsg, end) && push16(pusch_pdu->rnti, ppWritePackedMsg, end)
@@ -1088,10 +1120,11 @@ static uint8_t pack_ul_tti_request_pusch_pdu(nfapi_nr_pusch_pdu_t *pusch_pdu, ui
           && push16(pusch_pdu->pusch_uci.csi_part1_bit_length, ppWritePackedMsg, end)))
       return 0;
 #ifdef ENABLE_10_04
-    // SCF222.10.04 Table 3-97 flagCsiPart2 in place of the bit length. 0xFFFF means the Part 1 to
-    // Part 2 mapping (Table 3-95) follows the maintenance block and needs the CONFIG UCI_CONFIG maps,
-    // neither of which OAI sends: signal no CSI Part 2.
-    if (!push16(0, ppWritePackedMsg, end))
+    // SCF222.10.04 Table 3-97 flagCsiPart2 in place of the bit length: 0xFFFF means the Part 1 to Part 2
+    // correspondence (Table 3-95) follows the maintenance block, with the sizes in the CONFIG UCI configuration.
+    // A static CSI Part 2 size can't be signaled: no CSI Part 2.
+    const uint16_t flag_csi_part2 = pusch_pdu->pusch_uci.csi_part2_bit_length == NFAPI_NR_DYNAMIC_CSI_PART2 ? NFAPI_NR_DYNAMIC_CSI_PART2 : 0;
+    if (!push16(flag_csi_part2, ppWritePackedMsg, end))
       return 0;
 #else
     if (!push16(pusch_pdu->pusch_uci.csi_part2_bit_length, ppWritePackedMsg, end))
@@ -1153,6 +1186,8 @@ static uint8_t pack_ul_tti_request_pusch_pdu(nfapi_nr_pusch_pdu_t *pusch_pdu, ui
         && pack_spatial_stream_indices(&pusch_pdu->param_v4, ppWritePackedMsg, end)))
     return 0;
 #endif
+  if (pusch_pdu_has_uci_p1top2(pusch_pdu) && !pack_uci_p1top2_maps(&pusch_pdu->bc_ext_v7.uci_p1top2_map, ppWritePackedMsg, end))
+    return 0;
   return 1;
 }
 
@@ -1397,6 +1432,44 @@ static uint8_t unpack_ul_tti_request_prach_pdu(nfapi_nr_prach_pdu_t *prach_pdu, 
   return 1;
 }
 
+static uint8_t unpack_uci_p1top2_maps(nfapi_nr_uci_p1top2_maps_v7 *maps, uint8_t **ppReadPackedMsg, uint8_t *end)
+{
+  uint8_t max_num_part1_params;
+  if (!(pull16(ppReadPackedMsg, &maps->num_part2s, end) && pull8(ppReadPackedMsg, &max_num_part1_params, end)))
+    return 0;
+  NR_FAPI_CHECK_COUNT(maps->num_part2s, maps->p1top2);
+  if (max_num_part1_params != NFAPI_NR_FAPI_MAX_NUM_PART1_PARAMS) {
+    NFAPI_TRACE(NFAPI_TRACE_ERROR, "maxNumPart1Params %d, expected %d\n", max_num_part1_params, NFAPI_NR_FAPI_MAX_NUM_PART1_PARAMS);
+    return 0;
+  }
+  for (int i = 0; i < maps->num_part2s; i++) {
+    nfapi_nr_uci_part1_to_part2_t *p = &maps->p1top2[i];
+    uint8_t reserved;
+    if (!(pull16(ppReadPackedMsg, &p->priority, end) && pull8(ppReadPackedMsg, &reserved, end)
+          && pull8(ppReadPackedMsg, &p->num_part1_params, end)))
+      return 0;
+    NR_FAPI_CHECK_COUNT(p->num_part1_params, p->param_offsets);
+    // entries beyond numPart1Params are ignored
+    for (int j = 0; j < NFAPI_NR_FAPI_MAX_NUM_PART1_PARAMS; j++) {
+      uint16_t offset;
+      if (!pull16(ppReadPackedMsg, &offset, end))
+        return 0;
+      if (j < p->num_part1_params)
+        p->param_offsets[j] = offset;
+    }
+    for (int j = 0; j < NFAPI_NR_FAPI_MAX_NUM_PART1_PARAMS; j++) {
+      uint8_t size;
+      if (!pull8(ppReadPackedMsg, &size, end))
+        return 0;
+      if (j < p->num_part1_params)
+        p->param_sizes[j] = size;
+    }
+    if (!(pull16(ppReadPackedMsg, &p->part2_size_map_index, end) && pull8(ppReadPackedMsg, &p->part2_size_map_scope, end)))
+      return 0;
+  }
+  return 1;
+}
+
 static uint8_t unpack_ul_tti_request_pusch_pdu(nfapi_nr_pusch_pdu_t *pusch_pdu, uint8_t **ppReadPackedMsg, uint8_t *end)
 {
   if (!(pull16(ppReadPackedMsg, &pusch_pdu->pdu_bit_map, end) && pull16(ppReadPackedMsg, &pusch_pdu->rnti, end)
@@ -1494,6 +1567,8 @@ static uint8_t unpack_ul_tti_request_pusch_pdu(nfapi_nr_pusch_pdu_t *pusch_pdu, 
         && unpack_spatial_stream_indices(&pusch_pdu->param_v4, ppReadPackedMsg, end)))
     return 0;
 #endif
+  if (pusch_pdu_has_uci_p1top2(pusch_pdu) && !unpack_uci_p1top2_maps(&pusch_pdu->bc_ext_v7.uci_p1top2_map, ppReadPackedMsg, end))
+    return 0;
   return 1;
 }
 
