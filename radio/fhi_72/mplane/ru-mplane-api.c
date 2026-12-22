@@ -4,8 +4,10 @@
 
 #include "ru-mplane-api.h"
 #include "init-mplane.h"
+#include "subscribe-mplane.h"
 #include "xml/get-xml.h"
 #include "common/utils/assertions.h"
+#include "common/utils/threadPool/pthread_utils.h"
 
 #include <string.h>
 
@@ -68,16 +70,18 @@ static void free_ru_session(ru_session_t *src)
   // disconnect from the RU
   /* O-RAN.WG4.MP.0 §14.1.2: before terminating its session, a client subscribed to supervision-notification
      should deactivate all carriers it configured. */
-  const ru_mplane_config_t *ru_config = &src->ru_mplane_config;
-  if (ru_config->num_tx_carriers > 0 || ru_config->num_rx_carriers > 0) {
+  if (src->carriers_active) {
     MP_LOG_I("Deactivating carriers on RU \"%s\".\n", src->ru_ip_add);
-    if (!set_carriers_active(src, "INACTIVE"))
+    if (set_carriers_active(src, "INACTIVE") && wait_carriers_state(src, DISABLED_CARRIER))
+      MP_LOG_I("Array carriers of RU \"%s\" are DISABLED.\n", src->ru_ip_add);
+    else
       MP_LOG_W("Closing session to RU \"%s\" with array carriers possibly still active.\n", src->ru_ip_add);
   }
-  MP_LOG_I("Sending PM de-activation request for RU \"%s\".\n", src->ru_ip_add);
-  bool success = pm_conf(src, "false");
-  if (success)
-    MP_LOG_I("Successfully de-activated PM for RU \"%s\".\n", src->ru_ip_add);
+  if (src->pm_active) {
+    MP_LOG_I("Sending PM deactivation request for RU \"%s\".\n", src->ru_ip_add);
+    if (pm_conf(src, "false"))
+      MP_LOG_I("Successfully deactivated PM for RU \"%s\".\n", src->ru_ip_add);
+  }
   MP_LOG_I("Disconnecting from RU \"%s\".\n", src->ru_ip_add);
 
   // free RU IP address
@@ -87,6 +91,7 @@ static void free_ru_session(ru_session_t *src)
   // free NETCONF session
   nc_session_free(src->session, NULL);
   src->session = NULL;
+  wait_notif_thread_end(src);
   // free libyang context
 #ifdef MPLANE_V1
   ly_ctx_destroy((struct ly_ctx *)src->ctx, NULL);
@@ -111,6 +116,8 @@ void free_ru_session_list(ru_session_list_t *src)
   // RU session
   for (size_t i = 0; i < src->num_rus; i++) {
     free_ru_session(&src->ru_session[i]);
+    conddestroy(src->ru_session[i].ru_notif.cond);
+    mutexdestroy(src->ru_session[i].ru_notif.mutex);
   }
   free(src->ru_session);
 }
@@ -142,6 +149,14 @@ ptp_state_e str_to_enum_ptp(const char* value) {
 #undef X
     return PTP_COUNT;
 };
+
+size_t find_notif_carrier(const carriers_notif_t *carriers, const char *name)
+{
+  size_t i = 0;
+  while (i < carriers->num && strcmp(carriers->carrier[i].name, name) != 0)
+    i++;
+  return i;
+}
 
 carrier_state_e str_to_enum_carrier(const char* value) {
 #define X(name, str) if (value != NULL && strcmp(value, str) == 0) return name;

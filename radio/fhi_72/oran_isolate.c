@@ -262,37 +262,25 @@ static oran_eth_state_t *oran_fhi72_configure(split7_config_t *s7cfg)
   }
 
   bool all_ok = true;
-  bool ru_ready[ru_session_list->num_rus];
   for (size_t i = 0; i < ru_session_list->num_rus; i++) {
     if (!ru_configured[i]) {
       MP_LOG_I("RU with IP %s couldn't be configured.\n", ru_session_list->ru_session[i].ru_ip_add);
       all_ok = false;
     }
-    ru_ready[i] = false;
   }
 
   MPLANE_ASSERT_FATAL(all_ok, ru_session_list, "[MPLANE] Stopping M-plane.\n");
 
-  while (true) {
-    sleep(1);
-    bool all_rus_ready = true;
-    for (int i = 0; i < ru_session_list->num_rus; i++) {
-      ru_session_t *ru_session = &ru_session_list->ru_session[i];
-      if (!ru_ready[i] && ru_session->ru_notif.config_change && !ru_session->ru_notif.rx_carrier_state && !ru_session->ru_notif.tx_carrier_state) {
-        MP_LOG_I("RU \"%s\" is now ready.\n", ru_session->ru_ip_add);
-        ru_ready[i] = true;
-        if (!ru_session->pm_stats.start_up_timing) {
-          success = pm_conf(ru_session, "true");
-          if (success)
-            MP_LOG_I("Sucessfully activated PM after start-up procedure for RU \"%s\".\n", ru_session->ru_ip_add);
-        }
-      } else {
-        all_rus_ready = false;
-        break;
-      }
-    }
-    if (all_rus_ready) {
-      break;
+  // all RUs were activated above, so they get READY concurrently
+  for (size_t i = 0; i < ru_session_list->num_rus; i++) {
+    ru_session_t *ru_session = &ru_session_list->ru_session[i];
+    success = wait_carriers_state(ru_session, READY_CARRIER);
+    MPLANE_ASSERT_FATAL(success, ru_session_list, "[MPLANE] Array carriers of RU \"%s\" not READY.\n", ru_session->ru_ip_add);
+    MP_LOG_I("RU \"%s\" is now ready.\n", ru_session->ru_ip_add);
+    if (!ru_session->pm_stats.start_up_timing) {
+      success = pm_conf(ru_session, "true");
+      if (success)
+        MP_LOG_I("Successfully activated PM after start-up procedure for RU \"%s\".\n", ru_session->ru_ip_add);
     }
   }
 
