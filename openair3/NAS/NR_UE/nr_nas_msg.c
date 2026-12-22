@@ -1905,6 +1905,10 @@ static void handle_pdu_session_accept(nr_ue_nas_t *nas, uint8_t *pdu_buffer, uin
               "invalid PDU session ID %d\n",
               sm_header.pdu_session_id);
   nas_ue_pdu_tun_t *t = &nas->pdu_tun[sm_header.pdu_session_id];
+  if (t->reader_thread != 0) {
+    LOG_E(NAS, "PDU session %d: TUN reader already active\n", sm_header.pdu_session_id);
+    return;
+  }
 
   int default_qfi = -1;
   bool valid_rules[MAX_NUM_QOS_RULES] = {0};
@@ -1928,8 +1932,6 @@ static void handle_pdu_session_accept(nr_ue_nas_t *nas, uint8_t *pdu_buffer, uin
     return;
   }
 
-  nr_ue_tun_store_qfi(t, default_qfi);
-
   // process PDU Session: pass ID -1 to not append PDU ID to interface
   bool is_default = pdu == nas->uicc->pdu_sessions; // if first index
   // if a name has been provided, use that, else auto-generate interface name
@@ -1952,13 +1954,37 @@ static void handle_pdu_session_accept(nr_ue_nas_t *nas, uint8_t *pdu_buffer, uin
     LOG_W(NAS, "Unhandled PDU session type %d, ignoring PDU session ID %d\n", msg.pdu_type, sm_header.pdu_session_id);
     return;
   }
+  if (t->sock <= 0) {
+    LOG_W(NAS, "could not create data interface reader thread, cannot inject data traffic\n");
+    return;
+  }
+
+  // RRC has created SDAP before forwarding this Accept; install before requesting the TUN reader.
+  for (int i = 0; i < msg.qos_rules.num_rules; i++) {
+    const qos_rule_t *rule = &msg.qos_rules.rule[i];
+    if (!valid_rules[i])
+      continue;
+    if (!nr_sdap_qos_rule_add(nas->UE_id,
+                             sm_header.pdu_session_id,
+                             rule->id,
+                             rule->qfi,
+                             rule->precedence,
+                             rule->dqr,
+                             rule->packet_filters,
+                             rule->num_packet_filters)) {
+      for (int j = 0; j < i; j++) {
+        if (valid_rules[j])
+          nr_sdap_qos_rule_remove(nas->UE_id, sm_header.pdu_session_id, msg.qos_rules.rule[j].id);
+      }
+      LOG_E(NAS, "PDU session %d: could not install initial QoS rule %d\n", sm_header.pdu_session_id, rule->id);
+      return;
+    }
+  }
+  nr_ue_tun_store_qfi(t, default_qfi);
   /* Track active PDU session for later PDU session status IE (24.501 8.2.16.3) */
   nas->psi_status[sm_header.pdu_session_id] = PDU_SESSION_ACTIVE;
   // ask RRC to start connected reader for this PSI
-  if (t->sock > 0)
-    send_nas_tun_req(nas, sm_header.pdu_session_id);
-  else
-    LOG_W(NAS, "could not create data interface reader thread, cannot inject data traffic\n");
+  send_nas_tun_req(nas, sm_header.pdu_session_id);
 }
 
 static void send_nas_uplink_data_req(nr_ue_nas_t *nas, const as_nas_info_t *initial_nas_msg)
