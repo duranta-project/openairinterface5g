@@ -604,7 +604,7 @@ static void set_ldpc_dec_op(struct rte_bbdev_dec_op **ops,
                               && (nb_segments_decoding(nrLDPC_slot_decoding_parameters) == 1);
   for (int h = 0; h < nrLDPC_slot_decoding_parameters->nb_TBs; ++h) {
     nrLDPC_TB_decoding_parameters_t *p = &nrLDPC_slot_decoding_parameters->TBs[h];
-    for (int i = 0; i < p->C; ++i) {
+    for (int i = 0; i < p->C; ++i, ++j) {
       ops[j]->ldpc_dec.basegraph = p->BG;
       ops[j]->ldpc_dec.z_c = p->Z;
       ops[j]->ldpc_dec.q_m = p->Qm;
@@ -612,8 +612,10 @@ static void set_ldpc_dec_op(struct rte_bbdev_dec_op **ops,
       ops[j]->ldpc_dec.n_cb = (p->BG == 1) ? (66 * p->Z) : (50 * p->Z);
       ops[j]->ldpc_dec.iter_max = p->max_ldpc_iterations;
       ops[j]->ldpc_dec.rv_index = p->rv_index;
-      ops[j]->ldpc_dec.op_flags = RTE_BBDEV_LDPC_ITERATION_STOP_ENABLE | RTE_BBDEV_LDPC_HQ_COMBINE_OUT_ENABLE;
-      if (p->d_to_be_cleared) {
+      ops[j]->ldpc_dec.op_flags = RTE_BBDEV_LDPC_ITERATION_STOP_ENABLE;
+      if (!p->no_harq)
+        ops[j]->ldpc_dec.op_flags |= RTE_BBDEV_LDPC_HQ_COMBINE_OUT_ENABLE;
+      if (p->no_harq || p->d_to_be_cleared) {
         if (active_dev.is_t2)
           *p->processedSegments = 0;
       } else {
@@ -649,6 +651,15 @@ static void set_ldpc_dec_op(struct rte_bbdev_dec_op **ops,
         ops[j]->ldpc_dec.tb_params.ea = i < p->first_rE2 ? p->E : p->E2;
         ops[j]->ldpc_dec.tb_params.eb = i < p->first_rE2 ? p->E : p->E2;
       }
+      ops[j]->ldpc_dec.hard_output = outputs[j];
+      ops[j]->ldpc_dec.input = inputs[j];
+      if (p->no_harq) {
+        // The operation may still refer to the previous block's HARQ buffers.
+        ops[j]->ldpc_dec.harq_combined_input = (struct rte_bbdev_op_data){0};
+        ops[j]->ldpc_dec.harq_combined_output = (struct rte_bbdev_op_data){0};
+        continue;
+      }
+
       // Calculate offset in the HARQ combined buffers
       // Unique segment offset
       uint32_t segment_offset = (p->harq_unique_pid * NR_LDPC_MAX_NUM_CB) + i;
@@ -669,9 +680,6 @@ static void set_ldpc_dec_op(struct rte_bbdev_dec_op **ops,
         ops[j]->ldpc_dec.harq_combined_input = active_dev.harq_buffers[pruned_segment_offset];
         ops[j]->ldpc_dec.harq_combined_output = harq_outputs[j];
       }
-      ops[j]->ldpc_dec.hard_output = outputs[j];
-      ops[j]->ldpc_dec.input = inputs[j];
-      ++j;
     }
     p->d_to_be_cleared = false;
   }
@@ -732,12 +740,15 @@ static int retrieve_ldpc_dec_op(struct rte_bbdev_dec_op **ops, nrLDPC_slot_decod
   for (int h = 0; h < nrLDPC_slot_decoding_parameters->nb_TBs; ++h) {
     nrLDPC_TB_decoding_parameters_t *p = &nrLDPC_slot_decoding_parameters->TBs[h];
     size_t data_off = 0;
-    for (int i = 0; i < p->C; ++i) {
+    for (int i = 0; i < p->C; ++i, ++j) {
       struct rte_bbdev_op_data *hard_output = &ops[j]->ldpc_dec.hard_output;
       struct rte_mbuf *m = hard_output->data;
       uint16_t data_len = rte_pktmbuf_data_len(m) - hard_output->offset;
       uint8_t *data = rte_pktmbuf_mtod_offset(m, uint8_t *, hard_output->offset);
       memcpy(p->c + data_off, data, data_len);
+      data_off += p->K >> 3;
+      if (p->no_harq)
+        continue;
 
       uint32_t segment_offset = (p->harq_unique_pid * NR_LDPC_MAX_NUM_CB) + i;
       uint32_t pruned_segment_offset = segment_offset % active_dev.num_harq_codeblock;
@@ -751,8 +762,6 @@ static int retrieve_ldpc_dec_op(struct rte_bbdev_dec_op **ops, nrLDPC_slot_decod
       }
       active_dev.harq_buffers[pruned_segment_offset].offset = harq_output->offset;
       active_dev.harq_buffers[pruned_segment_offset].length = harq_output->length;
-      ++j;
-      data_off += p->K >> 3;
     }
   }
   return 0;

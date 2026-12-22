@@ -140,7 +140,8 @@ int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *slot_params)
   int nb_gpu = 0;
   for (int pusch_id = 0; pusch_id < slot_params->nb_TBs; pusch_id++) {
     nrLDPC_TB_decoding_parameters_t *tbp = &slot_params->TBs[pusch_id];
-    if (tbp->Z >= 128 && tbp->BG == 1) {
+    // GPU rate recovery stores soft bits by HARQ process ID.
+    if (!tbp->no_harq && tbp->Z >= 128 && tbp->BG == 1) {
       tbGPU[nb_gpu++] = tbp;
     } else {
       // this is not handled by CUDA, handle with CPU
