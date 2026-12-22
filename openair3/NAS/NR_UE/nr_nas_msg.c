@@ -1857,29 +1857,37 @@ static void handle_pdu_session_accept(nr_ue_nas_t *nas, uint8_t *pdu_buffer, uin
 
   // decode plain 5GMM message header
   fgmm_msg_header_t mm_header = {0};
-  if ((decoded = decode_5gmm_msg_header(&mm_header, pdu_buffer + size, msg_length - size)) < 0) {
+  if ((decoded = decode_5gmm_msg_header(&mm_header, pdu_buffer + size, msg_length - size)) != sizeof(mm_header)) {
     LOG_E(NAS, "decode_5gmm_msg_header failure in PDU Session Establishment Accept decoding\n");
     return;
   }
   size += decoded;
 
   /* Process container (5GSM message) */
+  if (msg_length - size < 3) {
+    LOG_E(NAS, "Truncated payload container in PDU Session Establishment Accept\n");
+    return;
+  }
   // Payload container type and spare (1 octet)
   size++;
   // Payload container length
   uint16_t iei_len = 0;
   GET_SHORT(pdu_buffer + size, iei_len);
   size += sizeof(iei_len);
+  if (iei_len < sizeof(fgsm_msg_header_t) || iei_len > msg_length - size) {
+    LOG_E(NAS, "Invalid payload container length in PDU Session Establishment Accept\n");
+    return;
+  }
   // decode plain 5GSM message header
   fgsm_msg_header_t sm_header = {0};
-  if ((decoded = decode_5gsm_msg_header(&sm_header, pdu_buffer + size, msg_length - size)) < 0) {
+  if ((decoded = decode_5gsm_msg_header(&sm_header, pdu_buffer + size, iei_len)) != sizeof(sm_header)) {
     LOG_E(NAS, "decode_5gsm_msg_header failure in PDU Session Establishment Accept decoding\n");
     return;
   }
   size += decoded;
 
   // decode PDU Session Establishment Accept
-  if (!decode_pdu_session_establishment_accept_msg(&msg, pdu_buffer + size, msg_length)) {
+  if (decode_pdu_session_establishment_accept_msg(&msg, pdu_buffer + size, iei_len - decoded) < 0) {
     LOG_E(NAS, "decode_pdu_session_establishment_accept_msg failure\n");
     return;
   }
@@ -1898,8 +1906,29 @@ static void handle_pdu_session_accept(nr_ue_nas_t *nas, uint8_t *pdu_buffer, uin
               sm_header.pdu_session_id);
   nas_ue_pdu_tun_t *t = &nas->pdu_tun[sm_header.pdu_session_id];
 
-  // Set QFI before starting UE interface thread to avoid early SDUs using 0-initialized QFI.
-  nr_ue_tun_store_qfi(t, msg.qos_rules.rule->qfi);
+  int default_qfi = -1;
+  bool valid_rules[MAX_NUM_QOS_RULES] = {0};
+  // Network feedback for invalid QoS rules (§6.4.1.3 of TS 24.501) requires a separate NAS procedure.
+  for (int i = 0; i < msg.qos_rules.num_rules; i++) {
+    const qos_rule_t *rule = &msg.qos_rules.rule[i];
+    valid_rules[i] = rule->oc == ROC_CREATE_NEW_QOS_RULE && rule->id != 0 && rule->qfi != 0 && rule->nb_pf != 0
+                     && rule->num_packet_filters == rule->nb_pf;
+    if (!valid_rules[i])
+      LOG_W(NAS, "PDU session %d: invalid initial QoS rule %d\n", sm_header.pdu_session_id, rule->id);
+    if (rule->dqr) {
+      if (!valid_rules[i] || default_qfi >= 0) {
+        LOG_E(NAS, "PDU session %d: invalid or repeated default QoS rule\n", sm_header.pdu_session_id);
+        return;
+      }
+      default_qfi = rule->qfi;
+    }
+  }
+  if (default_qfi < 0) {
+    LOG_E(NAS, "PDU session %d: no initial default QoS rule\n", sm_header.pdu_session_id);
+    return;
+  }
+
+  nr_ue_tun_store_qfi(t, default_qfi);
 
   // process PDU Session: pass ID -1 to not append PDU ID to interface
   bool is_default = pdu == nas->uicc->pdu_sessions; // if first index

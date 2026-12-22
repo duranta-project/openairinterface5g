@@ -41,7 +41,7 @@ The following table lists NAS messages with dedicated `encode_*` / `decode_*` co
 | 5GMM  | Configuration Update Command              | yes      | yes      | yes        |
 | 5GMM  | Configuration Update Complete             | yes      | no       | no         |
 | 5GSM  | PDU Session Establishment Request         | yes      | no       | no         |
-| 5GSM  | PDU Session Establishment Accept          | no       | yes      | no         |
+| 5GSM  | PDU Session Establishment Accept          | no       | yes      | yes        |
 | 5GSM  | PDU Session Modification Command          | no       | yes      | yes        |
 | 5GSM  | PDU Session Modification Complete         | yes      | no       | no         |
 
@@ -192,7 +192,10 @@ Based on:
 
 (currently not supported)
 
-## PDU session modification
+## PDU session establishment and modification
+
+On PDU Session Establishment Accept (TS 24.501 §6.4.1), the UE uses the default
+QoS rule indication (DQR) to select the default QFI.
 
 On PDU Session Modification Command (TS 24.501 §6.3.2), NAS applies the rule
 operations to the SDAP table. If adding a rule fails, the current implementation

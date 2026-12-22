@@ -8,17 +8,9 @@
 #include "fgs_nas_utils.h"
 
 /**
- * @brief Returns the size of the single QoS rule IE
- */
-uint16_t get_len_qos_rule(qos_rule_t *rule)
-{
-  return rule->length + sizeof(rule->id) + sizeof(rule->length);
-}
-
-/**
  * @brief Decode QoS Rule (9.11.4.13 of 3GPP TS 24.501)
  */
-qos_rule_t decode_qos_rule(uint8_t *buf)
+static qos_rule_t decode_qos_rule(uint8_t *buf)
 {
   qos_rule_t qos_rule = {0};
 
