@@ -74,6 +74,10 @@ int xer_sprint_NR(char *string, size_t string_size, struct asn_TYPE_descriptor_s
 byte_array_t do_SIB2_NR(const NR_SIB2_t *sib2);
 byte_array_t do_SIB3_NR(const NR_SIB3_t *sib3);
 byte_array_t do_SIB4_NR(NR_SIB4_t *sib4);
+/// GPS-UTC offset (TS 38.331 SIB9 leapSeconds), 18 s since 2017-01-01
+#define NR_SIB9_LEAP_SECONDS 18
+/// SIB9 with timeInfoUTC = 0, the DU fills in the time when broadcasting
+byte_array_t do_SIB9_NR(long leap_seconds);
 
 int do_RRCReject(uint8_t *const buffer);
 

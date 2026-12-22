@@ -11,6 +11,7 @@
 
 #include <stdint.h>
 #include <stdlib.h>
+#include <time.h>
 #include "assertions.h"
 #include "common/utils/utils.h"
 #include "common/utils/ds/byte_array.h"
@@ -379,6 +380,20 @@ int get_NREsci2(const int sci2_alpha,
                 const int l_subch,
                 const int subchannel_size,
                 const int target_coderate);
+
+/** @brief Slots from (window-relative frame, slot) to the frame boundary at or immediately after
+ *         the end of the SI-window, i.e. the SIB9 timeInfoUTC reference point (TS 38.331 6.3.1)
+ * @param window_pos SI message position n in schedulingInfoList (1-based, TS 38.331 5.2.2.3.2)
+ * @param window_len_sl SI-window length in slots
+ * @param n_slots_frame slots per frame
+ * @param rel_frame frame offset of (frame, slot) from the frame in which the SI-window starts
+ * @param slot slot within the frame */
+int nr_si_window_end_slots(int window_pos, int window_len_sl, int n_slots_frame, int rel_frame, int slot);
+
+/** @brief UTC time in 10 ms units since 00:00:00 1 Jan 1900 (SIB9 timeInfoUTC), rounded to nearest
+ * @param unix_time UTC wall-clock time since the Unix epoch
+ * @param offset_us offset added to unix_time, in microseconds */
+uint64_t nr_utc_10ms_since_1900(const struct timespec *unix_time, int64_t offset_us);
 
 #define CEILIDIV(a,b) ((a+b-1)/b)
 #define ROUNDIDIV(a,b) (((a<<1)+b)/(b<<1))

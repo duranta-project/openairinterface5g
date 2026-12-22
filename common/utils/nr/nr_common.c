@@ -1495,3 +1495,23 @@ int get_NREsci2(const int sci2_alpha,
   uint8_t gamma = 12 - (min_val % 12);
   return min_val + (gamma % 12);
 }
+
+int nr_si_window_end_slots(int window_pos, int window_len_sl, int n_slots_frame, int rel_frame, int slot)
+{
+  DevAssert(window_pos >= 1 && window_len_sl > 0 && n_slots_frame > 0);
+  // window starts in slot x % N of the frame with SFN mod T = x / N (TS 38.331 5.2.2.3.2)
+  const int x = (window_pos - 1) * window_len_sl;
+  const int end_frame = CEILIDIV(x % n_slots_frame + window_len_sl, n_slots_frame);
+  const int slots = (end_frame - rel_frame) * n_slots_frame - slot;
+  DevAssert(slots > 0);
+  return slots;
+}
+
+#define NTP_UNIX_EPOCH_OFFSET_S INT64_C(2208988800) // seconds from 1900-01-01 to 1970-01-01
+
+uint64_t nr_utc_10ms_since_1900(const struct timespec *unix_time, int64_t offset_us)
+{
+  const int64_t us = (unix_time->tv_sec + NTP_UNIX_EPOCH_OFFSET_S) * 1000000 + unix_time->tv_nsec / 1000 + offset_us;
+  DevAssert(us >= 0);
+  return (us + 5000) / 10000;
+}

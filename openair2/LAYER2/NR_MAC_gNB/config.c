@@ -1245,6 +1245,16 @@ bool nr_mac_configure_other_sib(nr_cell_sched_t *cell, int num_cu_sib, const f1a
         add_sib_to_systeminformation(sysInfo, type);
         break;
       }
+      case NR_SIB_9: {
+        struct NR_SystemInformation_IEs__sib_TypeAndInfo__Member *type = calloc_or_fail(1, sizeof(*type));
+        type->present = NR_SystemInformation_IEs__sib_TypeAndInfo__Member_PR_sib9;
+        NR_SIB9_t *sib9 = NULL;
+        asn_dec_rval_t dec_rval = uper_decode(NULL, &asn_DEF_NR_SIB9, (void **)&sib9, container->buf, container->len, 0, 0);
+        AssertFatal(dec_rval.code == RC_OK && sib9->timeInfo, "cannot decode SIB9 from CU\n");
+        type->choice.sib9 = sib9;
+        add_sib_to_systeminformation(sysInfo, type);
+        break;
+      }
       default :
         AssertFatal(false, "Invalid or not supported SIB%d\n", config_sibs[i]);
     }
@@ -1276,7 +1286,15 @@ bool nr_mac_configure_other_sib(nr_cell_sched_t *cell, int num_cu_sib, const f1a
   cc->other_sib_bcch_length[0] = encode_sysinfo_ie(sysInfo, cc->other_sib_bcch_pdu[0], sizeof(cc->other_sib_bcch_pdu[0]));
   cc->other_sib_bcch_length[1] = encode_sysinfo_ie(sysInfov17, cc->other_sib_bcch_pdu[1], sizeof(cc->other_sib_bcch_pdu[1]));
 
-  ASN_STRUCT_FREE(asn_DEF_NR_SystemInformation_IEs, sysInfo);
+  // keep the SI with SIB9 decoded: its time is refreshed in every SI-window
+  ASN_STRUCT_FREE(asn_DEF_NR_SystemInformation_IEs, cc->other_sib_ie);
+  cc->other_sib_ie = sysInfo;
+  cc->sib9 = NULL;
+  for (int i = 0; i < sysInfo->sib_TypeAndInfo.list.count; i++) {
+    struct NR_SystemInformation_IEs__sib_TypeAndInfo__Member *type = sysInfo->sib_TypeAndInfo.list.array[i];
+    if (type->present == NR_SystemInformation_IEs__sib_TypeAndInfo__Member_PR_sib9)
+      cc->sib9 = type->choice.sib9;
+  }
   ASN_STRUCT_FREE(asn_DEF_NR_SystemInformation_IEs, sysInfov17);
   return true;
 }
