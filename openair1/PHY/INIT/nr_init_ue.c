@@ -146,7 +146,11 @@ int init_nr_ue_signal(PHY_VARS_NR_UE *ue, int nb_connected_gNB)
 
   // DLSCH
   for (int gNB_id = 0; gNB_id < ue->n_connected_gNB; gNB_id++) {
-    prach_vars[gNB_id] = malloc16_clear(sizeof(NR_UE_PRACH));
+    NR_UE_PRACH *prach = malloc16_clear(sizeof(*prach));
+    prach_vars[gNB_id] = prach;
+    // Reserve one period at the smallest PRACH subcarrier spacing (1.25 kHz) for each preamble.
+    prach->capacity = fp->samples_per_subframe * 1000 / 1250;
+    prach->waveforms = malloc16_clear(sizeofArray(prach->keys) * prach->capacity * sizeof(*prach->waveforms));
 
     // ceil((NB_RB*8(max allocation per RB)*2(QPSK))/32)
     ue->nr_csi_info = malloc16_clear(sizeof(nr_csi_info_t));
@@ -235,6 +239,7 @@ void term_nr_ue_signal(PHY_VARS_NR_UE *ue)
     free_and_zero(ue->nr_csi_info->csi_rs_generated_signal);
     free_and_zero(ue->nr_csi_info);
 
+    free_and_zero(ue->prach_vars[gNB_id]->waveforms);
     free_and_zero(ue->prach_vars[gNB_id]);
   }
 

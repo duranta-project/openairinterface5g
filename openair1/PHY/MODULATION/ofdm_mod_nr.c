@@ -111,6 +111,11 @@ void nr_ofdm_mod_symbol(const NR_DL_FRAME_PARMS *fp,
 void nr_prach_ofdm_mod(const c16_t *prachF, int dftlen, int ncp, int repetitions, c16_t *scratch, c16_t *txdata)
 {
   idft(get_idft(dftlen), (int16_t *)prachF, (int16_t *)scratch, 1);
+  nr_prach_copy_waveform(scratch, dftlen, ncp, repetitions, txdata);
+}
+
+void nr_prach_copy_waveform(const c16_t *scratch, int dftlen, int ncp, int repetitions, c16_t *txdata)
+{
   // Format C2 can have a cyclic prefix longer than one waveform body.
   int offset = (dftlen - ncp % dftlen) % dftlen;
   while (ncp > 0) {

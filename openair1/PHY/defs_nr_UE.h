@@ -212,9 +212,22 @@ typedef struct {
                            // as num_peers * NR_MAX_SLSCH_HARQ_PROCESSES
 
 typedef struct {
+  int root;
+  int shift;
+  int k;
+  int n_zc;
+  int dftlen;
+  int16_t amplitude;
+  bool frequency_domain;
+} nr_prach_waveform_key_t;
+
+typedef struct {
   bool active;
   int num_prach_slots;
   fapi_nr_ul_config_prach_pdu prach_pdu;
+  c16_t *waveforms;
+  int capacity;
+  nr_prach_waveform_key_t keys[64];
 } NR_UE_PRACH;
 
 typedef struct {

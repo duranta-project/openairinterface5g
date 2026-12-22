@@ -28,7 +28,8 @@ int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t
 {
   NR_DL_FRAME_PARMS *fp=&ue->frame_parms;
   fapi_nr_config_request_t *nrUE_config = &ue->nrUE_config;
-  fapi_nr_ul_config_prach_pdu *prach_pdu = &ue->prach_vars[gNB_id]->prach_pdu;
+  NR_UE_PRACH *prach_var = ue->prach_vars[gNB_id];
+  fapi_nr_ul_config_prach_pdu *prach_pdu = &prach_var->prach_pdu;
 
   const int fd_occasion = prach_pdu->num_ra;
   fapi_nr_num_prach_fd_occasions_t *occ = nrUE_config->prach_config.num_prach_fd_occasions_list + fd_occasion;
@@ -41,18 +42,11 @@ int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t
   const int NCS = prach_pdu->num_cs;
   const int prach_fmt_id = prach_pdu->prach_format;
   const int preamble_index = prach_pdu->ra_PreambleIndex;
+  DevAssert(preamble_index < (int)sizeofArray(prach_var->keys));
   int k = 12 * n_ra_prb - 6 * fp->N_RB_UL;
   const int prachStartSymbol = prach_pdu->prach_start_symbol;
 
   LOG_D(PHY,"Generate NR PRACH %d.%d\n", frame, slot);
-
-  if (nrUE_config->prach_config.root_seq_computed == 0) {
-    compute_nr_prach_seq(nrUE_config->prach_config.prach_sequence_length,
-                         occ->num_root_sequences,
-                         occ->prach_root_sequence_index,
-                         ue->X_u);
-    nrUE_config->prach_config.root_seq_computed = 1;
-  }
 
   int prach_start;
   if (prachStartSymbol == 0) {
@@ -298,16 +292,31 @@ int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t
    *
    *********************************************************/
 
-  const c16_t *Xu = ue->X_u[preamble_offset - first_nonzero_root_idx];
+  // Only the bins or one IDFT period are reusable. Prefix, repetitions and placement belong to this occasion.
+  DevAssert(dftlen > 0 && dftlen <= prach_var->capacity);
+  c16_t *prach = prach_var->waveforms + preamble_index * prach_var->capacity;
+  nr_prach_waveform_key_t *key = &prach_var->keys[preamble_index];
+  const int root = rootSequenceIndex + preamble_offset - first_nonzero_root_idx;
+  const bool fd = ue->fd_ifdevice != NULL;
+  if (key->dftlen != dftlen || key->n_zc != N_ZC || key->root != root || key->shift != preamble_shift || key->k != k
+      || key->amplitude != tx_amp || key->frequency_domain != fd) {
+    *key = (nr_prach_waveform_key_t){.root = root,
+                                     .shift = preamble_shift,
+                                     .k = k,
+                                     .n_zc = N_ZC,
+                                     .dftlen = dftlen,
+                                     .amplitude = tx_amp,
+                                     .frequency_domain = fd};
+    compute_nr_prach_seq(prach_sequence_length, 1, root, ue->X_u);
+    const c16_t *Xu = ue->X_u[0];
 
 #if defined (PRACH_WRITE_OUTPUT_DEBUG)
-  LOG_M("X_u.m", "X_u", (int16_t *)ue->X_u[preamble_offset - first_nonzero_root_idx], N_ZC, 1, 1);
+    LOG_M("X_u.m", "X_u", (int16_t *)Xu, N_ZC, 1, 1);
 #endif
 
-  c16_t prach[dftlen] __attribute__((aligned(32)));
-  {
-    c16_t prachF[dftlen] __attribute__((aligned(32)));
-    memset(prachF, 0, sizeof(prachF));
+    c16_t bins[fd ? 1 : dftlen] __attribute__((aligned(32)));
+    c16_t *prachF = fd ? prach : bins;
+    memset(prachF, 0, dftlen * sizeof(*prachF));
     for (int offset = 0, offset2 = 0; offset < N_ZC; offset++, offset2 += preamble_shift) {
       if (offset2 >= N_ZC)
         offset2 -= N_ZC;
@@ -320,36 +329,38 @@ int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t
         k = 0;
     }
 
-    if (ue->fd_ifdevice) {
-      ue->fd_ifdevice->write_prach(ue->fd_ifdevice, frame, slot, prachF, dftlen, Ncp, prach_start, repetitions);
-      return 0;
-    }
-
 #if defined(PRACH_WRITE_OUTPUT_DEBUG)
-    LOG_M("prachF.m", "prachF", &prachF[1804], 1024, 1, 1);
+    LOG_M("prachF.m", "prachF", prachF, dftlen, 1, 1);
     LOG_M("Xu.m", "Xu", Xu, N_ZC, 1, 1);
 #endif
 
-    /* The TX slots of a PRACH are not OFDM modulated: clear them, or the samples written in this buffer the last time,
-     * often the previous PRACH of this UE in another occasion of the slot, would be transmitted again */
-    const int prach_slots = prach_fmt_id < 4 ? get_long_prach_dur(prach_fmt_id, fp->numerology_index) : 1;
-    int slots_len = 0;
-    for (int s = 0; s < prach_slots; s++)
-      slots_len += get_samples_per_slot((slot + s) % fp->slots_per_frame, fp);
-    for (int aa = 0; aa < fp->nb_antennas_tx; aa++)
-      memset(txData[aa], 0, slots_len * sizeof(*txData[aa]));
-
-    nr_prach_ofdm_mod(prachF, dftlen, Ncp, repetitions, prach, txData[0] + prach_start);
+    if (!fd)
+      idft(get_idft(dftlen), (int16_t *)prachF, (int16_t *)prach, 1);
   }
 
+  if (fd) {
+    ue->fd_ifdevice->write_prach(ue->fd_ifdevice, frame, slot, prach, dftlen, Ncp, prach_start, repetitions);
+    return 0;
+  }
+
+  /* The TX slots of a PRACH are not OFDM modulated: clear them, or the samples written in this buffer the last time,
+   * often the previous PRACH of this UE in another occasion of the slot, would be transmitted again */
+  const int prach_slots = prach_fmt_id < 4 ? get_long_prach_dur(prach_fmt_id, fp->numerology_index) : 1;
+  int slots_len = 0;
+  for (int s = 0; s < prach_slots; s++)
+    slots_len += get_samples_per_slot((slot + s) % fp->slots_per_frame, fp);
+  for (int aa = 0; aa < fp->nb_antennas_tx; aa++)
+    memset(txData[aa], 0, slots_len * sizeof(*txData[aa]));
+
+  nr_prach_copy_waveform(prach, dftlen, Ncp, repetitions, txData[0] + prach_start);
 #ifdef NR_PRACH_DEBUG
   LOG_I(PHY,
         "PRACH [UE %d] N_RB_UL %d prach_start %d, prach_len %d\n",
         ue->Mod_id,
         fp->N_RB_UL,
         prach_start,
-        out - (txData[0] + prach_start));
+        Ncp + repetitions * dftlen);
 #endif
 
-  return signal_energy((int *)prach, 256);
+  return signal_energy((int *)prach, min(256, dftlen));
 }
