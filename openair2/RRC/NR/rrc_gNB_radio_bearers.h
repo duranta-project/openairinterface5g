@@ -52,6 +52,9 @@ bool rm_qos(seq_arr_t *qos, int qfi);
 /// @return the number of DRB IDs written to @param out
 int nr_rrc_collect_released_drbs(const seq_arr_t *drbs, const rrc_pdu_session_param_t *session, int out[MAX_DRBS_PER_UE]);
 
+/// @brief Whether @param drb_id is queued for release on @param session
+bool nr_rrc_is_drb_to_release(const rrc_pdu_session_param_t *session, int drb_id);
+
 /// @brief Find the first DRB for a given PDU session ID
 drb_t *find_drb_by_pdusession_id(seq_arr_t *seq, int pdusession_id);
 

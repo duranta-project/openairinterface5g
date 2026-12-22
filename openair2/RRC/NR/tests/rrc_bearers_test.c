@@ -117,6 +117,30 @@ static void test_rrc_drb(void)
   AssertFatal(out2 && out2->drb_id == 2, "get_drb failed");
   LOG_A(NR_RRC, "Second DRB retrieval test passed\n");
 
+  /* test collecting released DRBs and skipping them when searching for a suitable DRB */
+  drb_t *in3 = nr_rrc_add_drb(&drbs, id1, &pdcp);
+  AssertFatal(in3, "add_rrc_drb failed");
+  rrc_pdu_session_param_t *p1 = find_pduSession(&pduSessions, id1);
+  const pdusession_level_qos_parameter_t q = {.qfi = 1, .fiveQI_type = NON_DYNAMIC, .qos_characteristics.non_dynamic.fiveQI = 9};
+  add_qos(&p1->param.qos, &q)->drb_id = in1->drb_id;
+  p1->n_drbs_to_release = nr_rrc_collect_released_drbs(&drbs, p1, p1->drbs_to_release);
+  AssertFatal(p1->n_drbs_to_release == 1 && p1->drbs_to_release[0] == in3->drb_id,
+              "expected only DRB %d, got %d DRB(s)\n",
+              in3->drb_id,
+              p1->n_drbs_to_release);
+  AssertFatal(nr_rrc_is_drb_to_release(p1, in3->drb_id), "expected DRB %d to be queued for release\n", in3->drb_id);
+  AssertFatal(!nr_rrc_is_drb_to_release(p1, in1->drb_id), "unexpected DRB %d queued for release\n", in1->drb_id);
+
+  gNB_RRC_UE_t ue = {.pduSessions = pduSessions, .drbs = drbs};
+  rrc_pdu_session_param_t *p2 = find_pduSession(&pduSessions, id2);
+  AssertFatal(nr_rrc_find_suitable_drb_for_qos(&ue, id2, &q, &p2->param.qos) == in2->drb_id,
+              "expected DRB %d to be suitable before release\n",
+              in2->drb_id);
+  p2->n_drbs_to_release = nr_rrc_collect_released_drbs(&drbs, p2, p2->drbs_to_release);
+  AssertFatal(nr_rrc_find_suitable_drb_for_qos(&ue, id2, &q, &p2->param.qos) == -1,
+              "expected DRB %d queued for release to be skipped\n",
+              in2->drb_id);
+
   seq_arr_free(&pduSessions, free_pdusession);
   seq_arr_free(&drbs, free_drb);
 }
@@ -366,34 +390,6 @@ static void test_rrc_qos(void)
   LOG_A(NR_RRC, "QoS test completed successfully\n");
 }
 
-static void test_rrc_collect_released_drbs(void)
-{
-  seq_arr_t pduSessions, drbs;
-  seq_arr_init(&pduSessions, sizeof(rrc_pdu_session_param_t));
-  seq_arr_init(&drbs, sizeof(drb_t));
-  for (int id = 1; id <= 2; id++) {
-    pdusession_t in = {.pdusession_id = id};
-    seq_arr_init(&in.qos, sizeof(nr_rrc_qos_t));
-    AssertFatal(add_pduSession(&pduSessions, &in), "add_pduSession failed\n");
-  }
-  nr_pdcp_configuration_t pdcp = {.drb.discard_timer = 100, .drb.sn_size = 18, .drb.t_reordering = 50};
-  const int drb_used = nr_rrc_add_drb(&drbs, 1, &pdcp)->drb_id;
-  const int drb_released = nr_rrc_add_drb(&drbs, 1, &pdcp)->drb_id;
-  nr_rrc_add_drb(&drbs, 2, &pdcp); // no QoS flow either, but another PDU session
-
-  rrc_pdu_session_param_t *s1 = find_pduSession(&pduSessions, 1);
-  const pdusession_level_qos_parameter_t q = {.qfi = 1, .fiveQI_type = NON_DYNAMIC, .qos_characteristics.non_dynamic.fiveQI = 9};
-  add_qos(&s1->param.qos, &q)->drb_id = drb_used;
-
-  int out[MAX_DRBS_PER_UE];
-  const int n = nr_rrc_collect_released_drbs(&drbs, s1, out);
-  AssertFatal(n == 1 && out[0] == drb_released, "expected only DRB %d, got %d DRB(s)\n", drb_released, n);
-
-  seq_arr_free(&pduSessions, free_pdusession);
-  seq_arr_free(&drbs, free_drb);
-  LOG_A(NR_RRC, "Released DRB collection test passed\n");
-}
-
 int main()
 {
   // Initialize logging system
@@ -406,7 +402,6 @@ int main()
   test_rrc_drb();
   // QoS (including multi-QoS)
   test_rrc_qos();
-  test_rrc_collect_released_drbs();
   LOG_A(NR_RRC, "All RRC Bearers tests passed successfully!\n");
   return 0;
 }

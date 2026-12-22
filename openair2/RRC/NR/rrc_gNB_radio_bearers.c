@@ -190,6 +190,17 @@ int nr_rrc_collect_released_drbs(const seq_arr_t *drbs, const rrc_pdu_session_pa
   return n;
 }
 
+bool nr_rrc_is_drb_to_release(const rrc_pdu_session_param_t *session, int drb_id)
+{
+  if (!session)
+    return false;
+  for (int i = 0; i < session->n_drbs_to_release; i++) {
+    if (session->drbs_to_release[i] == drb_id)
+      return true;
+  }
+  return false;
+}
+
 static bool eq_pdu_session_id(const void *vval, const void *vit)
 {
   const int id = *(const int *)vval;
@@ -581,8 +592,9 @@ int nr_rrc_find_suitable_drb_for_qos(gNB_RRC_UE_t *UE,
   }
 
   // For non-dedicated flows, try to find existing DRB with available capacity
+  const rrc_pdu_session_param_t *pdu = find_pduSession(&UE->pduSessions, pdusession_id);
   FOR_EACH_SEQ_ARR(drb_t *, drb, &UE->drbs) {
-    if (drb->pdusession_id != pdusession_id)
+    if (drb->pdusession_id != pdusession_id || nr_rrc_is_drb_to_release(pdu, drb->drb_id))
       continue;
 
     int dc_gbr_count = 0, gbr_count = 0, non_gbr_count = 0;

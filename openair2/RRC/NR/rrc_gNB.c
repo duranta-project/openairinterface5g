@@ -536,6 +536,8 @@ NR_DRB_ToAddModList_t *createDRBlist(gNB_RRC_UE_t *ue, bool reestablish, bool do
       LOG_D(NR_RRC, "PDU Session %d is not to add/mod\n", drb->pdusession_id);
       continue;
     }
+    if (nr_rrc_is_drb_to_release(pduSession, drb->drb_id))
+      continue;
     pdusession_t *session = &pduSession->param;
     // Get all QoS flows mapped to this DRB
     pdusession_level_qos_parameter_t flows_to_add[MAX_QOS_FLOWS] = {0};
@@ -1217,11 +1219,17 @@ static void cuup_notify_reestablishment(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue_p)
   bool um_on_default_drb = rrc->configuration.um_on_default_drb;
   /* loop through active DRBs */
   FOR_EACH_SEQ_ARR(drb_t *, drb, &ue_p->drbs) {
+    if (nr_rrc_is_drb_to_release(find_pduSession(&ue_p->pduSessions, drb->pdusession_id), drb->drb_id))
+      continue;
     bearer_context_pdcp_config_t pdcp = set_bearer_context_pdcp_config(drb->pdcp_config, um_on_default_drb, ue_p->redcap_cap);
     DRB_nGRAN_to_mod_t drb_e1 = get_e1_drb_mod_reestablishment(drb, &pdcp);
     if (!append_e1_drb_mod_req(&req, ue_p, drb->drb_id, &drb_e1)) {
       LOG_W(NR_RRC, "UE %d: Failed to append E1 DRB mod for reestablishment (DRB=%d)\n", ue_p->rrc_ue_id, drb->drb_id);
     }
+  }
+  if (req.numPDUSessionsMod == 0) {
+    free_e1ap_context_mod_request(&req);
+    return;
   }
 
   /* During reestablishment, for DRB integrity protection security keys change (KgNB* is derived),
@@ -2668,6 +2676,8 @@ static void e1_request_pdcp_status(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
   req.pduSessionMod = calloc_or_fail(num_pdu_sessions, sizeof(*req.pduSessionMod));
 
   FOR_EACH_SEQ_ARR(drb_t *, drb, &UE->drbs) {
+    if (nr_rrc_is_drb_to_release(find_pduSession(&UE->pduSessions, drb->pdusession_id), drb->drb_id))
+      continue;
     DRB_nGRAN_to_mod_t drb_to_mod = {.id = drb->drb_id, .pdcp_sn_status_requested = true};
     LOG_D(NR_RRC, "PDCP Status requested (drb_id=%d)\n", drb->drb_id);
     if (!append_e1_drb_mod_req(&req, UE, drb->drb_id, &drb_to_mod)) {
@@ -2675,7 +2685,8 @@ static void e1_request_pdcp_status(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
     }
   }
 
-  e1_send_bearer_modification_request(rrc, UE, &req);
+  if (req.numPDUSessionsMod > 0)
+    e1_send_bearer_modification_request(rrc, UE, &req);
   free_e1ap_context_mod_request(&req);
 }
 
@@ -2694,13 +2705,16 @@ void e1_notify_pdcp_status(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const ngap_drb_s
   req.pduSessionMod = calloc_or_fail(num_pdu_sessions, sizeof(*req.pduSessionMod));
 
   FOR_EACH_SEQ_ARR(drb_t *, drb, &UE->drbs) {
+    if (nr_rrc_is_drb_to_release(find_pduSession(&UE->pduSessions, drb->pdusession_id), drb->drb_id))
+      continue;
     LOG_I(NR_RRC, "Forward PDCP Status to CU-UP (drb_id=%d)\n", drb->drb_id);
     bearer_context_pdcp_config_t pdcp_config = set_bearer_context_pdcp_config(drb->pdcp_config, rrc->configuration.um_on_default_drb, UE->redcap_cap);
     DRB_nGRAN_to_mod_t drb_to_mod = get_e1_drb_mod_pdcp_status(drb, &pdcp_config, drb_status);
     append_e1_drb_mod_req(&req, UE, drb->drb_id, &drb_to_mod);
   }
 
-  e1_send_bearer_modification_request(rrc, UE, &req);
+  if (req.numPDUSessionsMod > 0)
+    e1_send_bearer_modification_request(rrc, UE, &req);
   free_e1ap_context_mod_request(&req);
 }
 
@@ -3604,10 +3618,12 @@ void rrc_gNB_process_e1_bearer_context_modif_resp(const e1ap_bearer_modif_resp_t
           do_reconfig = true;
       }
 
-      // DRBs released by the modification: release them towards the DU
-      for (int j = 0; j < pdu_session->n_drbs_to_release; j++) {
-        DevAssert(n_f1_drbs_rel < MAX_DRBS_PER_UE);
-        f1_drbs_rel[n_f1_drbs_rel++].id = pdu_session->drbs_to_release[j];
+      // DRBs released by the modification: release them towards the DU once (before RRCReconfiguration)
+      if (ue->xids[pdu_session->xid] != RRC_PDUSESSION_MODIFY) {
+        for (int j = 0; j < pdu_session->n_drbs_to_release; j++) {
+          DevAssert(n_f1_drbs_rel < MAX_DRBS_PER_UE);
+          f1_drbs_rel[n_f1_drbs_rel++].id = pdu_session->drbs_to_release[j];
+        }
       }
       // Collect DRBs to release for PDU sessions marked for release
     } else if (pdu_session->status == PDU_SESSION_STATUS_TORELEASE) {
@@ -4194,6 +4210,8 @@ static int rrc_fill_f1_drb_to_setup(const gNB_RRC_INST *rrc, const gNB_RRC_UE_t 
     /* fetch an existing PDU session for this DRB */
     rrc_pdu_session_param_t *pdu = find_pduSession_from_drbId((gNB_RRC_UE_t *)ue, rrc_drb->drb_id);
     AssertFatal(pdu != NULL, "no PDU session for DRB ID %d\n", rrc_drb->drb_id);
+    if (nr_rrc_is_drb_to_release(pdu, rrc_drb->drb_id))
+      continue;
 
     /* Collect all QFIs mapped to this DRB */
     uint8_t qfis[MAX_QOS_FLOWS] = {0};
