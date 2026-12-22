@@ -14,4 +14,6 @@ bool manage_ru(ru_session_t *ru_session, const split7_config_t *s7cfg, const siz
 
 bool pm_conf(ru_session_t *ru_session, const char *active);
 
+bool set_carriers_active(ru_session_t *ru_session, const char *active);
+
 #endif /* OAI_MPLANE_H */

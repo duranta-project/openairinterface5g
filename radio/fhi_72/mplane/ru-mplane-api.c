@@ -66,6 +66,12 @@ static void free_ru_session(ru_session_t *src)
   }
 
   // disconnect from the RU
+  /* O-RAN.WG4.MP.0 §14.1.2: before terminating its session, a client subscribed to supervision-notification
+     should deactivate all carriers it configured. */
+  MP_LOG_I("Deactivating carriers on RU \"%s\".\n", src->ru_ip_add);
+  const ru_mplane_config_t *ru_config = &src->ru_mplane_config;
+  if ((ru_config->num_tx_carriers > 0 || ru_config->num_rx_carriers > 0) && !set_carriers_active(src, "INACTIVE"))
+    MP_LOG_W("Closing session to RU \"%s\" with array carriers possibly still active.\n", src->ru_ip_add);
   MP_LOG_I("Sending PM de-activation request for RU \"%s\".\n", src->ru_ip_add);
   bool success = pm_conf(src, "false");
   if (success)
