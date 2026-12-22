@@ -55,7 +55,7 @@ static void nr_fill_indication(const PHY_VARS_gNB *gNB,
                                uint8_t *payload,
                                int dtx_flag,
                                nfapi_nr_crc_t *crc,
-                               nfapi_nr_rx_data_pdu_t *pdu);
+                               nfapi_nr_rx_data_indication_t *rx_ind);
 
 static inline bool prb_is_rotated(const uint64_t *prb_mask, int prb)
 {
@@ -613,7 +613,6 @@ static int nr_ulsch_procedures(PHY_VARS_gNB *gNB,
 #endif
 
     nfapi_nr_crc_t *crc = &crc_ind->crc_list[crc_ind->number_crcs++];
-    nfapi_nr_rx_data_pdu_t *pdu = &rx_ind->pdu_list[rx_ind->number_of_pdus++];
     if (crc_valid && !check_abort(&ulsch_harq->abort_decode) && !pusch->DTX) {
       LOG_D(NR_PHY,
             "[gNB %d] ULSCH %d: Setting ACK for SFN/SF %d.%d (rnti %x, pid %d, ndi %d, status %d, round %d, TBS %d, Max interation "
@@ -629,7 +628,7 @@ static int nr_ulsch_procedures(PHY_VARS_gNB *gNB,
             ulsch_harq->round,
             pusch_pdu->pusch_data.tb_size,
             ulsch->max_ldpc_iterations);
-      nr_fill_indication(gNB, ulsch->frame, ulsch->slot, pusch, pusch_pdu, stats, ulsch->harq_process->b, 0, crc, pdu);
+      nr_fill_indication(gNB, ulsch->frame, ulsch->slot, pusch, pusch_pdu, stats, ulsch->harq_process->b, 0, crc, rx_ind);
       LOG_D(PHY, "ULSCH received ok \n");
       ulsch->active = false;
       ulsch_harq->round = 0;
@@ -649,7 +648,7 @@ static int nr_ulsch_procedures(PHY_VARS_gNB *gNB,
             ulsch_harq->ulsch_pdu.rb_start,
             ulsch_harq->ulsch_pdu.rb_size,
             pusch_pdu->pusch_data.tb_size);
-      nr_fill_indication(gNB, ulsch->frame, ulsch->slot, pusch, pusch_pdu, stats, NULL, 0, crc, pdu);
+      nr_fill_indication(gNB, ulsch->frame, ulsch->slot, pusch, pusch_pdu, stats, NULL, 0, crc, rx_ind);
       gNBdumpScopeData(gNB, ulsch->slot, ulsch->frame, "ULSCH_NACK");
       LOG_D(PHY, "ULSCH %d in error\n",ULSCH_id);
       ulsch->last_iteration_cnt = ulsch->max_ldpc_iterations; // Setting to max_ldpc_iterations is sufficient given that this variable is only used for checking for failure
@@ -668,7 +667,7 @@ static void nr_fill_indication(const PHY_VARS_gNB *gNB,
                                uint8_t *payload,
                                int dtx_flag,
                                nfapi_nr_crc_t *crc,
-                               nfapi_nr_rx_data_pdu_t *pdu)
+                               nfapi_nr_rx_data_indication_t *rx_ind)
 {
   crc->handle = pusch_pdu->handle;
   crc->rnti = pusch_pdu->rnti;
@@ -680,13 +679,18 @@ static void nr_fill_indication(const PHY_VARS_gNB *gNB,
   // in terms of dBFS range -128 to 0 with 0.1 step
   crc->rssi = dtx_flag == 0 ? get_pusch_rssi(pusch, pusch_pdu->param_v4.numSpatialStreamIndices) : 0xffff;
 
+  // SCF222 Table 3.4.7-1: RX_DATA.indication only includes successfully decoded PDUs
+  if (payload == NULL)
+    return;
+
+  nfapi_nr_rx_data_pdu_t *pdu = &rx_ind->pdu_list[rx_ind->number_of_pdus++];
   pdu->handle = pusch_pdu->handle;
   pdu->rnti = pusch_pdu->rnti;
   pdu->harq_id = pusch_pdu->pusch_data.harq_process_id;
   pdu->ul_cqi = crc->ul_cqi;
   pdu->timing_advance = crc->timing_advance;
   pdu->rssi = crc->rssi;
-  pdu->pdu_length = payload != NULL ? pusch_pdu->pusch_data.tb_size : 0;
+  pdu->pdu_length = pusch_pdu->pusch_data.tb_size;
   pdu->pdu = payload;
 }
 
@@ -1607,9 +1611,11 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB,
         AssertFatal(ulsch->harq_process != NULL, "harq_pid %d is not allocated\n", ulsch->harq_pid);
         const nfapi_nr_pusch_pdu_t *pdu = &ulsch->harq_process->ulsch_pdu;
         NR_gNB_PHY_STATS_t *stats = get_phy_stats(gNB, ulsch->rnti);
-        nfapi_nr_crc_t *crc = &crc_ind->crc_list[crc_ind->number_crcs++];
-        nfapi_nr_rx_data_pdu_t *rx = &rx_ind->pdu_list[rx_ind->number_of_pdus++];
-        nr_fill_indication(gNB, ulsch->frame, ulsch->slot, pusch_vars, pdu, stats, NULL, 1, crc, rx);
+        // PUSCH without UL-SCH data: no TB expected, hence no CRC
+        if (pdu->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_DATA) {
+          nfapi_nr_crc_t *crc = &crc_ind->crc_list[crc_ind->number_crcs++];
+          nr_fill_indication(gNB, ulsch->frame, ulsch->slot, pusch_vars, pdu, stats, NULL, 1, crc, rx_ind);
+        }
         pusch_DTX++;
         gNBdumpScopeData(gNB, ulsch->slot, ulsch->frame, "ULSCH_DTX");
       }
@@ -1625,10 +1631,11 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB,
     STOP_MEAS_FULL_SLOT(&gNB->ulsch_decoding_stats, slot_type, NR_UPLINK_SLOT);
   }
 
-  if (gNB->if_inst && crc_ind->number_crcs > 0)
+  if (gNB->if_inst && crc_ind->number_crcs > 0) {
     gNB->if_inst->nr_crc_indication(crc_ind);
-  if (gNB->if_inst && rx_ind->number_of_pdus > 0)
+    // SCF222 Table 3.4.7-1: sent with zero PDUs if all TBs of the slot failed to decode
     gNB->if_inst->nr_rx_data_indication(rx_ind);
+  }
 
   STOP_MEAS_FULL_SLOT(&gNB->phy_proc_rx, slot_type, NR_UPLINK_SLOT);
 
