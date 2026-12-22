@@ -669,9 +669,6 @@ typedef struct NR_UE_ul_harq {
   bool is_waiting;
   uint8_t ndi;
   uint8_t round;
-  uint16_t feedback_frame;
-  uint16_t feedback_slot;
-
   uint32_t pusch_handle; ///< PHR information from the first transmission
   /// sched_pusch keeps information on MCS etc used for the initial transmission
   NR_sched_pusch_t sched_pusch;
@@ -781,6 +778,7 @@ typedef struct {
   NR_sched_pucch_t *sched_pucch;
   int sched_pucch_size;
 
+  uint16_t ul_grant_generation; ///< Identifies PUSCH grants issued since the last UL HARQ reset
   /// uplink bytes that are currently scheduled
   int sched_ul_bytes;
   /// estimation of the UL buffer size

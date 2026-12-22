@@ -317,6 +317,7 @@ NR_UE_info_t *remove_connected_nr_ue(NR_UEs_t *UEs, rnti_t rnti);
 bool nr_check_Msg4_MsgB_Ack(gNB_MAC_INST *nr_mac, nr_cell_sched_t *cell, frame_t frame, slot_t slot, NR_UE_info_t *UE, bool success);
 // SCF222 section 3.4.3.2: PHY returns this opaque handle with each decoded PUSCH.
 // RB count (9 bits), SCS (3 bits), and data REs per RB (8 bits, zero when delta_TF is zero).
+// For connected UEs the scheduler uses the upper 12 bits to distinguish grants across HARQ resets.
 static inline uint32_t nr_pusch_handle(uint32_t rb, uint32_t scs, uint32_t re_per_rb)
 {
   return rb | (scs << 9) | (re_per_rb << 12);
@@ -349,14 +350,9 @@ int nr_write_ce_dlsch_pdu(gNB_MAC_INST *gNB,
                           unsigned char drx_cmd,
                           unsigned char *ue_cont_res_id);
 
-/* \brief Handle a CRC.indication PDU (UL measurements, DTX/UL failure detection).
-   Must precede nr_rx_sdu_rx() of the same PUSCH: the RX part advances RA state
-   (Msg3 done/retx, CFRA completion), after which RA UE measurements (TA, SNR,
-   Msg3 TPC) would be dropped, and frees the UL HARQ process whose sched_pusch
-   is read here. In monolithic mode, NR_UL_indication() guarantees the order;
-   with (n)FAPI the indications are handled in order of arrival, which FAPI does
-   not guarantee, so an L1 sending RX_Data.indication first degrades RA and
-   PUSCH power control. */
+/* \brief Handle UL measurements, HARQ feedback and failed random access transmissions.
+   During random access, send CRC first so MAC can apply the measurements before
+   processing the payload releases the random access context. */
 void nr_rx_sdu_crc(gNB_MAC_INST *gNB_mac,
                    nr_cell_sched_t *cell,
                    const frame_t frameP,
@@ -367,8 +363,7 @@ void nr_rx_sdu_crc(gNB_MAC_INST *gNB_mac,
 #define MAX_NUM_DATA_IND 1024
 struct nr_rlc_data_ind;
 
-/* \brief Handle an RX_DATA.indication PDU (MAC PDU decoding, UL HARQ, RA
-   progression).
+/* \brief Decode a MAC PDU and advance random access. Ignore empty RX_DATA entries.
    \return the RNTI under which the appended RLC PDUs are to be delivered */
 rnti_t nr_rx_sdu_rx(gNB_MAC_INST *gNB_mac,
                     nr_cell_sched_t *cell,
