@@ -102,9 +102,8 @@ bool load_yang_models(ru_session_t *ru_session, const char *buffer)
 {
   struct ly_ctx **ctx = (struct ly_ctx **)&ru_session->ctx;
 
-  // Initialize the xml file
-  size_t len = strlen(buffer) + 1;
-  xmlDoc *doc = xmlReadMemory(buffer, len, NULL, NULL, 0);
+  xmlDoc *doc = xmlReadDoc((const xmlChar *)buffer, NULL, NULL, 0);
+  AssertError(doc != NULL, return false, "[MPLANE] Cannot parse the operational datastore of RU \"%s\".\n", ru_session->ru_ip_add);
   xmlNode *root_element = xmlDocGetRootElement(doc);
 
   bool success = load_from_operational_ds(root_element->children, ru_session, ctx);

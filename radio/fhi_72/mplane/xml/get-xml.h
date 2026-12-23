@@ -13,7 +13,7 @@
  *
  * @param[in] buffer Buffer in xml format.
  * @param[in] filter The node name (matching criteria).
- * @return Expected one string that matches the node name.
+ * @return Expected one string that matches the node name, NULL if none or if buffer is not valid xml.
  */
 char *get_ru_xml_node(const char *buffer, const char *filter);
 
@@ -23,7 +23,7 @@ char *get_ru_xml_node(const char *buffer, const char *filter);
  * @param[in] buffer Buffer in xml format.
  * @param[in] filter The node name (matching criteria).
  * @param[out] match_list Resulting list containing node values.
- * @param[out] count The number of nodes that match criteria.
+ * @param[out] count The number of nodes that match criteria, unchanged if buffer is not valid xml.
  * @return Void.
  */
 void get_ru_xml_list(const char *buffer, const char *filter, char ***match_list, size_t *count);
