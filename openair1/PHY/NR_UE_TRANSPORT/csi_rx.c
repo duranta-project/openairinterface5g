@@ -90,7 +90,7 @@ static int nr_get_csi_rs_signal(const PHY_VARS_NR_UE *ue,
 {
   const NR_DL_FRAME_PARMS *fp = &ue->frame_parms;
   uint16_t meas_count = 0;
-  uint32_t rsrp_sum = 0;
+  uint64_t rsrp_sum = 0;
 
   // Variables for calculating noise power
   int64_t sum_nr = 0;
@@ -121,7 +121,7 @@ static int nr_get_csi_rs_signal(const PHY_VARS_NR_UE *ue,
               const c16_t *rx_signal = &rxdataF[ant_rx][symbol_offset];
               c16_t *rx_csi_rs_signal = &csi_rs_received_signal[ant_rx][symbol_offset];
               rx_csi_rs_signal[k] = rx_signal[k];
-              rsrp_sum += squaredMod(rx_csi_rs_signal[k]);
+              rsrp_sum += (uint64_t)(rx_signal[k].r * rx_signal[k].r) + rx_signal[k].i * rx_signal[k].i;
 
               meas_count++;
 
@@ -161,9 +161,10 @@ static int nr_get_csi_rs_signal(const PHY_VARS_NR_UE *ue,
   }
 
   *rsrp = rsrp_sum / meas_count;
-  *rsrp_dBm = dB_fixed(*rsrp) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
-              - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
-              - dB_fixed(fp->ofdm_symbol_size);
+  const int rsrp_per_re_dB_x10 = dB_fixed64_x10(*rsrp) - dB_fixed_x10(fp->ofdm_symbol_size);
+  const openair0_config_t *cfg = &openair0_cfg_g[ue->rf_map.card];
+  const int gain_dB = (int)cfg->rx_gain[0] - (int)cfg->rx_gain_offset[0];
+  *rsrp_dBm = lround(rsrp_per_re_dB_x10 / 10.0 + 30 - SQ15_SQUARED_NORM_FACTOR_DB - gain_dB);
 
   *noise_power =
     sum_nr2 / n_count - (sum_nr / n_count) * (sum_nr / n_count) + sum_ni2 / n_count - (sum_ni / n_count) * (sum_ni / n_count);

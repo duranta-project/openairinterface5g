@@ -639,15 +639,15 @@ int main(int argc, char **argv)
       gNB_I0_measurements(gNB, nr_slot_tx, 0, gNB->frame_parms.symbols_per_slot, rb_mask_ul);
 
       if (n_trials == 1)
-        printf("noise rxlev %d (%d dB), rxlev pucch %d dB sigma2 %f dB, SNR %f, TX %f, I0 (pucch) %d, I0 (avg) %d\n",
+        printf("noise rxlev %d (%d dB), rxlev pucch %d dB sigma2 %f dB, SNR %f, TX %f, I0 (pucch) %.1f, I0 (avg) %.1f\n",
                rxlev,
                dB_fixed(rxlev),
                dB_fixed(rxlev_pucch),
                10 * log10(sigma2),
                SNR,
                10 * log10((double)txlev * UE->frame_parms.ofdm_symbol_size / 12),
-               gNB->measurements.n0_subband_power_tot_dB[startingPRB],
-               gNB->measurements.n0_subband_power_avg_dB);
+               gNB->measurements.n0_subband_power_tot_dB_x10[startingPRB] / 10.0,
+               gNB->measurements.n0_subband_power_avg_dB_x10 / 10.0);
       nfapi_nr_pucch_pdu_t pucch_pdu = {.param_v4.numSpatialStreamIndices = n_rx};
       if (format == 0) {
         nfapi_nr_uci_pucch_pdu_format_0_1_t uci_pdu;

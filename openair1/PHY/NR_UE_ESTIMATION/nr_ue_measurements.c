@@ -97,10 +97,11 @@ void nr_ue_measurements(PHY_VARS_NR_UE *ue,
     ue->measurements.rx_power_avg_dB[gNB_id] = dB_fixed( ue->measurements.rx_power_avg[gNB_id]);
     ue->measurements.wideband_cqi_tot[gNB_id] = ue->measurements.rx_power_tot_dB[gNB_id] - ue->measurements.n0_power_tot_dB;
     ue->measurements.wideband_cqi_avg[gNB_id] = ue->measurements.rx_power_avg_dB[gNB_id] - ue->measurements.n0_power_avg_dB;
-    ue->measurements.rx_rssi_dBm[gNB_id] =
-        ue->measurements.rx_power_avg_dB[gNB_id] + 30 - SQ15_SQUARED_NORM_FACTOR_DB
-        - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
-        - dB_fixed(ue->frame_parms.ofdm_symbol_size);
+    const int rssi_per_re_dB_x10 =
+        dB_fixed64_x10(ue->measurements.rx_power_avg[gNB_id]) - dB_fixed_x10(ue->frame_parms.ofdm_symbol_size);
+    const openair0_config_t *cfg = &openair0_cfg_g[ue->rf_map.card];
+    const int gain_dB = (int)cfg->rx_gain[0] - (int)cfg->rx_gain_offset[0];
+    ue->measurements.rx_rssi_dBm[gNB_id] = lround(rssi_per_re_dB_x10 / 10.0 + 30 - SQ15_SQUARED_NORM_FACTOR_DB - gain_dB);
 
     LOG_D(PHY, "[gNB %d] Slot %d, RSSI %d dB (%d dBm/RE), WBandCQI %d dB, rxPwrAvg %d, n0PwrAvg %d\n",
       gNB_id,
@@ -198,9 +199,9 @@ void nr_ue_ssb_rsrp_measurements(PHY_VARS_NR_UE *ue,
   if (rsrp_avg == 0)
     ue->measurements.ssb_rsrp_dBm[ssb_index] = -200; // lower than any value to be reported per Table 10.1.6.1-1 of 38.133
   else
-    ue->measurements.ssb_rsrp_dBm[ssb_index] = rsrp_db_per_re + 30 - SQ15_SQUARED_NORM_FACTOR_DB
-                                               - ((int)cfg->rx_gain[0] - (int)cfg->rx_gain_offset[0])
-                                               - dB_fixed(fp->ofdm_symbol_size);
+    ue->measurements.ssb_rsrp_dBm[ssb_index] =
+        lround(rsrp_db_per_re + 30 - SQ15_SQUARED_NORM_FACTOR_DB - ((int)cfg->rx_gain[0] - (int)cfg->rx_gain_offset[0])
+               - 10 * log10(fp->ofdm_symbol_size));
 
   // to obtain non-integer dB value with a resoluion of 0.5dB
   uint32_t signal_pwr = rsrp_avg > ue->measurements.n0_power_avg ? rsrp_avg - ue->measurements.n0_power_avg : 0;
@@ -548,10 +549,13 @@ static void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_N
     uint8_t sss_symbol = SSS_SYMBOL_NB - PSS_SYMBOL_NB;
     neighboring_cell_info->ssb_rsrp = nr_ue_calculate_ssb_rsrp(frame_parms, rxdataF[sss_symbol], frame_parms->ssb_start_subcarrier);
 
-    neighboring_cell_info->ssb_rsrp_dBm =
-        10 * log10(neighboring_cell_info->ssb_rsrp) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
-        - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
-        - dB_fixed(ue->frame_parms.ofdm_symbol_size);
+    if (neighboring_cell_info->ssb_rsrp == 0)
+      neighboring_cell_info->ssb_rsrp_dBm = -200; // lower than any value to be reported per Table 10.1.6.1-1 of 38.133
+    else
+      neighboring_cell_info->ssb_rsrp_dBm =
+          lround(10 * log10(neighboring_cell_info->ssb_rsrp) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
+                 - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
+                 - 10 * log10(ue->frame_parms.ofdm_symbol_size));
 
     // Send SS measurements to RRC directly
     send_neighbor_cell_meas(ue, proc, neighbor_cell->Nid_cell, neighboring_cell_info->ssb_rsrp_dBm);
@@ -644,7 +648,9 @@ void nr_ue_rrc_measurements(PHY_VARS_NR_UE *ue,
   #ifdef DEBUG_MEAS_RRC
   const int psd_awgn = -174;
   const int scs = 15000 * (1 << ue->frame_parms.numerology_index);
-  const int nf_usrp = ue->measurements.n0_power_tot_dB + 3 + 30 - ((int)rx_gain - (int)rx_gain_offset) - SQ15_SQUARED_NORM_FACTOR_DB - (psd_awgn + dB_fixed(scs) + dB_fixed(ue->frame_parms.ofdm_symbol_size));
+  const int nf_usrp =
+      lround(ue->measurements.n0_power_tot_dB + 3 + 30 - ((int)rx_gain - (int)rx_gain_offset) - SQ15_SQUARED_NORM_FACTOR_DB
+             - (psd_awgn + 10 * log10((double)scs * ue->frame_parms.ofdm_symbol_size)));
   LOG_D(PHY, "In [%s][slot:%d] NF USRP %d dB\n", __FUNCTION__, slot, nf_usrp);
   #endif
 
@@ -654,7 +660,7 @@ void nr_ue_rrc_measurements(PHY_VARS_NR_UE *ue,
         slot,
         ue->measurements.n0_power_tot,
         ue->measurements.n0_power_tot_dB,
-        ue->measurements.n0_power_tot_dB + 30 - SQ15_SQUARED_NORM_FACTOR_DB - dB_fixed(ue->frame_parms.ofdm_symbol_size)
+        ue->measurements.n0_power_tot_dB + 30 - SQ15_SQUARED_NORM_FACTOR_DB - 10 * log10(ue->frame_parms.ofdm_symbol_size)
             - ((int)rx_gain - (int)rx_gain_offset));
 }
 
@@ -676,7 +682,8 @@ int nr_sl_psbch_rsrp_measurements(PHY_VARS_NR_UE *ue,
   uint8_t maxsym = (fp->Ncp) ? SL_NR_NUM_SYMBOLS_SSB_EXT_CP : SL_NR_NUM_SYMBOLS_SSB_NORMAL_CP;
   uint8_t numsym = (fp->Ncp) ? 8 : 10;
   uint32_t re_offset = fp->ssb_start_subcarrier;
-  uint32_t rsrp = 0, num_re = 0;
+  uint64_t rsrp = 0;
+  uint32_t num_re = 0;
 
   LOG_D(PHY, "PSBCH RSRP MEAS: numsym:%d, re_offset:%d\n", numsym, re_offset);
 
@@ -686,7 +693,8 @@ int nr_sl_psbch_rsrp_measurements(PHY_VARS_NR_UE *ue,
 
     for (int re = 0; re < SL_NR_NUM_PSBCH_RE_IN_ONE_SYMBOL; re++) {
       if (re % 4 == 0) { // DMRS RE
-        rsrp += c16amp2(rxF[re_offset + re]);
+        const c16_t s = rxF[re_offset + re];
+        rsrp += (uint64_t)(s.r * s.r) + s.i * s.i;
         num_re++;
       }
     }
@@ -712,14 +720,21 @@ int nr_sl_psbch_rsrp_measurements(PHY_VARS_NR_UE *ue,
   int adjust_rxgain = 0;
   // Average of all REs in slot
   if (symbol == maxsym - 1) {
-    psbch_rx->rsrp_dB_per_RE = 10 * log10(psbch_rx->rsrp_sum / psbch_rx->rsrp_re_sum);
-    psbch_rx->rsrp_dBm_per_RE =
-        psbch_rx->rsrp_dB_per_RE + 30 - SQ15_SQUARED_NORM_FACTOR_DB
-        - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
-        - dB_fixed(fp->ofdm_symbol_size);
-    adjust_rxgain = TARGET_RX_POWER - psbch_rx->rsrp_dB_per_RE;
+    if (psbch_rx->rsrp_sum == 0 || psbch_rx->rsrp_re_sum == 0) {
+      // nothing received: report the lowest values and leave the RX gain alone
+      psbch_rx->rsrp_dB_per_RE = -90;
+      psbch_rx->rsrp_dBm_per_RE = -200;
+    } else {
+      const double rsrp_dB_per_RE = 10 * log10((double)psbch_rx->rsrp_sum / psbch_rx->rsrp_re_sum);
+      const openair0_config_t *cfg = &openair0_cfg_g[ue->rf_map.card];
+      const int gain_dB = (int)cfg->rx_gain[0] - (int)cfg->rx_gain_offset[0];
+      psbch_rx->rsrp_dB_per_RE = lround(rsrp_dB_per_RE);
+      psbch_rx->rsrp_dBm_per_RE =
+          lround(rsrp_dB_per_RE + 30 - SQ15_SQUARED_NORM_FACTOR_DB - gain_dB - 10 * log10(fp->ofdm_symbol_size));
+      adjust_rxgain = TARGET_RX_POWER - psbch_rx->rsrp_dB_per_RE;
+    }
     LOG_D(PHY,
-          "PSBCH RSRP (DMRS REs): numREs:%d RSRP :%d dB/RE ,RSRP:%d dBm/RE, adjust_rxgain:%d dB\n",
+          "PSBCH RSRP (DMRS REs): numREs:%u RSRP :%d dB/RE ,RSRP:%d dBm/RE, adjust_rxgain:%d dB\n",
           psbch_rx->rsrp_re_sum,
           psbch_rx->rsrp_dB_per_RE,
           psbch_rx->rsrp_dBm_per_RE,
