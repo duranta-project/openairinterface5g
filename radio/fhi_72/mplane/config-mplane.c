@@ -4,6 +4,8 @@
 
 #include "config-mplane.h"
 #include "rpc-send-recv.h"
+#include "subscribe-mplane.h"
+#include "xml/get-xml.h"
 #include "common/utils/assertions.h"
 
 #include <libyang/libyang.h>
@@ -112,16 +114,26 @@ bool get_running_u_plane_config(ru_session_t *ru_session)
   success = rpc_send_recv((struct nc_session *)ru_session->session, rpc, wd, timeout, &cur_u_plane_config);
   AssertError(success, return false, "[MPLANE] Failed to get running datastore.\n");
   MP_LOG_I("Current U-plane configuration of RU \"%s\":\n%s\n", ru_session->ru_ip_add, cur_u_plane_config);
-  // delete any current U-plane configuration whether exists or not
+
+  // every list entry has a "name" key: without one, deleting would change nothing and no notification would follow
+  char *first_entry = cur_u_plane_config ? get_ru_xml_node(cur_u_plane_config, "name") : NULL;
+  free(cur_u_plane_config);
+  if (first_entry == NULL)
+    return true;
+  free(first_entry);
+
   const char *delete_u_plane_config = "<user-plane-configuration xmlns=\"urn:o-ran:uplane-conf:1.0\">\n\
 </user-plane-configuration>";
   /* We cannot use NC_RPC_EDIT_DFLTOP_MERGE because it would merge `delete_u_plane_config` with the current
    * configuration which will lead to a conflict. The NC_RPC_EDIT_DFLTOP_REPLACE will replace `delete_u_plane_config`
    * with the current one. */
+  clear_config_change(ru_session);
   success = edit_val_commmit_rpc(ru_session, delete_u_plane_config, NC_RPC_EDIT_DFLTOP_REPLACE);
   AssertError(success, return false, "[MPLANE] Unable to continue.\n");
 
-  free(cur_u_plane_config);
+  MP_LOG_I("Waiting for RU \"%s\" to notify the deletion of the U-plane configuration.\n", ru_session->ru_ip_add);
+  success = wait_ru_notif(ru_session, config_change_notified, NULL);
+  AssertError(success, return false, "[MPLANE] RU \"%s\" did not notify the deletion of the U-plane configuration.\n", ru_session->ru_ip_add);
 
-  return success;
+  return true;
 }
