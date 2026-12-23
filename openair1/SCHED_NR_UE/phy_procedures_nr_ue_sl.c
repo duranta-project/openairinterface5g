@@ -550,7 +550,6 @@ void pscch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
     rel15->coreset.RegBundleSize = 0;
       rel15->coreset.duration = pscch_pdu->pscch_numsym;
       rel15->coreset.pdcch_dmrs_scrambling_id = pscch_pdu->pscch_dmrs_scrambling_id;
-    rel15->coreset.scrambling_rnti = 1010;
     rel15->coreset.tci_present_in_dci = 0;
       rel15->number_of_candidates = 1;
     rel15->num_dci_options = 1;

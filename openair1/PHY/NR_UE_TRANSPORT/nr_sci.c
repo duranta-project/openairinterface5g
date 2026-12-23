@@ -31,15 +31,7 @@ uint16_t nr_sl_sci1_nid(uint64_t payload, uint16_t payload_bits)
 void nr_sci_scrambling(uint32_t *in, uint32_t size, uint32_t Nid, uint32_t scrambling_RNTI, uint32_t *out,int sci2_flag)
 {
   int roundedSz = ((size + 31) / 32);
-  // c_init used here:
-  //   sci2_flag == 0 (SCI-1A on PSCCH): (scrambling_RNTI << 16) + Nid   [= (1010<<16)+Nid]
-  //   sci2_flag  > 0 (SCI-2 on PSSCH) : (Nid << 15) + 1010
-  // NOTE(spec): TS 38.211 specifies a fixed c_init = 1010 for the PSCCH (the SCI-1A
-  // path uses (1010<<16)+Nid instead -- it currently decodes only because the RX
-  // nr_pdcch_unscrambling() uses the exact same value; this should be reconciled
-  // with the spec). The SCI-2 value (Nid<<15)+1010 matches TS 38.211 8.3.1.1; the RX
-  // must descramble SCI-2 with the SAME init (it previously used the PDCCH init
-  // (1010<<16)+Nid, which did not match and broke SCI-2 decoding).
+  // TS 38.211 sections 8.3.1.1 and 8.3.2.1 specify PSSCH and PSCCH initialization respectively.
   uint32_t *seq = gold_cache(sci2_flag > 0 ? (Nid << 15) + 1010 : (scrambling_RNTI << 16) + Nid, roundedSz);
   for (int i = 0; i < roundedSz; i++)
     out[i] = in[i] ^ seq[i];
@@ -79,7 +71,7 @@ uint32_t nr_generate_sci(const sl_nr_tx_config_pscch_pssch_pdu_t *pscch_pdu,
   uint32_t encoded_length = aggregation*18; //2(QPSK)*9(per RB) for SCI
   LOG_D(PHY,
         "SCI : rb_offset %d, nb_rb %d, DMRS length per symbol %d\t SCI encoded length %d "
-        "(precoder_granularity %d, reg_mapping %d), Scrambling_Id %d, ScramblingRNTI %x, PayloadSizeBits %d\n",
+        "(precoder_granularity %d, reg_mapping %d), Scrambling_Id %d, PayloadSizeBits %d\n",
         rb_offset,
         n_rb,
         dmrs_length,
@@ -87,7 +79,6 @@ uint32_t nr_generate_sci(const sl_nr_tx_config_pscch_pssch_pdu_t *pscch_pdu,
         0,
         0,
         scrambling_id,
-        1010,
         pscch_pdu->pscch_sci_payload_len);
 
   /// DMRS QPSK modulation
@@ -111,8 +102,6 @@ uint32_t nr_generate_sci(const sl_nr_tx_config_pscch_pssch_pdu_t *pscch_pdu,
   uint32_t encoder_output[NR_MAX_DCI_SIZE_DWORD];
 
   uint16_t n_RNTI = 0;
-  uint16_t Nid    = scrambling_id;
-  uint16_t scrambling_RNTI = 1010;
   uint64_t p;
   memcpy(&p, pscch_pdu->pscch_sci_payload, sizeof(p));
   LOG_D(NR_PHY, "SCI-1A payload %lx\n", p);
@@ -133,7 +122,8 @@ uint32_t nr_generate_sci(const sl_nr_tx_config_pscch_pssch_pdu_t *pscch_pdu,
 #endif
   /// Scrambling
   uint32_t scrambled_output[NR_MAX_DCI_SIZE_DWORD]= {0};
-  nr_sci_scrambling(encoder_output, encoded_length, Nid, scrambling_RNTI, scrambled_output, 0);
+  // TS 38.211 section 8.3.2.1: PSCCH scrambling uses c_init = 1010.
+  nr_sci_scrambling(encoder_output, encoded_length, 1010, 0, scrambled_output, 0);
 #ifdef DEBUG_CHANNEL_CODING
   printf("scrambled output: [0]->0x%08x \t [1]->0x%08x \t [2]->0x%08x \t [3]->0x%08x\t [4]->0x%08x\t [5]->0x%08x\n \
 [6]->0x%08x \t [7]->0x%08x \t [8]->0x%08x \t [9]->0x%08x\t [10]->0x%08x\t [11]->0x%08x\n",
