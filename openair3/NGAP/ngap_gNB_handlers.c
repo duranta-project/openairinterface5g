@@ -708,9 +708,17 @@ static int ngap_gNB_handle_pdusession_setup_request(sctp_assoc_t assoc_id, uint1
   NGAP_FIND_PROTOCOLIE_BY_ID(NGAP_PDUSessionResourceSetupRequestIEs_t, ie, container,
                          NGAP_ProtocolIE_ID_id_PDUSessionResourceSetupListSUReq, true);
 
-  msg->nb_pdusessions_tosetup = ie->value.choice.PDUSessionResourceSetupListSUReq.list.count;
+  int nb_pdusessions_tosetup = ie->value.choice.PDUSessionResourceSetupListSUReq.list.count;
+  if (nb_pdusessions_tosetup > NR_MAX_NB_PDU_SESSIONS) {
+    NGAP_ERROR("PDUSessionResourceSetupListSUReq count %d exceeds max (%d)\n",
+               nb_pdusessions_tosetup,
+               NR_MAX_NB_PDU_SESSIONS);
+    itti_free(ITTI_MSG_ORIGIN_ID(message_p), message_p);
+    return -1;
+  }
+  msg->nb_pdusessions_tosetup = nb_pdusessions_tosetup;
 
-  for (int i = 0; i < ie->value.choice.PDUSessionResourceSetupListSUReq.list.count; i++) {
+  for (int i = 0; i < nb_pdusessions_tosetup; i++) {
     NGAP_PDUSessionResourceSetupItemSUReq_t *item_p = ie->value.choice.PDUSessionResourceSetupListSUReq.list.array[i];
     msg->pdusession[i].pdusession_id = item_p->pDUSessionID;
 
@@ -1083,9 +1091,17 @@ static int ngap_gNB_handle_pdusession_modify_request(sctp_assoc_t assoc_id, uint
   msg->amf_ue_ngap_id  = amf_ue_ngap_id;
   msg->gNB_ue_ngap_id = gnb_ue_ngap_id;
 
-  msg->nb_pdusessions_tomodify = ie->value.choice.PDUSessionResourceModifyListModReq.list.count;
+  int nb_pdusessions_tomodify = ie->value.choice.PDUSessionResourceModifyListModReq.list.count;
+  if (nb_pdusessions_tomodify > NR_MAX_NB_PDU_SESSIONS) {
+    NGAP_ERROR("PDUSessionResourceModifyListModReq count %d exceeds max (%d)\n",
+               nb_pdusessions_tomodify,
+               NR_MAX_NB_PDU_SESSIONS);
+    itti_free(ITTI_MSG_ORIGIN_ID(message_p), message_p);
+    return -1;
+  }
+  msg->nb_pdusessions_tomodify = nb_pdusessions_tomodify;
 
-  for (int i = 0; i < ie->value.choice.PDUSessionResourceModifyListModReq.list.count; i++) {
+  for (int i = 0; i < nb_pdusessions_tomodify; i++) {
     NGAP_PDUSessionResourceModifyItemModReq_t *item_p = ie->value.choice.PDUSessionResourceModifyListModReq.list.array[i];
 
     msg->pdusession[i].pdusession_id = item_p->pDUSessionID;
@@ -1184,9 +1200,17 @@ static int ngap_gNB_handle_pdusession_release_command(sctp_assoc_t assoc_id, uin
   NGAP_FIND_PROTOCOLIE_BY_ID(NGAP_PDUSessionResourceReleaseCommandIEs_t, ie, container,
                              NGAP_ProtocolIE_ID_id_PDUSessionResourceToReleaseListRelCmd, true);
 
-  msg->nb_pdusessions_torelease = ie->value.choice.PDUSessionResourceToReleaseListRelCmd.list.count;
+  int nb_pdusessions_torelease = ie->value.choice.PDUSessionResourceToReleaseListRelCmd.list.count;
+  if (nb_pdusessions_torelease > NR_MAX_NB_PDU_SESSIONS) {
+    NGAP_ERROR("PDUSessionResourceToReleaseListRelCmd count %d exceeds max (%d)\n",
+               nb_pdusessions_torelease,
+               NR_MAX_NB_PDU_SESSIONS);
+    itti_free(ITTI_MSG_ORIGIN_ID(message_p), message_p);
+    return -1;
+  }
+  msg->nb_pdusessions_torelease = nb_pdusessions_torelease;
 
-  for (i = 0; i < ie->value.choice.PDUSessionResourceToReleaseListRelCmd.list.count; i++) {
+  for (i = 0; i < nb_pdusessions_torelease; i++) {
     NGAP_PDUSessionResourceToReleaseItemRelCmd_t *item_p;
     item_p = ie->value.choice.PDUSessionResourceToReleaseListRelCmd.list.array[i];
     msg->pdusession_ids[i] = item_p->pDUSessionID;
