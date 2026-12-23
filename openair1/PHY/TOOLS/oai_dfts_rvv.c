@@ -51,13 +51,13 @@ static inline int16_t stk_sat16(int32_t v) { return v > 32767 ? 32767 : (v < -32
 #define STK_MAXBF 16 /* 64/4 butterflies per sub-FFT stage */
 /* 4-step (Bailey) plan: N = N1*N2 (pow-4 factors, so sub-FFTs are pure radix-4).
  * subtw[dir][which][stage][bf] = the 3 radix-4 twiddles (interleaved re,im) of
- * the size-(N1|N2) sub-FFT; btw[dir] = the [N] inter-pass (step-B) twiddles.
+ * the size-(N1|N2) sub-FFT; btwr / btwi[dir] = the [N] inter-pass (step-B) twiddles.
  * dir 0 = inverse (sign +1), dir 1 = forward (sign -1); the sign is folded into
  * every twiddle and into the radix-4 +/-j flip. Read-only after stk_init. */
 typedef struct {
   int N, N1, N2, np[2]; /* np[which] = log4(N1|N2); which 0 = pass A (size N1), 1 = pass D (size N2) */
   int16_t subtw[2][2][STK_MAXST][STK_MAXBF][6];
-  int16_t *btw[2];
+  int16_t *btwr[2], *btwi[2];
 } stk_plan_t;
 
 static const struct { int N, N1, N2; } stk_cfg[] = {{64, 4, 16}, {256, 16, 16}, {1024, 16, 64}, {4096, 64, 64}};
@@ -89,12 +89,13 @@ static void stk_build(stk_plan_t *pl, int N, int N1, int N2)
   stk_build_sub(pl, 0, N1);
   stk_build_sub(pl, 1, N2);
   for (int dir = 0; dir < 2; dir++) {
-    pl->btw[dir] = (int16_t *)malloc(sizeof(int16_t) * 2 * N);
+    pl->btwr[dir] = (int16_t *)malloc(sizeof(int16_t) * N);
+    pl->btwi[dir] = (int16_t *)malloc(sizeof(int16_t) * N);
     for (int k1 = 0; k1 < N1; k1++)
       for (int n2 = 0; n2 < N2; n2++) {
         double ang = (double)(dir ? -1 : 1) * 2.0 * M_PI * (double)k1 * (double)n2 / (double)N;
-        pl->btw[dir][2 * (k1 * N2 + n2)] = stk_sat16((int32_t)lround(cos(ang) * 32767.0));
-        pl->btw[dir][2 * (k1 * N2 + n2) + 1] = stk_sat16((int32_t)lround(sin(ang) * 32767.0));
+        pl->btwr[dir][k1 * N2 + n2] = stk_sat16((int32_t)lround(cos(ang) * 32767.0));
+        pl->btwi[dir][k1 * N2 + n2] = stk_sat16((int32_t)lround(sin(ang) * 32767.0));
       }
   }
 }
@@ -174,12 +175,15 @@ static const stk_plan_t *stk_get(int N)
   return 0;
 }
 
-/* Batched radix-4 DIF Stockham along the M rows of an [M][B] complex array whose
- * B columns are contiguous (the vectorized batch: unit-stride vlseg2, no gather).
- * s selects the +/-j flip (+1 inverse, -1 forward); sh = per-stage >>1 (1/sqrt).
- * Ping-pongs a<->b across the log4(M) stages; returns the buffer with the result. */
-static int16_t *stk_subfft(const stk_plan_t *pl, int dir, int which, int s, int sh,
-                           int16_t *a, int16_t *b, int M, int B)
+/* The transform works on planar data (separate re / im int16 rows, full-width m1 vectors): segment loads / stores
+ * of interleaved complex are element-serial on the K3 A100 and a fractional LMUL halves its 1024-bit vectors. The
+ * arithmetic per element is that of the scalar twin (saturating butterflies, RNU shifts, Q15 twiddles). */
+
+/* Batched radix-4 DIF Stockham along the M rows of planar [M][B] arrays (*ar, *ai) whose B columns are contiguous;
+ * s selects the +/-j flip (+1 inverse, -1 forward); sh = per-stage >>1 (1/sqrt). Ping-pongs with (*br, *bi) across
+ * the log4(M) stages; the result ends in (*ar, *ai). */
+static void stk_subfft(const stk_plan_t *pl, int dir, int which, int s, int sh, int16_t **ar, int16_t **ai, int16_t **br,
+                       int16_t **bi, int M, int B)
 {
   int np = pl->np[which], M4 = M / 4;
   for (int p = 0, L = M; p < np; p++, L /= 4) {
@@ -187,107 +191,132 @@ static int16_t *stk_subfft(const stk_plan_t *pl, int dir, int which, int s, int 
     for (int bf = 0; bf < M4; bf++) {
       int k = bf / Lq, j = bf % Lq, r0 = k * L + j, r1 = r0 + Lq, r2 = r0 + 2 * Lq, r3 = r0 + 3 * Lq;
       const int16_t *w = pl->subtw[dir][which][p][bf];
-      const int16_t *A0 = a + 2 * (size_t)r0 * B, *A1 = a + 2 * (size_t)r1 * B;
-      const int16_t *A2 = a + 2 * (size_t)r2 * B, *A3 = a + 2 * (size_t)r3 * B;
-      int16_t *B0 = b + 2 * (size_t)bf * B, *B1 = b + 2 * (size_t)(bf + M4) * B;
-      int16_t *B2 = b + 2 * (size_t)(bf + 2 * M4) * B, *B3 = b + 2 * (size_t)(bf + 3 * M4) * B;
       for (int c = 0; c < B;) {
-        size_t vl = __riscv_vsetvl_e16mf2(B - c);
-        int o = 2 * c;
-        vint16mf2x2_t X0 = __riscv_vlseg2e16_v_i16mf2x2(A0 + o, vl), X1 = __riscv_vlseg2e16_v_i16mf2x2(A1 + o, vl);
-        vint16mf2x2_t X2 = __riscv_vlseg2e16_v_i16mf2x2(A2 + o, vl), X3 = __riscv_vlseg2e16_v_i16mf2x2(A3 + o, vl);
-        vint16mf2_t x0r = __riscv_vget_v_i16mf2x2_i16mf2(X0, 0), x0i = __riscv_vget_v_i16mf2x2_i16mf2(X0, 1);
-        vint16mf2_t x1r = __riscv_vget_v_i16mf2x2_i16mf2(X1, 0), x1i = __riscv_vget_v_i16mf2x2_i16mf2(X1, 1);
-        vint16mf2_t x2r = __riscv_vget_v_i16mf2x2_i16mf2(X2, 0), x2i = __riscv_vget_v_i16mf2x2_i16mf2(X2, 1);
-        vint16mf2_t x3r = __riscv_vget_v_i16mf2x2_i16mf2(X3, 0), x3i = __riscv_vget_v_i16mf2x2_i16mf2(X3, 1);
-        vint16mf2_t d0r = __riscv_vsadd_vv_i16mf2(__riscv_vsadd_vv_i16mf2(x0r, x1r, vl), __riscv_vsadd_vv_i16mf2(x2r, x3r, vl), vl);
-        vint16mf2_t d0i = __riscv_vsadd_vv_i16mf2(__riscv_vsadd_vv_i16mf2(x0i, x1i, vl), __riscv_vsadd_vv_i16mf2(x2i, x3i, vl), vl);
-        vint16mf2_t d2r = __riscv_vssub_vv_i16mf2(__riscv_vsadd_vv_i16mf2(x0r, x2r, vl), __riscv_vsadd_vv_i16mf2(x1r, x3r, vl), vl);
-        vint16mf2_t d2i = __riscv_vssub_vv_i16mf2(__riscv_vsadd_vv_i16mf2(x0i, x2i, vl), __riscv_vsadd_vv_i16mf2(x1i, x3i, vl), vl);
-        vint16mf2_t j1r, j1i, j3r, j3i;
+        size_t vl = __riscv_vsetvl_e16m1(B - c);
+#define STK_LD(A, R) __riscv_vle16_v_i16m1(*(A) + (size_t)(R) * B + c, vl)
+        vint16m1_t x0r = STK_LD(ar, r0), x0i = STK_LD(ai, r0), x1r = STK_LD(ar, r1), x1i = STK_LD(ai, r1);
+        vint16m1_t x2r = STK_LD(ar, r2), x2i = STK_LD(ai, r2), x3r = STK_LD(ar, r3), x3i = STK_LD(ai, r3);
+#undef STK_LD
+        vint16m1_t d0r = __riscv_vsadd_vv_i16m1(__riscv_vsadd_vv_i16m1(x0r, x1r, vl), __riscv_vsadd_vv_i16m1(x2r, x3r, vl), vl);
+        vint16m1_t d0i = __riscv_vsadd_vv_i16m1(__riscv_vsadd_vv_i16m1(x0i, x1i, vl), __riscv_vsadd_vv_i16m1(x2i, x3i, vl), vl);
+        vint16m1_t d2r = __riscv_vssub_vv_i16m1(__riscv_vsadd_vv_i16m1(x0r, x2r, vl), __riscv_vsadd_vv_i16m1(x1r, x3r, vl), vl);
+        vint16m1_t d2i = __riscv_vssub_vv_i16m1(__riscv_vsadd_vv_i16m1(x0i, x2i, vl), __riscv_vsadd_vv_i16m1(x1i, x3i, vl), vl);
+        vint16m1_t j1r, j1i, j3r, j3i;
         if (s > 0) {
-          j1r = __riscv_vneg_v_i16mf2(x1i, vl); j1i = x1r;
-          j3r = __riscv_vneg_v_i16mf2(x3i, vl); j3i = x3r;
+          j1r = __riscv_vneg_v_i16m1(x1i, vl);
+          j1i = x1r;
+          j3r = __riscv_vneg_v_i16m1(x3i, vl);
+          j3i = x3r;
         } else {
-          j1r = x1i; j1i = __riscv_vneg_v_i16mf2(x1r, vl);
-          j3r = x3i; j3i = __riscv_vneg_v_i16mf2(x3r, vl);
+          j1r = x1i;
+          j1i = __riscv_vneg_v_i16m1(x1r, vl);
+          j3r = x3i;
+          j3i = __riscv_vneg_v_i16m1(x3r, vl);
         }
-        vint16mf2_t er = __riscv_vssub_vv_i16mf2(x0r, x2r, vl), ei = __riscv_vssub_vv_i16mf2(x0i, x2i, vl);
-        vint16mf2_t fr = __riscv_vssub_vv_i16mf2(j1r, j3r, vl), fi = __riscv_vssub_vv_i16mf2(j1i, j3i, vl);
-        vint16mf2_t d1r = __riscv_vsadd_vv_i16mf2(er, fr, vl), d1i = __riscv_vsadd_vv_i16mf2(ei, fi, vl);
-        vint16mf2_t d3r = __riscv_vssub_vv_i16mf2(er, fr, vl), d3i = __riscv_vssub_vv_i16mf2(ei, fi, vl);
-        __riscv_vsseg2e16_v_i16mf2x2(B0 + o, __riscv_vcreate_v_i16mf2x2(
-            __riscv_vssra_vx_i16mf2(d0r, sh, __RISCV_VXRM_RNU, vl), __riscv_vssra_vx_i16mf2(d0i, sh, __RISCV_VXRM_RNU, vl)), vl);
-#define STK_TW(DR, DI, WI, DST)                                                                                   \
-  do {                                                                                                            \
-    int16_t wr = w[2 * (WI)], wi = w[2 * (WI) + 1];                                                               \
-    vint32m1_t re = __riscv_vsub_vv_i32m1(__riscv_vwmul_vx_i32m1(DR, wr, vl), __riscv_vwmul_vx_i32m1(DI, wi, vl), vl); \
-    vint32m1_t im = __riscv_vadd_vv_i32m1(__riscv_vwmul_vx_i32m1(DR, wi, vl), __riscv_vwmul_vx_i32m1(DI, wr, vl), vl); \
-    vint16mf2_t rr = __riscv_vnclip_wx_i16mf2(re, 15 + sh, __RISCV_VXRM_RNU, vl);                                 \
-    vint16mf2_t ii = __riscv_vnclip_wx_i16mf2(im, 15 + sh, __RISCV_VXRM_RNU, vl);                                 \
-    __riscv_vsseg2e16_v_i16mf2x2((DST) + o, __riscv_vcreate_v_i16mf2x2(rr, ii), vl);                              \
+        vint16m1_t er = __riscv_vssub_vv_i16m1(x0r, x2r, vl), ei = __riscv_vssub_vv_i16m1(x0i, x2i, vl);
+        vint16m1_t fr = __riscv_vssub_vv_i16m1(j1r, j3r, vl), fi = __riscv_vssub_vv_i16m1(j1i, j3i, vl);
+        vint16m1_t d1r = __riscv_vsadd_vv_i16m1(er, fr, vl), d1i = __riscv_vsadd_vv_i16m1(ei, fi, vl);
+        vint16m1_t d3r = __riscv_vssub_vv_i16m1(er, fr, vl), d3i = __riscv_vssub_vv_i16m1(ei, fi, vl);
+        __riscv_vse16_v_i16m1(*br + (size_t)bf * B + c, __riscv_vssra_vx_i16m1(d0r, sh, __RISCV_VXRM_RNU, vl), vl);
+        __riscv_vse16_v_i16m1(*bi + (size_t)bf * B + c, __riscv_vssra_vx_i16m1(d0i, sh, __RISCV_VXRM_RNU, vl), vl);
+#define STK_TW(DR, DI, WI, ROW)                                                                                          \
+  do {                                                                                                                   \
+    int16_t wr = w[2 * (WI)], wi = w[2 * (WI) + 1];                                                                      \
+    vint32m2_t re = __riscv_vsub_vv_i32m2(__riscv_vwmul_vx_i32m2(DR, wr, vl), __riscv_vwmul_vx_i32m2(DI, wi, vl), vl);    \
+    vint32m2_t im = __riscv_vadd_vv_i32m2(__riscv_vwmul_vx_i32m2(DR, wi, vl), __riscv_vwmul_vx_i32m2(DI, wr, vl), vl);    \
+    __riscv_vse16_v_i16m1(*br + (size_t)(ROW) * B + c, __riscv_vnclip_wx_i16m1(re, 15 + sh, __RISCV_VXRM_RNU, vl), vl); \
+    __riscv_vse16_v_i16m1(*bi + (size_t)(ROW) * B + c, __riscv_vnclip_wx_i16m1(im, 15 + sh, __RISCV_VXRM_RNU, vl), vl); \
   } while (0)
-        STK_TW(d1r, d1i, 0, B1); STK_TW(d2r, d2i, 1, B2); STK_TW(d3r, d3i, 2, B3);
+        STK_TW(d1r, d1i, 0, bf + M4);
+        STK_TW(d2r, d2i, 1, bf + 2 * M4);
+        STK_TW(d3r, d3i, 2, bf + 3 * M4);
 #undef STK_TW
         c += (int)vl;
       }
     }
-    int16_t *t = a; a = b; b = t;
+    int16_t *t = *ar;
+    *ar = *br;
+    *br = t;
+    t = *ai;
+    *ai = *bi;
+    *bi = t;
   }
-  return a;
 }
 
-/* step-B: element-wise complex multiply A[i] *= btw[dir][i] over the N contiguous
- * elements (per-element / vector twiddle W_N^{s*k1*n2}). */
-static void stk_twiddle(const stk_plan_t *pl, int dir, int16_t *A, int N)
+/* step-B: element-wise complex multiply A[i] *= btw[dir][i] over the N contiguous elements (per-element twiddle
+ * W_N^{s*k1*n2}) */
+static void stk_twiddle(const stk_plan_t *pl, int dir, int16_t *ar, int16_t *ai, int N)
 {
-  const int16_t *W = pl->btw[dir];
+  const int16_t *Wr = pl->btwr[dir], *Wi = pl->btwi[dir];
   for (size_t i = 0, n = (size_t)N; i < n;) {
-    size_t vl = __riscv_vsetvl_e16mf2(n - i);
-    size_t o = 2 * i;
-    vint16mf2x2_t Xa = __riscv_vlseg2e16_v_i16mf2x2(A + o, vl), Xw = __riscv_vlseg2e16_v_i16mf2x2(W + o, vl);
-    vint16mf2_t ar = __riscv_vget_v_i16mf2x2_i16mf2(Xa, 0), ai = __riscv_vget_v_i16mf2x2_i16mf2(Xa, 1);
-    vint16mf2_t wr = __riscv_vget_v_i16mf2x2_i16mf2(Xw, 0), wi = __riscv_vget_v_i16mf2x2_i16mf2(Xw, 1);
-    vint32m1_t re = __riscv_vsub_vv_i32m1(__riscv_vwmul_vv_i32m1(ar, wr, vl), __riscv_vwmul_vv_i32m1(ai, wi, vl), vl);
-    vint32m1_t im = __riscv_vadd_vv_i32m1(__riscv_vwmul_vv_i32m1(ar, wi, vl), __riscv_vwmul_vv_i32m1(ai, wr, vl), vl);
-    __riscv_vsseg2e16_v_i16mf2x2(A + o, __riscv_vcreate_v_i16mf2x2(
-        __riscv_vnclip_wx_i16mf2(re, 15, __RISCV_VXRM_RNU, vl), __riscv_vnclip_wx_i16mf2(im, 15, __RISCV_VXRM_RNU, vl)), vl);
+    size_t vl = __riscv_vsetvl_e16m1(n - i);
+    vint16m1_t xr = __riscv_vle16_v_i16m1(ar + i, vl), xi = __riscv_vle16_v_i16m1(ai + i, vl);
+    vint16m1_t wr = __riscv_vle16_v_i16m1(Wr + i, vl), wi = __riscv_vle16_v_i16m1(Wi + i, vl);
+    vint32m2_t re = __riscv_vsub_vv_i32m2(__riscv_vwmul_vv_i32m2(xr, wr, vl), __riscv_vwmul_vv_i32m2(xi, wi, vl), vl);
+    vint32m2_t im = __riscv_vadd_vv_i32m2(__riscv_vwmul_vv_i32m2(xr, wi, vl), __riscv_vwmul_vv_i32m2(xi, wr, vl), vl);
+    __riscv_vse16_v_i16m1(ar + i, __riscv_vnclip_wx_i16m1(re, 15, __RISCV_VXRM_RNU, vl), vl);
+    __riscv_vse16_v_i16m1(ai + i, __riscv_vnclip_wx_i16m1(im, 15, __RISCV_VXRM_RNU, vl), vl);
     i += vl;
   }
 }
 
-/* transpose the [N1][N2] complex array A into At[N2][N1]. Complex = one u32; one
- * strided store per source row (vsse32 -- the only non-unit-stride access). */
+/* transpose the [N1][N2] plane A into At[N2][N1]: strided stores on VLEN >= 1024 (K3 A100, ~3x faster there), strided
+ * loads below (K3 X100) */
 static void stk_transpose(const int16_t *A, int16_t *At, int N1, int N2)
 {
-  for (int k1 = 0; k1 < N1; k1++) {
-    const uint32_t *src = (const uint32_t *)(A + 2 * (size_t)k1 * N2);
-    uint32_t *dst = (uint32_t *)At + k1; /* column k1 of At[N2][N1] */
-    for (int n2 = 0; n2 < N2;) {
-      size_t vl = __riscv_vsetvl_e32m1(N2 - n2);
-      __riscv_vsse32_v_u32m1(dst + (size_t)n2 * N1, (ptrdiff_t)N1 * 4, __riscv_vle32_v_u32m1(src + n2, vl), vl);
-      n2 += (int)vl;
-    }
+  if (__riscv_vlenb() >= 128) {
+    for (int k1 = 0; k1 < N1; k1++)
+      for (int n2 = 0; n2 < N2;) {
+        size_t vl = __riscv_vsetvl_e16m1(N2 - n2);
+        const vint16m1_t v = __riscv_vle16_v_i16m1(A + (size_t)k1 * N2 + n2, vl);
+        __riscv_vsse16_v_i16m1(At + (size_t)n2 * N1 + k1, (ptrdiff_t)N1 * 2, v, vl);
+        n2 += (int)vl;
+      }
+  } else {
+    for (int n2 = 0; n2 < N2; n2++)
+      for (int k1 = 0; k1 < N1;) {
+        size_t vl = __riscv_vsetvl_e16m1(N1 - k1);
+        const vint16m1_t v = __riscv_vlse16_v_i16m1(A + (size_t)k1 * N2 + n2, (ptrdiff_t)N2 * 2, vl);
+        __riscv_vse16_v_i16m1(At + (size_t)n2 * N1 + k1, v, vl);
+        k1 += (int)vl;
+      }
   }
 }
 
-/* 4-step (Bailey) transform, size N = N1*N2 (pow-4 factors). scale!=0 applies
- * >>1 per radix-4 stage (total 1/sqrt(N)). fwd=0 inverse, fwd=1 forward. Every
- * load/store is unit-stride/segment except the one transpose (strided store).
+/* 4-step (Bailey) transform, size N = N1*N2 (pow-4 factors). scale!=0 applies >>1 per radix-4 stage (total
+ * 1/sqrt(N)). fwd=0 inverse, fwd=1 forward. Interleaved c16 in / out, split into planes on entry and merged on exit.
  * Scratch is per-call (stack) so the shared const plan stays reentrant. */
 static void stk_run(int N, const int16_t *in16, int16_t *out16, int scale, int fwd)
 {
   const stk_plan_t *pl = stk_get(N);
   int N1 = pl->N1, N2 = pl->N2, dir = fwd ? 1 : 0, s = fwd ? -1 : 1, sh = scale ? 1 : 0;
-  int16_t A[2 * STK_MAXN] __attribute__((aligned(32)));
-  int16_t Bs[2 * STK_MAXN] __attribute__((aligned(32)));
-  int16_t T[2 * STK_MAXN] __attribute__((aligned(32)));
-  memcpy(A, in16, sizeof(int16_t) * 2 * N);
-  int16_t *r = stk_subfft(pl, dir, 0, s, sh, A, Bs, N1, N2); /* pass A: size-N1 FFTs, batched over N2 */
-  stk_twiddle(pl, dir, r, N);
-  stk_transpose(r, T, N1, N2);                               /* [N1][N2] -> [N2][N1] */
-  r = stk_subfft(pl, dir, 1, s, sh, T, A, N2, N1);           /* pass D: size-N2 FFTs, batched over N1 */
-  memcpy(out16, r, sizeof(int16_t) * 2 * N);
+  int16_t P[4][STK_MAXN] __attribute__((aligned(64)));
+  int16_t *ar = P[0], *ai = P[1], *br = P[2], *bi = P[3];
+  for (int n = 0; n < N;) {
+    size_t vl = __riscv_vsetvl_e32m2(N - n);
+    vint32m2_t v = __riscv_vle32_v_i32m2((const int32_t *)in16 + n, vl);
+    __riscv_vse16_v_i16m1(ar + n, __riscv_vnsra_wx_i16m1(v, 0, vl), vl);
+    __riscv_vse16_v_i16m1(ai + n, __riscv_vnsra_wx_i16m1(v, 16, vl), vl);
+    n += (int)vl;
+  }
+  stk_subfft(pl, dir, 0, s, sh, &ar, &ai, &br, &bi, N1, N2); /* pass A: size-N1 FFTs, batched over N2 */
+  stk_twiddle(pl, dir, ar, ai, N);
+  stk_transpose(ar, br, N1, N2); /* [N1][N2] -> [N2][N1] */
+  stk_transpose(ai, bi, N1, N2);
+  int16_t *t = ar;
+  ar = br;
+  br = t;
+  t = ai;
+  ai = bi;
+  bi = t;
+  stk_subfft(pl, dir, 1, s, sh, &ar, &ai, &br, &bi, N2, N1); /* pass D: size-N2 FFTs, batched over N1 */
+  for (int n = 0; n < N;) {
+    size_t vl = __riscv_vsetvl_e16m1(N - n);
+    vuint32m2_t r = __riscv_vzext_vf2_u32m2(__riscv_vreinterpret_v_i16m1_u16m1(__riscv_vle16_v_i16m1(ar + n, vl)), vl);
+    vuint32m2_t i = __riscv_vzext_vf2_u32m2(__riscv_vreinterpret_v_i16m1_u16m1(__riscv_vle16_v_i16m1(ai + n, vl)), vl);
+    __riscv_vse32_v_u32m2((uint32_t *)out16 + n, __riscv_vor_vv_u32m2(r, __riscv_vsll_vx_u32m2(i, 16, vl), vl), vl);
+    n += (int)vl;
+  }
 }
 static const stk_r2plan_t *stk_get_r2(int N)
 {
