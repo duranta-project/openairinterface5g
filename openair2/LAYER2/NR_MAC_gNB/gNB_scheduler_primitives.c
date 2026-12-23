@@ -2490,11 +2490,16 @@ static void set_sched_pucch_list(NR_UE_sched_ctrl_t *sched_ctrl,
     sched_ctrl->sched_pucch = calloc_or_fail(list_size, sizeof(*sched_ctrl->sched_pucch));
     sched_ctrl->sched_pucch_size = list_size;
   } else if (list_size > sched_ctrl->sched_pucch_size) {
-    sched_ctrl->sched_pucch = realloc(sched_ctrl->sched_pucch, list_size * sizeof(*sched_ctrl->sched_pucch));
-    for (int i = sched_ctrl->sched_pucch_size; i < list_size; i++) {
-      NR_sched_pucch_t *curr_pucch = &sched_ctrl->sched_pucch[i];
-      memset(curr_pucch, 0, sizeof(*curr_pucch));
+    // The index of a slot depends on the list size: move the PUCCH already scheduled. No two of them get the same index,
+    // the new size is a multiple of the old one
+    NR_sched_pucch_t *new_list = calloc_or_fail(list_size, sizeof(*new_list));
+    for (int i = 0; i < sched_ctrl->sched_pucch_size; i++) {
+      const NR_sched_pucch_t *p = &sched_ctrl->sched_pucch[i];
+      if (p->active)
+        new_list[get_pucch_index(p->frame, p->ul_slot, fs, list_size)] = *p;
     }
+    free(sched_ctrl->sched_pucch);
+    sched_ctrl->sched_pucch = new_list;
     sched_ctrl->sched_pucch_size = list_size;
   }
 }
