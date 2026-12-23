@@ -2232,51 +2232,67 @@ sequenceDiagram
 
   dhcp->ru: 1. Transport Layer Initialization
   note over dhcp,ru: (a) perform VLAN scan (untagged or tagged VLAN)<br/>(b) DHCP assigns IP address to RU<br/>(c) DHCP sends DU IP address to RU
-  
+
   du->ru: 2. NETCONF/SSH connect
 
-  du->>ru: 3. DU retrieves RU info 
+  du->>ru: 3. DU retrieves RU info and states
   note left of du: <get>
+  note right of ru: ietf-hardware.yang, o-ran-sync.yang
+  note over ru: admin-state, oper-state, availability-state, sync-state
 
-  note over du: Check if RU is PTP synced
-  
-  du->>ru: 4. DU subscribes to all RU notifications 
+  du->>ru: 4. DU subscribes to all RU notifications
   note left of du: <subscribe>
-  
+
   du->>ru: 5. DU updates the supervision timer
   note left of du: <supervision-watchdog-reset>
-  
+
   note over du: Store RU MAC, MTU, IQ bitwidth, and PRACH offset info for xran
-  
+
   note over du: Store all the RU U-plane info - interface name, TX/RX carrier, and TX/RX endpoint names
-  
+
   du->>ru: 6. DU loads yang models
   note left of du: <get-schema>
   note right of ru: ietf-netconf-monitoring.yang
-  
-  du->>ru: 7. DU performs CU-plane configuration
-  note left of du: <edit-config>
-  
-  note over ru: (1) o-ran-interface.yang - create new interface with VLAN tag, DU and RU MAC addresses<br/>(2)(opt.) o-ran-transceiver.yang - for file upload<br/>(3) o-ran-processing-elements.yang - element with which RU ports should be assigned<br/>(4) o-ran-uplane-conf.yang<br/>#8193;(4a) low-level-tx/rx-endpoints - PxSCH, PRACH<br/>#8193;(4b) tx/rx-array-carriers - center frequency, BW, gain, ACTIVE,...<br/>#8193;(4c) low-level-tx/rx-links - mapping endpoints, carriers and processing element<br/>#8193;(4d)(opt.) if CAT B, SRS configuration<br/>#8193;(4e)(opt.) TDD configuration
-  
-  du->>ru: 8. DU checks if CU-plane configuration is valid
-  note left of du: <validate>
-  
-  du->>ru: 9. If valid, DU commits the changes
-  note left of du: <commit>
-  
-  du->>ru: 10. DU retrieves RU states
-  note right of ru: ietf-hardware.yang
-  note left of du: <get>
-  note over ru: admin-state, power-state, oper-state,<br/>availability-state, usage-state
-  
-  ru->>du: 11. RU notifies DU about the configuration change
-  
-  note over du: DU configures xran
-  
-  du->ru: 12. DU activates Performance Measurements
 
-  du->ru: 13. DU and RU exchange packets
+  note over du: 7. DU waits until RU is sync LOCKED, enabled, unlocked and NORMAL<br/>(state from step 3 or notifications, up to 60 s)
+
+  du->>ru: 8. DU retrieves and deletes the running U-plane configuration
+  note left of du: <get-config><br/><edit-config>, <validate>, <commit>
+
+  du->>ru: 9. DU performs CU-plane configuration
+  note left of du: <edit-config>
+
+  note over ru: (1) o-ran-interface.yang - create new interface with VLAN tag, DU and RU MAC addresses<br/>(2)(opt.) o-ran-transceiver.yang - for file upload<br/>(3) o-ran-processing-elements.yang - element with which RU ports should be assigned<br/>(4) o-ran-uplane-conf.yang<br/>#8193;(4a) low-level-tx/rx-endpoints - PxSCH, PRACH<br/>#8193;(4b) tx/rx-array-carriers - center frequency, BW, gain, ACTIVE,...<br/>#8193;(4c) low-level-tx/rx-links - mapping endpoints, carriers and processing element<br/>#8193;(4d)(opt.) if CAT B, SRS configuration<br/>#8193;(4e)(opt.) TDD configuration<br/>(5) o-ran-performance-management.yang - measurement objects, active if required at start-up
+
+  du->>ru: 10. DU checks if CU-plane configuration is valid
+  note left of du: <validate>
+
+  du->>ru: 11. If valid, DU commits the changes
+  note left of du: <commit>
+
+  ru->>du: 12. RU notifies the configuration change and the carriers states
+  note right of ru: netconf-config-change<br/>tx/rx-array-carriers-state-change: (BUSY,) READY
+  note over du: DU waits until all configured carriers are READY (up to 60 s)
+
+  du->>ru: 13. (opt.) DU activates Performance Measurements, if not at start-up
+  note left of du: <edit-config>, <validate>, <commit>
+  ru->>du: netconf-config-change
+
+  note over du: DU configures xran
+
+  du->ru: 14. DU and RU exchange packets
+
+  du->>ru: 15. At shutdown, DU deactivates the carriers
+  note left of du: <edit-config>, <validate>, <commit>
+  ru->>du: tx/rx-array-carriers-state-change: (BUSY,) DISABLED
+  note over du: DU waits until all configured carriers are DISABLED (up to 60 s)
+
+  du->>ru: 16. DU deactivates Performance Measurements
+  note left of du: <edit-config>, <validate>, <commit>
+  ru->>du: netconf-config-change
+
+  du->ru: 17. NETCONF session closed
+  note left of du: <close-session>
 ```
 
 
@@ -2945,30 +2961,30 @@ sequenceDiagram
 </details>
 
 <details>
-<summary>4x4 MIMO and 100MHz BW with Benetel 550 RU v1.4.1 example run</summary>
+<summary>4x4 MIMO and 100MHz BW with Benetel 550 RU v2.2.0 example run</summary>
 
 ```
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <connect> with username "oranbenetel" and port ID "830".
-[HW]   [MPLANE] Successfuly connected to RU "192.168.81.4" with username "oranbenetel" and port ID "830".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get> operational datastore.
-[HW]   [MPLANE] Successfully retrieved operational datastore from RU "192.168.81.4".
-[HW]   [MPLANE] RU is already PTP synchronized.
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <subscribe> with stream "NETCONF" and filter "(null)".
-[HW]   [MPLANE] RPC reply = OK.
-[HW]   [MPLANE] Successfully subscribed to all notifications from RU "192.168.81.4".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = "<supervision-watchdog-reset xmlns="urn:o-ran:supervision:1.0">
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <connect> with username "oranbenetel" and port ID "830".
+[HW]     [MPLANE] Successfuly connected to RU "192.168.81.9" with username "oranbenetel" and port ID "830".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get> operational datastore.
+[HW]     [MPLANE] Successfully retrieved operational datastore from RU "192.168.81.9".
+[HW]     [MPLANE] RU is in "LOCKED" sync state.
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <subscribe> with stream "NETCONF" and filter "(null)".
+[HW]     [MPLANE] RPC reply = OK.
+[HW]     [MPLANE] Successfully subscribed to all notifications from RU "192.168.81.9".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = "<supervision-watchdog-reset xmlns="urn:o-ran:supervision:1.0">
 <supervision-notification-interval>65535</supervision-notification-interval>
 <guard-timer-overhead>65535</guard-timer-overhead>
 </supervision-watchdog-reset>".
-[HW]   [MPLANE] Successfully updated supervision timer to (65535+65535)[s] for RU "192.168.81.4".
-[HW]   [MPLANE] Watchdog timer answer: 
-	<next-update-at xmlns="urn:o-ran:supervision:1.0">2025-08-29T06:49:32+02:00</next-update-at>
+[HW]     [MPLANE] Successfully updated supervision timer to (65535+65535)[s] for RU "192.168.81.9".
+[HW]     [MPLANE] Watchdog timer answer: 
+	<next-update-at xmlns="urn:o-ran:supervision:1.0">2026-12-24T05:11:13+01:00</next-update-at>
 
-[HW]   [MPLANE] Interface MTU 1500 unreliable/not correctly reported by Benetel O-RU, hardcoding to 9216.
-[HW]   [MPLANE] IQ bitwidth 16 unreliable/not correctly reported by Benetel O-RU, hardcoding to 9.
-[HW]   [MPLANE] Storing the following information to forward to xran:
-    RU MAC address 70:b3:d5:e1:5b:81
-    MTU 9216
+[HW]     [MPLANE] IQ bitwidth 16 unreliable/not correctly reported by Benetel O-RU, hardcoding to 9.
+[HW]     [MPLANE] Storing the following information to forward to xran:
+    RU MAC address 8c:1f:64:d1:11:c0
+    MTU 9000
+    Compression header type static
     IQ bitwidth 9
     PRACH offset 4
     DU port bitmask 61440
@@ -2980,44 +2996,72 @@ sequenceDiagram
     CC ID 0
     RU port ID 0
     max Tx gain 24.0
-[HW]   [MPLANE] Successfully retrieved all the U-plane info - interface name, TX/RX carrier names, and TX/RX endpoint names.
-[HW]   [MPLANE] Successfully retreived all performance measurement names.
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "ietf-yang-metadata".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "yang".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "ietf-inet-types".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "ietf-yang-types".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "ietf-yang-schema-mount".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "ietf-yang-structure-ext".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "ietf-datastores".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "sysrepo".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "ietf-netconf-acm".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "ietf-factory-default".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "sysrepo-factory-default".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "ietf-yang-library".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "sysrepo-monitoring".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "sysrepo-plugind".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "ietf-netconf".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "ietf-netconf-with-defaults".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "ietf-netconf-notifications".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "ietf-origin".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "ietf-netconf-monitoring".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "ietf-netconf-nmda".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <get-schema> for module "nc-notifications".
-[HW]   [MPLANE] [LIBYANG] ERROR: Data model "notifications" not found in local searchdirs. (path: (null)).
-[HW]   [MPLANE] [LIBYANG] ERROR: Loading "notifications" module failed. (path: (null)).
-[HW]   [MPLANE] [LIBYANG] ERROR: Parsing module "nc-notifications" failed. (path: (null)).
-[HW]   [MPLANE] Unable to load module "nc-notifications" from RU "192.168.81.4".
-[HW]   [MPLANE] Unable to load all yang modules from operational datastore for RU "192.168.81.4". Using yang models present in "models" subfolder.
-[HW]   [MPLANE] Successfully loaded all yang modules for RU "192.168.81.4".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <edit-config>:
+[HW]     [MPLANE] Successfully retrieved all the U-plane info - interface name, TX/RX carrier names, and TX/RX endpoint names.
+[HW]     [MPLANE] Successfully retreived all performance measurement names.
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-yang-metadata".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "yang".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-inet-types".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-yang-types".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-yang-schema-mount".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-yang-structure-ext".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-datastores".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "sysrepo".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-netconf-acm".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-factory-default".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "sysrepo-factory-default".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-yang-library".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "sysrepo-monitoring".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "sysrepo-plugind".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-netconf".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-netconf-with-defaults".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-netconf-notifications".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-origin".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-interfaces".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-ip".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-netconf-nmda".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "notifications".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "nc-notifications".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-netconf-monitoring".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-network-instance".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-schema> for module "ietf-subscribed-notifications".
+[HW]     [MPLANE] [LIBYANG] ERROR: Data model "ietf-restconf" not found in local searchdirs. (path: (null)).
+[HW]     [MPLANE] [LIBYANG] ERROR: Loading "ietf-restconf" module failed. (path: (null)).
+[HW]     [MPLANE] [LIBYANG] ERROR: Parsing module "ietf-subscribed-notifications" failed. (path: (null)).
+[HW]     [MPLANE] Unable to load module "ietf-subscribed-notifications" from RU "192.168.81.9".
+[HW]     [MPLANE] Unable to load all yang modules from operational datastore for RU "192.168.81.9". Using yang models present in "models" subfolder.
+[HW]     [MPLANE] Successfully loaded all yang modules for RU "192.168.81.9".
+[HW]     [MPLANE] Waiting for RU "192.168.81.9" to be sync LOCKED, enabled, unlocked and NORMAL.
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <get-config> running datastore.
+[HW]     [MPLANE] Current U-plane configuration of RU "192.168.81.9":
+<data xmlns="urn:ietf:params:xml:ns:netconf:base:1.0">
+  <user-plane-configuration xmlns="urn:o-ran:uplane-conf:1.0">
+    <general-config>
+      <regularization-factor-se-configured>false</regularization-factor-se-configured>
+      <little-endian-byte-order>false</little-endian-byte-order>
+    </general-config>
+  </user-plane-configuration>
+</data>
+
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <edit-config>:
+<user-plane-configuration xmlns="urn:o-ran:uplane-conf:1.0">
+</user-plane-configuration>
+[HW]     [MPLANE] RPC reply = OK.
+[HW]     [MPLANE] Successfully edited the candidate datastore for RU "192.168.81.9".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <validate> candidate datastore.
+[HW]     [MPLANE] RPC reply = OK.
+[HW]     [MPLANE] Successfully validated candidate datastore for RU "192.168.81.9".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <commit> candidate datastore.
+[HW]     [MPLANE] RPC reply = OK.
+[HW]     [MPLANE] Successfully commited configuration into running datastore for RU "192.168.81.9".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <edit-config>:
 <interfaces xmlns="urn:ietf:params:xml:ns:yang:ietf-interfaces">
   <interface>
     <name>INTERFACE_0</name>
     <type xmlns:ianaift="urn:ietf:params:xml:ns:yang:iana-if-type">ianaift:l2vlan</type>
     <enabled>true</enabled>
-    <mac-address xmlns="urn:o-ran:interfaces:1.0">70:b3:d5:e1:5b:81</mac-address>
+    <mac-address xmlns="urn:o-ran:interfaces:1.0">8c:1f:64:d1:11:c0</mac-address>
     <base-interface xmlns="urn:o-ran:interfaces:1.0">eth0</base-interface>
-    <vlan-id xmlns="urn:o-ran:interfaces:1.0">3</vlan-id>
+    <vlan-id xmlns="urn:o-ran:interfaces:1.0">9</vlan-id>
   </interface>
 </interfaces>
 <performance-measurement-objects xmlns="urn:o-ran:performance-management:1.0">
@@ -3080,8 +3124,8 @@ sequenceDiagram
     <transport-flow>
       <interface-name>INTERFACE_0</interface-name>
       <eth-flow>
-        <ru-mac-address>70:b3:d5:e1:5b:81</ru-mac-address>
-        <vlan-id>3</vlan-id>
+        <ru-mac-address>8c:1f:64:d1:11:c0</ru-mac-address>
+        <vlan-id>9</vlan-id>
         <o-du-mac-address>00:11:22:33:44:66</o-du-mac-address>
       </eth-flow>
     </transport-flow>
@@ -3165,6 +3209,7 @@ sequenceDiagram
     <compression>
       <iq-bitwidth>9</iq-bitwidth>
       <compression-type>STATIC</compression-type>
+      <compression-method>BLOCK_FLOATING_POINT</compression-method>
     </compression>
     <frame-structure>193</frame-structure>
     <cp-type>NORMAL</cp-type>
@@ -3184,6 +3229,7 @@ sequenceDiagram
     <compression>
       <iq-bitwidth>9</iq-bitwidth>
       <compression-type>STATIC</compression-type>
+      <compression-method>BLOCK_FLOATING_POINT</compression-method>
     </compression>
     <frame-structure>193</frame-structure>
     <cp-type>NORMAL</cp-type>
@@ -3203,6 +3249,7 @@ sequenceDiagram
     <compression>
       <iq-bitwidth>9</iq-bitwidth>
       <compression-type>STATIC</compression-type>
+      <compression-method>BLOCK_FLOATING_POINT</compression-method>
     </compression>
     <frame-structure>193</frame-structure>
     <cp-type>NORMAL</cp-type>
@@ -3222,6 +3269,7 @@ sequenceDiagram
     <compression>
       <iq-bitwidth>9</iq-bitwidth>
       <compression-type>STATIC</compression-type>
+      <compression-method>BLOCK_FLOATING_POINT</compression-method>
     </compression>
     <frame-structure>193</frame-structure>
     <cp-type>NORMAL</cp-type>
@@ -3241,6 +3289,7 @@ sequenceDiagram
     <compression>
       <iq-bitwidth>9</iq-bitwidth>
       <compression-type>STATIC</compression-type>
+      <compression-method>BLOCK_FLOATING_POINT</compression-method>
     </compression>
     <frame-structure>193</frame-structure>
     <cp-type>NORMAL</cp-type>
@@ -3265,6 +3314,7 @@ sequenceDiagram
     <compression>
       <iq-bitwidth>9</iq-bitwidth>
       <compression-type>STATIC</compression-type>
+      <compression-method>BLOCK_FLOATING_POINT</compression-method>
     </compression>
     <frame-structure>193</frame-structure>
     <cp-type>NORMAL</cp-type>
@@ -3273,7 +3323,7 @@ sequenceDiagram
     <offset-to-absolute-frequency-center>0</offset-to-absolute-frequency-center>
     <ul-fft-sampling-offsets>
       <scs>KHZ_30</scs>
-      <ul-fft-sampling-offset>0</ul-fft-sampling-offset>
+      <ul-fft-sampling-offset>64</ul-fft-sampling-offset>
     </ul-fft-sampling-offsets>
     <e-axcid>
       <o-du-port-bitmask>61440</o-du-port-bitmask>
@@ -3289,6 +3339,7 @@ sequenceDiagram
     <compression>
       <iq-bitwidth>9</iq-bitwidth>
       <compression-type>STATIC</compression-type>
+      <compression-method>BLOCK_FLOATING_POINT</compression-method>
     </compression>
     <frame-structure>193</frame-structure>
     <cp-type>NORMAL</cp-type>
@@ -3313,6 +3364,7 @@ sequenceDiagram
     <compression>
       <iq-bitwidth>9</iq-bitwidth>
       <compression-type>STATIC</compression-type>
+      <compression-method>BLOCK_FLOATING_POINT</compression-method>
     </compression>
     <frame-structure>193</frame-structure>
     <cp-type>NORMAL</cp-type>
@@ -3321,7 +3373,7 @@ sequenceDiagram
     <offset-to-absolute-frequency-center>0</offset-to-absolute-frequency-center>
     <ul-fft-sampling-offsets>
       <scs>KHZ_30</scs>
-      <ul-fft-sampling-offset>0</ul-fft-sampling-offset>
+      <ul-fft-sampling-offset>64</ul-fft-sampling-offset>
     </ul-fft-sampling-offsets>
     <e-axcid>
       <o-du-port-bitmask>61440</o-du-port-bitmask>
@@ -3337,6 +3389,7 @@ sequenceDiagram
     <compression>
       <iq-bitwidth>9</iq-bitwidth>
       <compression-type>STATIC</compression-type>
+      <compression-method>BLOCK_FLOATING_POINT</compression-method>
     </compression>
     <frame-structure>193</frame-structure>
     <cp-type>NORMAL</cp-type>
@@ -3361,6 +3414,7 @@ sequenceDiagram
     <compression>
       <iq-bitwidth>9</iq-bitwidth>
       <compression-type>STATIC</compression-type>
+      <compression-method>BLOCK_FLOATING_POINT</compression-method>
     </compression>
     <frame-structure>193</frame-structure>
     <cp-type>NORMAL</cp-type>
@@ -3369,7 +3423,7 @@ sequenceDiagram
     <offset-to-absolute-frequency-center>0</offset-to-absolute-frequency-center>
     <ul-fft-sampling-offsets>
       <scs>KHZ_30</scs>
-      <ul-fft-sampling-offset>0</ul-fft-sampling-offset>
+      <ul-fft-sampling-offset>64</ul-fft-sampling-offset>
     </ul-fft-sampling-offsets>
     <e-axcid>
       <o-du-port-bitmask>61440</o-du-port-bitmask>
@@ -3385,6 +3439,7 @@ sequenceDiagram
     <compression>
       <iq-bitwidth>9</iq-bitwidth>
       <compression-type>STATIC</compression-type>
+      <compression-method>BLOCK_FLOATING_POINT</compression-method>
     </compression>
     <frame-structure>193</frame-structure>
     <cp-type>NORMAL</cp-type>
@@ -3409,6 +3464,7 @@ sequenceDiagram
     <compression>
       <iq-bitwidth>9</iq-bitwidth>
       <compression-type>STATIC</compression-type>
+      <compression-method>BLOCK_FLOATING_POINT</compression-method>
     </compression>
     <frame-structure>193</frame-structure>
     <cp-type>NORMAL</cp-type>
@@ -3417,7 +3473,7 @@ sequenceDiagram
     <offset-to-absolute-frequency-center>0</offset-to-absolute-frequency-center>
     <ul-fft-sampling-offsets>
       <scs>KHZ_30</scs>
-      <ul-fft-sampling-offset>0</ul-fft-sampling-offset>
+      <ul-fft-sampling-offset>64</ul-fft-sampling-offset>
     </ul-fft-sampling-offsets>
     <e-axcid>
       <o-du-port-bitmask>61440</o-du-port-bitmask>
@@ -3430,8 +3486,8 @@ sequenceDiagram
   </low-level-rx-endpoints>
   <tx-array-carriers>
     <name>TxArray0</name>
-    <absolute-frequency-center>623334</absolute-frequency-center>
-    <center-of-channel-bandwidth>3350010000</center-of-channel-bandwidth>
+    <absolute-frequency-center>663360</absolute-frequency-center>
+    <center-of-channel-bandwidth>3950400000</center-of-channel-bandwidth>
     <channel-bandwidth>100000000</channel-bandwidth>
     <active>ACTIVE</active>
     <gain>24.0</gain>
@@ -3440,8 +3496,8 @@ sequenceDiagram
   </tx-array-carriers>
   <tx-array-carriers>
     <name>TxArray1</name>
-    <absolute-frequency-center>623334</absolute-frequency-center>
-    <center-of-channel-bandwidth>3350010000</center-of-channel-bandwidth>
+    <absolute-frequency-center>663360</absolute-frequency-center>
+    <center-of-channel-bandwidth>3950400000</center-of-channel-bandwidth>
     <channel-bandwidth>100000000</channel-bandwidth>
     <active>ACTIVE</active>
     <gain>24.0</gain>
@@ -3450,8 +3506,8 @@ sequenceDiagram
   </tx-array-carriers>
   <tx-array-carriers>
     <name>TxArray2</name>
-    <absolute-frequency-center>623334</absolute-frequency-center>
-    <center-of-channel-bandwidth>3350010000</center-of-channel-bandwidth>
+    <absolute-frequency-center>663360</absolute-frequency-center>
+    <center-of-channel-bandwidth>3950400000</center-of-channel-bandwidth>
     <channel-bandwidth>100000000</channel-bandwidth>
     <active>ACTIVE</active>
     <gain>24.0</gain>
@@ -3460,8 +3516,8 @@ sequenceDiagram
   </tx-array-carriers>
   <tx-array-carriers>
     <name>TxArray3</name>
-    <absolute-frequency-center>623334</absolute-frequency-center>
-    <center-of-channel-bandwidth>3350010000</center-of-channel-bandwidth>
+    <absolute-frequency-center>663360</absolute-frequency-center>
+    <center-of-channel-bandwidth>3950400000</center-of-channel-bandwidth>
     <channel-bandwidth>100000000</channel-bandwidth>
     <active>ACTIVE</active>
     <gain>24.0</gain>
@@ -3470,8 +3526,8 @@ sequenceDiagram
   </tx-array-carriers>
   <rx-array-carriers>
     <name>RxArray0</name>
-    <absolute-frequency-center>623334</absolute-frequency-center>
-    <center-of-channel-bandwidth>3350010000</center-of-channel-bandwidth>
+    <absolute-frequency-center>663360</absolute-frequency-center>
+    <center-of-channel-bandwidth>3950400000</center-of-channel-bandwidth>
     <channel-bandwidth>100000000</channel-bandwidth>
     <active>ACTIVE</active>
     <downlink-radio-frame-offset>0</downlink-radio-frame-offset>
@@ -3481,8 +3537,8 @@ sequenceDiagram
   </rx-array-carriers>
   <rx-array-carriers>
     <name>RxArray1</name>
-    <absolute-frequency-center>623334</absolute-frequency-center>
-    <center-of-channel-bandwidth>3350010000</center-of-channel-bandwidth>
+    <absolute-frequency-center>663360</absolute-frequency-center>
+    <center-of-channel-bandwidth>3950400000</center-of-channel-bandwidth>
     <channel-bandwidth>100000000</channel-bandwidth>
     <active>ACTIVE</active>
     <downlink-radio-frame-offset>0</downlink-radio-frame-offset>
@@ -3492,8 +3548,8 @@ sequenceDiagram
   </rx-array-carriers>
   <rx-array-carriers>
     <name>RxArray2</name>
-    <absolute-frequency-center>623334</absolute-frequency-center>
-    <center-of-channel-bandwidth>3350010000</center-of-channel-bandwidth>
+    <absolute-frequency-center>663360</absolute-frequency-center>
+    <center-of-channel-bandwidth>3950400000</center-of-channel-bandwidth>
     <channel-bandwidth>100000000</channel-bandwidth>
     <active>ACTIVE</active>
     <downlink-radio-frame-offset>0</downlink-radio-frame-offset>
@@ -3503,8 +3559,8 @@ sequenceDiagram
   </rx-array-carriers>
   <rx-array-carriers>
     <name>RxArray3</name>
-    <absolute-frequency-center>623334</absolute-frequency-center>
-    <center-of-channel-bandwidth>3350010000</center-of-channel-bandwidth>
+    <absolute-frequency-center>663360</absolute-frequency-center>
+    <center-of-channel-bandwidth>3950400000</center-of-channel-bandwidth>
     <channel-bandwidth>100000000</channel-bandwidth>
     <active>ACTIVE</active>
     <downlink-radio-frame-offset>0</downlink-radio-frame-offset>
@@ -3514,15 +3570,13 @@ sequenceDiagram
   </rx-array-carriers>
 </user-plane-configuration>
 
-[HW]   [MPLANE] RPC reply = OK.
-[HW]   [MPLANE] Successfully edited the candidate datastore for RU "192.168.81.4".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <validate> candidate datastore.
-[HW]   [MPLANE] RPC reply = OK.
-[HW]   [MPLANE] Successfully validated candidate datastore for RU "192.168.81.4".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <commit> candidate datastore.
-[HW]   [MPLANE] RPC reply = OK.
-[HW]   [MPLANE] Successfully commited configuration into running datastore for RU "192.168.81.4".
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:19.335228846+00:00)
+[HW]     [MPLANE] RPC reply = OK.
+[HW]     [MPLANE] Successfully edited the candidate datastore for RU "192.168.81.9".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <validate> candidate datastore.
+[HW]     [MPLANE] RPC reply = OK.
+[HW]     [MPLANE] Successfully validated candidate datastore for RU "192.168.81.9".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <commit> candidate datastore.
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:00.224331638+00:00)
 {
   "o-ran-uplane-conf:rx-array-carriers-state-change": {
     "rx-array-carriers": [
@@ -3534,48 +3588,15 @@ sequenceDiagram
   }
 }
 
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:19.368360865+00:00)
-{
-  "o-ran-uplane-conf:rx-array-carriers-state-change": {
-    "rx-array-carriers": [
-      {
-        "name": "RxArray1",
-        "state": "BUSY"
-      }
-    ]
-  }
-}
-
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:19.414703766+00:00)
-{
-  "o-ran-uplane-conf:rx-array-carriers-state-change": {
-    "rx-array-carriers": [
-      {
-        "name": "RxArray2",
-        "state": "BUSY"
-      }
-    ]
-  }
-}
-
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:19.452921618+00:00)
-{
-  "o-ran-uplane-conf:rx-array-carriers-state-change": {
-    "rx-array-carriers": [
-      {
-        "name": "RxArray3",
-        "state": "BUSY"
-      }
-    ]
-  }
-}
-
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:19.471419021+00:00)
+[HW]     [MPLANE] RPC reply = OK.
+[HW]     [MPLANE] Successfully commited configuration into running datastore for RU "192.168.81.9".
+[HW]     [MPLANE] Waiting for array carriers of RU "192.168.81.9" to be READY.
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:00.243068617+00:00)
 {
   "ietf-netconf-notifications:netconf-config-change": {
     "changed-by": {
-      "username": "root",
-      "session-id": 0
+      "username": "oranbenetel",
+      "session-id": 1
     },
     "datastore": "running",
     "edit": [
@@ -3588,7 +3609,43 @@ sequenceDiagram
         "operation": "create"
       },
 ...
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:19.678251110+00:00)
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:00.256829449+00:00)
+{
+  "o-ran-uplane-conf:rx-array-carriers-state-change": {
+    "rx-array-carriers": [
+      {
+        "name": "RxArray1",
+        "state": "BUSY"
+      }
+    ]
+  }
+}
+
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:00.307454195+00:00)
+{
+  "o-ran-uplane-conf:rx-array-carriers-state-change": {
+    "rx-array-carriers": [
+      {
+        "name": "RxArray2",
+        "state": "BUSY"
+      }
+    ]
+  }
+}
+
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:00.399282419+00:00)
+{
+  "o-ran-uplane-conf:rx-array-carriers-state-change": {
+    "rx-array-carriers": [
+      {
+        "name": "RxArray3",
+        "state": "BUSY"
+      }
+    ]
+  }
+}
+
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:00.413004172+00:00)
 {
   "o-ran-uplane-conf:tx-array-carriers-state-change": {
     "tx-array-carriers": [
@@ -3600,7 +3657,7 @@ sequenceDiagram
   }
 }
 
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:19.715498360+00:00)
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:00.428090528+00:00)
 {
   "o-ran-uplane-conf:tx-array-carriers-state-change": {
     "tx-array-carriers": [
@@ -3612,7 +3669,7 @@ sequenceDiagram
   }
 }
 
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:19.830268973+00:00)
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:00.443580094+00:00)
 {
   "o-ran-uplane-conf:tx-array-carriers-state-change": {
     "tx-array-carriers": [
@@ -3624,7 +3681,7 @@ sequenceDiagram
   }
 }
 
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:19.853387657+00:00)
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:00.459604285+00:00)
 {
   "o-ran-uplane-conf:tx-array-carriers-state-change": {
     "tx-array-carriers": [
@@ -3636,7 +3693,7 @@ sequenceDiagram
   }
 }
 
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:24.515262267+00:00)
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:09.196218309+00:00)
 {
   "o-ran-uplane-conf:rx-array-carriers-state-change": {
     "rx-array-carriers": [
@@ -3648,7 +3705,7 @@ sequenceDiagram
   }
 }
 
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:24.535692962+00:00)
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:09.213282858+00:00)
 {
   "o-ran-uplane-conf:rx-array-carriers-state-change": {
     "rx-array-carriers": [
@@ -3660,7 +3717,7 @@ sequenceDiagram
   }
 }
 
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:24.557423764+00:00)
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:09.228252277+00:00)
 {
   "o-ran-uplane-conf:rx-array-carriers-state-change": {
     "rx-array-carriers": [
@@ -3672,7 +3729,7 @@ sequenceDiagram
   }
 }
 
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:24.579066867+00:00)
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:09.241672470+00:00)
 {
   "o-ran-uplane-conf:rx-array-carriers-state-change": {
     "rx-array-carriers": [
@@ -3684,7 +3741,7 @@ sequenceDiagram
   }
 }
 
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:24.604192995+00:00)
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:09.256577324+00:00)
 {
   "o-ran-uplane-conf:tx-array-carriers-state-change": {
     "tx-array-carriers": [
@@ -3696,7 +3753,7 @@ sequenceDiagram
   }
 }
 
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:24.629830498+00:00)
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:09.277436022+00:00)
 {
   "o-ran-uplane-conf:tx-array-carriers-state-change": {
     "tx-array-carriers": [
@@ -3708,7 +3765,7 @@ sequenceDiagram
   }
 }
 
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:24.651062685+00:00)
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:09.292573063+00:00)
 {
   "o-ran-uplane-conf:tx-array-carriers-state-change": {
     "tx-array-carriers": [
@@ -3720,7 +3777,7 @@ sequenceDiagram
   }
 }
 
-[HW]   [MPLANE] Received notification from RU "192.168.81.4" at (2025-08-28T10:37:24.672865767+00:00)
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:09.307241488+00:00)
 {
   "o-ran-uplane-conf:tx-array-carriers-state-change": {
     "tx-array-carriers": [
@@ -3732,8 +3789,8 @@ sequenceDiagram
   }
 }
 
-[HW]   [MPLANE] RU "192.168.81.4" is now ready.
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <edit-config>:
+[HW]     [MPLANE] RU "192.168.81.9" is now ready.
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <edit-config>:
 <performance-measurement-objects xmlns="urn:o-ran:performance-management:1.0">
   <rx-window-measurement-interval>10</rx-window-measurement-interval>
   <tx-measurement-interval>10</tx-measurement-interval>
@@ -3788,15 +3845,61 @@ sequenceDiagram
   </tx-measurement-objects>
 </performance-measurement-objects>
 
-[HW]   [MPLANE] RPC reply = OK.
-[HW]   [MPLANE] Successfully edited the candidate datastore for RU "192.168.81.4".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <validate> candidate datastore.
-[HW]   [MPLANE] RPC reply = OK.
-[HW]   [MPLANE] Successfully validated candidate datastore for RU "192.168.81.4".
-[HW]   [MPLANE] RPC request to RU "192.168.81.4" = <commit> candidate datastore.
-[HW]   [MPLANE] RPC reply = OK.
-[HW]   [MPLANE] Successfully commited configuration into running datastore for RU "192.168.81.4".
-[HW]   [MPLANE] Sucessfully activated PM after start-up procedure for RU "192.168.81.4".
+[HW]     [MPLANE] RPC reply = OK.
+[HW]     [MPLANE] Successfully edited the candidate datastore for RU "192.168.81.9".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <validate> candidate datastore.
+[HW]     [MPLANE] RPC reply = OK.
+[HW]     [MPLANE] Successfully validated candidate datastore for RU "192.168.81.9".
+[HW]     [MPLANE] RPC request to RU "192.168.81.9" = <commit> candidate datastore.
+[HW]     [MPLANE] RPC reply = OK.
+[HW]     [MPLANE] Successfully commited configuration into running datastore for RU "192.168.81.9".
+[HW]     [MPLANE] Waiting for RU "192.168.81.9" to notify the PM configuration change.
+[HW]     [MPLANE] Received notification from RU "192.168.81.9" at (2026-12-23T09:59:09.430529128+00:00)
+{
+  "ietf-netconf-notifications:netconf-config-change": {
+    "changed-by": {
+      "username": "oranbenetel",
+      "session-id": 1
+    },
+    "datastore": "running",
+    "edit": [
+      {
+        "target": "/o-ran-performance-management:performance-measurement-objects/rx-window-measurement-objects[measurement-object='RX_LATE_C']/active",
+        "operation": "replace"
+      },
+      {
+        "target": "/o-ran-performance-management:performance-measurement-objects/rx-window-measurement-objects[measurement-object='RX_EARLY_C']/active",
+        "operation": "replace"
+      },
+      {
+        "target": "/o-ran-performance-management:performance-measurement-objects/rx-window-measurement-objects[measurement-object='RX_ON_TIME_C']/active",
+        "operation": "replace"
+      },
+      {
+        "target": "/o-ran-performance-management:performance-measurement-objects/rx-window-measurement-objects[measurement-object='RX_TOTAL']/active",
+        "operation": "replace"
+      },
+      {
+        "target": "/o-ran-performance-management:performance-measurement-objects/rx-window-measurement-objects[measurement-object='RX_LATE']/active",
+        "operation": "replace"
+      },
+      {
+        "target": "/o-ran-performance-management:performance-measurement-objects/rx-window-measurement-objects[measurement-object='RX_EARLY']/active",
+        "operation": "replace"
+      },
+      {
+        "target": "/o-ran-performance-management:performance-measurement-objects/rx-window-measurement-objects[measurement-object='RX_ON_TIME']/active",
+        "operation": "replace"
+      },
+      {
+        "target": "/o-ran-performance-management:performance-measurement-objects/tx-measurement-objects[measurement-object='TX_TOTAL']/active",
+        "operation": "replace"
+      }
+    ]
+  }
+}
+
+[HW]     [MPLANE] Successfully activated PM after start-up procedure for RU "192.168.81.9".
 ```
 </details>
 
