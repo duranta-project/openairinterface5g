@@ -369,6 +369,39 @@ add_physim_test(physim.5g.nr_srssim.test38 "SRS: 8 ports, Combsize 2, Comb offse
 add_physim_test(physim.5g.nr_srssim.test39 "SRS: 8 ports, Combsize 2, Comb offset 1, Cyclic shift 7, no empty subcarrier, ToA 8" nr_srssim -n100 -R106 -s20 -S25 -y8 -z8 -q 3 -e 0 -f 1 -i 7 -d 8)
 
 ####################################################################################
+######                           nr_csirssim unit tests                        ######
+####################################################################################
+
+
+add_physim_test(physim.5g.nr_csirssim.row1 "CSI-RS: 1 port, row 1, density three" nr_csirssim -m1 -r1 -d3 -R32 -u3 -n5 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.row2 "CSI-RS: 1 port, row 2, no CDM" nr_csirssim -m1 -r2 -R32 -u3 -n5 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.row3 "CSI-RS: 2 ports, row 3, FD-CDM2, 1 RX antenna" nr_csirssim -m1 -r3 -z1 -R32 -u3 -n5 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.row4 "CSI-RS: 4 ports, row 4, FD-CDM2" nr_csirssim -m1 -r4 -R32 -u3 -n5 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.row6 "CSI-RS: 8 ports, row 6, FD-CDM2" nr_csirssim -m1 -r6 -R32 -u3 -n5 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.row8 "CSI-RS: 8 ports, row 8, CDM4" nr_csirssim -m1 -r8 -R32 -u3 -n5 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.density_even "CSI-RS: 2 ports, density 0.5 on even RBs" nr_csirssim -m1 -r3 -d0 -R32 -u3 -n5 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.density_odd "CSI-RS: 2 ports, density 0.5 on odd RBs" nr_csirssim -m1 -r3 -d1 -R32 -u3 -n5 -s25 -S25)
+# dB_fixed has coarse quantization near the AWGN reference power boundary.
+add_physim_test(physim.5g.nr_csirssim.awgn "CSI-RS: 1 port, 1 RX antenna, AWGN channel" nr_csirssim -m1 -r2 -z1 -gN -R32 -u3 -n5 -s25 -S25 -t3.5)
+add_physim_test(physim.5g.nr_csirssim.tdl_b "CSI-RS: 8 ports, TDLB100" nr_csirssim -m1 -r6 -gB -R32 -u3 -n5 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.tdl_c "CSI-RS: 8 ports, TDLC300" nr_csirssim -m1 -r6 -gC -R32 -u3 -n5 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.mu0 "CSI-RS: 8 ports, 52 PRBs, 15 kHz SCS" nr_csirssim -m1 -r6 -R52 -u0 -n5 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.mu1 "CSI-RS: 8 ports, 106 PRBs, 30 kHz SCS" nr_csirssim -m1 -r6 -R106 -u1 -n5 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.threequarter_fs "CSI-RS: 8 ports, 3/4 sampling" nr_csirssim -m1 -r6 -k -R32 -u3 -n5 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.partial_bwp "CSI-RS: 8 ports on 24 of 32 PRBs" nr_csirssim -m1 -r6 -w24 -o4 -R32 -u3 -n5 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.4rx "CSI-RS: 8 ports, 4 RX antennas" nr_csirssim -m1 -r6 -z4 -R32 -u3 -n5 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.snr_sweep "CSI-RS: 4 ports, 1 RX antenna over an SNR sweep" nr_csirssim -m1 -r4 -z1 -R32 -u3 -n5 -s10 -S30)
+add_physim_test(physim.5g.nr_csirssim.csi_worst "CSI report: 2x2 AWGN, low SNR" nr_csirssim -m26 -r3 -z2 -gN -R52 -u0 -f8 -a13 -n50 -s-5 -S-5)
+add_physim_test(physim.5g.nr_csirssim.csi_with_rsrp "CSI report: 2x2 AWGN, RSRP and CSI" nr_csirssim -m27 -r3 -z2 -gN -R52 -u0 -f8 -a13 -n50 -s25 -S25 -t3.5)
+add_physim_test(physim.5g.nr_csirssim.fr2_csi_high_snr "CSI report: FR2 2x2 AWGN, high SNR" nr_csirssim -m27 -r3 -z2 -gN -R32 -u3 -f8 -a13 -n50 -s25 -S25 -t3.5)
+add_physim_test(physim.5g.nr_csirssim.fr2_csi_low_snr "CSI report: FR2 2x2 AWGN, low SNR" nr_csirssim -m26 -r3 -z2 -gN -R32 -u3 -f8 -a13 -n50 -s-5 -S-5)
+add_physim_test(physim.5g.nr_csirssim.fr2_codebook_subset "CSI report: FR2 2x2 AWGN, rank-two codebook restriction" nr_csirssim -m26 -r3 -z2 -gN -R32 -u3 -f8 -a13 -n50 -s25 -S25 -B0x20)
+add_physim_test(physim.5g.nr_csirssim.fr2_tdl_a "CSI report: FR2 2x2 TDL-A 30 ns, restricted codebook" nr_csirssim -m26 -r3 -z2 -gA -R32 -u3 -f8 -a13 -n50 -s25 -S25 -B0x24)
+add_physim_test(physim.5g.nr_csirssim.fr2_8port_csi "CSI report: FR2 8 ports, 2 RX, TDL-A 30 ns" nr_csirssim -m26 -r6 -z2 -gA -R32 -u3 -n50 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.fr2_4port_csi "CSI report: FR2 4 ports, 2 RX, TDL-A 30 ns" nr_csirssim -m26 -r4 -z2 -gA -R32 -u3 -n50 -s25 -S25)
+add_physim_test(physim.5g.nr_csirssim.fr2_pmi_rank1 "CSI report: FR2 2 ports, 1 RX, restricted rank-one PMI" nr_csirssim -m26 -r3 -z1 -gA -R32 -u3 -f8 -a13 -n50 -s25 -S25 -B0x04)
+
+####################################################################################
 ######                           nr_prssim unit test                          ######
 ####################################################################################
 
@@ -580,6 +613,8 @@ if(ENABLE_PHYSIM_TESTS)
     physim.5g.nr_pucchsim.test2
     physim.5g.nr_pucchsim.test4
     physim.5g.nr_pucchsim.test5
+    physim.5g.nr_csirssim.row6
+    physim.5g.nr_csirssim.snr_sweep
     physim.5g.ldpctest.test1
     physim.5g.ldpctest.test5
     physim.5g.ldpctest.test11
