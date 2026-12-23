@@ -477,7 +477,11 @@ static uint32_t nr_pdcch_decode_candidate(c16_t *e_rx,
                                           uint64_t payload[2])
 {
   int16_t tmp_e[16 * 108];
-  nr_pdcch_unscrambling(e_rx, rel15->coreset.scrambling_rnti, e_size, rel15->coreset.pdcch_dmrs_scrambling_id, tmp_e);
+  if (polar_msg_type == NR_POLAR_SCI_MESSAGE_TYPE)
+    // TS 38.211 section 8.3.2.1: PSCCH scrambling uses c_init = 1010.
+    nr_pdcch_unscrambling(e_rx, 0, e_size, 1010, tmp_e);
+  else
+    nr_pdcch_unscrambling(e_rx, rel15->coreset.scrambling_rnti, e_size, rel15->coreset.pdcch_dmrs_scrambling_id, tmp_e);
   return polar_decoder_int16(tmp_e, payload, 1, polar_msg_type, payload_size, L);
 }
 
