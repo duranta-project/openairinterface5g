@@ -313,38 +313,32 @@ static bool flushInput(rfsimulator_state_t *t, int timeout, bool first_time);
 
 static buffer_t *allocCirBuf(rfsimulator_state_t *bridge, int sock)
 {
-  uint64_t buff_index = bridge->next_buf++ % MAX_FD_RFSIMU;
-  buffer_t *ptr = &bridge->buf[buff_index];
-  bridge->nb_cnx++;
-  ptr->conn_sock = sock;
-  ptr->lastReceivedTS = 0;
-  ptr->headerReceived = false;
-  ptr->headerMode = true;
-  ptr->trashingPacket = true;
-  ptr->transferPtr = (char *)&ptr->th;
-  ptr->remainToTransfer = sizeof(samplesBlockHeader_t);
-  ptr->received_packets = std::queue<rfsim_packet_t *>();
+  buffer_t *ptr = NULL;
+  for (int i = 0; i < MAX_FD_RFSIMU; i++) {
+    uint64_t buff_index = (bridge->next_buf + i) % MAX_FD_RFSIMU;
+    if (bridge->buf[buff_index].conn_sock == -1) {
+      ptr = &bridge->buf[buff_index];
+      bridge->next_buf = buff_index + 1;
+      break;
+    }
+  }
+  if (ptr == NULL) {
+    LOG_W(HW, "Max rfsimulator clients (%d) reached, rejecting socket %d\n", MAX_FD_RFSIMU, sock);
+    return NULL;
+  }
   int sendbuff = SEND_BUFF_SIZE;
   if (setsockopt(sock, SOL_SOCKET, SO_SNDBUF, &sendbuff, sizeof(sendbuff)) != 0) {
     LOG_E(HW, "setsockopt(SO_SNDBUF) failed\n");
     return NULL;
   }
-  struct epoll_event ev = {};
-  ev.events = EPOLLIN | EPOLLRDHUP;
-  ev.data.ptr = ptr;
-  if (epoll_ctl(bridge->epollfd, EPOLL_CTL_ADD, sock, &ev) != 0) {
-    LOG_E(HW, "epoll_ctl(EPOLL_CTL_ADD) failed\n");
-    return NULL;
-  }
-
+  char modelname[30] = {};
   if (bridge->channelmod > 0) {
     // create channel simulation model for this mode reception
-    char modelname[30];
     snprintf(modelname,
              sizeofArray(modelname),
              "rfsimu_channel_%s%d",
              (bridge->role == SIMU_ROLE_SERVER) ? "ue" : "enB",
-             (bridge->role == SIMU_ROLE_SERVER) ? bridge->nb_cnx - 1 : bridge->ru_id);
+             (bridge->role == SIMU_ROLE_SERVER) ? bridge->nb_cnx : bridge->ru_id);
     ptr->channel_model = find_channel_desc_fromname(modelname); // path_loss in dB
     if (!ptr->channel_model) {
       // Use legacy method to find channel model - this will use the same channel model for all clients
@@ -355,7 +349,27 @@ static buffer_t *allocCirBuf(rfsimulator_state_t *bridge, int sock)
         return NULL;
       }
     }
-
+  } else {
+    ptr->channel_model = NULL;
+  }
+  struct epoll_event ev = {};
+  ev.events = EPOLLIN | EPOLLRDHUP;
+  ev.data.ptr = ptr;
+  if (epoll_ctl(bridge->epollfd, EPOLL_CTL_ADD, sock, &ev) != 0) {
+    LOG_E(HW, "epoll_ctl(EPOLL_CTL_ADD) failed\n");
+    ptr->channel_model = NULL;
+    return NULL;
+  }
+  bridge->nb_cnx++;
+  ptr->conn_sock = sock;
+  ptr->lastReceivedTS = 0;
+  ptr->headerReceived = false;
+  ptr->headerMode = true;
+  ptr->trashingPacket = true;
+  ptr->transferPtr = (char *)&ptr->th;
+  ptr->remainToTransfer = sizeof(samplesBlockHeader_t);
+  ptr->received_packets = std::queue<rfsim_packet_t *>();
+  if (bridge->channelmod > 0) {
     set_channeldesc_owner(ptr->channel_model, RFSIMU_MODULEID);
     set_channeldesc_direction(ptr->channel_model, bridge->role == SIMU_ROLE_SERVER);
     random_channel(ptr->channel_model, false);
@@ -382,13 +396,17 @@ static void removeCirBuf(rfsimulator_state_t *bridge, buffer_t *buf)
 
 static void socketError(rfsimulator_state_t *bridge, buffer_t *buf)
 {
+  mutexlock(bridge->Sockmutex);
   if (buf->conn_sock != -1) {
     LOG_W(HW, "Lost socket\n");
     removeCirBuf(bridge, buf);
 
-    if (bridge->role == SIMU_ROLE_CLIENT)
+    if (bridge->role == SIMU_ROLE_CLIENT) {
+      mutexunlock(bridge->Sockmutex);
       exit(1);
+    }
   }
+  mutexunlock(bridge->Sockmutex);
 }
 
 enum blocking_t { notBlocking, blocking };
@@ -880,11 +898,14 @@ static int startClient(openair0_device_t *device)
   }
 
   if (setblocking(sock, notBlocking) == -1) {
+    close(sock);
     return -1;
   }
   buffer_t *b = allocCirBuf(t, sock);
-  if (!b)
+  if (!b) {
+    close(sock);
     return -1;
+  }
   // read a 1 sample block to initialize the current time
   bool have_to_wait;
   do {
@@ -1001,11 +1022,13 @@ static bool add_client(rfsimulator_state_t *t)
     return false;
   }
   if (setblocking(conn_sock, notBlocking)) {
+    close(conn_sock);
     return false;
   }
   mutexlock(t->Sockmutex);
   buffer_t *new_buf = allocCirBuf(t, conn_sock);
   if (new_buf == NULL) {
+    close(conn_sock);
     mutexunlock(t->Sockmutex);
     return false;
   }
@@ -1158,9 +1181,7 @@ static bool flushInput(rfsimulator_state_t *t, int timeout, bool first_time)
     buffer_t *b = static_cast<buffer_t *>(events[nbEv].data.ptr);
 
     if (events[nbEv].events & EPOLLIN && b == NULL) {
-      bool ret = add_client(t);
-      if (!ret)
-        return ret;
+      (void)add_client(t);
       continue;
     } else {
       if (events[nbEv].events & (EPOLLHUP | EPOLLERR | EPOLLRDHUP)) {
@@ -1175,9 +1196,15 @@ static bool flushInput(rfsimulator_state_t *t, int timeout, bool first_time)
     }
 
     ssize_t sz = recv(b->conn_sock, b->transferPtr, b->remainToTransfer, MSG_DONTWAIT);
-    if (sz <= 0) {
-      if (sz < 0 && errno != EAGAIN)
+    if (sz == 0) {
+      socketError(t, b);
+      continue;
+    }
+    if (sz < 0) {
+      if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
         LOG_E(HW, "recv() failed, errno(%d)\n", errno);
+        socketError(t, b);
+      }
       continue;
     }
     LOG_D(HW, "Socket rcv %zd bytes\n", sz);
