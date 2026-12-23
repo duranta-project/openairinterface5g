@@ -11,6 +11,7 @@
 #include <time.h>
 #include <math.h>
 #include <random>
+#include <array>
 #include <vector>
 
 #include "PHY/gpu_compat.h"
@@ -18,7 +19,7 @@
 extern "C" {
 #include "openair1/PHY/nr_phy_common/inc/nr_detector_gpu.h"
 // VLA parameters in the C headers: declared with the decayed types
-void nr_channel_compensation(uint32_t, uint32_t, int, int, c16_t *, c16_t *, c16_t *, c16_t *, c16_t *, c16_t **, c16_t *, c16_t, int, uint32_t, uint32_t);
+void nr_channel_compensation(uint32_t, uint32_t, int, int, c16_t *, c16_t *, c16_t *, c16_t *, c16_t *, c16_t **, c16_t *, c16_t, const uint8_t *, uint32_t, uint32_t);
 bool nr_inner_rx(uint32_t, uint32_t, int, int, int, c16_t *, c16_t *, c16_t, c16_t **, c16_t **, c16_t **, c16_t **, c16_t *, c16_t *, c16_t *, c16_t *, int, bool, int, float, int16_t **, const int16_t *, int16_t *);
 void nr_compute_lbest1_llr(c16_t *, c16_t *, c16_t *, c16_t *, c16_t *, c16_t *, int16_t *, int16_t *, uint32_t, uint8_t, uint8_t, float);
 }
@@ -161,7 +162,7 @@ int main(int argc, char **argv)
         int16_t *lay[2] = {l0.data(), l1.data()};
         if (c.det == NR_GPU_DET_MMSE) {
           c16_t *rxComp[2] = {comp0.data(), comp1.data()};
-          nr_channel_compensation(stride, stride, nb_rx, 2, rx[s].data(), ch[s].data(), maga.data(), magb.data(), magc.data(), rxComp, rho.data(), {32767, 0}, c.qm, 0, shift);
+          nr_channel_compensation(stride, stride, nb_rx, 2, rx[s].data(), ch[s].data(), maga.data(), magb.data(), magc.data(), rxComp, rho.data(), {32767, 0}, std::array<uint8_t, 2>{(uint8_t)(c.qm), (uint8_t)(c.qm)}.data(), 0, shift);
           nr_compute_lbest1_llr(comp0.data(), comp1.data(), &rho[0], &rho[stride], &rho[2 * stride], &rho[3 * stride], l0.data(), l1.data(), len, c.qm, c.qm, lambda);
         } else {
           const int lbest = c.det == NR_GPU_DET_ML ? 0 : (c.qm == 8 ? 2 : 1);

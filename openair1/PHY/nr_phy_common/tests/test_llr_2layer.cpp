@@ -15,6 +15,7 @@
  */
 #include "gtest/gtest.h"
 #include <stdint.h>
+#include <array>
 #include <vector>
 #include <cstring>
 #include <cstdlib>
@@ -40,7 +41,7 @@ void nr_qam64_llr_2layer_lbest_f32_simd_w256(c16_t *, c16_t *, c16_t *, c16_t *,
 void nr_llr_2layer_mmse_simd_w128(const c16_t *, const c16_t *, const c16_t *, const c16_t *, const c16_t *, int16_t *, uint32_t, int, float);
 void nr_llr_2layer_mmse_simd_w256(const c16_t *, const c16_t *, const c16_t *, const c16_t *, const c16_t *, int16_t *, uint32_t, int, float);
 void nr_llr_2layer_mmse_ref(const c16_t *, const c16_t *, const c16_t *, const c16_t *, const c16_t *, int16_t *, uint32_t, int, float);
-void nr_channel_compensation(uint32_t, uint32_t, int, int, c16_t *, c16_t *, c16_t *, c16_t *, c16_t *, c16_t **, c16_t *, c16_t, int, uint32_t, uint32_t);
+void nr_channel_compensation(uint32_t, uint32_t, int, int, c16_t *, c16_t *, c16_t *, c16_t *, c16_t *, c16_t **, c16_t *, c16_t, const uint8_t *, uint32_t, uint32_t);
 bool nr_inner_rx(uint32_t, uint32_t, int, int, int, c16_t *, c16_t *, c16_t, c16_t **, c16_t **, c16_t **, c16_t **, c16_t *, c16_t *, c16_t *, c16_t *, int, bool, int, float, int16_t **, const int16_t *, int16_t *);
 #if defined(NR_LBEST_F16)
 #include "openair1/PHY/nr_phy_common/src/nr_lbest_f16.h"
@@ -618,7 +619,7 @@ TEST(test_llr_2layer, flat_2x2_qpsk_signs)
     if ((cr * cr + ci * ci) / (p[0] * p[1]) > 0.9)
       continue;
     ntrials++;
-    const int shift = nr_2layer_log2_maxh(avgs) + nr_ml_llr_maxh_off(2, 0);
+    const int shift = nr_2layer_log2_maxh(avgs, 2, true) + nr_ml_llr_maxh_off(2, 0);
     for (uint32_t i = 0; i < n; i++)
       for (int l = 0; l < 2; l++)
         x[l][i] = {(int16_t)(bit(rng) ? -1 : 1), (int16_t)(bit(rng) ? -1 : 1)};
@@ -634,7 +635,7 @@ TEST(test_llr_2layer, flat_2x2_qpsk_signs)
       }
     c16_t *rxComp[2] = {comp.data(), comp.data() + n};
     nr_channel_compensation(n, n, nb_rx, 2, rxF.data(), chF.data(), mag.data(), magb.data(), magc.data(), rxComp, rho.data(),
-                            (c16_t){32767, 0}, 2, 0, shift);
+                            (c16_t){32767, 0}, std::array<uint8_t, 2>{(uint8_t)(2), (uint8_t)(2)}.data(), 0, shift);
     c16_t *r00 = rho.data(), *r01 = rho.data() + n, *r10 = rho.data() + 2 * n, *r11 = rho.data() + 3 * n;
     const float lambda = nr_2layer_seed_lambda(100, shift);
     // |LLR| <= 2: erasure (quantization level), not an error
@@ -741,7 +742,7 @@ TEST(test_llr_2layer, fused_f16_units)
         c16_t *ma[2] = {maga.data(), maga.data() + bl}, *mb[2] = {magb.data(), magb.data() + bl}, *mc[2] = {magc.data(), magc.data() + bl};
         AlignedVector512<int16_t> r0(bl * qm + 64), r1(bl * qm + 64), f0(bl * qm + 64), f1(bl * qm + 64);
         int16_t *ref[2] = {r0.data(), r1.data()};
-        nr_channel_compensation(bl, bl, nb_rx, 2, rx.data(), ch.data(), maga.data(), magb.data(), magc.data(), rxComp, rho.data(), (c16_t){32767, 0}, qm, 0, shift);
+        nr_channel_compensation(bl, bl, nb_rx, 2, rx.data(), ch.data(), maga.data(), magb.data(), magc.data(), rxComp, rho.data(), (c16_t){32767, 0}, std::array<uint8_t, 2>{(uint8_t)(qm), (uint8_t)(qm)}.data(), 0, shift);
         ASSERT_TRUE(nr_inner_rx(n, bl, nb_rx, 2, qm, rx.data(), ch.data(), (c16_t){32767, 0}, rxComp, ma, mb, mc, rho.data(), rho.data() + bl, rho.data() + 2 * bl, rho.data() + 3 * bl, shift, false, lbest, 1.0f, ref, nullptr, nullptr));
         nr_inner_rx_2layer_f16(n, bl, nb_rx, rx.data(), ch.data(), (c16_t){32767, 0}, qm, lbest, 1.0f, shift, f0.data(), f1.data(), nullptr, nullptr);
         for (int l = 0; l < 2; l++) {
@@ -794,7 +795,7 @@ TEST(test_llr_2layer, single_layer_f16_units)
         c16_t *rxComp[1] = {comp.data()}, *ma[1] = {maga.data()}, *mb[1] = {magb.data()}, *mc[1] = {magc.data()};
         AlignedVector512<int16_t> ref(bl * qm + 64), f16(bl * qm + 64);
         int16_t *ls[1] = {ref.data()};
-        nr_channel_compensation(bl, bl, nb_rx, 1, rx.data(), ch.data(), maga.data(), magb.data(), magc.data(), rxComp, nullptr, (c16_t){32767, 0}, qm, 0, shift);
+        nr_channel_compensation(bl, bl, nb_rx, 1, rx.data(), ch.data(), maga.data(), magb.data(), magc.data(), rxComp, nullptr, (c16_t){32767, 0}, std::array<uint8_t, 2>{(uint8_t)(qm), (uint8_t)(qm)}.data(), 0, shift);
         ASSERT_TRUE(nr_inner_rx(n, bl, nb_rx, 1, qm, rx.data(), ch.data(), (c16_t){32767, 0}, rxComp, ma, mb, mc, nullptr, nullptr, nullptr, nullptr, shift, false, 0, 0.0f, ls, nullptr, nullptr));
         nr_inner_rx_1layer_f16(n, bl, nb_rx, rx.data(), ch.data(), (c16_t){32767, 0}, qm, shift, f16.data(), nullptr);
         const Fit f = fit_stats(f16.data(), ref.data(), (size_t)n * qm);

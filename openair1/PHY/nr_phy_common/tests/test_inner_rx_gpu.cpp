@@ -8,6 +8,7 @@
 
 #include "gtest/gtest.h"
 #include <stdint.h>
+#include <array>
 #include <vector>
 #include <random>
 #include <cmath>
@@ -31,7 +32,7 @@ void nr_channel_compensation(uint32_t buffer_length,
                              c16_t **rxComp,
                              c16_t *rho,
                              c16_t cpe,
-                             int mod_order,
+                             const uint8_t *mod_orders,
                              uint32_t symbol,
                              uint32_t output_shift);
 bool nr_inner_rx(uint32_t length,
@@ -141,7 +142,7 @@ CpuFe cpu_front_end(Sym &s, int nb_rx, c16_t cpe, int qm, int shift)
   CpuFe f;
   AlignedVector512<c16_t> magb(2 * bl), magc(2 * bl), maga(2 * bl), rho(4 * bl), comp0(bl), comp1(bl);
   c16_t *rxComp[2] = {comp0.data(), comp1.data()};
-  nr_channel_compensation(bl, bl, nb_rx, 2, s.rxF.data(), s.chF.data(), maga.data(), magb.data(), magc.data(), rxComp, rho.data(), cpe, qm, 0, shift);
+  nr_channel_compensation(bl, bl, nb_rx, 2, s.rxF.data(), s.chF.data(), maga.data(), magb.data(), magc.data(), rxComp, rho.data(), cpe, std::array<uint8_t, 2>{(uint8_t)(qm), (uint8_t)(qm)}.data(), 0, shift);
   f.comp[0].assign(comp0.begin(), comp0.begin() + s.length);
   f.comp[1].assign(comp1.begin(), comp1.begin() + s.length);
   for (int l = 0; l < 2; l++)
@@ -412,7 +413,7 @@ TEST(test_inner_rx_gpu, single_layer_bit_exact)
             c16_t *rxComp[1] = {comp.data()}, *ma[1] = {maga.data()}, *mb[1] = {magb.data()}, *mc[1] = {magc.data()};
             int16_t *ls[1] = {scratch.data()};
             if (!fuse)
-              nr_channel_compensation(bl, bl, nb_rx, 1, s.rxF.data(), s.chF.data(), maga.data(), magb.data(), magc.data(), rxComp, nullptr, cpe[k], qm, 0, shift);
+              nr_channel_compensation(bl, bl, nb_rx, 1, s.rxF.data(), s.chF.data(), maga.data(), magb.data(), magc.data(), rxComp, nullptr, cpe[k], std::array<uint8_t, 2>{(uint8_t)(qm), (uint8_t)(qm)}.data(), 0, shift);
             ASSERT_TRUE(nr_inner_rx(s.length, bl, nb_rx, 1, qm, s.rxF.data(), s.chF.data(), cpe[k], rxComp, ma, mb, mc, nullptr, nullptr, nullptr, nullptr, shift, fuse, 0, 0.0f, ls, s.scr.data(), cw.data()));
             uint32_t bad = 0;
             for (uint32_t i = 0; i < s.length; i++)
