@@ -393,13 +393,13 @@ void *oai_oran_initialize(struct xran_fh_init *xran_fh_init, struct xran_fh_conf
   xret = xran_init(0, NULL, xran_fh_init, NULL, gxran_handle);
   if (xret != XRAN_STATUS_SUCCESS) {
     printf("xran_init failed %d\n", xret);
-    exit(-1);
+    return NULL;
   }
 
   for (int32_t o_xu_id = 0; o_xu_id < xran_fh_init->xran_ports; o_xu_id++) {
     if (gxran_handle[o_xu_id] == NULL) {
       printf("xran_init for RU%d failed\n", o_xu_id);
-      exit(-1);
+      return NULL;
     } else {
       printf("RU%d handle = %p\n", o_xu_id, gxran_handle[o_xu_id]);
     }
@@ -411,7 +411,7 @@ void *oai_oran_initialize(struct xran_fh_init *xran_fh_init, struct xran_fh_conf
     xret = xran_open(gxran_handle[o_xu_id], &xran_fh_config[o_xu_id]);
     if (xret != XRAN_STATUS_SUCCESS) {
       printf("xran_open failed %d\n", xret);
-      exit(-1);
+      return NULL;
     }
 
     int sector = 0;
@@ -424,7 +424,7 @@ void *oai_oran_initialize(struct xran_fh_init *xran_fh_init, struct xran_fh_conf
     oran_allocate_buffers(gxran_handle[0], o_xu_id, 1, pi, xran_fh_init->mtu, &xran_fh_config[o_xu_id]);
     if ((xret = xran_timingsource_reg_tticb(NULL, oai_physide_dl_tti_call_back, NULL, 0, XRAN_CB_TTI)) != XRAN_STATUS_SUCCESS) {
       printf("xran_timingsource_reg_tticb failed %d\n", xret);
-      exit(-1);
+      return NULL;
     }
 
     // retrieve and store prach duration

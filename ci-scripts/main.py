@@ -145,7 +145,8 @@ def ExecuteActionWithParam(action, test, ctx, node, oc, HTML):
 		yaml_path = test.findtext('yaml_path')
 		services = test.findtext('services') or ''
 		num_attempts = int(test.findtext('num_attempts') or 1)
-		opt = cls_containerize.DeploymentOpt(yaml_path, services, num_attempts)
+		wait_timeout = int(test.findtext('wait_timeout') or 120)
+		opt = cls_containerize.DeploymentOpt(yaml_path, services, num_attempts, wait_timeout)
 		if action == 'Deploy_Object':
 			success = cls_containerize.Containerize.DeployObject(ctx, node, HTML, opt)
 		elif action == 'Stop_Object':

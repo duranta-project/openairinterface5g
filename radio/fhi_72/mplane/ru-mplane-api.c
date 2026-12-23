@@ -4,8 +4,10 @@
 
 #include "ru-mplane-api.h"
 #include "init-mplane.h"
+#include "subscribe-mplane.h"
 #include "xml/get-xml.h"
 #include "common/utils/assertions.h"
+#include "common/utils/threadPool/pthread_utils.h"
 
 #include <string.h>
 
@@ -66,10 +68,20 @@ static void free_ru_session(ru_session_t *src)
   }
 
   // disconnect from the RU
-  MP_LOG_I("Sending PM de-activation request for RU \"%s\".\n", src->ru_ip_add);
-  bool success = pm_conf(src, "false");
-  if (success)
-    MP_LOG_I("Successfully de-activated PM for RU \"%s\".\n", src->ru_ip_add);
+  /* O-RAN.WG4.MP.0 §14.1.2: before terminating its session, a client subscribed to supervision-notification
+     should deactivate all carriers it configured. */
+  if (src->carriers_active) {
+    MP_LOG_I("Deactivating carriers on RU \"%s\".\n", src->ru_ip_add);
+    if (set_carriers_active(src, "INACTIVE") && wait_carriers_state(src, DISABLED_CARRIER))
+      MP_LOG_I("Array carriers of RU \"%s\" are DISABLED.\n", src->ru_ip_add);
+    else
+      MP_LOG_W("Closing session to RU \"%s\" with array carriers possibly still active.\n", src->ru_ip_add);
+  }
+  if (src->pm_active) {
+    MP_LOG_I("Sending PM deactivation request for RU \"%s\".\n", src->ru_ip_add);
+    if (pm_conf(src, "false"))
+      MP_LOG_I("Successfully deactivated PM for RU \"%s\".\n", src->ru_ip_add);
+  }
   MP_LOG_I("Disconnecting from RU \"%s\".\n", src->ru_ip_add);
 
   // free RU IP address
@@ -79,6 +91,7 @@ static void free_ru_session(ru_session_t *src)
   // free NETCONF session
   nc_session_free(src->session, NULL);
   src->session = NULL;
+  wait_notif_thread_end(src);
   // free libyang context
 #ifdef MPLANE_V1
   ly_ctx_destroy((struct ly_ctx *)src->ctx, NULL);
@@ -103,6 +116,8 @@ void free_ru_session_list(ru_session_list_t *src)
   // RU session
   for (size_t i = 0; i < src->num_rus; i++) {
     free_ru_session(&src->ru_session[i]);
+    conddestroy(src->ru_session[i].ru_notif.cond);
+    mutexdestroy(src->ru_session[i].ru_notif.mutex);
   }
   free(src->ru_session);
 }
@@ -135,6 +150,14 @@ ptp_state_e str_to_enum_ptp(const char* value) {
     return PTP_COUNT;
 };
 
+size_t find_notif_carrier(const carriers_notif_t *carriers, const char *name)
+{
+  size_t i = 0;
+  while (i < carriers->num && strcmp(carriers->carrier[i].name, name) != 0)
+    i++;
+  return i;
+}
+
 carrier_state_e str_to_enum_carrier(const char* value) {
 #define X(name, str) if (value != NULL && strcmp(value, str) == 0) return name;
     CARRIER_STATE
@@ -150,8 +173,15 @@ static void free_match_list(char **match_list, size_t count)
   free(match_list);
 }
 
-static void fix_benetel_setting(xran_mplane_t *xran_mplane, const uint32_t interface_mtu, const int16_t first_iq_width, const int max_num_ant, const char *model_name)
+static void fix_benetel_setting(xran_mplane_t *xran_mplane,
+                                const uint32_t interface_mtu,
+                                const int16_t first_iq_width,
+                                const int num_tx_ant,
+                                const int num_rx_ant,
+                                const char *model_name)
 {
+  const int max_num_ant = max(num_tx_ant, num_rx_ant);
+
   if (interface_mtu == 1500) {
     MP_LOG_I("Interface MTU %d unreliable/not correctly reported by Benetel O-RU, hardcoding to 9216.\n", interface_mtu);
     xran_mplane->mtu = 9216;
@@ -170,6 +200,10 @@ static void fix_benetel_setting(xran_mplane_t *xran_mplane, const uint32_t inter
 
   xran_mplane->prach_offset = (max_num_ant == 2) ? 8 : max_num_ant;
 
+  // 2x2 mode requires 2 even (0+2) or 2 odd (1+3) endpoints
+  xran_mplane->tx_endpoint_step = (num_tx_ant == 2) ? 2 : 1;
+  xran_mplane->rx_endpoint_step = (num_rx_ant == 2) ? 2 : 1;
+
   if (strcasecmp(model_name, "RAN550") == 0) {
     xran_mplane->max_tx_gain = 24.0;
   } else if (strcasecmp(model_name, "RAN650") == 0) {
@@ -179,7 +213,7 @@ static void fix_benetel_setting(xran_mplane_t *xran_mplane, const uint32_t inter
   }
 }
 
-bool get_config_for_xran(const char *buffer, const int max_num_ant, xran_mplane_t *xran_mplane)
+bool get_config_for_xran(const char *buffer, const int num_tx_ant, const int num_rx_ant, xran_mplane_t *xran_mplane)
 {
   /* some O-RU vendors are not fully compliant as per M-plane specifications */
   char *ru_vendor = get_ru_xml_node(buffer, "mfg-name");
@@ -201,6 +235,10 @@ bool get_config_for_xran(const char *buffer, const int max_num_ant, xran_mplane_
 
   // PRACH offset
   // xran_mplane->prach_offset
+
+  // consecutive endpoints per channel, unless the vendor fix below says otherwise
+  xran_mplane->tx_endpoint_step = 1;
+  xran_mplane->rx_endpoint_step = 1;
 
   // DU port ID bitmask
   xran_mplane->du_port_bitmask = 0xf000;
@@ -241,7 +279,7 @@ bool get_config_for_xran(const char *buffer, const int max_num_ant, xran_mplane_
   char *model_name = get_ru_xml_node(buffer, "model-name");
 
   if (strcasecmp(ru_vendor, "BENETEL") == 0 /* || strcmp(ru_vendor, "VVDN-LPRU") == 0 || strcmp(ru_vendor, "Metanoia") == 0 */) {
-    fix_benetel_setting(xran_mplane, interface_mtu, first_iq_width, max_num_ant, model_name);
+    fix_benetel_setting(xran_mplane, interface_mtu, first_iq_width, num_tx_ant, num_rx_ant, model_name);
   } else {
     AssertError(false, return false, "[MPLANE] %s RU currently not supported.\n", ru_vendor);
   }

@@ -30,6 +30,14 @@
 #ifdef OAI_MPLANE
 #include "mplane/init-mplane.h"
 #include "mplane/connect-mplane.h"
+
+#define MPLANE_ASSERT_FATAL(cond, ru_session_list, fmt, args...) \
+  do {                                                           \
+    if (!(cond)) {                                               \
+      disconnect_mplane(ru_session_list);                        \
+      AssertFatal(false, fmt, ##args);                           \
+    }                                                            \
+  } while (0)
 #endif
 
 /* fh_init/fh_config are kept until trx_oran_start() initializes xran from the FH thread */
@@ -45,21 +53,24 @@ static int trx_oran_start(oran_eth_state_t *s)
 {
   LOG_I(HW, "Initializing O-RAN 7.2 FH interface through xran library (compiled against headers of %s)\n", VERSIONX);
   s->oran_priv = oai_oran_initialize(&s->fh_init, s->fh_config);
-  AssertFatal(s->oran_priv != NULL, "can not initialize fronthaul");
+  if (s->oran_priv == NULL) {
+    LOG_E(HW, "Cannot initialize fronthaul\n");
+    return -1;
+  }
 
   printf("ORAN: %s\n", __FUNCTION__);
 
   // Start ORAN
   if (xran_timingsource_start() != 0) {
     printf("%s:%d:%s: Start timing source failed ... Exit\n", __FILE__, __LINE__, __FUNCTION__);
-    exit(1);
+    return -1;
   } else {
     printf("Start timing source. Done\n");
   }
 
   if (xran_start_worker_threads() != 0) {
     printf("%s:%d:%s: Start worker thread failed ... Exit\n", __FILE__, __LINE__, __FUNCTION__);
-    exit(1);
+    return -1;
   } else {
     printf("Start worker thread. Done\n");
   }
@@ -69,7 +80,7 @@ static int trx_oran_start(oran_eth_state_t *s)
   for (int32_t port_id = 0; port_id < s->fh_init.xran_ports; port_id++) {
     if (xran_start(((void **)s->oran_priv)[port_id]) != 0) {
       printf("%s:%d:%s: Start ORAN port ID %d failed ... Exit\n", __FILE__, __LINE__, __FUNCTION__, port_id);
-      exit(1);
+      return -1;
     }
   }
 
@@ -79,7 +90,7 @@ static int trx_oran_start(oran_eth_state_t *s)
     for (int32_t cc_id = 0; cc_id < s->fh_config[port_id].nCC; cc_id++) {
       if (xran_activate_cc(port_id, cc_id) != 0) {
         printf("%s:%d:%s: Activate CC failed ... Exit\n", __FILE__, __LINE__, __FUNCTION__);
-        exit(1);
+        return -1;
       } else {
         printf("Activate CC. Done\n");
       }
@@ -104,6 +115,13 @@ static int trx_oran_stop(oran_eth_state_t *s)
 {
   printf("ORAN: %s\n", __FUNCTION__);
 
+#ifdef OAI_MPLANE
+  printf("[MPLANE] Stopping M-plane.\n");
+  disconnect_mplane(s->mplane_priv);
+  free(s->mplane_priv);
+  s->mplane_priv = NULL;
+#endif
+
   for (int32_t port_id = 0; port_id < s->fh_init.xran_ports; port_id++) {
     for (int32_t cc_id = 0; cc_id < s->fh_config[port_id].nCC; cc_id++) {
       xran_deactivate_cc(port_id, cc_id);
@@ -116,11 +134,6 @@ static int trx_oran_stop(oran_eth_state_t *s)
     xran_stop(((void **)s->oran_priv)[port_id]);
   }
 
-#ifdef OAI_MPLANE
-  printf("[MPLANE] Stopping M-plane.\n");
-  disconnect_mplane(s->mplane_priv);
-  free(s->mplane_priv);
-#endif
   return (0);
 }
 
@@ -251,47 +264,32 @@ static oran_eth_state_t *oran_fhi72_configure(split7_config_t *s7cfg)
   }
 
   bool all_ok = true;
-  bool ru_ready[ru_session_list->num_rus];
   for (size_t i = 0; i < ru_session_list->num_rus; i++) {
     if (!ru_configured[i]) {
       MP_LOG_I("RU with IP %s couldn't be configured.\n", ru_session_list->ru_session[i].ru_ip_add);
       all_ok = false;
     }
-    ru_ready[i] = false;
   }
 
-  if (!all_ok) {
-    disconnect_mplane(ru_session_list);
-    AssertFatal(false, "[MPLANE] Stopping M-plane.\n");
-  }
+  MPLANE_ASSERT_FATAL(all_ok, ru_session_list, "[MPLANE] Stopping M-plane.\n");
 
-  while (true) {
-    sleep(1);
-    bool all_rus_ready = true;
-    for (int i = 0; i < ru_session_list->num_rus; i++) {
-      ru_session_t *ru_session = &ru_session_list->ru_session[i];
-      if (!ru_ready[i] && ru_session->ru_notif.config_change && !ru_session->ru_notif.rx_carrier_state && !ru_session->ru_notif.tx_carrier_state) {
-        MP_LOG_I("RU \"%s\" is now ready.\n", ru_session->ru_ip_add);
-        ru_ready[i] = true;
-        if (!ru_session->pm_stats.start_up_timing) {
-          success = pm_conf(ru_session, "true");
-          if (success)
-            MP_LOG_I("Sucessfully activated PM after start-up procedure for RU \"%s\".\n", ru_session->ru_ip_add);
-        }
-      } else {
-        all_rus_ready = false;
-        break;
-      }
-    }
-    if (all_rus_ready) {
-      break;
+  // all RUs were activated above, so they get READY concurrently
+  for (size_t i = 0; i < ru_session_list->num_rus; i++) {
+    ru_session_t *ru_session = &ru_session_list->ru_session[i];
+    success = wait_carriers_state(ru_session, READY_CARRIER);
+    MPLANE_ASSERT_FATAL(success, ru_session_list, "[MPLANE] Array carriers of RU \"%s\" not READY.\n", ru_session->ru_ip_add);
+    MP_LOG_I("RU \"%s\" is now ready.\n", ru_session->ru_ip_add);
+    if (!ru_session->pm_stats.start_up_timing) {
+      success = pm_conf(ru_session, "true");
+      if (success)
+        MP_LOG_I("Successfully activated PM after start-up procedure for RU \"%s\".\n", ru_session->ru_ip_add);
     }
   }
 
   eth->mplane_priv = ru_session_list;
 
   success = get_xran_config(ru_session_list, s7cfg, fh_init, fh_config);
-  AssertFatal(success, "[MPLANE] Cannot configure xran with M-plane info.\n");
+  MPLANE_ASSERT_FATAL(success, ru_session_list, "[MPLANE] Cannot configure xran with M-plane info.\n");
 #else
   success = get_xran_config(NULL, s7cfg, fh_init, fh_config);
   AssertFatal(success, "cannot get configuration for xran\n");
@@ -407,12 +405,21 @@ static void *split7_thread(void *param)
   free(arg);
 
   // fatal: the loop below blocks on slots signalled by xran
-  AssertFatal(trx_oran_start(eth) == 0, "Could not start the O-RAN 7.2 fronthaul\n");
+  int ret_start = trx_oran_start(eth);
+#ifdef OAI_MPLANE
+  MPLANE_ASSERT_FATAL(ret_start == 0, eth->mplane_priv, "Could not start the O-RAN 7.2 CUSM\n");
+#else
+  AssertFatal(ret_start == 0, "Could not start the O-RAN 7.2 CUS\n");
+#endif
 
   wait_sync("split7_thread");
 
   int ret_loader = load_nrLDPC_coding_interface(NULL, &gNB->nrLDPC_coding_interface, 16 * gNB->max_nb_pusch);
+#ifdef OAI_MPLANE
+  MPLANE_ASSERT_FATAL(ret_loader == 0, eth->mplane_priv, "error loading LDPC library\n");
+#else
   AssertFatal(ret_loader == 0, "error loading LDPC library\n");
+#endif
 
   // xran accepts U-plane and sends C-plane only from an SFN wrap on (tti_to_phy_cb()): drop slots until frame 0, slot 0
   oai_xran_slot_t w;

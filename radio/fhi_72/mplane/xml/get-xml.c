@@ -3,6 +3,7 @@
  */
 
 #include "get-xml.h"
+#include "common/utils/assertions.h"
 
 #include <libxml/parser.h>
 #include <string.h>
@@ -21,14 +22,14 @@ static xmlChar *find_ru_xml_node(xmlNode *node, const char *filter)
         if (cur_node2->type == XML_ELEMENT_NODE && strcmp((const char *)cur_node2->name, "name") == 0) {
           if (strcmp((const char *)cur_node2->next->next->name, "type") == 0) {
             xmlChar *content = xmlNodeGetContent(cur_node2->next->next);
-            if (strcmp((const char *)content, "ianaift:ethernetCsmacd") != 0) {
-              xmlFree(content);
+            const bool other_type = strcmp((const char *)content, "ianaift:ethernetCsmacd") != 0;
+            xmlFree(content);
+            if (other_type) {
               xmlChar *answer = find_ru_xml_node(cur_node->next->next, filter);
               if (answer != NULL) {
                 return answer;
               }
             }
-            xmlFree(content);
           }
           target_node = cur_node2;
           break;
@@ -46,14 +47,13 @@ static xmlChar *find_ru_xml_node(xmlNode *node, const char *filter)
 
 char *get_ru_xml_node(const char *buffer, const char *filter)
 {
-  // Initialize the xml file
-  size_t len = strlen(buffer) + 1;
-  xmlDoc *doc = xmlReadMemory(buffer, len, NULL, NULL, 0);
+  xmlDoc *doc = xmlReadDoc((const xmlChar *)buffer, NULL, NULL, 0);
+  AssertError(doc != NULL, return NULL, "[MPLANE] Cannot parse the RU reply as XML.\n");
   xmlNode *root_element = xmlDocGetRootElement(doc);
 
   xmlChar *content = find_ru_xml_node(root_element->children, filter);
 
-  char *value = strdup((char *)content);
+  char *value = content ? strdup((char *)content) : NULL;
   xmlFree(content);
   xmlFreeDoc(doc);
 
@@ -89,9 +89,8 @@ static void find_ru_xml_list(xmlNode *node, const char *filter, char ***match_li
 
 void get_ru_xml_list(const char *buffer, const char *filter, char ***match_list, size_t *count)
 {
-  // Initialize the xml file
-  size_t len = strlen(buffer) + 1;
-  xmlDoc *doc = xmlReadMemory(buffer, len, NULL, NULL, 0);
+  xmlDoc *doc = xmlReadDoc((const xmlChar *)buffer, NULL, NULL, 0);
+  AssertError(doc != NULL, return, "[MPLANE] Cannot parse the RU reply as XML.\n");
   xmlNode *root_element = xmlDocGetRootElement(doc);
 
   find_ru_xml_list(root_element->children, filter, match_list, count);

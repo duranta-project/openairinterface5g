@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <pthread.h>
 
 #include "common/utils/LOG/log.h"
 
@@ -89,13 +90,32 @@ typedef enum {
 
 carrier_state_e str_to_enum_carrier(const char* value);
 
+#define MAX_NOTIF_CARRIERS 16
+
+// last state notified per array carrier
+typedef struct {
+  size_t num;
+  struct {
+    char name[64];
+    carrier_state_e state; // "READY", "DISABLED", "BUSY"
+  } carrier[MAX_NOTIF_CARRIERS];
+} carriers_notif_t;
+
+// index of the carrier named name, num if not notified yet
+size_t find_notif_carrier(const carriers_notif_t *carriers, const char *name);
+
 typedef struct {
   hardware_notif_t hardware;
   ptp_state_e ptp_state; //  "LOCKED", "FREERUN", "HOLDOVER"
-  carrier_state_e rx_carrier_state; // "READY", "DISABLED", "BUSY"
-  carrier_state_e tx_carrier_state; // "READY", "DISABLED", "BUSY"
-  bool config_change;
+  carriers_notif_t rx_carriers;
+  carriers_notif_t tx_carriers;
+  bool config_change; // netconf-config-change received since last cleared
   // to be extended with any notification callback
+
+  bool notif_thread_ended; // if true, no further notification can arrive
+  pthread_mutex_t mutex;
+  pthread_cond_t cond;
+  bool notif_thread_started;
 
 } ru_notif_t;
 
@@ -105,6 +125,9 @@ typedef struct {
   uint8_t comp_hdr_type;
   uint8_t iq_width;
   uint8_t prach_offset;
+  // step between the low-level endpoints used for consecutive channels
+  uint8_t tx_endpoint_step;
+  uint8_t rx_endpoint_step;
 
   // DU sends to RU and xran
   uint16_t du_port_bitmask;
@@ -136,8 +159,12 @@ typedef struct {
   char *interface_name;
   uplane_info_t tx_endpoints;
   uplane_info_t rx_endpoints;
+  // all carriers RU allows
   uplane_info_t tx_carriers;
   uplane_info_t rx_carriers;
+  // configured carriers by NETCONF client
+  size_t num_tx_carriers;
+  size_t num_rx_carriers;
 
 } ru_mplane_config_t;
 
@@ -162,6 +189,8 @@ typedef struct {
   xran_mplane_t xran_mplane;
   ru_notif_t ru_notif;
   pm_stats_t pm_stats;
+  bool carriers_active;
+  bool pm_active;
 
 } ru_session_t;
 
@@ -174,7 +203,7 @@ typedef struct {
 
 void free_ru_session_list(ru_session_list_t *src);
 
-bool get_config_for_xran(const char *buffer, const int max_num_ant, xran_mplane_t *xran_mplane);
+bool get_config_for_xran(const char *buffer, const int num_tx_ant, const int num_rx_ant, xran_mplane_t *xran_mplane);
 
 bool get_uplane_info(const char *buffer, ru_mplane_config_t *ru_mplane_config);
 

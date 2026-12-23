@@ -5,9 +5,12 @@
 #include "subscribe-mplane.h"
 #include "rpc-send-recv.h"
 #include "common/utils/assertions.h"
+#include "common/utils/threadPool/pthread_utils.h"
 
 #include <libyang/libyang.h>
 #include <nc_client.h>
+#include <errno.h>
+#include <time.h>
 
 #ifdef MPLANE_V1
 static void recv_notif_v1(const struct nc_notif *notif, ru_notif_t *answer)
@@ -29,7 +32,10 @@ static void notif_clb_v1(struct nc_session *session, const struct nc_notif *noti
   lyd_print_mem(&subs_reply, notif->tree, output_format, LYP_WITHSIBLINGS);
   MP_LOG_I("\nReceived notification at (%s)\n%s\n", notif->datetime, subs_reply);
 
+  mutexlock(answer->mutex);
   recv_notif_v1(notif, answer);
+  condbroadcast(answer->cond);
+  mutexunlock(answer->mutex);
 
   free(subs_reply);
 }
@@ -77,6 +83,23 @@ static void get_hardware_states(struct lyd_node_inner *op, ru_notif_t *answer)
   }
 }
 
+// one notification can report several array carriers; in each list entry, the key "name" comes first, then "state"
+static void get_carriers_states(struct lyd_node_inner *op, carriers_notif_t *carriers)
+{
+  struct lyd_node *entry = NULL;
+  LY_LIST_FOR(op->child, entry) {
+    const struct lyd_node *name = lyd_child(entry);
+    const size_t i = find_notif_carrier(carriers, lyd_get_value(name));
+    if (i == MAX_NOTIF_CARRIERS)
+      continue;
+    if (i == carriers->num) {
+      snprintf(carriers->carrier[i].name, sizeof(carriers->carrier[i].name), "%s", lyd_get_value(name));
+      carriers->num++;
+    }
+    carriers->carrier[i].state = str_to_enum_carrier(lyd_get_value(name->next));
+  }
+}
+
 static void recv_notif_v2(struct lyd_node_inner *op, ru_notif_t *answer)
 {
   const char *notif = op->schema->name;
@@ -84,9 +107,9 @@ static void recv_notif_v2(struct lyd_node_inner *op, ru_notif_t *answer)
   if (strcmp(notif, "synchronization-state-change") == 0) {
     answer->ptp_state = str_to_enum_ptp(lyd_get_value(op->child));
   } else if (strcmp(notif, "rx-array-carriers-state-change") == 0) {
-    answer->rx_carrier_state = str_to_enum_carrier(lyd_get_value(lyd_child(op->child)->next));
+    get_carriers_states(op, &answer->rx_carriers);
   } else if (strcmp(notif, "tx-array-carriers-state-change") == 0) {
-    answer->tx_carrier_state = str_to_enum_carrier(lyd_get_value(lyd_child(op->child)->next));
+    get_carriers_states(op, &answer->tx_carriers);
   } else if (strcmp(notif, "netconf-config-change") == 0) {
     answer->config_change = true;
   } else if (strcmp(notif, "hardware-state-oper-enabled") == 0) {
@@ -114,11 +137,88 @@ static void notif_clb_v2(struct nc_session *session, const struct lyd_node *envp
   }
   MP_LOG_I("Received notification from RU \"%s\" at (%s)\n%s\n", ru_ip_add, ((struct lyd_node_opaq *)lyd_child(envp))->value, subs_reply);
 
+  mutexlock(answer->mutex);
   recv_notif_v2(op_inner, answer);
+  condbroadcast(answer->cond);
+  mutexunlock(answer->mutex);
 
   free(subs_reply);
 }
+
+static void notif_thread_end(void *user_data)
+{
+  ru_notif_t *answer = (ru_notif_t *)user_data;
+  mutexlock(answer->mutex);
+  answer->notif_thread_ended = true;
+  condbroadcast(answer->cond);
+  mutexunlock(answer->mutex);
+}
 #endif
+
+// deadline on CLOCK_MONOTONIC (see init_mplane()), NULL for none
+static bool wait_until(ru_notif_t *notif, ru_notif_cond_t cond, const void *arg, const struct timespec *deadline)
+{
+  mutexlock(notif->mutex);
+  bool met;
+  bool timed_out = false;
+  while (!(met = cond(notif, arg)) && !notif->notif_thread_ended && !timed_out) {
+    if (deadline == NULL) {
+      condwait(notif->cond, notif->mutex);
+    } else {
+      const int ret = pthread_cond_timedwait(&notif->cond, &notif->mutex, deadline);
+      AssertFatal(ret == 0 || ret == ETIMEDOUT, "pthread_cond_timedwait() failed: %d\n", ret);
+      timed_out = ret == ETIMEDOUT;
+    }
+  }
+  mutexunlock(notif->mutex);
+  return met;
+}
+
+bool wait_ru_notif(ru_session_t *ru_session, ru_notif_cond_t cond, const void *arg)
+{
+  struct timespec deadline;
+  clock_gettime(CLOCK_MONOTONIC, &deadline);
+  deadline.tv_sec += MPLANE_NOTIF_TIMEOUT_S;
+  ru_notif_t *notif = &ru_session->ru_notif;
+  bool met = wait_until(notif, cond, arg, &deadline);
+  if (!met) {
+    mutexlock(notif->mutex);
+    const bool ended = notif->notif_thread_ended;
+    mutexunlock(notif->mutex);
+    if (ended)
+      MP_LOG_W("Notifications from RU \"%s\" ended before the awaited state.\n", ru_session->ru_ip_add);
+    else
+      MP_LOG_W("RU \"%s\" did not notify the awaited state within %d s.\n", ru_session->ru_ip_add, MPLANE_NOTIF_TIMEOUT_S);
+  }
+  return met;
+}
+
+bool config_change_notified(const ru_notif_t *notif, const void *arg)
+{
+  (void)arg;
+  return notif->config_change;
+}
+
+void clear_config_change(ru_session_t *ru_session)
+{
+  mutexlock(ru_session->ru_notif.mutex);
+  ru_session->ru_notif.config_change = false;
+  mutexunlock(ru_session->ru_notif.mutex);
+}
+
+static bool notif_thread_has_ended(const ru_notif_t *notif, const void *arg)
+{
+  (void)arg;
+  return notif->notif_thread_ended;
+}
+
+/* nc_session_free() may return before the notification thread runs its free_data callback
+   (notif_thread_end()), which still uses ru_notif. Not bounded: the thread exits right after nc_session_free(). */
+void wait_notif_thread_end(ru_session_t *ru_session)
+{
+  if (ru_session->ru_notif.notif_thread_started)
+    wait_until(&ru_session->ru_notif, notif_thread_has_ended, NULL, NULL);
+}
 
 bool subscribe_mplane(ru_session_t *ru_session, const char *stream, const char *filter, void *answer)
 {
@@ -142,8 +242,9 @@ bool subscribe_mplane(ru_session_t *ru_session, const char *stream, const char *
     MP_LOG_I("Notification thread is already running for RU %s.\n", ru_session->ru_ip_add);
   }
 #elif MPLANE_V2
-  int ret = nc_recv_notif_dispatch_data(ru_session->session, notif_clb_v2, answer, NULL);
+  int ret = nc_recv_notif_dispatch_data(ru_session->session, notif_clb_v2, answer, notif_thread_end);
   AssertError(ret == 0, return false, "[MPLANE] Failed to create notification thread.\n");
+  ru_session->ru_notif.notif_thread_started = true;
 #endif
 
   bool success = rpc_send_recv((struct nc_session *)ru_session->session, rpc, wd, timeout, NULL);

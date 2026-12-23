@@ -18,6 +18,7 @@ services:
         privileged: true
         network_mode: "host"
         container_name: oai-gnb
+        stop_grace_period: 90s
         environment:
             TZ: Europe/Paris
             USE_ADDITIONAL_OPTIONS: --thread-pool 7,8,9,10,11,12 --device.name oran_fhlib_5g_mplane --log_config.global_log_options level,nocolor,time,line_num,function
@@ -35,7 +36,7 @@ services:
              condition: service_completed_successfully
         healthcheck:
            test: /bin/bash -c "/opt/oai-gnb/bin/check-prach-io.sh"
-           start_period: 60s
+           start_period: 150s
            start_interval: 500ms
            interval: 5s
            timeout: 5s
