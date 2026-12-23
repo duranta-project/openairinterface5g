@@ -89,6 +89,13 @@ int main(int argc, char **argv)
     return 1;
   }
 
+  // A stop that comes before the loop runs is not lost: the loop returns at once
+  fh_recv_stop(&recv);
+  rte_eal_remote_launch(fh_recv_run, &recv, worker_lcore);
+  rte_eal_wait_lcore(worker_lcore);
+  if (fh_recv_init(&recv, &timer, q_confs, 2, rx_callback, NULL) < 0)
+    return 1;
+
   printf("Starting Receiver (with integrated Timer) on lcore %u\n", worker_lcore);
   rte_eal_remote_launch(fh_recv_run, &recv, worker_lcore);
 
