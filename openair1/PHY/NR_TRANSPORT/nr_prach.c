@@ -471,6 +471,12 @@ static uint16_t prach_raw_delay_to_ta(const prach_item_t *in, uint32_t raw_delay
   return 0;
 }
 
+// dB x10 of a correlation energy summed over the antennas and the IFFT, which can exceed the 32 bits of dB_fixed_times10()
+static int energy_dB_times10(uint64_t energy)
+{
+  return (int)(100 * log10(energy));
+}
+
 // median of a[0..n-1] (n > 0) by quickselect: O(n), reorders a
 static uint64_t median_u64(uint64_t *a, int n)
 {
@@ -713,10 +719,10 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
   // the energy of a noise bin is exponential: its mean is the median / ln(2)
   int floor_db = 0;
   if (floor_bins > 0) {
-    floor_db = dB_fixed_times10(max((uint64_t)(median_u64(floor_bin, floor_bins) / M_LN2), 1));
+    floor_db = energy_dB_times10(max((uint64_t)(median_u64(floor_bin, floor_bins) / M_LN2), 1));
   }
   if (max.energy > 0 && floor_bins > 0)
-    out.peak_to_floor = dB_fixed_times10(max.energy) - floor_db;
+    out.peak_to_floor = energy_dB_times10(max.energy) - floor_db;
   if (max.energy > 0) {
     out.max_preamble = max.preamble;
     out.max_preamble_delay_raw = max.distance;
@@ -725,7 +731,10 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
 
   // several preambles: every preamble whose peak stands NR_PRACH_MIN_PEAK_TO_FLOOR above the floor
   for (int p = 0; p < 64 && floor_bins > 0; p++) {
-    if (peak[p].energy == 0 || dB_fixed_times10(peak[p].energy) - floor_db < NR_PRACH_MIN_PEAK_TO_FLOOR)
+    if (peak[p].energy == 0)
+      continue;
+    const int peak_to_floor = energy_dB_times10(peak[p].energy) - floor_db;
+    if (peak_to_floor < NR_PRACH_MIN_PEAK_TO_FLOOR)
       continue;
     int k = out.num_detected++;
     const int en = dB_fixed_times10(peak[p].energy / (dft_sz * nb_rx));
@@ -737,7 +746,7 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
     out.detected[k].preamble = p;
     out.detected[k].energy = en;
     out.detected[k].delay = prach_raw_delay_to_ta(in, peak[p].distance);
-    out.detected[k].peak_to_floor = dB_fixed_times10(peak[p].energy) - floor_db;
+    out.detected[k].peak_to_floor = peak_to_floor;
   }
   stop_meas(in->rx_prach);
   return out;
