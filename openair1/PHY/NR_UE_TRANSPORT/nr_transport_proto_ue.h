@@ -14,6 +14,32 @@
 #include "PHY/NR_REFSIG/ss_pbch_nr.h"
 #include "common/utils/bits.h"
 
+#define NR_PSCCH_FIRST_SYMBOL 1
+#define NR_PSCCH_DATA_RE_PER_RB 9
+#define NR_PSCCH_BITS_PER_REG 18
+#define NR_CONTROL_MAX_CODED_BITS (16 * 108)
+
+typedef struct {
+  int n_rb;
+  int rb_offset;
+  int bwp_start;
+  int dmrs_ref;
+  uint16_t scrambling_id;
+  uint8_t *rb_bitmap;
+  bool contiguous_rbs;
+} nr_control_rx_params_t;
+
+void nr_rx_control_symbol(PHY_VARS_NR_UE *ue,
+                          const UE_nr_rxtx_proc_t *proc,
+                          int symbol,
+                          NR_DL_FRAME_PARMS *fp,
+                          const nr_control_rx_params_t *params,
+                          int llr_size,
+                          c16_t rxdataF[fp->nb_antennas_rx][fp->ofdm_symbol_size],
+                          c16_t llr[llr_size]);
+
+bool nr_decode_sci_candidate(c16_t *llr, int num_regs, int payload_size, uint64_t payload[2]);
+
 // Specifies the data that should be copied to the scope during PDSCH RX
 typedef struct pdsch_scope_req_s {
   bool copy_chanest_to_scope;

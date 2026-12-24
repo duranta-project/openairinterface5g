@@ -14,6 +14,7 @@
 #include "openair2/NR_UE_PHY_INTERFACE/NR_IF_Module.h"
 #include "PHY/defs_nr_UE.h"
 #include "PHY/impl_defs_nr.h"
+#include "PHY/NR_UE_TRANSPORT/nr_transport_proto_ue.h"
 #include "utils.h"
 
 const char *const dl_pdu_type[] = {"DCI", "DLSCH", "RA_DLSCH", "SI_DLSCH", "P_DLSCH", "CSI_RS", "CSI_IM", "TA", "PRS"};
@@ -397,6 +398,32 @@ static void sl_take_psfch_rx_pdus(nr_phy_data_t *phy_data, sl_nr_rx_config_reque
   rx_pdu->num_psfch_pdus = 0;
 }
 
+static bool sl_validate_pscch_rx_config(const sl_nr_rx_config_pscch_pdu_t *pdu, const NR_DL_FRAME_PARMS *fp)
+{
+  if (pdu->num_subch == 0)
+    return false;
+
+  // TS 38.331 section 6.3.5, SL-ResourcePool: at most 27 subchannels.
+  if (pdu->num_subch > 27 || pdu->pscch_numsym == 0
+      || NR_PSCCH_FIRST_SYMBOL + pdu->pscch_numsym > fp->symbols_per_slot
+      || pdu->pscch_numrbs == 0
+      || pdu->pscch_numrbs > NR_CONTROL_MAX_CODED_BITS / NR_PSCCH_BITS_PER_REG / pdu->pscch_numsym
+      || pdu->sci_1a_length == 0
+      || pdu->sci_1a_length > SL_NR_MAX_SCI_LENGTH_IN_BYTES * 8) {
+    LOG_E(NR_PHY, "Invalid PSCCH configuration: subchannels %u, symbols %u, RBs %u, SCI length %u\n",
+          pdu->num_subch, pdu->pscch_numsym, pdu->pscch_numrbs, pdu->sci_1a_length);
+    return false;
+  }
+
+  const int last_candidate_end_rb = pdu->pscch_startrb + (pdu->num_subch - 1) * pdu->subchannel_size + pdu->pscch_numrbs;
+  if (last_candidate_end_rb > fp->N_RB_SL || last_candidate_end_rb > fp->N_RB_DL) {
+    LOG_E(NR_PHY, "PSCCH ends at RB %d outside the sidelink grids (SL %d, DL %d RBs)\n",
+          last_candidate_end_rb, fp->N_RB_SL, fp->N_RB_DL);
+    return false;
+  }
+  return true;
+}
+
 /*
  * MAC sends the scheduled response with either TX configrequest for Sidelink Transmission requests
  * or RX config request for Sidelink Reception requests.
@@ -420,16 +447,26 @@ void sl_handle_scheduled_response(nr_scheduled_response_t *scheduled_response)
         LOG_D(PHY, "Recvd CONFIG_TYPE_RX_PSBCH\n");
         break;
       case SL_NR_CONFIG_TYPE_RX_PSCCH:
-      case SL_NR_CONFIG_TYPE_RX_PSCCH_PSFCH:
-        phy_data->sl_rx_action = SL_NR_CONFIG_TYPE_RX_PSCCH;
-        if (sl_rx_config->sl_rx_config_list[0].pdu_type == SL_NR_CONFIG_TYPE_RX_PSCCH_PSFCH)
-          phy_data->sl_rx_action = SL_NR_CONFIG_TYPE_RX_PSCCH_PSFCH;
-        phy_data->nr_sl_pscch_pdu = sl_rx_config->sl_rx_config_list[0].rx_pscch_config_pdu;
-        if (phy_data->sl_rx_action == SL_NR_CONFIG_TYPE_RX_PSCCH_PSFCH) {
-          sl_take_psfch_rx_pdus(phy_data, &sl_rx_config->sl_rx_config_list[0]);
+      case SL_NR_CONFIG_TYPE_RX_PSCCH_PSFCH: {
+        sl_nr_rx_config_request_pdu_t *rx_pdu = &sl_rx_config->sl_rx_config_list[0];
+        PHY_VARS_NR_UE *ue = nrPHY_vars_UE_g[module_id][0];
+        AssertFatal(ue != NULL && ue->sl != NULL, "Sidelink PHY context is not initialized\n");
+
+        const bool has_psfch = rx_pdu->pdu_type == SL_NR_CONFIG_TYPE_RX_PSCCH_PSFCH;
+        if (has_psfch)
+          sl_take_psfch_rx_pdus(phy_data, rx_pdu);
+
+        const sl_nr_rx_config_pscch_pdu_t *pscch_config = &rx_pdu->rx_pscch_config_pdu;
+        if (sl_validate_pscch_rx_config(pscch_config, &ue->sl->phy.sl_frame_params)) {
+          phy_data->sl_rx_action = rx_pdu->pdu_type;
+          phy_data->nr_sl_pscch_pdu = *pscch_config;
+        } else {
+          // Keep PSFCH feedback reception when the PSCCH configuration is rejected.
+          phy_data->sl_rx_action = has_psfch ? SL_NR_CONFIG_TYPE_RX_PSFCH : 0;
         }
         LOG_D(NR_PHY, "Recvd CONFIG_TYPE_RX_PSCCH\n");
         break;
+      }
       case SL_NR_CONFIG_TYPE_RX_PSSCH_SCI:
         phy_data->sl_rx_action = SL_NR_CONFIG_TYPE_RX_PSSCH_SCI;
         phy_data->nr_sl_pssch_sci_pdu = sl_rx_config->sl_rx_config_list[0].rx_sci2_config_pdu;
