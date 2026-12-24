@@ -520,11 +520,12 @@ int get_pusch_tx_power_ue(NR_UE_MAC_INST_t *mac,
     float beta_offset = 1;
     float BPRE;
     if (sum_bits_in_codeblocks == 0) {
-      float table_38_213_9_3_2[] = {
-          1.125,   11.250,  21.375,  31.625,  41.750,  52.000,   62.250,   72.500,   82.875,   93.125,
-          103.500, 114.000, 125.000, 136.250, 148.000, 1510.000, 1612.625, 1715.875, 1820.000,
+      static const float table_38_213_9_3_2[] = {
+          1.125, 1.250, 1.375, 1.625, 1.750, 2.000,  2.250,  2.500,  2.875,  3.125,
+          3.500, 4.000, 5.000, 6.250, 8.000, 10.000, 12.625, 15.875, 20.000,
       };
-      beta_offset = table_38_213_9_3_2[beta_offset_csi1];
+      // Use the same fallback as get_beta_offset_csi() for reserved indices.
+      beta_offset = table_38_213_9_3_2[beta_offset_csi1 < sizeofArray(table_38_213_9_3_2) ? beta_offset_csi1 : 9];
       BPRE = (qm * R / beta_offset) / 1024;
     } else {
       const int nb_subcarrier_per_rb = 12;
