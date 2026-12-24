@@ -23,6 +23,16 @@ typedef struct {
   int loverline[16];
 } csi_mapping_parms_t;
 
+// TS 38.211 Table 7.4.1.5.3-1. Some rows occupy a second group of symbols starting at l1.
+static inline bool nr_csi_rs_overlaps_symbols(int row, int l0, int l1, int start, int count)
+{
+  static const int num_l0[18] = {1, 1, 1, 1, 2, 1, 2, 2, 1, 2, 2, 2, 2, 2, 4, 2, 2, 4};
+  const int end = start + count;
+  if (start < l0 + num_l0[row - 1] && l0 < end)
+    return true;
+  return (row == 13 || row == 14 || row == 16 || row == 17) && start < l1 + 2 && l1 < end;
+}
+
 csi_mapping_parms_t get_csi_mapping_parms(int row, int b, int l0, int l1);
 int get_cdm_group_size(int cdm_type);
 

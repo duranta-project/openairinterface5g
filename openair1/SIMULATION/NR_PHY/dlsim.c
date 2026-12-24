@@ -333,16 +333,28 @@ static void configure_csirs_for_dlsim_ue(NR_UE_MAC_INST_t *UE_mac,
                                          int slots_per_frame,
                                          NR_CSI_RS_ResourceMapping_t resourceMapping)
 {
-  NR_CSI_MeasConfig_t *csi_MeasConfig = calloc(1, sizeof(*csi_MeasConfig));
-  csi_MeasConfig->nzp_CSI_RS_ResourceToAddModList = calloc(1, sizeof(*csi_MeasConfig->nzp_CSI_RS_ResourceToAddModList));
-  NR_NZP_CSI_RS_Resource_t *nzpcsi = calloc(1, sizeof(*nzpcsi));
-  // only need to configure resource mapping and periodicity and offset for rate-matching
+  NR_CSI_MeasConfig_t *csi_MeasConfig = UE_mac->sc_info.csi_MeasConfig;
+  asn1cCalloc(csi_MeasConfig->nzp_CSI_RS_ResourceToAddModList, resources);
+  asn1cSequenceAdd(resources->list, NR_NZP_CSI_RS_Resource_t, nzpcsi);
   nzpcsi->resourceMapping = resourceMapping;
   nzpcsi->periodicityAndOffset = calloc(1,sizeof(*nzpcsi->periodicityAndOffset));
   nzpcsi->periodicityAndOffset->present = NR_CSI_ResourcePeriodicityAndOffset_PR_slots320;
   nzpcsi->periodicityAndOffset->choice.slots320 = (frame * slots_per_frame + slot) % 320;
-  asn1cSeqAdd(&csi_MeasConfig->nzp_CSI_RS_ResourceToAddModList->list, nzpcsi);
-  UE_mac->sc_info.csi_MeasConfig = csi_MeasConfig;
+
+  // Rate matching follows the resource set associated with the active DL BWP.
+  asn1cCalloc(csi_MeasConfig->nzp_CSI_RS_ResourceSetToAddModList, sets);
+  asn1cSequenceAdd(sets->list, NR_NZP_CSI_RS_ResourceSet_t, set);
+  asn1cSequenceAdd(set->nzp_CSI_RS_Resources.list, NR_NZP_CSI_RS_ResourceId_t, resource_id);
+  *resource_id = nzpcsi->nzp_CSI_RS_ResourceId;
+
+  asn1cSequenceAdd(csi_MeasConfig->csi_ResourceConfigToAddModList->list, NR_CSI_ResourceConfig_t, config);
+  config->bwp_Id = UE_mac->current_DL_BWP->bwp_id;
+  config->resourceType = NR_CSI_ResourceConfig__resourceType_periodic;
+  config->csi_RS_ResourceSetList.present = NR_CSI_ResourceConfig__csi_RS_ResourceSetList_PR_nzp_CSI_RS_SSB;
+  asn1cCalloc(config->csi_RS_ResourceSetList.choice.nzp_CSI_RS_SSB, nzp);
+  asn1cCalloc(nzp->nzp_CSI_RS_ResourceSetList, set_ids);
+  asn1cSequenceAdd(set_ids->list, NR_NZP_CSI_RS_ResourceSetId_t, set_id);
+  *set_id = set->nzp_CSI_ResourceSetId;
 }
 
 configmodule_interface_t *uniqCfg = NULL;

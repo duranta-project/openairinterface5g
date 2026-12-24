@@ -9,7 +9,9 @@
 #ifndef _VERIFY_RRC_H_
 #define _VERIFY_RRC_H_
 
-#include "NR_MeasConfig.h"
+#include <stdbool.h>
+#include "NR_CSI-MeasConfig.h"
+#include "NR_CellGroupConfig.h"
 
 bool check_csi_report_consistency(const NR_CSI_MeasConfig_t *meas);
 bool check_cellgroup_config(const NR_CellGroupConfig_t *cgConfig);

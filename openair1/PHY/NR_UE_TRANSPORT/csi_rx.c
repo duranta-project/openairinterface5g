@@ -153,6 +153,10 @@ static int nr_get_csi_rs_signal(const PHY_VARS_NR_UE *ue,
     }
   }
 
+  // A one-RB BWP can contain no pilot of the selected half-density parity.
+  if (meas_count == 0)
+    return -1;
+
   *rsrp = rsrp_sum / meas_count;
   *rsrp_dBm = dB_fixed(*rsrp) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
               - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
@@ -508,7 +512,7 @@ void nr_ue_csi_im_procedures(PHY_VARS_NR_UE *ue,
       nr_csi_im_power_estimation(ue, csiim_config_pdu, &ue->nr_csi_info->interference_plus_noise_power, rxdataF);
 }
 
-void nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
+bool nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
                              const UE_nr_rxtx_proc_t *proc,
                              const c16_t rxdataF[][ue->frame_parms.samples_per_slot_wCP],
                              fapi_nr_dl_config_csirs_pdu_rel15_t *csirs_config_pdu,
@@ -536,7 +540,7 @@ void nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
 
   if(csirs_config_pdu->csi_type == 2) {
     LOG_E(NR_PHY, "Handling of ZP CSI-RS not handled yet at PHY\n");
-    return;
+    return false;
   }
 
   const NR_DL_FRAME_PARMS *frame_parms = &ue->frame_parms;
@@ -560,6 +564,9 @@ void nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
   uint32_t noise_power = 0;
   const int noise_samples =
       nr_get_csi_rs_signal(ue, proc, csirs_config_pdu, &mapping_parms, &rsrp, &rsrp_dBm, &noise_power, rxdataF);
+
+  if (noise_samples < 0)
+    return false;
 
   int trs_cfo = 0;
   const bool do_trs_est = (csirs_config_pdu->csi_type == 0) && (res_idx == 1);
@@ -647,11 +654,11 @@ void nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
 
   // Send CSI measurements to MAC
   if (!ue->if_inst || !ue->if_inst->dl_indication)
-    return;
+    return true;
 
   // Do not send TRS measurements to MAC
   if (csirs_config_pdu->measurement_bitmap == 0) {
-    return;
+    return true;
   }
 
   fapi_nr_l1_measurements_t l1_measurements = {
@@ -681,4 +688,5 @@ void nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
       .rx_ind = &rx_ind,
   };
   ue->if_inst->dl_indication(&dl_indication);
+  return true;
 }
