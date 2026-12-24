@@ -7,7 +7,6 @@
 #include "PHY/CODING/nrPolar_tools/nr_polar_defs.h"
 #include "common/utils/LOG/log.h"
 #include "PHY/NR_UE_TRANSPORT/nr_transport_proto_ue.h"
-#include "PHY/TOOLS/phy_scope_interface.h"
 #include "PHY/nr_phy_common/inc/nr_phy_common.h"
 
 // #define DEBUG_PSBCH
@@ -186,7 +185,7 @@ int nr_psbch_decode(PHY_VARS_NR_UE *ue,
   sl_nr_rx_indication_t rx_ind = {0};
   uint16_t number_pdus = 1;
 
-  sl_nr_ue_phy_params_t *sl_phy_params = &ue->SL_UE_PHY_PARAMS;
+  sl_nr_ue_phy_params_t *sl_phy_params = &ue->sl->phy;
   uint16_t rx_slss_id = slss_id;
 
   uint8_t *result = NULL;

@@ -10,7 +10,7 @@
 #include <string.h>
 #include "PHY/nr_phy_common/inc/nr_phy_common.h"
 
-//#define DEBUG_ULSCH_DECODING
+//#define DEBUG_SLSCH_DECODING
 //#define gNB_DEBUG_TRACE
 
 #define OAI_UL_LDPC_MAX_NUM_LLR 27000//26112 // NR_LDPC_NCOL_BG1*NR_LDPC_ZMAX = 68*384
@@ -24,7 +24,8 @@
 int nr_slsch_decoding(struct PHY_VARS_NR_UE_s *UE,
                       uint8_t SLSCH_id,
                       short *slsch_llr,
-                      nfapi_nr_pusch_pdu_t *pssch_pdu,
+                      const sl_nr_rx_config_pssch_pdu_t *slsch_pdu,
+                      const sl_nr_rx_config_pssch_sci_pdu_t *pssch_pdu,
                       uint32_t frame,
                       uint8_t nr_tti_rx,
                       uint8_t harq_pid,
@@ -39,45 +40,40 @@ int nr_slsch_decoding(struct PHY_VARS_NR_UE_s *UE,
 
   int max_num_segments = 0;
 
-  NR_gNB_ULSCH_t *slsch = &UE->slsch[SLSCH_id];
+  nr_slsch_rx_t *slsch = &UE->sl->slsch[SLSCH_id];
   if (slsch->frame != frame || slsch->slot != nr_tti_rx)
     return 0;
-  NR_UL_gNB_HARQ_t *harq_process = slsch->harq_process;
-
-  if (!harq_process) {
-    LOG_E(PHY, "slsch_decoding.c: NULL harq_process pointer\n");
-    return -1;
-  }
+  nr_slsch_rx_harq_t *harq_process = &slsch->harq_process;
 
   TB.G = G;
 
-  // The harq_pid is not unique among the active HARQ processes in the instance so we use ULSCH_id instead
+  // The harq_pid is not unique among the active HARQ processes in the instance so we use SLSCH_id instead
   TB.harq_unique_pid = SLSCH_id;
 
   // ------------------------------------------------------------------
-  TB.nb_rb = pssch_pdu->rb_size;
-  TB.Qm = pssch_pdu->qam_mod_order;
-  TB.mcs = pssch_pdu->mcs_index;
-  TB.nb_layers = pssch_pdu->nrOfLayers;
+  TB.nb_rb = (uint16_t)(pssch_pdu->l_subch * pssch_pdu->subchannel_size);
+  TB.Qm = pssch_pdu->mod_order;
+  TB.mcs = slsch_pdu->mcs;
+  TB.nb_layers = pssch_pdu->num_layers;
   // ------------------------------------------------------------------
 
   TB.processedSegments = &harq_process->processedSegments;
-  int TBS = pssch_pdu->pusch_data.tb_size;
+  int TBS = slsch_pdu->tb_size;
 
-  TB.BG = pssch_pdu->maintenance_parms_v3.ldpcBaseGraph;
   TB.A = TBS << 3;
+  const float code_rate = (float)slsch_pdu->target_coderate / 10240.0f;
+  TB.BG = (TB.A <= 292 || (TB.A <= 3824 && code_rate <= 0.6667) || code_rate <= 0.25) ? 2 : 1;
   LOG_D(PHY,
-        "SLSCH Decoding, harq_pid %d rnti %x TBS %d G %d mcs %d Nl %d nb_rb %d, Qm %d, Coderate %f RV %d round %d new RX %d\n",
+        "SLSCH Decoding, harq_pid %d TBS %d G %d mcs %d Nl %d nb_rb %d, Qm %d, Coderate %f RV %d round %d new RX %d\n",
         harq_pid,
-        slsch->rnti,
         TB.A,
         TB.G,
         TB.mcs,
         TB.nb_layers,
         TB.nb_rb,
         TB.Qm,
-        pssch_pdu->target_code_rate / 10240.0f,
-        pssch_pdu->pusch_data.rv_index,
+        slsch_pdu->target_coderate / 10240.0f,
+        slsch_pdu->rv_index,
         harq_process->round,
         harq_process->harq_to_be_cleared);
 
@@ -91,9 +87,6 @@ int nr_slsch_decoding(struct PHY_VARS_NR_UE_s *UE,
                   &TB.F,
                   TB.BG);
   harq_process->C = TB.C;
-  harq_process->K = TB.K;
-  harq_process->Z = TB.Z;
-  harq_process->F = TB.F;
 
   uint16_t a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * TB.nb_layers; // number of segments to be allocated
   if (TB.C > a_segments) {
@@ -110,7 +103,7 @@ int nr_slsch_decoding(struct PHY_VARS_NR_UE_s *UE,
   }
   max_num_segments = max(max_num_segments, TB.C);
 
-#ifdef DEBUG_ULSCH_DECODING
+#ifdef DEBUG_SLSCH_DECODING
   printf("slsch decoding nr segmentation Z %d\n", TB.Z);
   if (!frame % 100)
     printf("K %d C %d Z %d \n", TB.K, TB.C, TB.Z);
@@ -118,7 +111,7 @@ int nr_slsch_decoding(struct PHY_VARS_NR_UE_s *UE,
 #endif
 
   TB.max_ldpc_iterations = slsch->max_ldpc_iterations;
-  TB.rv_index = pssch_pdu->pusch_data.rv_index;
+  TB.rv_index = slsch_pdu->rv_index;
   TB.tbslbrm = 0; // TS 38.212 section 8.2: I_LBRM = 0 for SL-SCH.
   TB.abort_decode = &harq_process->abort_decode;
   set_abort(&harq_process->abort_decode, false);
@@ -163,7 +156,7 @@ int nr_slsch_decoding(struct PHY_VARS_NR_UE_s *UE,
   uint32_t offset = 0, r_offset = 0;
   int nb_decoded_segments = 0;
   for (int r = 0; r < TB.C; r++) {
-    uint32_t seg_len = (harq_process->K >> 3) - (harq_process->F >> 3) - ((harq_process->C > 1) ? 3 : 0);
+    uint32_t seg_len = (TB.K >> 3) - (TB.F >> 3) - ((harq_process->C > 1) ? 3 : 0);
     if (TB.decodeSuccess[r]) {
       memcpy(harq_process->b + offset, TB.c + r_offset, seg_len);
       nb_decoded_segments++;
@@ -171,7 +164,7 @@ int nr_slsch_decoding(struct PHY_VARS_NR_UE_s *UE,
       LOG_D(PHY, "SLSCH %d Segment %d/%d in error\n", SLSCH_id, r, TB.C);
     }
     offset += seg_len;
-    r_offset += (harq_process->K >> 3);
+    r_offset += (TB.K >> 3);
   }
   bool crcok = (harq_process->processedSegments == TB.C);
   if (!crcok)

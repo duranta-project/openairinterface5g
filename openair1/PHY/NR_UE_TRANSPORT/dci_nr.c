@@ -61,8 +61,7 @@ static void nr_pdcch_demapping_deinterleaving(uint32_t coreset_nbr_rb,
                                               uint8_t number_of_candidates,
                                               uint16_t *CCE,
                                               uint8_t *L,
-                                              int llr_stride_per_symbol,
-					      int pscch_processing)
+                                              int llr_stride_per_symbol)
 {
   /*
    * This function will do demapping and deinterleaving from llr containing demodulated symbols
@@ -113,7 +112,7 @@ static void nr_pdcch_demapping_deinterleaving(uint32_t coreset_nbr_rb,
   int f_bundle_j_list[max_bundles];
   // for each bundle
   int c = 0, r = 0, f_bundle_j = 0;
-  for (int nb = 0; nb < max_bundles && pscch_processing == 0; nb++) {
+  for (int nb = 0; nb < max_bundles; nb++) {
     if (coreset_interleaved == 0)
       f_bundle_j = nb;
     else {
@@ -129,7 +128,7 @@ static void nr_pdcch_demapping_deinterleaving(uint32_t coreset_nbr_rb,
 
   // Get cce_list indices by bundle index in ascending order
   int f_bundle_j_list_ord[number_of_candidates][max_bundles];
-  for (int c_id = 0; c_id < number_of_candidates && pscch_processing == 0; c_id++) {
+  for (int c_id = 0; c_id < number_of_candidates; c_id++) {
     int start_bund_cand = CCE[c_id] * num_bundles_per_cce;
     int max_bund_per_cand = L[c_id] * num_bundles_per_cce;
     int f_bundle_j_list_id = 0;
@@ -146,19 +145,14 @@ static void nr_pdcch_demapping_deinterleaving(uint32_t coreset_nbr_rb,
   int rb_count = 0;
   for (int c_id = 0; c_id < number_of_candidates; c_id++) {
     for (int symbol_idx = 0; symbol_idx < coreset_time_dur; symbol_idx++) {
-      if (pscch_processing == 0) {
-        for (int cce_count = 0; cce_count < L[c_id]; cce_count++) {
-          for (int k = 0; k < NR_NB_REG_PER_CCE / reg_bundle_size_L; k++) { // loop over REG bundles
-            int f = f_bundle_j_list_ord[c_id][k + NR_NB_REG_PER_CCE * cce_count / reg_bundle_size_L];
-            c16_t *in = llr + f * B_rb * RE_PER_RB_OUT_DMRS + symbol_idx * llr_stride_per_symbol;
-            // loop over the RBs of the bundle
-            memcpy(e_rx + RE_PER_RB_OUT_DMRS * rb_count, in, B_rb * RE_PER_RB_OUT_DMRS * sizeof(*e_rx));
-            rb_count += B_rb;
-          }
-	}
-      } // pscch_processing == 0
-      else { //this will need to be changed a bit when we scan for multiple SCI
-        memcpy(e_rx,llr,coreset_nbr_rb*coreset_time_dur*RE_PER_RB_OUT_DMRS*sizeof(uint32_t)); // DIAG: was llr+9*nrb (skipped sym0, read OOB)
+      for (int cce_count = 0; cce_count < L[c_id]; cce_count++) {
+        for (int k = 0; k < NR_NB_REG_PER_CCE / reg_bundle_size_L; k++) { // loop over REG bundles
+          int f = f_bundle_j_list_ord[c_id][k + NR_NB_REG_PER_CCE * cce_count / reg_bundle_size_L];
+          c16_t *in = llr + f * B_rb * RE_PER_RB_OUT_DMRS + symbol_idx * llr_stride_per_symbol;
+          // loop over the RBs of the bundle
+          memcpy(e_rx + RE_PER_RB_OUT_DMRS * rb_count, in, B_rb * RE_PER_RB_OUT_DMRS * sizeof(*e_rx));
+          rb_count += B_rb;
+        }
       }
     }
   }
@@ -224,10 +218,7 @@ static void nr_pdcch_extract_rbs_single(uint32_t rxdataF_sz,
     const int start = apply_coreset_bitmap ? rb_offset / 6 : rb_offset;
     const int size = apply_coreset_bitmap ? coreset_nbr_rb / 6 : coreset_nbr_rb;
     for (int rb_group = start; rb_group < start + size; rb_group++) {
-      /* A DL CORESET uses the 45-bit frequencyDomainResources bitmap from
-       * TS 38.331.  PSCCH currently reaches this shared extractor through a
-       * compatibility structure whose first two bytes carry start-RB and
-       * number-of-RBs directly, so bitmap filtering applies only to PDCCH. */
+      /* Only PDCCH uses the CORESET bitmap. PSCCH occupies contiguous RBs. */
       if (apply_coreset_bitmap && (coreset_freq_dom[rb_group / 8] & (1 << (7 - (rb_group & 7)))) == 0) {
         continue;
       }
@@ -275,46 +266,33 @@ static void nr_pdcch_detection_mrc(int nb_ant, int sz, c16_t rxdataF_comp[][sz])
   }
 }
 
-/* Produce LLRs from received PDCCH signal */
-static void nr_rx_pdcch_symbol(PHY_VARS_NR_UE *ue,
-                               const UE_nr_rxtx_proc_t *proc,
-                               int symbol,
-                               int ss_idx,
-                               nr_phy_data_t *phy_data,
-                               int llr_size_symbol,
-                               c16_t rxdataF[ue->frame_parms.nb_antennas_rx][ue->frame_parms.ofdm_symbol_size],
-                               c16_t llr[llr_size_symbol],
-			       int pscch_processing)
+/* Produce LLRs from a PDCCH or PSCCH symbol. */
+void nr_rx_control_symbol(PHY_VARS_NR_UE *ue,
+                          const UE_nr_rxtx_proc_t *proc,
+                          int symbol,
+                          NR_DL_FRAME_PARMS *fp,
+                          const nr_control_rx_params_t *params,
+                          int llr_size_symbol,
+                          c16_t rxdataF[fp->nb_antennas_rx][fp->ofdm_symbol_size],
+                          c16_t llr[llr_size_symbol])
 {
-  // PSCCH lives on the SL carrier, so chest + RE extraction must use the SL frame params.
-  NR_DL_FRAME_PARMS *fp = pscch_processing ? &ue->SL_UE_PHY_PARAMS.sl_frame_params : &ue->frame_parms;
-  NR_UE_PDCCH_CONFIG *phy_pdcch_config = &phy_data->phy_pdcch_config;
-  fapi_nr_coreset_t *coreset = &phy_pdcch_config->pdcch_config[ss_idx].coreset;
+  const int n_rb = params->n_rb;
+  const int rb_offset = params->rb_offset;
+  const int dmrs_ref = params->dmrs_ref;
   int32_t pdcch_est_size = ceil_mod(fp->ofdm_symbol_size + LTE_CE_FILTER_LENGTH, 16);
   __attribute__((aligned(16))) c16_t pdcch_dl_ch_estimates[fp->nb_antennas_rx][pdcch_est_size];
-  int n_rb, cset_start;
-  if (pscch_processing == 0) get_coreset_rballoc(coreset->frequency_domain_resource,&n_rb,&cset_start);
-  else {
-   cset_start = coreset->frequency_domain_resource[0];
-   n_rb = coreset->frequency_domain_resource[1];
-  }
-  int rb_offset = cset_start + coreset->rb_offset;
-  unsigned short scrambling_id = coreset->pdcch_dmrs_scrambling_id;
-  int dmrs_ref = 0;
-  if (coreset->CoreSetType == NFAPI_NR_CSET_CONFIG_PDCCH_CONFIG)
-    dmrs_ref = phy_pdcch_config->pdcch_config[ss_idx].BWPStart;
   // generate pilot
   c16_t pilot[(n_rb + rb_offset + dmrs_ref) * 3] __attribute__((aligned(16)));
   // Note: pilot returned by the following function is already the complex conjugate of the transmitted DMRS
-  const uint32_t *gold = nr_gold_pdcch(fp->N_RB_DL, fp->symbols_per_slot, scrambling_id, proc->nr_slot_rx, symbol);
-  const int pilot_rb_offset = pscch_processing ? rb_offset + dmrs_ref : 0;
-  const int pilot_n_rb = pscch_processing ? n_rb : n_rb + rb_offset + dmrs_ref;
+  const uint32_t *gold = nr_gold_pdcch(fp->N_RB_DL, fp->symbols_per_slot, params->scrambling_id, proc->nr_slot_rx, symbol);
+  const int pilot_rb_offset = params->contiguous_rbs ? rb_offset + dmrs_ref : 0;
+  const int pilot_n_rb = params->contiguous_rbs ? n_rb : n_rb + rb_offset + dmrs_ref;
   nr_pdcch_dmrs_ref(gold, pilot + pilot_rb_offset * 3, pilot_n_rb);
   nr_pdcch_channel_estimation(fp,
                               n_rb,
                               rb_offset,
                               dmrs_ref,
-                              phy_pdcch_config->pdcch_config[ss_idx].BWPStart,
+                              params->bwp_start,
                               pdcch_est_size,
                               pdcch_dl_ch_estimates,
                               rxdataF,
@@ -332,11 +310,11 @@ static void nr_rx_pdcch_symbol(PHY_VARS_NR_UE *ue,
                               rxdataF_ext,
                               pdcch_dl_ch_estimates_ext,
                               fp,
-                              coreset->frequency_domain_resource,
+                              params->rb_bitmap,
                               rb_offset, // coreset->rb_offset?
                               n_rb,
-                              phy_pdcch_config->pdcch_config[ss_idx].BWPStart,
-                              !pscch_processing);
+                              params->bwp_start,
+                              !params->contiguous_rbs);
 
   LOG_D(NR_PHY_DCI, "in channel level function (dl_ch_estimates_ext -> dl_ch_estimates_ext)\n");
   int avg[fp->nb_antennas_rx];
@@ -417,10 +395,9 @@ void nr_pdcch_generate_llr(PHY_VARS_NR_UE *ue,
                            int num_monitoring_occ,
                            int max_symb,
                            c16_t rxdataF[ue->frame_parms.nb_antennas_rx][ue->frame_parms.ofdm_symbol_size],
-                           c16_t pdcch_llr[phy_data->phy_pdcch_config.nb_search_space][num_monitoring_occ][max_symb * llr_size_symbol],
-	                   int pscch_processing)
+                           c16_t pdcch_llr[phy_data->phy_pdcch_config.nb_search_space][num_monitoring_occ][max_symb * llr_size_symbol])
 {
-  const NR_UE_PDCCH_CONFIG *phy_pdcch_config = &phy_data->phy_pdcch_config;
+  NR_UE_PDCCH_CONFIG *phy_pdcch_config = &phy_data->phy_pdcch_config;
 
   // Loop over search spaces
   for (int ss_idx = 0; ss_idx < phy_pdcch_config->nb_search_space; ss_idx++) {
@@ -435,15 +412,25 @@ void nr_pdcch_generate_llr(PHY_VARS_NR_UE *ue,
       // Decode PDCCH and generate LLR for each ss in this OFDM symbol
       if ((symbol >= first_symb) && (symbol < last_symb)) {
         const int rel_symb_monOcc = symbol - first_symb;
-        nr_rx_pdcch_symbol(ue,
-                           proc,
-                           symbol,
-                           ss_idx,
-                           phy_data,
-                           llr_size_symbol,
-                           rxdataF,
-                           &pdcch_llr[ss_idx][occ][rel_symb_monOcc * llr_size_symbol],
-			   pscch_processing);
+        fapi_nr_dl_config_dci_dl_pdu_rel15_t *config = &phy_pdcch_config->pdcch_config[ss_idx];
+        int n_rb, rb_start = 0;
+        get_coreset_rballoc(config->coreset.frequency_domain_resource, &n_rb, &rb_start);
+        const nr_control_rx_params_t params = {
+            .n_rb = n_rb,
+            .rb_offset = rb_start + config->coreset.rb_offset,
+            .bwp_start = config->BWPStart,
+            .dmrs_ref = config->coreset.CoreSetType == NFAPI_NR_CSET_CONFIG_PDCCH_CONFIG ? config->BWPStart : 0,
+            .scrambling_id = config->coreset.pdcch_dmrs_scrambling_id,
+            .rb_bitmap = config->coreset.frequency_domain_resource,
+        };
+        nr_rx_control_symbol(ue,
+                             proc,
+                             symbol,
+                             &ue->frame_parms,
+                             &params,
+                             llr_size_symbol,
+                             rxdataF,
+                             &pdcch_llr[ss_idx][occ][rel_symb_monOcc * llr_size_symbol]);
       }
     }
   }
@@ -473,16 +460,30 @@ void nr_pdcch_unscrambling(c16_t *e_rx,
  * @param polar_msg_type NR_POLAR_DCI_MESSAGE_TYPE or NR_POLAR_SCI_MESSAGE_TYPE
  * @return the decoded CRC, to be compared against the expected RNTI */
 static uint32_t nr_pdcch_decode_candidate(c16_t *e_rx,
-                                          fapi_nr_dl_config_dci_dl_pdu_rel15_t *rel15,
+                                          uint16_t scrambling_rnti,
+                                          uint16_t scrambling_id,
                                           int L,
                                           int payload_size,
                                           int e_size,
                                           int8_t polar_msg_type,
                                           uint64_t payload[2])
 {
-  int16_t tmp_e[16 * 108];
-  nr_pdcch_unscrambling(e_rx, rel15->coreset.scrambling_rnti, e_size, rel15->coreset.pdcch_dmrs_scrambling_id, tmp_e);
+  int16_t tmp_e[NR_CONTROL_MAX_CODED_BITS];
+  if (polar_msg_type == NR_POLAR_SCI_MESSAGE_TYPE)
+    // TS 38.211 section 8.3.2.1: PSCCH scrambling uses c_init = 1010.
+    nr_pdcch_unscrambling(e_rx, 0, e_size, 1010, tmp_e);
+  else
+    nr_pdcch_unscrambling(e_rx, scrambling_rnti, e_size, scrambling_id, tmp_e);
   return polar_decoder_int16(tmp_e, payload, 1, polar_msg_type, payload_size, L);
+}
+
+bool nr_decode_sci_candidate(c16_t *llr, int num_regs, int payload_size, uint64_t payload[2])
+{
+  AssertFatal(num_regs > 0 && num_regs <= NR_CONTROL_MAX_CODED_BITS / NR_PSCCH_BITS_PER_REG,
+              "Invalid PSCCH size: %d REGs\n", num_regs);
+  const int coded_bits = num_regs * NR_PSCCH_BITS_PER_REG;
+  const uint32_t crc = nr_pdcch_decode_candidate(llr, 0, 0, num_regs, payload_size, coded_bits, NR_POLAR_SCI_MESSAGE_TYPE, payload);
+  return crc == 0;
 }
 
 static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
@@ -527,7 +528,8 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
             rel15->dci_format_options[k]);
 
       const uint32_t crc = nr_pdcch_decode_candidate(&pdcch_e_rx[e_rx_cand_idx],
-                                                     rel15,
+                                                     rel15->coreset.scrambling_rnti,
+                                                     rel15->coreset.pdcch_dmrs_scrambling_id,
                                                      L,
                                                      dci_length,
                                                      L * 108,
@@ -579,92 +581,17 @@ static void nr_dci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
   }
 }
 
-static void nr_sci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
-                                      c16_t *pdcch_e_rx,
-                                      fapi_nr_dl_config_dci_dl_pdu_rel15_t *rel15,
-                                      sl_nr_sci_indication_t *sci_ind,
-                                      uint16_t sl_subch_index)
-{
-  int e_rx_cand_idx = 0;
-
-  for (int j = 0; j < rel15->number_of_candidates; j++) {
-    int CCEind = rel15->CCE[j];
-    int L = rel15->L[j];
-
-    // Loop over possible SCI lengths
-    for (int k = 0; k < rel15->num_dci_options; k++) {
-      int dci_length = rel15->dci_length_options[k];
-      uint64_t dci_estimation[2] = {0};
-      LOG_D(NR_PHY_DCI,
-            "%4i.%2i Trying SCI candidate %d of %d number of candidates, CCE %d (%d), L %d, length %d, format %d\n",
-            proc->frame_rx,
-            proc->nr_slot_rx,
-            j,
-            rel15->number_of_candidates,
-            CCEind,
-            e_rx_cand_idx,
-            L,
-            dci_length,
-            rel15->dci_format_options[k]);
-
-      const uint32_t crc = nr_pdcch_decode_candidate(&pdcch_e_rx[e_rx_cand_idx],
-                                                     rel15,
-                                                     L,
-                                                     dci_length,
-                                                     L * 18,
-                                                     NR_POLAR_SCI_MESSAGE_TYPE,
-                                                     dci_estimation);
-
-      rnti_t n_rnti = rel15->rnti;
-      if (crc == n_rnti) {
-        LOG_D(NR_PHY_DCI,
-              "(%i.%i) Received SCI indication (rnti %x,dci format %d,n_CCE %d,payloadSize %d,payload %llx)\n",
-              proc->frame_rx,
-              proc->nr_slot_rx,
-              n_rnti,
-              rel15->dci_format_options[k],
-              CCEind,
-              dci_length,
-              *(unsigned long long *)dci_estimation);
-        sl_nr_sci_indication_pdu_t *sci = &sci_ind->sci_pdu[sci_ind->number_of_SCIs];
-        *sci = (sl_nr_sci_indication_pdu_t){
-            .sci_format_type = SL_SCI_FORMAT_1A_ON_PSCCH,
-            .subch_index = sl_subch_index,
-            .pscch_rsrp = 0,
-            .sci_payloadlen =  dci_length,
-            .Nid = nr_sl_sci1_nid(dci_estimation[0], dci_length)
-        };
-        memcpy(sci->sci_payloadBits,&dci_estimation,8);
-        sci_ind->number_of_SCIs++;
-        break;    // If SCI is found, no need to check for remaining DCI lengths
-      } else {
-        LOG_D(NR_PHY_DCI,
-              "(%i.%i) Decoded crc %x does not match rnti %x for DCI format %d\n",
-              proc->frame_rx,
-              proc->nr_slot_rx,
-              crc,
-              n_rnti,
-              rel15->dci_format_options[k]);
-      }
-    }
-    e_rx_cand_idx += RE_PER_RB_OUT_DMRS * L * 6; // e_rx index for next candidate (L CCEs, 6 REGs per CCE and 9 REs per REG )
-  }
-}
-
 /* Decode DCI from LLRs for each Search-Space and send to MAC */
 void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
                              int llr_size,
                              int max_monOcc,
                              PHY_VARS_NR_UE *ue,
                              nr_phy_data_t *phy_data,
-                             c16_t llr[phy_data->phy_pdcch_config.nb_search_space][max_monOcc][llr_size],
-                             int sci_indication)
+                             c16_t llr[phy_data->phy_pdcch_config.nb_search_space][max_monOcc][llr_size])
 {
   NR_UE_PDCCH_CONFIG *phy_pdcch_config = &phy_data->phy_pdcch_config;
 
   fapi_nr_dci_indication_t dci_ind = {.SFN = proc->frame_rx, .slot = proc->nr_slot_rx};
-  sl_nr_sci_indication_t sci_ind = {.sfn = proc->frame_rx, .slot = proc->nr_slot_rx};
-  
 
   for (int ss_idx = 0; ss_idx < phy_pdcch_config->nb_search_space; ss_idx++) {
     fapi_nr_dl_config_dci_dl_pdu_rel15_t *rel15 = &phy_pdcch_config->pdcch_config[ss_idx];
@@ -672,12 +599,7 @@ void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
     const int num_monitoring_occ = get_pdcch_mon_occasions_slot(rel15, ue->frame_parms.symbols_per_slot, unused_start_symb);
     const int llr_stride = llr_size / rel15->coreset.duration;
     int n_rb, cset_start;
-    if (!sci_indication) {
-      get_coreset_rballoc(rel15->coreset.frequency_domain_resource, &n_rb, &cset_start);
-    } else {
-      cset_start = rel15->coreset.frequency_domain_resource[0]; // DIAG: was swapped (n_rb<-[0])
-      n_rb = rel15->coreset.frequency_domain_resource[1];
-    }
+    get_coreset_rballoc(rel15->coreset.frequency_domain_resource, &n_rb, &cset_start);
     for (int m = 0; m < num_monitoring_occ; m++) {
       /// PDCCH/DCI e-sequence (input to rate matching).
       c16_t pdcch_e_rx[NR_MAX_PDCCH_SIZE];
@@ -692,54 +614,32 @@ void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
                                         rel15->number_of_candidates,
                                         rel15->CCE,
                                         rel15->L,
-                                        llr_stride,
-                                        sci_indication);
+                                        llr_stride);
 
-      if (sci_indication)
-        nr_sci_decoding_procedure(proc, pdcch_e_rx, rel15, &sci_ind, ss_idx);
-      else
-        nr_dci_decoding_procedure(proc, pdcch_e_rx, rel15, &dci_ind);
+      nr_dci_decoding_procedure(proc, pdcch_e_rx, rel15, &dci_ind);
     }
   }
 
-
-  for (int i = 0; i < (sci_indication? sci_ind.number_of_SCIs : dci_ind.number_of_dcis); i++) {
+  for (int i = 0; i < dci_ind.number_of_dcis; i++) {
     LOG_D(PHY,
-          "Frame.slot: %d.%d: DCI %i of %d total DCIs found --> %s %x : format %d\n",
+          "Frame.slot: %d.%d: DCI %d of %d total DCIs found --> RNTI %x : format %d\n",
           proc->frame_rx,
           proc->nr_slot_rx,
           i + 1,
-          sci_indication ? sci_ind.number_of_SCIs : dci_ind.number_of_dcis,
-          sci_indication ? "Nid" : "RNTI",
-          sci_indication ? sci_ind.sci_pdu[i].Nid : dci_ind.dci_list[i].rnti,
-          sci_indication ? sci_ind.sci_pdu[i].sci_format_type : dci_ind.dci_list[i].dci_format);
+          dci_ind.number_of_dcis,
+          dci_ind.dci_list[i].rnti,
+          dci_ind.dci_list[i].dci_format);
   }
 
-  /* Send to MAC */
-  if (sci_indication) {
-    nr_sidelink_indication_t sl_indication = {.module_id = ue->Mod_id,
-                                              .hfn_rx = proc->hfn_rx,
-                                              .frame_rx = proc->frame_rx,
-                                              .slot_rx = proc->nr_slot_rx,
-                                              .hfn_tx = proc->hfn_tx,
-                                              .frame_tx = proc->frame_tx,
-                                              .slot_tx = proc->nr_slot_tx,
-                                              .slot_type = SIDELINK_SLOT_TYPE_RX,
-                                              .sci_ind = &sci_ind,
-                                              .phy_data = phy_data};
-    ue->if_inst->sl_indication(&sl_indication);
-  }
-  else {
-    nr_downlink_indication_t dl_indication = (nr_downlink_indication_t){.gNB_index = proc->gNB_id,
-                                                                        .module_id = ue->Mod_id,
-                                                                        .cc_id = ue->CC_id,
-                                                                        .hfn = proc->hfn_rx,
-                                                                        .frame = proc->frame_rx,
-                                                                        .slot = proc->nr_slot_rx,
-                                                                        .phy_data = phy_data,
-                                                                        .dci_ind = &dci_ind};
-    ue->if_inst->dl_indication(&dl_indication);
-  }
+  nr_downlink_indication_t dl_indication = (nr_downlink_indication_t){.gNB_index = proc->gNB_id,
+                                                                      .module_id = ue->Mod_id,
+                                                                      .cc_id = ue->CC_id,
+                                                                      .hfn = proc->hfn_rx,
+                                                                      .frame = proc->frame_rx,
+                                                                      .slot = proc->nr_slot_rx,
+                                                                      .phy_data = phy_data,
+                                                                      .dci_ind = &dci_ind};
+  ue->if_inst->dl_indication(&dl_indication);
   phy_pdcch_config->nb_search_space = 0;
   
 }

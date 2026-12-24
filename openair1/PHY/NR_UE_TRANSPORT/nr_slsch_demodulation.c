@@ -8,7 +8,6 @@
 #include "PHY/NR_UE_TRANSPORT/nr_transport_proto_ue.h"
 #include "PHY/NR_REFSIG/dmrs_nr.h"
 #include "PHY/NR_REFSIG/ptrs_nr.h"
-#include "PHY/NR_ESTIMATION/nr_ul_estimation.h"
 #include "PHY/defs_nr_common.h"
 #include "common/utils/nr/nr_common.h"
 #include "PHY/NR_REFSIG/sl_refsig_defs.h"
@@ -27,7 +26,7 @@ void nr_pssch_extract_rbs(int rxFSz,
 			  int rxdataFextSz,
 			  c16_t rxdataF_ext[][rxdataFextSz],
 			  c16_t chF_ext[][rxdataFextSz],
-                          NR_gNB_PUSCH *pusch_vars,
+                          nr_pssch_rx_t *pssch_vars,
                           int slot,
                           unsigned char symbol,
 			  uint32_t dmrs_symbol,
@@ -40,7 +39,7 @@ void nr_pssch_extract_rbs(int rxFSz,
                           uint32_t dmrs_config_type,
                           NR_DL_FRAME_PARMS *frame_parms) {
  
-  unsigned short start_re, re, nb_re_pusch;
+  unsigned short start_re, re, nb_re_pssch;
   unsigned char aarx, aatx;
   uint32_t rxF_ext_index = 0;
   uint32_t ul_ch0_ext_index = 0;
@@ -58,7 +57,7 @@ void nr_pssch_extract_rbs(int rxFSz,
   // rxdataF is FFT shifted by nr_slot_fep(): the REs of the carrier are contiguous
   // from index 0, so the RE index is the subcarrier number itself.
   start_re = ((rb_start + bwp_start) * NR_NB_SC_PER_RB) % frame_parms->ofdm_symbol_size;
-  nb_re_pusch = NR_NB_SC_PER_RB * rb_size;
+  nb_re_pssch = NR_NB_SC_PER_RB * rb_size;
 
   for (aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++) {
 
@@ -69,30 +68,34 @@ void nr_pssch_extract_rbs(int rxFSz,
     AssertFatal(soffset + (symbol * frame_parms->ofdm_symbol_size) + start_re < rxFSz, "rxF offset is greater than the buffer size\n");
     LOG_D(NR_PHY,"symbol %d : rxF energy %d\n",symbol,dB_fixed(signal_energy_nodc(rxF,frame_parms->ofdm_symbol_size)));
     if (is_dmrs_symbol == 0) {
-      if (start_re + nb_re_pusch <= frame_parms->ofdm_symbol_size) {
-        memcpy((void*)rxF_ext, (void*)&rxF[start_re], nb_re_pusch*sizeof(c16_t));
+      if (start_re + nb_re_pssch <= frame_parms->ofdm_symbol_size) {
+        memcpy((void *)rxF_ext, (void *)&rxF[start_re], nb_re_pssch * sizeof(c16_t));
       } else {
         int neg_length = frame_parms->ofdm_symbol_size-start_re;
-        int pos_length = nb_re_pusch-neg_length;
+        int pos_length = nb_re_pssch - neg_length;
         memcpy((void*)rxF_ext, (void*)&rxF[start_re], neg_length*sizeof(c16_t));
         memcpy((void*)&rxF_ext[neg_length], (void*)rxF, pos_length*sizeof(c16_t));
       }
 
       for (aatx = 0; aatx < nrOfLayers; aatx++) {
-        ul_ch0 = (c16_t*)&pusch_vars->ul_ch_estimates[aatx*frame_parms->nb_antennas_rx + aarx][dmrs_symbol*frame_parms->ofdm_symbol_size]; // update channel estimates if new dmrs symbol are available
+        ul_ch0 = (c16_t *)&pssch_vars->ch_estimates[aatx * frame_parms->nb_antennas_rx + aarx]
+                                                   [dmrs_symbol * frame_parms->ofdm_symbol_size]; // update channel estimates if new
+                                                                                                  // dmrs symbol are available
         ul_ch0_ext = &chF_ext[aatx*frame_parms->nb_antennas_rx + aarx][0];
-        memcpy((void*)ul_ch0_ext, (void*)ul_ch0,nb_re_pusch*sizeof(c16_t));
+        memcpy((void *)ul_ch0_ext, (void *)ul_ch0, nb_re_pssch * sizeof(c16_t));
       }
     } else {
 
       for (aatx = 0; aatx < nrOfLayers; aatx++) {
-        ul_ch0 = (c16_t*)&pusch_vars->ul_ch_estimates[aatx*frame_parms->nb_antennas_rx + aarx][dmrs_symbol*frame_parms->ofdm_symbol_size]; // update channel estimates if new dmrs symbol are available
+        ul_ch0 = (c16_t *)&pssch_vars->ch_estimates[aatx * frame_parms->nb_antennas_rx + aarx]
+                                                   [dmrs_symbol * frame_parms->ofdm_symbol_size]; // update channel estimates if new
+                                                                                                  // dmrs symbol are available
         ul_ch0_ext = &chF_ext[aatx*frame_parms->nb_antennas_rx + aarx][0];
 
         rxF_ext_index = 0;
         ul_ch0_ext_index = 0;
         ul_ch0_index = 0;
-        for (re = 0; re < nb_re_pusch; re++) {
+        for (re = 0; re < nb_re_pssch; re++) {
           uint16_t k = start_re + re;
           is_data_re = allowed_xlsch_re_in_dmrs_symbol(k, start_re, frame_parms->ofdm_symbol_size, num_dmrs_cdm_grps_no_data, dmrs_config_type);
 
@@ -138,7 +141,14 @@ void nr_slsch_scale_channel(int buffer_length,
   }
   simde__m128i ch_amp128 = simde_mm_set1_epi16(ch_amp); // Q3.13
   const simde__m128i b128 = simde_mm_cvtsi32_si128(b);
-  LOG_D(PHY, "Scaling PUSCH Chest in OFDM symbol %d by %d, pilots %d nb_rb %d NCP %d symbol %d\n", symbol, ch_amp, is_dmrs_symbol, nb_rb, frame_parms->Ncp, symbol);
+  LOG_D(PHY,
+        "Scaling PSSCH Chest in OFDM symbol %d by %d, pilots %d nb_rb %d NCP %d symbol %d\n",
+        symbol,
+        ch_amp,
+        is_dmrs_symbol,
+        nb_rb,
+        frame_parms->Ncp,
+        symbol);
 
   uint32_t nb_rb_0 = len / 12 + ((len % 12) ? 1 : 0);
   for (int aatx = 0; aatx < nrOfLayers; aatx++) {
@@ -217,10 +227,10 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
 {
 
   uint8_t aarx, aatx;
-  uint32_t nb_re_pusch, bwp_start_subcarrier;
+  uint32_t nb_re_pssch, bwp_start_subcarrier;
   int avgs = 0;
 
-  NR_DL_FRAME_PARMS *frame_parms = &ue->SL_UE_PHY_PARAMS.sl_frame_params;
+  NR_DL_FRAME_PARMS *frame_parms = &ue->sl->phy.sl_frame_params;
   sl_nr_rx_config_pssch_sci_pdu_t *pssch_pdu = &phy_data->nr_sl_pssch_sci_pdu;
   uint32_t nrOfLayers = pssch_pdu->num_layers;
   uint32_t rb_start = pssch_pdu->startrb;
@@ -276,15 +286,15 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
                            pssch_pdu->num_layers);
 
   int avg[frame_parms->nb_antennas_rx*nrOfLayers];
-  NR_gNB_PUSCH *pusch_vars = &ue->pssch_vars[pssch_id];
+  nr_pssch_rx_t *pssch_vars = &ue->sl->pssch_vars[pssch_id];
   int dmrs_symbol = INVALID_VALUE;
   int cl_done = 0;
 
   // rxdataF is FFT shifted by nr_slot_fep(), see nr_pssch_extract_rbs()
   bwp_start_subcarrier = ((rb_start + bwp_start) * NR_NB_SC_PER_RB) % frame_parms->ofdm_symbol_size;
-  LOG_D(PHY, "pusch %d.%d : bwp_start_subcarrier %d, rb_start %d\n", frame, slot, bwp_start_subcarrier, rb_start);
-  LOG_D(PHY,"pusch %d.%d : ul_dmrs_symb_pos %x\n",frame,slot,ul_dmrs_symb_pos);
-  LOG_D(PHY,"ulsch RX %x : start_rb %d nb_rb %d Nl %d Tpmi %d bwp_start %d start_sc %d start_symbol %d num_symbols %d cdmgrpsnodata %d num_dmrs %d dmrs_ports %d\n",
+  LOG_D(PHY, "pssch %d.%d : bwp_start_subcarrier %d, rb_start %d\n", frame, slot, bwp_start_subcarrier, rb_start);
+  LOG_D(PHY,"pssch %d.%d : ul_dmrs_symb_pos %x\n",frame,slot,ul_dmrs_symb_pos);
+  LOG_D(PHY,"slsch RX %x : start_rb %d nb_rb %d Nl %d Tpmi %d bwp_start %d start_sc %d start_symbol %d num_symbols %d cdmgrpsnodata %d num_dmrs %d dmrs_ports %d\n",
           rnti,rb_start,rb_size,
           nrOfLayers,0,bwp_start,0,start_symbol_index,nr_of_symbols,
           num_dmrs_cdm_grps_no_data,ul_dmrs_symb_pos,dmrs_ports);
@@ -330,20 +340,20 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
        */
       for (aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++) {
         if (symbol == dmrs_symbol) {
-          pusch_vars->ulsch_power[aarx] = 0;
-          pusch_vars->ulsch_noise_power[aarx] = 0;
+          pssch_vars->pssch_power[aarx] = 0;
+          pssch_vars->pssch_noise_power[aarx] = 0;
         }
         for (aatx = 0; aatx < nrOfLayers; aatx++) {
-          pusch_vars->ulsch_power[aarx] += signal_energy_nodc(
-              (c16_t *)&pusch_vars->ul_ch_estimates[aatx * frame_parms->nb_antennas_rx + aarx][symbol * frame_parms->ofdm_symbol_size],
+          pssch_vars->pssch_power[aarx] += signal_energy_nodc(
+              (c16_t *)&pssch_vars->ch_estimates[aatx * frame_parms->nb_antennas_rx + aarx][symbol * frame_parms->ofdm_symbol_size],
               rb_size * NR_NB_SC_PER_RB);
         }
-        pusch_vars->ulsch_noise_power[aarx] += nvar_symbol / nrOfLayers;
+        pssch_vars->pssch_noise_power[aarx] += nvar_symbol / nrOfLayers;
         LOG_D(NR_PHY,
-              "aa %d, symbol %d, rb_start %d, rb_size %d: ulsch_power %d, ulsch_noise_power %d\n",
+              "aa %d, symbol %d, rb_start %d, rb_size %d: pssch_power %d, pssch_noise_power %d\n",
               aarx, symbol, rb_start, rb_size,
-              pusch_vars->ulsch_power[aarx],
-              pusch_vars->ulsch_noise_power[aarx]);
+              pssch_vars->pssch_power[aarx],
+              pssch_vars->pssch_noise_power[aarx]);
       }
     }
   }
@@ -410,27 +420,27 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
       if (dmrs_config_type == 0) {
         // if no data in dmrs cdm group is 1 only even REs have no data
         // if no data in dmrs cdm group is 2 both odd and even REs have no data
-        nb_re_pusch = rb_size *(12 - (num_dmrs_cdm_grps_no_data*6));
+        nb_re_pssch = rb_size * (12 - (num_dmrs_cdm_grps_no_data * 6));
       }
       else {
-        nb_re_pusch = rb_size *(12 - (num_dmrs_cdm_grps_no_data*4));
+        nb_re_pssch = rb_size * (12 - (num_dmrs_cdm_grps_no_data * 4));
       }
     } 
     else {
-      nb_re_pusch = rb_size * NR_NB_SC_PER_RB;
+      nb_re_pssch = rb_size * NR_NB_SC_PER_RB;
     }
 
-    pusch_vars->ul_valid_re_per_slot[symbol] = nb_re_pusch;
-    int buffer_length = ceil_mod(pusch_vars->ul_valid_re_per_slot[symbol] , 16);
+    pssch_vars->valid_re_per_slot[symbol] = nb_re_pssch;
+    int buffer_length = ceil_mod(pssch_vars->valid_re_per_slot[symbol], 16);
     int16_t llrss[nrOfLayers][ceil_mod(buffer_length * qam_mod_order, 64)];
 
-    LOG_D(PHY, "symbol %d: nb_re_pusch %d, DMRS symbl used for Chest :%d \n", symbol, nb_re_pusch, dmrs_symbol);
+    LOG_D(PHY, "symbol %d: nb_re_pssch %d, DMRS symbl used for Chest :%d \n", symbol, nb_re_pssch, dmrs_symbol);
     //----------------------------------------------------------
     //--------------------- RBs extraction ---------------------
     //----------------------------------------------------------
-    if (nb_re_pusch > 0) {
-      LOG_D(NR_PHY,"extract RBs : frame   %d, slot %d symbol %d nb_re_pusch %d\n", frame,slot,symbol, nb_re_pusch);
-      nr_pssch_extract_rbs(rxFSz, rxdataF, ext_buffer_length, rxFext,chFext,pusch_vars, slot, symbol, dmrs_symbol, dmrs_symbol_flag, bwp_start, rb_start, rb_size, nrOfLayers, num_dmrs_cdm_grps_no_data, dmrs_config_type, frame_parms);
+    if (nb_re_pssch > 0) {
+      LOG_D(NR_PHY,"extract RBs : frame   %d, slot %d symbol %d nb_re_pssch %d\n", frame,slot,symbol, nb_re_pssch);
+      nr_pssch_extract_rbs(rxFSz, rxdataF, ext_buffer_length, rxFext,chFext,pssch_vars, slot, symbol, dmrs_symbol, dmrs_symbol_flag, bwp_start, rb_start, rb_size, nrOfLayers, num_dmrs_cdm_grps_no_data, dmrs_config_type, frame_parms);
 
       //----------------------------------------------------------
       //--------------------- Channel Scaling --------------------
@@ -441,7 +451,7 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
                              symbol,
                              dmrs_symbol_flag,
 			     nrOfLayers,
-                             nb_re_pusch,
+                             nb_re_pssch,
                              rb_size,
                              shift_ch_ext);
 
@@ -451,7 +461,7 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
                                frame_parms,
                                avg,
                                symbol,
-                               nb_re_pusch,
+                               nb_re_pssch,
                                nrOfLayers,
                                rb_size);
 
@@ -461,9 +471,9 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
           for (aarx=0;aarx<frame_parms->nb_antennas_rx;aarx++)
             avgs = cmax(avgs,avg[aatx*frame_parms->nb_antennas_rx+aarx]);
 
-        pusch_vars->log2_maxh = (log2_approx(avgs) >> 1) + ad_shift;
-        if (pusch_vars->log2_maxh < 0) {
-          pusch_vars->log2_maxh = 0;
+        pssch_vars->log2_maxh = (log2_approx(avgs) >> 1) + ad_shift;
+        if (pssch_vars->log2_maxh < 0) {
+          pssch_vars->log2_maxh = 0;
         }
         cl_done = 1;
       }
@@ -484,45 +494,45 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
                               rxF_ch_maga,
                               rxF_ch_magb,
                               rxF_ch_magc,
-                              pusch_vars->rxdataF_comp,
+                              pssch_vars->rxdataF_comp,
                               nrOfLayers > 1 ? rho : NULL,
                               (c16_t){.r = INT16_MAX},
                               qam_orders,
                               symbol,
-                              pusch_vars->log2_maxh);
+                              pssch_vars->log2_maxh);
 
       /*---------------------------------------------------------------------------------------------------- */
       /*--------------------  LLRs computation  -------------------------------------------------------------*/
       /*-----------------------------------------------------------------------------------------------------*/
       int sci1_offset=0;
       if (symbol <= pssch_pdu->pscch_numsym) { 
-        pusch_vars->ul_valid_re_per_slot[symbol] -= sci1_re_per_symb;
+        pssch_vars->valid_re_per_slot[symbol] -= sci1_re_per_symb;
         sci1_offset=sci1_re_per_symb;
       }
       AssertFatal(nrOfLayers == 1, "Only 1 SL layer for now\n");
       if (sci2_left>0){
-          LOG_D(NR_PHY, "valid_re_per_slot[%d] %d\n", symbol, pusch_vars->ul_valid_re_per_slot[symbol]);
-          int available_sci2_res_in_symb = pusch_vars->ul_valid_re_per_slot[symbol];
+          LOG_D(NR_PHY, "valid_re_per_slot[%d] %d\n", symbol, pssch_vars->valid_re_per_slot[symbol]);
+          int available_sci2_res_in_symb = pssch_vars->valid_re_per_slot[symbol];
 	  int slsch_res_in_symbol;
 	  LOG_D(NR_PHY,"available_sci2_res_in_symb[%d] %d (sci1_re %d)\n",symbol,available_sci2_res_in_symb,sci1_re_per_symb);
 	  int sci2_cnt_prev = sci2_cnt;
 	  if (available_sci2_res_in_symb < sci2_left) {
 	     sci2_cnt += available_sci2_res_in_symb; // take all of the PSSCH REs for SCI2
-	     memcpy(&sci2_llrs[2*sci2_cnt_prev],&pusch_vars->rxdataF_comp[0][(symbol * (off + rb_size * NR_NB_SC_PER_RB))+sci1_offset],
+	     memcpy(&sci2_llrs[2*sci2_cnt_prev],&pssch_vars->rxdataF_comp[0][(symbol * (off + rb_size * NR_NB_SC_PER_RB))+sci1_offset],
 	                       available_sci2_res_in_symb*sizeof(int32_t));
              sci2_left-= available_sci2_res_in_symb;
 	     LOG_D(NR_PHY,"SCI2 taking all available REs. sci2_left %d\n",sci2_left);
-	     pusch_vars->ul_valid_re_per_slot[symbol] = 0;
+	     pssch_vars->valid_re_per_slot[symbol] = 0;
 	     sci2_cnt_thissymb=available_sci2_res_in_symb;
 	  }
 	  else { // we finish SCI2 off here
       // No SCI-1 RE offset is present after the PSCCH symbols.
       memcpy(&sci2_llrs[2 * sci2_cnt_prev],
-             &pusch_vars->rxdataF_comp[0][(symbol * (off + rb_size * NR_NB_SC_PER_RB)) + sci1_offset],
+             &pssch_vars->rxdataF_comp[0][(symbol * (off + rb_size * NR_NB_SC_PER_RB)) + sci1_offset],
 			         sci2_left*sizeof(int32_t));
 	       slsch_res_in_symbol=available_sci2_res_in_symb-sci2_left;
 	       LOG_D(NR_PHY, "SCI2 taking %d REs, SLSCH taking %d\n", sci2_left, slsch_res_in_symbol);
-	       pusch_vars->ul_valid_re_per_slot[symbol]=slsch_res_in_symbol;
+	       pssch_vars->valid_re_per_slot[symbol]=slsch_res_in_symbol;
 	       sci2_cnt_thissymb=sci2_left;
                sci2_left=0;
 	       //unscramble the SCI2 payload
@@ -566,7 +576,7 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
             sci2_re * 2,
             (unsigned long long)sci_estimation[0]);
       if (crc == 0) {
-        ue->SL_UE_PHY_PARAMS.pssch.rx_sci2_ok++;
+        ue->sl->phy.pssch.rx_sci2_ok++;
 	       sl_nr_sci_indication_t sci_ind={0}; 
                sci_ind.sfn = frame;
                sci_ind.slot = slot;
@@ -593,18 +603,18 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
 	       ue->if_inst->sl_indication(&sl_indication);
 	       LOG_D(NR_PHY,"Returning from SCI2 SL indication\n");
          } else {
-           ue->SL_UE_PHY_PARAMS.pssch.rx_sci2_errors++;
+           ue->sl->phy.pssch.rx_sci2_errors++;
          }
 	  } //sci2_res_in_symbol
       } // (sci2 REs to handle)	
-      LOG_D(NR_PHY, "symbol %d: PSSCH REs %d (sci1 %d,sci2 %d)\n", symbol, pusch_vars->ul_valid_re_per_slot[symbol], sci1_offset, sci2_cnt_thissymb);
+      LOG_D(NR_PHY, "symbol %d: PSSCH REs %d (sci1 %d,sci2 %d)\n", symbol, pssch_vars->valid_re_per_slot[symbol], sci1_offset, sci2_cnt_thissymb);
       for (aatx=0; aatx < nrOfLayers; aatx++) {
         if ((sci1_offset > 0 || sci2_cnt_thissymb > 0) && (qam_mod_order > 2)) {
           const int reserved_re = sci1_offset + sci2_cnt_thissymb;
-          const int data_re = pusch_vars->ul_valid_re_per_slot[symbol];
+          const int data_re = pssch_vars->valid_re_per_slot[symbol];
           const int comp_index = aatx * frame_parms->nb_antennas_rx;
           memcpy(data_symbols,
-                 &pusch_vars->rxdataF_comp[comp_index][symbol * ext_buffer_length + reserved_re],
+                 &pssch_vars->rxdataF_comp[comp_index][symbol * ext_buffer_length + reserved_re],
                  data_re * sizeof(*data_symbols));
           memcpy(data_maga, &rxF_ch_maga[aatx][reserved_re], data_re * sizeof(*data_maga));
           memcpy(data_magb, &rxF_ch_magb[aatx][reserved_re], data_re * sizeof(*data_magb));
@@ -612,12 +622,12 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
           nr_compute_llr(data_symbols, data_maga, data_magb, data_magc, llrss[aatx], data_re, symbol, qam_mod_order);
         } else {
           const int comp_index = aatx * frame_parms->nb_antennas_rx;
-          nr_compute_llr(&pusch_vars->rxdataF_comp[comp_index][symbol * ext_buffer_length + sci1_offset + sci2_cnt_thissymb],
+          nr_compute_llr(&pssch_vars->rxdataF_comp[comp_index][symbol * ext_buffer_length + sci1_offset + sci2_cnt_thissymb],
                          rxF_ch_maga[aatx],
                          rxF_ch_magb[aatx],
                          rxF_ch_magc[aatx],
                          llrss[aatx],
-                                pusch_vars->ul_valid_re_per_slot[symbol],
+                                pssch_vars->valid_re_per_slot[symbol],
                                 symbol,
                                 qam_mod_order);
         }
@@ -630,10 +640,10 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
 	// Do unscrambling here
       int16_t *llr16 = (int16_t*)&llrs[rxdataF_ext_offset * qam_mod_order * nrOfLayers];
       int16_t *s = scramblingSequence + rxdataF_ext_offset * qam_mod_order * nrOfLayers;
-      const int end = pusch_vars->ul_valid_re_per_slot[symbol] * qam_mod_order * nrOfLayers;
+      const int end = pssch_vars->valid_re_per_slot[symbol] * qam_mod_order * nrOfLayers;
       for (int i = 0; i < end; i++)
         llr16[i] = llrss[0][i] * s[i];
-      rxdataF_ext_offset += pusch_vars->ul_valid_re_per_slot[symbol];
-    } // nb_re_pusch > 0
+      rxdataF_ext_offset += pssch_vars->valid_re_per_slot[symbol];
+    } // nb_re_pssch > 0
   } // symbol loop
 }

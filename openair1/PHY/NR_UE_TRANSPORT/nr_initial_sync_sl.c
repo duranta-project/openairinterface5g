@@ -19,9 +19,9 @@
 
 static int sl_nr_pss_correlation(PHY_VARS_NR_UE *UE, int length, c16_t **rxdata)
 {
-  sl_nr_ue_phy_params_t *sl_ue = &UE->SL_UE_PHY_PARAMS;
+  sl_nr_ue_phy_params_t *sl_ue = &UE->sl->phy;
   SL_NR_SYNC_PARAMS_t *sync_params = &sl_ue->sync_params;
-  NR_DL_FRAME_PARMS *sl_fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
+  NR_DL_FRAME_PARMS *sl_fp = &UE->sl->phy.sl_frame_params;
   c16_t **pss_for_correlation = (c16_t **)sl_ue->init_params.sl_pss_for_correlation;
 
   int maxval = 0;
@@ -115,12 +115,12 @@ static int sl_nr_pss_correlation(PHY_VARS_NR_UE *UE, int length, c16_t **rxdata)
 static void sl_nr_extract_sss(PHY_VARS_NR_UE *ue,
                               int32_t *tot_metric,
                               uint8_t *phase_max,
-                              c16_t rxdataF[][ue->SL_UE_PHY_PARAMS.sl_frame_params.samples_per_slot_wCP])
+                              c16_t rxdataF[][ue->sl->phy.sl_frame_params.samples_per_slot_wCP])
 {
   c16_t pss_ext[SL_NR_MAX_RX_ANTENNA][SL_NR_NUM_PSS_SYMBOLS][SL_NR_PSS_SEQUENCE_LENGTH];
   c16_t sss_ext[SL_NR_MAX_RX_ANTENNA][SL_NR_NUM_SSS_SYMBOLS][SL_NR_PSS_SEQUENCE_LENGTH];
-  uint8_t Nid2 = ue->SL_UE_PHY_PARAMS.sync_params.N_sl_id2;
-  NR_DL_FRAME_PARMS *sl_fp = &ue->SL_UE_PHY_PARAMS.sl_frame_params;
+  uint8_t Nid2 = ue->sl->phy.sync_params.N_sl_id2;
+  NR_DL_FRAME_PARMS *sl_fp = &ue->sl->phy.sl_frame_params;
   int16_t *d;
   uint16_t Nid1 = 0;
   c16_t *rxF_ext;
@@ -153,7 +153,7 @@ static void sl_nr_extract_sss(PHY_VARS_NR_UE *ue,
 
     // get conjugated channel estimate from PSS, H* = R* \cdot PSS
     // and do channel estimation and compensation based on PSS
-    int16_t *pss = ue->SL_UE_PHY_PARAMS.init_params.sl_pss_for_sync[Nid2];
+    int16_t *pss = ue->sl->phy.init_params.sl_pss_for_sync[Nid2];
     c16_t *pss_ext2, *sss_ext2;
 
     // 2 Symbols each for PSS and SSS
@@ -200,7 +200,7 @@ static void sl_nr_extract_sss(PHY_VARS_NR_UE *ue,
 
       int32_t metric = 0, metric_re = 0;
       const c64_t rot = (c64_t){round(cos(M_PI / 3 / 15 * (phase)) * 32767), round(sin(M_PI / 3 / 15 * (phase)) * 32767)};
-      d = (int16_t *)&ue->SL_UE_PHY_PARAMS.init_params.sl_sss_for_sync[Nid2 * SL_NR_NUM_IDs_IN_SSS + id1];
+      d = (int16_t *)&ue->sl->phy.init_params.sl_sss_for_sync[Nid2 * SL_NR_NUM_IDs_IN_SSS + id1];
 
       // This is the inner product using one particular value of each unknown parameter
       for (int i = 0; i < SL_NR_SSS_SEQUENCE_LENGTH; i++) {
@@ -227,21 +227,20 @@ static void sl_nr_extract_sss(PHY_VARS_NR_UE *ue,
     }
   }
 
-  ue->SL_UE_PHY_PARAMS.sync_params.N_sl_id1 = Nid1;
-  ue->SL_UE_PHY_PARAMS.sync_params.N_sl_id =
-      ue->SL_UE_PHY_PARAMS.sync_params.N_sl_id1 + SL_NR_NUM_IDs_IN_SSS * ue->SL_UE_PHY_PARAMS.sync_params.N_sl_id2;
+  ue->sl->phy.sync_params.N_sl_id1 = Nid1;
+  ue->sl->phy.sync_params.N_sl_id = ue->sl->phy.sync_params.N_sl_id1 + SL_NR_NUM_IDs_IN_SSS * ue->sl->phy.sync_params.N_sl_id2;
   LOG_I(PHY,
         "UE[%d]NR-SL SLSS SEARCH: SSS Processing over. id2 from SSS:%d, id1 from PSS:%d, SLSS id:%d\n",
         ue->Mod_id,
-        ue->SL_UE_PHY_PARAMS.sync_params.N_sl_id1,
-        ue->SL_UE_PHY_PARAMS.sync_params.N_sl_id2,
-        ue->SL_UE_PHY_PARAMS.sync_params.N_sl_id);
+        ue->sl->phy.sync_params.N_sl_id1,
+        ue->sl->phy.sync_params.N_sl_id2,
+        ue->sl->phy.sync_params.N_sl_id);
 
 #ifdef SL_DEBUG
 #define SSS_METRIC_FLOOR_NR_SL (30000)
   if (*tot_metric > SSS_METRIC_FLOOR_NR_SL) {
-    Nid2 = ue->SL_UE_PHY_PARAMS.sync_params.N_sl_id2;
-    Nid1 = ue->SL_UE_PHY_PARAMS.sync_params.N_sl_id1;
+    Nid2 = ue->sl->phy.sync_params.N_sl_id2;
+    Nid1 = ue->sl->phy.sync_params.N_sl_id1;
     printf("Nid2 %d Nid1 %d tot_metric %d, phase_max %d \n", Nid2, Nid1, *tot_metric, *phase_max);
   }
 #endif
@@ -254,9 +253,9 @@ static void sl_nr_extract_sss(PHY_VARS_NR_UE *ue,
 // Hence 16 frames worth of samples needs to be correlated to find the PSS.
 nr_initial_sync_t sl_nr_slss_search(PHY_VARS_NR_UE *UE, UE_nr_rxtx_proc_t *proc, int num_frames, int input_sz, c16_t **input)
 {
-  sl_nr_ue_phy_params_t *sl_ue = &UE->SL_UE_PHY_PARAMS;
+  sl_nr_ue_phy_params_t *sl_ue = &UE->sl->phy;
   SL_NR_SYNC_PARAMS_t *sync_params = &sl_ue->sync_params;
-  NR_DL_FRAME_PARMS *sl_fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
+  NR_DL_FRAME_PARMS *sl_fp = &UE->sl->phy.sl_frame_params;
 
   int32_t sync_pos = -1; // sync_pos_frame = -1;
   int32_t metric_tdd_ncp = 0;
@@ -355,7 +354,7 @@ nr_initial_sync_t sl_nr_slss_search(PHY_VARS_NR_UE *UE, UE_nr_rxtx_proc_t *proc,
         }
       }
 
-      NR_DL_FRAME_PARMS *frame_parms = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
+      NR_DL_FRAME_PARMS *frame_parms = &UE->sl->phy.sl_frame_params;
       const uint32_t rxdataF_sz = frame_parms->samples_per_slot_wCP;
       __attribute__((aligned(32))) c16_t rxdataF[frame_parms->nb_antennas_rx][rxdataF_sz];
 
@@ -373,7 +372,7 @@ nr_initial_sync_t sl_nr_slss_search(PHY_VARS_NR_UE *UE, UE_nr_rxtx_proc_t *proc,
       sl_nr_extract_sss(UE, &metric_tdd_ncp, &phase_tdd_ncp, rxdataF);
 
       // save detected cell id to psbch
-      rx_slss_id = UE->SL_UE_PHY_PARAMS.sync_params.N_sl_id;
+      rx_slss_id = UE->sl->phy.sync_params.N_sl_id;
 
       uint8_t decoded_output[4];
 
@@ -386,7 +385,7 @@ nr_initial_sync_t sl_nr_slss_search(PHY_VARS_NR_UE *UE, UE_nr_rxtx_proc_t *proc,
                  &rxdataF[aarx][symbol * frame_parms->ofdm_symbol_size],
                  sizeof(c16_t) * frame_parms->ofdm_symbol_size);
           nr_pbch_channel_estimation(frame_parms,
-                                     &UE->SL_UE_PHY_PARAMS,
+                                     &UE->sl->phy,
                                      dl_ch_estimates[aarx],
                                      proc,
                                      symbol,

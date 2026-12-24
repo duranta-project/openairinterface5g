@@ -225,7 +225,7 @@ void handle_nr_ue_sl_psfch(module_id_t mod_id,
     if (result->ack_nack < 0)
       UE->mac_sl_stats.slsch_DTX++;
 
-    /* nr_ue_decode_pucch0() uses 0 for ACK and 1 for NACK.  A negative
+    /* nr_ue_decode_psfch0() uses 0 for ACK and 1 for NACK.  A negative
      * decoder result is DTX/invalid and follows the NACK retransmission path. */
     if (result->ack_nack == 0) {
       UE->mac_sl_stats.cumul_round[harq->round]++;
