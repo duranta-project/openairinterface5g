@@ -228,8 +228,7 @@ static void sl_nr_extract_sss(PHY_VARS_NR_UE *ue,
   }
 
   ue->sl->phy.sync_params.N_sl_id1 = Nid1;
-  ue->sl->phy.sync_params.N_sl_id =
-      ue->sl->phy.sync_params.N_sl_id1 + SL_NR_NUM_IDs_IN_SSS * ue->sl->phy.sync_params.N_sl_id2;
+  ue->sl->phy.sync_params.N_sl_id = ue->sl->phy.sync_params.N_sl_id1 + SL_NR_NUM_IDs_IN_SSS * ue->sl->phy.sync_params.N_sl_id2;
   LOG_I(PHY,
         "UE[%d]NR-SL SLSS SEARCH: SSS Processing over. id2 from SSS:%d, id1 from PSS:%d, SLSS id:%d\n",
         ue->Mod_id,
