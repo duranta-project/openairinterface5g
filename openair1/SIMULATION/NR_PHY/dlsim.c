@@ -343,6 +343,26 @@ static void configure_csirs_for_dlsim_ue(NR_UE_MAC_INST_t *UE_mac,
   nzpcsi->periodicityAndOffset->choice.slots320 = (frame * slots_per_frame + slot) % 320;
   asn1cSeqAdd(&csi_MeasConfig->nzp_CSI_RS_ResourceToAddModList->list, nzpcsi);
   UE_mac->sc_info.csi_MeasConfig = csi_MeasConfig;
+
+  // resource set and resource config to associate the CSI-RS resource with the current BWP
+  csi_MeasConfig->nzp_CSI_RS_ResourceSetToAddModList = calloc(1, sizeof(*csi_MeasConfig->nzp_CSI_RS_ResourceSetToAddModList));
+  NR_NZP_CSI_RS_ResourceSet_t *nzpcsi_set = calloc(1, sizeof(*nzpcsi_set));
+  nzpcsi_set->nzp_CSI_ResourceSetId = 0;
+  asn1cSequenceAdd(nzpcsi_set->nzp_CSI_RS_Resources.list, NR_NZP_CSI_RS_ResourceId_t, res_id);
+  *res_id = nzpcsi->nzp_CSI_RS_ResourceId;
+  asn1cSeqAdd(&csi_MeasConfig->nzp_CSI_RS_ResourceSetToAddModList->list, nzpcsi_set);
+
+  csi_MeasConfig->csi_ResourceConfigToAddModList = calloc(1, sizeof(*csi_MeasConfig->csi_ResourceConfigToAddModList));
+  NR_CSI_ResourceConfig_t *csires = calloc(1, sizeof(*csires));
+  csires->csi_ResourceConfigId = 0;
+  csires->bwp_Id = UE_mac->current_DL_BWP->bwp_id;
+  csires->resourceType = NR_CSI_ResourceConfig__resourceType_periodic;
+  csires->csi_RS_ResourceSetList.present = NR_CSI_ResourceConfig__csi_RS_ResourceSetList_PR_nzp_CSI_RS_SSB;
+  asn1cCalloc(csires->csi_RS_ResourceSetList.choice.nzp_CSI_RS_SSB, nzp_ssb);
+  asn1cCalloc(nzp_ssb->nzp_CSI_RS_ResourceSetList, set_list);
+  asn1cSequenceAdd(set_list->list, NR_NZP_CSI_RS_ResourceSetId_t, set_id);
+  *set_id = nzpcsi_set->nzp_CSI_ResourceSetId;
+  asn1cSeqAdd(&csi_MeasConfig->csi_ResourceConfigToAddModList->list, csires);
 }
 
 configmodule_interface_t *uniqCfg = NULL;

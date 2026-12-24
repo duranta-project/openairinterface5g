@@ -204,6 +204,7 @@ static void configure_ratematching_csi(fapi_nr_dl_config_dlsch_pdu_rel15_t *dlsc
                                        int slot,
                                        int mu,
                                        int slots_per_frame,
+                                       int bwp_id,
                                        const NR_PDSCH_Config_t *pdsch_config,
                                        NR_CSI_MeasConfig_t *csi_MeasConfig)
 {
@@ -212,11 +213,11 @@ static void configure_ratematching_csi(fapi_nr_dl_config_dlsch_pdu_rel15_t *dlsc
     return;
 
   if (pdsch_config && pdsch_config->zp_CSI_RS_ResourceToAddModList) {
-    bool found = false;
     const NR_SetupRelease_ZP_CSI_RS_ResourceSet_t *zp_set = pdsch_config->p_ZP_CSI_RS_ResourceSet;
     AssertFatal(zp_set && zp_set->choice.setup, "Only periodic ZP resource set is implemented\n");
     const NR_ZP_CSI_RS_Resource_t *zp_res = NULL;
     for (int j = 0; j < zp_set->choice.setup->zp_CSI_RS_ResourceIdList.list.count; j++) {
+      bool found = false;
       for (int i = 0; i < pdsch_config->zp_CSI_RS_ResourceToAddModList->list.count; i++) {
         zp_res = pdsch_config->zp_CSI_RS_ResourceToAddModList->list.array[i];
         NR_ZP_CSI_RS_ResourceId_t id = zp_res->zp_CSI_RS_ResourceId;
@@ -244,6 +245,10 @@ static void configure_ratematching_csi(fapi_nr_dl_config_dlsch_pdu_rel15_t *dlsc
   if (csi_MeasConfig && csi_MeasConfig->nzp_CSI_RS_ResourceToAddModList) {
     for (int i = 0; i < csi_MeasConfig->nzp_CSI_RS_ResourceToAddModList->list.count; i++) {
       NR_NZP_CSI_RS_Resource_t *nzp_res = csi_MeasConfig->nzp_CSI_RS_ResourceToAddModList->list.array[i];
+      // check CSI-ResourceConfig for NZP CSI-RS resource BWP consistency with current BWP
+      bool is_last_res = false;
+      if (find_CSI_resourceconfig(csi_MeasConfig, bwp_id, nzp_res->nzp_CSI_RS_ResourceId, &is_last_res) < 0)
+        continue;
       if (nzp_res->periodicityAndOffset) {
         int period, offset;
         csi_period_offset(NULL, nzp_res->periodicityAndOffset, &period, &offset);
@@ -1004,6 +1009,7 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
                              slot,
                              dlsch_pdu->SubcarrierSpacing,
                              slots_frame,
+                             current_DL_BWP ? current_DL_BWP->bwp_id : 0,
                              pdsch_config,
                              mac->sc_info.csi_MeasConfig);
 
@@ -1348,6 +1354,7 @@ static int nr_ue_process_dci_dl_11(NR_UE_MAC_INST_t *mac,
                              slot,
                              current_DL_BWP->scs,
                              slots_frame,
+                             current_DL_BWP->bwp_id,
                              pdsch_Config,
                              mac->sc_info.csi_MeasConfig);
 
