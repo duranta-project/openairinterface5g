@@ -515,10 +515,9 @@ void nr_ue_csi_im_procedures(PHY_VARS_NR_UE *ue,
 bool nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
                              const UE_nr_rxtx_proc_t *proc,
                              const c16_t rxdataF[][ue->frame_parms.samples_per_slot_wCP],
-                             fapi_nr_dl_config_csirs_pdu_rel15_t *csirs_config_pdu,
+                             const fapi_nr_dl_config_csirs_pdu_rel15_t *csirs_config_pdu,
                              c16_t trs_estimates[][1][ue->frame_parms.ofdm_symbol_size],
-                             const int res_idx,
-                             const int trs_sym0)
+                             nr_ue_trs_state_t *trs)
 {
 
 #ifdef NR_CSIRS_DEBUG
@@ -540,6 +539,22 @@ bool nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
 
   if(csirs_config_pdu->csi_type == 2) {
     LOG_E(NR_PHY, "Handling of ZP CSI-RS not handled yet at PHY\n");
+    return false;
+  }
+
+  const bool is_trs = csirs_config_pdu->csi_type == 0;
+  const bool first_trs = is_trs && !trs->first;
+  const bool do_trs_est = is_trs && trs->first;
+  if (first_trs)
+    trs->first = csirs_config_pdu;
+  // The saved estimate has one port and TRS processing requires row 1 (TS 38.211 Table 7.4.1.5.3-1).
+  if (is_trs && (csirs_config_pdu->row != 1 || csirs_config_pdu->freq_density != 3 || csirs_config_pdu->cdm_type != 0
+                 || csirs_config_pdu->measurement_bitmap != 0)) {
+    LOG_W(NR_PHY, "Unsupported tracking CSI-RS configuration\n");
+    return false;
+  }
+  if (do_trs_est && (!trs->estimates_valid || trs->first->symb_l0 == csirs_config_pdu->symb_l0)) {
+    LOG_W(NR_PHY, "Skipping tracking CSI-RS without a valid estimate from a different symbol\n");
     return false;
   }
 
@@ -568,32 +583,40 @@ bool nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
   if (noise_samples < 0)
     return false;
 
-  int trs_cfo = 0;
-  const bool do_trs_est = (csirs_config_pdu->csi_type == 0) && (res_idx == 1);
-  if (csirs_config_pdu->csi_type == 0) {
-    // the first TRS resource stays in trs_estimates, the CFO is estimated at the second
+  if (is_trs) {
     c16_t trs_ls_estimate[frame_parms->nb_antennas_rx][1][frame_parms->ofdm_symbol_size];
     c16_t trs_freq_estimate[frame_parms->nb_antennas_rx][1][frame_parms->ofdm_symbol_size];
     nr_trs_channel_estimation(frame_parms,
                               csirs_config_pdu,
                               &csi_rs,
                               rxdataF,
-                              res_idx == 0 ? trs_estimates : trs_ls_estimate,
+                              first_trs ? trs_estimates : trs_ls_estimate,
                               trs_freq_estimate);
-    if (do_trs_est) {
-      start_meas_nr_ue_phy(ue, TRS_PROCESSING);
-      nr_ue_trs_processing(ue,
-                           trs_estimates,
-                           trs_ls_estimate,
-                           trs_freq_estimate,
-                           csirs_config_pdu,
-                           &mapping_parms,
-                           trs_sym0,
-                           csirs_config_pdu->symb_l0,
-                           &trs_cfo,
-                           NULL); // Time offset not estimated because it is corrected using PBCH DMRS
-      stop_meas_nr_ue_phy(ue, TRS_PROCESSING);
+    if (first_trs) {
+      trs->estimates_valid = true;
+      return true;
     }
+    // The MAC resource list need not be in OFDM symbol order.
+    const int sym0 = trs->first->symb_l0;
+    const int sym1 = csirs_config_pdu->symb_l0;
+    const bool reverse = sym0 > sym1;
+    int trs_cfo = 0;
+    start_meas_nr_ue_phy(ue, TRS_PROCESSING);
+    nr_ue_trs_processing(ue,
+                         reverse ? trs_ls_estimate : trs_estimates,
+                         reverse ? trs_estimates : trs_ls_estimate,
+                         trs_freq_estimate,
+                         csirs_config_pdu,
+                         &mapping_parms,
+                         min(sym0, sym1),
+                         max(sym0, sym1),
+                         &trs_cfo,
+                         NULL); // Time offset not estimated because it is corrected using PBCH DMRS
+    stop_meas_nr_ue_phy(ue, TRS_PROCESSING);
+    LOG_D(NR_PHY, "%d.%d TRS estimated CFO: %d Hz\n", proc->frame_rx, proc->nr_slot_rx, trs_cfo);
+    if (!ue->cont_fo_comp && (trs->first->last_trs_slot || csirs_config_pdu->last_trs_slot))
+      trs_freq_correction(ue, trs_cfo);
+    return true;
   }
 
   // noise per RE and RX antenna: CSI-IM, else between the CSI-RS REs, else at the SSB (summed over the RX antennas)
@@ -624,9 +647,7 @@ bool nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
 
   switch (csirs_config_pdu->measurement_bitmap) {
     case 0:
-      if (do_trs_est)
-        LOG_D(NR_PHY, "%d.%d TRS estimated CFO: %d Hz\n", proc->frame_rx, proc->nr_slot_rx, trs_cfo);
-      break;
+      return true;
     case 1:
       LOG_D(NR_PHY, "%d.%d [UE %d] RSRP = %i dBm\n", proc->frame_rx, proc->nr_slot_rx, ue->Mod_id, rsrp_dBm);
       break;
@@ -648,18 +669,9 @@ bool nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
       AssertFatal(false, "Not supported measurement configuration\n");
   }
 
-  if (!ue->cont_fo_comp && do_trs_est && csirs_config_pdu->last_trs_slot) {
-    trs_freq_correction(ue, trs_cfo);
-  }
-
   // Send CSI measurements to MAC
   if (!ue->if_inst || !ue->if_inst->dl_indication)
     return true;
-
-  // Do not send TRS measurements to MAC
-  if (csirs_config_pdu->measurement_bitmap == 0) {
-    return true;
-  }
 
   fapi_nr_l1_measurements_t l1_measurements = {
       .gNB_index = proc->gNB_id,

@@ -1290,6 +1290,9 @@ static void nr_schedule_csirs_reception(NR_UE_MAC_INST_t *mac, int frame, int sl
   NR_UE_DL_BWP_t *current_DL_BWP = mac->current_DL_BWP;
   NR_BWP_Id_t dl_bwp_id = current_DL_BWP->bwp_id;
 
+  const int first_csi_pdu = dl_config->number_pdus;
+  bool invalid_trs = false;
+
   for (int id = 0; id < csi_measconfig->nzp_CSI_RS_ResourceToAddModList->list.count; id++) {
     NR_NZP_CSI_RS_Resource_t *nzpcsi = csi_measconfig->nzp_CSI_RS_ResourceToAddModList->list.array[id];
     int period = 0, offset = 0;
@@ -1314,12 +1317,23 @@ static void nr_schedule_csirs_reception(NR_UE_MAC_INST_t *mac, int frame, int sl
                              nzpcsi->powerControlOffsetSS,
                              &nzpcsi->resourceMapping)) {
       LOG_W(NR_MAC, "Skipping CSI-RS resource %ld with invalid resource mapping\n", nzpcsi->nzp_CSI_RS_ResourceId);
+      invalid_trs |= csirs_config_pdu->csi_type == 0;
       continue;
     }
 
     set_csirs_codebook(mac, csi_measconfig, csi_res_id, csirs_config_pdu);
     dl_config->dl_config_list[dl_config->number_pdus].pdu_type = FAPI_NR_DL_CONFIG_TYPE_CSI_RS;
     dl_config->number_pdus += 1;
+  }
+  if (invalid_trs) {
+    // PHY tracking requires both resources in a slot; do not submit an incomplete pair.
+    int retained_pdus = first_csi_pdu;
+    for (int i = first_csi_pdu; i < dl_config->number_pdus; i++) {
+      const fapi_nr_dl_config_request_pdu_t *pdu = &dl_config->dl_config_list[i];
+      if (pdu->csirs_config_pdu.csirs_config_rel15.csi_type != 0)
+        dl_config->dl_config_list[retained_pdus++] = *pdu;
+    }
+    dl_config->number_pdus = retained_pdus;
   }
 }
 
