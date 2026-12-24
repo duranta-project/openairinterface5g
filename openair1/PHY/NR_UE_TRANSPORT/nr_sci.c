@@ -64,11 +64,11 @@ uint32_t nr_generate_sci(const sl_nr_tx_config_pscch_pssch_pdu_t *pscch_pdu,
   cset_start_symb = 1;
   cset_nsymb = num_symbols;
   dci_idx = 0;
-  LOG_D(NR_PHY, "pscch: rb_offset %d, nb_rb %d BWP Start %d\n",rb_offset,n_rb,0);
+  LOG_D(NR_PHY, "pscch: rb_offset %d, nb_rb %d BWP Start %d\n", rb_offset, n_rb, 0);
   LOG_D(NR_PHY, "pscch: starting subcarrier %d on symbol %d (%d symbols)\n", cset_start_sc, cset_start_symb, cset_nsymb);
   // DMRS length is per OFDM symbol
   uint32_t dmrs_length = n_rb * 6; // 2 (QPSK) * 3 DM-RS RE per RB
-  uint32_t encoded_length = aggregation*18; //2(QPSK)*9(per RB) for SCI
+  uint32_t encoded_length = aggregation * 18; // 2(QPSK)*9(per RB) for SCI
   LOG_D(PHY,
         "SCI : rb_offset %d, nb_rb %d, DMRS length per symbol %d\t SCI encoded length %d "
         "(precoder_granularity %d, reg_mapping %d), Scrambling_Id %d, PayloadSizeBits %d\n",
@@ -82,17 +82,20 @@ uint32_t nr_generate_sci(const sl_nr_tx_config_pscch_pssch_pdu_t *pscch_pdu,
         pscch_pdu->pscch_sci_payload_len);
 
   /// DMRS QPSK modulation
-  for (int symb=cset_start_symb; symb<cset_start_symb + num_symbols; symb++) {
-
-    const uint32_t *gold_pscch_dmrs =
-        nr_gold_pdcch(frame_parms->N_RB_UL, frame_parms->symbols_per_slot, scrambling_id, slot, symb);
-    nr_modulation(gold_pscch_dmrs, dmrs_length, DMRS_MOD_ORDER, (int16_t*)mod_dmrs[symb]); //Qm = 2 as DMRS is QPSK modulated
+  for (int symb = cset_start_symb; symb < cset_start_symb + num_symbols; symb++) {
+    const uint32_t *gold_pscch_dmrs = nr_gold_pdcch(frame_parms->N_RB_UL, frame_parms->symbols_per_slot, scrambling_id, slot, symb);
+    nr_modulation(gold_pscch_dmrs, dmrs_length, DMRS_MOD_ORDER, (int16_t *)mod_dmrs[symb]); // Qm = 2 as DMRS is QPSK modulated
 
 #ifdef DEBUG_PSCCH_DMRS
     {
-      for (int i=0; i<dmrs_length>>1; i++)
-        printf("symb %d i %d %p gold seq 0x%08x mod_dmrs %d %d\n", symb, i,
-               &gold_pscch_dmrs[i>>5],gold_pscch_dmrs[i>>5], mod_dmrs[symb][i].r, mod_dmrs[symb][i].i);
+      for (int i = 0; i < dmrs_length >> 1; i++)
+        printf("symb %d i %d %p gold seq 0x%08x mod_dmrs %d %d\n",
+               symb,
+               i,
+               &gold_pscch_dmrs[i >> 5],
+               gold_pscch_dmrs[i >> 5],
+               mod_dmrs[symb][i].r,
+               mod_dmrs[symb][i].i);
     }
 #endif
   }
@@ -145,19 +148,20 @@ uint32_t nr_generate_sci(const sl_nr_tx_config_pscch_pssch_pdu_t *pscch_pdu,
   if (cset_start_sc >= frame_parms->ofdm_symbol_size)
     cset_start_sc -= frame_parms->ofdm_symbol_size;
 
-  int num_regs = aggregation/num_symbols;
+  int num_regs = aggregation / num_symbols;
 
   /*Mapping the encoded SCI along with the DMRS */
-  for(int symbol_idx = 0; symbol_idx < num_symbols; symbol_idx++) {
+  for (int symbol_idx = 0; symbol_idx < num_symbols; symbol_idx++) {
     // allocating rbs per symbol
     for (int reg_count = 0; reg_count < num_regs; reg_count++) {
-      if (reg_count == 0) k = cset_start_sc;
+      if (reg_count == 0)
+        k = cset_start_sc;
       if (k >= frame_parms->ofdm_symbol_size)
         k -= frame_parms->ofdm_symbol_size;
 
       l = cset_start_symb + symbol_idx;
       // PSCCH DM-RS sequence indexing is local to the PSCCH allocation.
-        dmrs_idx = reg_count * 3;
+      dmrs_idx = reg_count * 3;
 
       k_prime = 0;
 
@@ -202,10 +206,7 @@ uint32_t nr_generate_sci(const sl_nr_tx_config_pscch_pssch_pdu_t *pscch_pdu,
     } // reg_count
   } // symbol_idx
 
-  LOG_D(NR_PHY,
-        "SCI: payloadSize = %d | payload = %llx\n",
-        pscch_pdu->pscch_sci_payload_len,
-        (unsigned long long)p);
+  LOG_D(NR_PHY, "SCI: payloadSize = %d | payload = %llx\n", pscch_pdu->pscch_sci_payload_len, (unsigned long long)p);
 
   sci_Nid = nr_sl_sci1_nid(p, pscch_pdu->pscch_sci_payload_len);
   return sci_Nid;

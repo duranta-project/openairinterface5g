@@ -69,23 +69,27 @@ void nr_pssch_extract_rbs(int rxFSz,
     LOG_D(NR_PHY,"symbol %d : rxF energy %d\n",symbol,dB_fixed(signal_energy_nodc(rxF,frame_parms->ofdm_symbol_size)));
     if (is_dmrs_symbol == 0) {
       if (start_re + nb_re_pssch <= frame_parms->ofdm_symbol_size) {
-        memcpy((void*)rxF_ext, (void*)&rxF[start_re], nb_re_pssch*sizeof(c16_t));
+        memcpy((void *)rxF_ext, (void *)&rxF[start_re], nb_re_pssch * sizeof(c16_t));
       } else {
         int neg_length = frame_parms->ofdm_symbol_size-start_re;
-        int pos_length = nb_re_pssch-neg_length;
+        int pos_length = nb_re_pssch - neg_length;
         memcpy((void*)rxF_ext, (void*)&rxF[start_re], neg_length*sizeof(c16_t));
         memcpy((void*)&rxF_ext[neg_length], (void*)rxF, pos_length*sizeof(c16_t));
       }
 
       for (aatx = 0; aatx < nrOfLayers; aatx++) {
-        ul_ch0 = (c16_t*)&pssch_vars->ch_estimates[aatx*frame_parms->nb_antennas_rx + aarx][dmrs_symbol*frame_parms->ofdm_symbol_size]; // update channel estimates if new dmrs symbol are available
+        ul_ch0 = (c16_t *)&pssch_vars->ch_estimates[aatx * frame_parms->nb_antennas_rx + aarx]
+                                                   [dmrs_symbol * frame_parms->ofdm_symbol_size]; // update channel estimates if new
+                                                                                                  // dmrs symbol are available
         ul_ch0_ext = &chF_ext[aatx*frame_parms->nb_antennas_rx + aarx][0];
-        memcpy((void*)ul_ch0_ext, (void*)ul_ch0,nb_re_pssch*sizeof(c16_t));
+        memcpy((void *)ul_ch0_ext, (void *)ul_ch0, nb_re_pssch * sizeof(c16_t));
       }
     } else {
 
       for (aatx = 0; aatx < nrOfLayers; aatx++) {
-        ul_ch0 = (c16_t*)&pssch_vars->ch_estimates[aatx*frame_parms->nb_antennas_rx + aarx][dmrs_symbol*frame_parms->ofdm_symbol_size]; // update channel estimates if new dmrs symbol are available
+        ul_ch0 = (c16_t *)&pssch_vars->ch_estimates[aatx * frame_parms->nb_antennas_rx + aarx]
+                                                   [dmrs_symbol * frame_parms->ofdm_symbol_size]; // update channel estimates if new
+                                                                                                  // dmrs symbol are available
         ul_ch0_ext = &chF_ext[aatx*frame_parms->nb_antennas_rx + aarx][0];
 
         rxF_ext_index = 0;
@@ -137,7 +141,14 @@ void nr_slsch_scale_channel(int buffer_length,
   }
   simde__m128i ch_amp128 = simde_mm_set1_epi16(ch_amp); // Q3.13
   const simde__m128i b128 = simde_mm_cvtsi32_si128(b);
-  LOG_D(PHY, "Scaling PSSCH Chest in OFDM symbol %d by %d, pilots %d nb_rb %d NCP %d symbol %d\n", symbol, ch_amp, is_dmrs_symbol, nb_rb, frame_parms->Ncp, symbol);
+  LOG_D(PHY,
+        "Scaling PSSCH Chest in OFDM symbol %d by %d, pilots %d nb_rb %d NCP %d symbol %d\n",
+        symbol,
+        ch_amp,
+        is_dmrs_symbol,
+        nb_rb,
+        frame_parms->Ncp,
+        symbol);
 
   uint32_t nb_rb_0 = len / 12 + ((len % 12) ? 1 : 0);
   for (int aatx = 0; aatx < nrOfLayers; aatx++) {
@@ -409,10 +420,10 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
       if (dmrs_config_type == 0) {
         // if no data in dmrs cdm group is 1 only even REs have no data
         // if no data in dmrs cdm group is 2 both odd and even REs have no data
-        nb_re_pssch = rb_size *(12 - (num_dmrs_cdm_grps_no_data*6));
+        nb_re_pssch = rb_size * (12 - (num_dmrs_cdm_grps_no_data * 6));
       }
       else {
-        nb_re_pssch = rb_size *(12 - (num_dmrs_cdm_grps_no_data*4));
+        nb_re_pssch = rb_size * (12 - (num_dmrs_cdm_grps_no_data * 4));
       }
     } 
     else {
@@ -420,7 +431,7 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
     }
 
     pssch_vars->valid_re_per_slot[symbol] = nb_re_pssch;
-    int buffer_length = ceil_mod(pssch_vars->valid_re_per_slot[symbol] , 16);
+    int buffer_length = ceil_mod(pssch_vars->valid_re_per_slot[symbol], 16);
     int16_t llrss[nrOfLayers][ceil_mod(buffer_length * qam_mod_order, 64)];
 
     LOG_D(PHY, "symbol %d: nb_re_pssch %d, DMRS symbl used for Chest :%d \n", symbol, nb_re_pssch, dmrs_symbol);

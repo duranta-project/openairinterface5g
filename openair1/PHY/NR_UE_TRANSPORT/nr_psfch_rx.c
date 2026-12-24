@@ -57,19 +57,25 @@ int8_t nr_ue_decode_psfch0(PHY_VARS_NR_UE *ue,
   int soffset = 0;
   int nr_sequences = 0;
   const uint8_t *mcs;
-  AssertFatal(psfch_pdu->bit_len_harq == 0 ||  psfch_pdu->bit_len_harq == 1, "Invalid value for bit_len_harq %d\n", psfch_pdu->bit_len_harq);
-  if(psfch_pdu->bit_len_harq == 0){
+  AssertFatal(psfch_pdu->bit_len_harq == 0 || psfch_pdu->bit_len_harq == 1,
+              "Invalid value for bit_len_harq %d\n",
+              psfch_pdu->bit_len_harq);
+  if (psfch_pdu->bit_len_harq == 0) {
     mcs = table1_mcs;
     nr_sequences = 1;
-  }
-  else if(psfch_pdu->bit_len_harq == 1){
+  } else if (psfch_pdu->bit_len_harq == 1) {
     mcs = table1_mcs;
     nr_sequences = 4 >> 1;
   }
 
-  AssertFatal(nr_sequences == 1 || nr_sequences == 2, "nr_sequences must be either 1 or 2, nr_sequences %d (bit_len_harq %d)\n", nr_sequences, psfch_pdu->bit_len_harq);
+  AssertFatal(nr_sequences == 1 || nr_sequences == 2,
+              "nr_sequences must be either 1 or 2, nr_sequences %d (bit_len_harq %d)\n",
+              nr_sequences,
+              psfch_pdu->bit_len_harq);
 
-  LOG_D(PHY, "%s psfch: nr_symbols %d, start_symbol %d, prb_start %d, second_hop_prb %d, group_hop_flag %d, sequence_hop_flag %d, O_ACK %d, O_SR %d, mcs %d, initial_cyclic_shift %d, subcarrier_spacing %d\n",
+  LOG_D(PHY,
+        "%s psfch: nr_symbols %d, start_symbol %d, prb_start %d, second_hop_prb %d, group_hop_flag %d, sequence_hop_flag %d, O_ACK "
+        "%d, O_SR %d, mcs %d, initial_cyclic_shift %d, subcarrier_spacing %d\n",
         __FUNCTION__,
         psfch_pdu->nr_of_symbols,
         psfch_pdu->start_symbol_index,
@@ -91,21 +97,11 @@ int8_t nr_ue_decode_psfch0(PHY_VARS_NR_UE *ue,
   int prb_offset[2] = {psfch_pdu->sl_bwp_start + psfch_pdu->prb, psfch_pdu->sl_bwp_start + psfch_pdu->prb};
 
   pucch_GroupHopping_t group_hopping = psfch_pdu->group_hop_flag + (psfch_pdu->sequence_hop_flag << 1);
-  nr_group_sequence_hopping(group_hopping,
-                            psfch_pdu->hopping_id,
-                            0,
-                            slot,
-                            &u[0],
-                            &v[0]);
+  nr_group_sequence_hopping(group_hopping, psfch_pdu->hopping_id, 0, slot, &u[0], &v[0]);
   LOG_D(PHY, "psfch: u %d, v %d\n", u[0], v[0]);
 
   if (psfch_pdu->freq_hop_flag == 1) {
-    nr_group_sequence_hopping(group_hopping,
-                              psfch_pdu->hopping_id,
-                              1,
-                              slot,
-                              &u[1],
-                              &v[1]);
+    nr_group_sequence_hopping(group_hopping, psfch_pdu->hopping_id, 1, slot, &u[1], &v[1]);
     LOG_D(PHY, "psfch second hop: u %d, v %d\n", u[1], v[1]);
     prb_offset[1] = psfch_pdu->sl_bwp_start + psfch_pdu->second_hop_prb;
   }
@@ -120,7 +116,7 @@ int8_t nr_ue_decode_psfch0(PHY_VARS_NR_UE *ue,
   x_re[1] = table_5_2_2_2_2_Re[second_group];
   x_im[1] = table_5_2_2_2_2_Im[second_group];
 
-  c64_t xr[frame_parms->nb_antennas_rx][psfch_pdu->nr_of_symbols][12]  __attribute__((aligned(32)));
+  c64_t xr[frame_parms->nb_antennas_rx][psfch_pdu->nr_of_symbols][12] __attribute__((aligned(32)));
   int64_t xrtmag = 0, xrtmag_next = 0;
   uint8_t maxpos = 0;
   uint8_t index = 0;
@@ -136,27 +132,32 @@ int8_t nr_ue_decode_psfch0(PHY_VARS_NR_UE *ue,
     return -1;
   // TS 38.211 section 8.2.1: the following SL symbol is a guard, not a second PSFCH symbol.
 
-  for (int l=0; l<psfch_pdu->nr_of_symbols; l++) {
+  for (int l = 0; l < psfch_pdu->nr_of_symbols; l++) {
     uint8_t l2 = l + psfch_pdu->start_symbol_index;
 
     // rxdataF is FFT shifted by nr_slot_fep(), matching nr_generate_pucch0() on TX
     re_offset[l] = 12 * prb_offset[l];
 
     for (int aa = 0; aa < frame_parms->nb_antennas_rx; aa++) {
-      LOG_D(NR_PHY, "soffset %i, soffset + l2*frame_parms->ofdm_symbol_size %i %i re_offset[%d] %i\n",
-           soffset, soffset + l2*frame_parms->ofdm_symbol_size,
-           (soffset + l2*frame_parms->ofdm_symbol_size + nb_re_psfch), l, re_offset[l]);
-      for (int z = soffset + l2*frame_parms->ofdm_symbol_size + re_offset[l]; z < (soffset + l2*frame_parms->ofdm_symbol_size + re_offset[l] + nb_re_psfch); z++)
+      LOG_D(NR_PHY,
+            "soffset %i, soffset + l2*frame_parms->ofdm_symbol_size %i %i re_offset[%d] %i\n",
+            soffset,
+            soffset + l2 * frame_parms->ofdm_symbol_size,
+            (soffset + l2 * frame_parms->ofdm_symbol_size + nb_re_psfch),
+            l,
+            re_offset[l]);
+      for (int z = soffset + l2 * frame_parms->ofdm_symbol_size + re_offset[l];
+           z < (soffset + l2 * frame_parms->ofdm_symbol_size + re_offset[l] + nb_re_psfch);
+           z++)
         LOG_D(NR_PHY, "%4d.%2d z %d rxdataF (%d,%d)\n", frame, slot, z, rxdataF[aa][z].r, rxdataF[aa][z].i);
       tmp_rp = (int32_t *)&rxdataF[aa][soffset + l2 * frame_parms->ofdm_symbol_size];
-      if(re_offset[l] + nb_re_psfch > frame_parms->ofdm_symbol_size) {
+      if (re_offset[l] + nb_re_psfch > frame_parms->ofdm_symbol_size) {
         int neg_length = frame_parms->ofdm_symbol_size - re_offset[l];
         int pos_length = nb_re_psfch - neg_length;
         memcpy((void*)rp[aa][l], (void*)&tmp_rp[re_offset[l]], neg_length*sizeof(int32_t));
         memcpy((void*)&rp[aa][l][neg_length], (void*)tmp_rp, pos_length*sizeof(int32_t));
-      }
-      else
-        memcpy((void*)rp[aa][l], (void*)&tmp_rp[re_offset[l]], nb_re_psfch*sizeof(int32_t));
+      } else
+        memcpy((void *)rp[aa][l], (void *)&tmp_rp[re_offset[l]], nb_re_psfch * sizeof(int32_t));
 
       c16_t *r = (c16_t*)&rp[aa][l];
       signal_energy += signal_energy_nodc(r, nb_re_psfch);
@@ -166,14 +167,13 @@ int8_t nr_ue_decode_psfch0(PHY_VARS_NR_UE *ue,
         noise[re] = guard[(re_offset[l] + re) % frame_parms->ofdm_symbol_size];
       noise_energy[l] += signal_energy_nodc(noise, NR_NB_SC_PER_RB);
 
-      for (n=0; n<nb_re_psfch; n++) {
+      for (n = 0; n < nb_re_psfch; n++) {
         xr[aa][l][n].r = (int32_t)x_re[l][n] * r[n].r + (int32_t)x_im[l][n] * r[n].i;
         xr[aa][l][n].i = (int32_t)x_re[l][n] * r[n].i - (int32_t)x_im[l][n] * r[n].r;
 #ifdef DEBUG_NR_PSFCH_RX
         LOG_I(NR_PHY, "x (%d,%d), r%d.%d (%d,%d), xr (%lld,%lld)\n",
                x_re[l][n], x_im[l][n], l2, re_offset[l], r[n].r, r[n].i, xr[aa][l][n].r, xr[aa][l][n].i);
 #endif
-
       }
     }
   }
@@ -184,13 +184,11 @@ int8_t nr_ue_decode_psfch0(PHY_VARS_NR_UE *ue,
   for(i=0; i<nr_sequences; i++) {
     c64_t corr[frame_parms->nb_antennas_rx][2];
     for (int aa=0; aa<frame_parms->nb_antennas_rx; aa++) {
-      for (int l=0; l<psfch_pdu->nr_of_symbols; l++) {
-        seq_index = (psfch_pdu->initial_cyclic_shift+
-                     mcs[i]+
-                     ue->pucch0_lut.lut[cs_ind][slot][l+psfch_pdu->start_symbol_index])%12;
+      for (int l = 0; l < psfch_pdu->nr_of_symbols; l++) {
+        seq_index =
+            (psfch_pdu->initial_cyclic_shift + mcs[i] + ue->pucch0_lut.lut[cs_ind][slot][l + psfch_pdu->start_symbol_index]) % 12;
 #ifdef DEBUG_NR_PSFCH_RX
-        LOG_I(NR_PHY, "PSFCH symbol %d seq %d, seq_index %d, mcs %d , slot %d, cs_ind %d\n",
-              l, i, seq_index, mcs[i], slot, cs_ind);
+        LOG_I(NR_PHY, "PSFCH symbol %d seq %d, seq_index %d, mcs %d , slot %d, cs_ind %d\n", l, i, seq_index, mcs[i], slot, cs_ind);
 #endif
         corr[aa][l] = (c64_t){0};
         for (n = 0; n < 12; n++) {
@@ -201,34 +199,42 @@ int8_t nr_ue_decode_psfch0(PHY_VARS_NR_UE *ue,
         corr[aa][l].i >>= 31;
       }
     }
-    LOG_D(PHY,"PSFCH IDFT[%d/%d] = (%ld,%ld)=>%f\n",
-          mcs[i], seq_index, corr[0][0].r, corr[0][0].i,
-          10*log10((double)squaredMod(corr[0][0])));
+    LOG_D(PHY,
+          "PSFCH IDFT[%d/%d] = (%ld,%ld)=>%f\n",
+          mcs[i],
+          seq_index,
+          corr[0][0].r,
+          corr[0][0].i,
+          10 * log10((double)squaredMod(corr[0][0])));
     if (psfch_pdu->nr_of_symbols == 2)
-       LOG_D(PHY,"PSFCH 2nd symbol IDFT[%d/%d] = (%ld,%ld)=>%f\n",
-             mcs[i], seq_index, corr[0][1].r, corr[0][1].i,
-             10*log10((double)squaredMod(corr[0][1])));
+      LOG_D(PHY,
+            "PSFCH 2nd symbol IDFT[%d/%d] = (%ld,%ld)=>%f\n",
+            mcs[i],
+            seq_index,
+            corr[0][1].r,
+            corr[0][1].i,
+            10 * log10((double)squaredMod(corr[0][1])));
     if (psfch_pdu->freq_hop_flag == 0) {
-       if (psfch_pdu->nr_of_symbols == 1) {// non-coherent correlation
-          temp = 0;
-          for (int aa=0; aa<frame_parms->nb_antennas_rx; aa++)
-            temp += squaredMod(corr[aa][0]);
-        } else {
-          temp = 0;
-          for (int aa=0; aa<frame_parms->nb_antennas_rx; aa++) {
-            c64_t corr2;
-            csum(corr2, corr[aa][0], corr[aa][1]);
-            // coherent combining of 2 symbols and then complex modulus for single-frequency case
-            temp += corr2.r*corr2.r + corr2.i*corr2.i;
-          }
+      if (psfch_pdu->nr_of_symbols == 1) { // non-coherent correlation
+        temp = 0;
+        for (int aa = 0; aa < frame_parms->nb_antennas_rx; aa++)
+          temp += squaredMod(corr[aa][0]);
+      } else {
+        temp = 0;
+        for (int aa = 0; aa < frame_parms->nb_antennas_rx; aa++) {
+          c64_t corr2;
+          csum(corr2, corr[aa][0], corr[aa][1]);
+          // coherent combining of 2 symbols and then complex modulus for single-frequency case
+          temp += corr2.r * corr2.r + corr2.i * corr2.i;
         }
+      }
     } else if (psfch_pdu->freq_hop_flag == 1) {
       // full non-coherent combining of 2 symbols for frequency-hopping case
       temp = 0;
       for (int aa=0; aa<frame_parms->nb_antennas_rx; aa++)
         temp += squaredMod(corr[aa][0]) + squaredMod(corr[aa][1]);
-    }
-    else AssertFatal(1==0,"shouldn't happen\n");
+    } else
+      AssertFatal(1 == 0, "shouldn't happen\n");
     LOG_D(PHY, "Sequence %d temp %ld vs. xrtmag %ld xrtmag_next %ld, slot %d rx atnennas %u\n",
           i, temp, xrtmag, xrtmag_next, slot, frame_parms->nb_antennas_rx);
     if (temp > xrtmag) {

@@ -50,7 +50,7 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
   const int symbol_offset = symbolSize*symbol;
 
   const int k0 = bwp_start_subcarrier;
-  const int nb_rb_pssch = pssch_pdu->subchannel_size*pssch_pdu->l_subch;
+  const int nb_rb_pssch = pssch_pdu->subchannel_size * pssch_pdu->l_subch;
 
   LOG_D(PHY, "In %s: ch_offset %d, soffset %d, symbol_offset %d, OFDM size %d, Ns = %d, k0 = %d, symbol %d\n",
         __FUNCTION__,
@@ -99,7 +99,13 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
 #ifdef DEBUG_PSSCH
     LOG_I(PHY, "In %s symbol_offset %d, nushift %d\n", __FUNCTION__, symbol_offset, nushift);
     LOG_I(PHY, "In %s ch est pilot, N_RB_UL %d\n", __FUNCTION__, fp->N_RB_UL);
-    LOG_I(PHY, "In %s bwp_start_subcarrier %d, k0 %d, first_carrier %d, nb_rb_pssch %d\n", __FUNCTION__, bwp_start_subcarrier, k0, fp->first_carrier_offset, nb_rb_pssch);
+    LOG_I(PHY,
+          "In %s bwp_start_subcarrier %d, k0 %d, first_carrier %d, nb_rb_pssch %d\n",
+          __FUNCTION__,
+          bwp_start_subcarrier,
+          k0,
+          fp->first_carrier_offset,
+          nb_rb_pssch);
     LOG_I(PHY, "In %s ul_ch addr %p nushift %d\n", __FUNCTION__, ul_ch, nushift);
 #endif
 
@@ -242,7 +248,7 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
       ul_ch -= 12;
 #endif
 
-      for (int pilot_cnt=6; pilot_cnt<6*(nb_rb_pssch-1); pilot_cnt += 6) {
+      for (int pilot_cnt = 6; pilot_cnt < 6 * (nb_rb_pssch - 1); pilot_cnt += 6) {
         ch=c32x16cumulVectVectWithSteps(pilot, &pil_offset, 1, rxF, &re_offset, 2, symbolSize, 6);
         *max_ch = max(*max_ch, max(abs(ch.r), abs(ch.i)));
 
