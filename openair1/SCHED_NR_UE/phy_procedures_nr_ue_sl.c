@@ -516,54 +516,70 @@ void pscch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
       && phy_data->sl_rx_action != SL_NR_CONFIG_TYPE_RX_PSCCH_PSFCH)
     return;
 
+  const sl_nr_rx_config_pscch_pdu_t *pdu = &phy_data->nr_sl_pscch_pdu;
   NR_DL_FRAME_PARMS *fp = &ue->sl->phy.sl_frame_params;
+  const int first_symbol = NR_PSCCH_FIRST_SYMBOL;
+  const int end_symbol = first_symbol + pdu->pscch_numsym;
+  const int llr_per_symbol = pdu->pscch_numrbs * NR_PSCCH_DATA_RE_PER_RB;
+  const int llr_per_candidate = pdu->pscch_numsym * llr_per_symbol;
+  const int num_regs = pdu->pscch_numrbs * pdu->pscch_numsym;
 
-    const sl_nr_rx_config_pscch_pdu_t *pscch_pdu = &phy_data->nr_sl_pscch_pdu;
-    LOG_D(NR_PHY,"pscch_numsym = %d\n",phy_data->nr_sl_pscch_pdu.pscch_numsym);
-    LOG_D(NR_PHY,"pscch_startrb = %d\n",phy_data->nr_sl_pscch_pdu.pscch_startrb);
-    LOG_D(NR_PHY,"pscch_numrbs = %d\n",phy_data->nr_sl_pscch_pdu.pscch_numrbs);
-    LOG_D(NR_PHY,"pscch_dmrs_scrambling_id = %d\n",phy_data->nr_sl_pscch_pdu.pscch_dmrs_scrambling_id);
+  c16_t llr[pdu->num_subch][llr_per_candidate];
+  __attribute__((aligned(32))) c16_t rxdataF[fp->nb_antennas_rx][fp->samples_per_slot_wCP];
 
-    LOG_D(NR_PHY,"pscch_num_subch= %d\n",phy_data->nr_sl_pscch_pdu.num_subch);
-    LOG_D(NR_PHY,"pscch_subchannel_size = %d\n",phy_data->nr_sl_pscch_pdu.subchannel_size);
-    LOG_D(NR_PHY,"pscch_l_subch = %d\n",phy_data->nr_sl_pscch_pdu.l_subch);
-    LOG_D(NR_PHY,"pscch_pssch_numsym = %d\n",phy_data->nr_sl_pscch_pdu.pssch_numsym);
-    LOG_D(NR_PHY,"sense_pscch = %d\n",phy_data->nr_sl_pscch_pdu.sense_pscch);
+  start_meas_nr_ue_phy(ue, DLSCH_RX_PDCCH_STATS);
+  for (int symbol = first_symbol; symbol < end_symbol; symbol++) {
+    nr_slot_fep(ue, fp, proc->frame_rx, proc->nr_slot_rx, symbol, rxdataF, link_type_sl, 0, ue->common_vars.rxdata);
 
-    AssertFatal(pscch_pdu->num_subch <= FAPI_NR_MAX_SS,
-                "PSCCH pool has %u subchannels, maximum supported is %u\n",
-                pscch_pdu->num_subch,
-                FAPI_NR_MAX_SS);
-    for (int subch = 0; subch < pscch_pdu->num_subch; subch++) {
-      fapi_nr_dl_config_dci_dl_pdu_rel15_t *rel15 = &phy_data->phy_pdcch_config.pdcch_config[subch];
-      memset(rel15, 0, sizeof(*rel15));
-      const uint16_t candidate_start_rb = pscch_pdu->pscch_startrb + subch * pscch_pdu->subchannel_size;
+    __attribute__((aligned(32))) c16_t rx_symbol[fp->nb_antennas_rx][fp->ofdm_symbol_size];
+    for (int ant = 0; ant < fp->nb_antennas_rx; ant++)
+      memcpy(rx_symbol[ant], &rxdataF[ant][symbol * fp->ofdm_symbol_size], sizeof(rx_symbol[ant]));
 
-    rel15->rnti = 0;
-      rel15->BWPSize = pscch_pdu->num_subch * pscch_pdu->subchannel_size;
-      rel15->BWPStart = 0;
-    rel15->SubcarrierSpacing = fp->subcarrier_spacing;
-      rel15->coreset.rb_offset = candidate_start_rb;
-      rel15->coreset.frequency_domain_resource[1] = pscch_pdu->pscch_numrbs;
-    rel15->coreset.CoreSetType = NFAPI_NR_CSET_CONFIG_PDCCH_CONFIG;
-    rel15->coreset.StartSymbolIndex = 1;
-    rel15->coreset.RegBundleSize = 0;
-      rel15->coreset.duration = pscch_pdu->pscch_numsym;
-      rel15->coreset.pdcch_dmrs_scrambling_id = pscch_pdu->pscch_dmrs_scrambling_id;
-    rel15->coreset.tci_present_in_dci = 0;
-      rel15->number_of_candidates = 1;
-    rel15->num_dci_options = 1;
-      rel15->dci_length_options[0] = pscch_pdu->sci_1a_length;
-      rel15->L[0] = pscch_pdu->pscch_numrbs * pscch_pdu->pscch_numsym;
-    rel15->CCE[0] = 0;
-    rel15->coreset.StartSymbolBitmap = 1 << (fp->symbols_per_slot - 1 - 1);
+    for (int subch = 0; subch < pdu->num_subch; subch++) {
+      const int start_rb = pdu->pscch_startrb + subch * pdu->subchannel_size;
+      c16_t *symbol_llr = &llr[subch][(symbol - first_symbol) * llr_per_symbol];
+      const nr_control_rx_params_t params = {
+          .n_rb = pdu->pscch_numrbs,
+          .rb_offset = start_rb,
+          .scrambling_id = pdu->pscch_dmrs_scrambling_id,
+          .contiguous_rbs = true,
+      };
+      nr_rx_control_symbol(ue, proc, symbol, fp, &params, llr_per_symbol, rx_symbol, symbol_llr);
     }
-    phy_data->phy_pdcch_config.nb_search_space = pscch_pdu->num_subch;
-    pdcch_processing(ue, proc, phy_data,1);
-
-    LOG_D(NR_PHY,"returned from pscch processing\n");
-
   }
+
+  UEscopeCopy(ue, pdcchLlr, llr, sizeof(c16_t), 1, sizeof(llr) / sizeof(c16_t), 0);
+
+  sl_nr_sci_indication_t sci_ind = {.sfn = proc->frame_rx, .slot = proc->nr_slot_rx};
+  for (int subch = 0; subch < pdu->num_subch; subch++) {
+    uint64_t payload[2] = {0};
+    if (!nr_decode_sci_candidate(llr[subch], num_regs, pdu->sci_1a_length, payload))
+      continue;
+    if (sci_ind.number_of_SCIs == SL_NR_SCI_IND_MAX_PDU) {
+      LOG_W(NR_PHY, "SCI indication is full; additional PSCCH results are omitted\n");
+      break;
+    }
+    sl_nr_sci_indication_pdu_t *sci = &sci_ind.sci_pdu[sci_ind.number_of_SCIs++];
+    *sci = (sl_nr_sci_indication_pdu_t){.sci_format_type = SL_SCI_FORMAT_1A_ON_PSCCH,
+                                        .subch_index = subch,
+                                        .sci_payloadlen = pdu->sci_1a_length,
+                                        .Nid = nr_sl_sci1_nid(payload[0], pdu->sci_1a_length)};
+    memcpy(sci->sci_payloadBits, payload, 8);
+  }
+
+  nr_sidelink_indication_t indication = {.module_id = ue->Mod_id,
+                                         .hfn_rx = proc->hfn_rx,
+                                         .frame_rx = proc->frame_rx,
+                                         .slot_rx = proc->nr_slot_rx,
+                                         .hfn_tx = proc->hfn_tx,
+                                         .frame_tx = proc->frame_tx,
+                                         .slot_tx = proc->nr_slot_tx,
+                                         .slot_type = SIDELINK_SLOT_TYPE_RX,
+                                         .sci_ind = &sci_ind,
+                                         .phy_data = phy_data};
+  ue->if_inst->sl_indication(&indication);
+  stop_meas_nr_ue_phy(ue, DLSCH_RX_PDCCH_STATS);
+}
 
 /* HARQ feedback for PSSCH this UE transmitted.  A PSCCH occasion that also
  * carries PSFCH keeps its action when no SCI was decoded; the PSFCH of a slot
