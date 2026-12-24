@@ -784,6 +784,59 @@ static inline uint32_t estimate_noise_var(const c16_t *dl_ls_est, const c16_t *d
   return (uint32_t)(noise_amp2 / num_dl_ch);
 }
 
+static inline int16_t round_interp_eighths(int32_t sum)
+{
+  // Round the sum divided by eight to the nearest integer, with ties towards +infinity.
+  return (sum + 4) >> 3;
+}
+
+static inline void store_pdsch_interp(c16_t *out, c32_t a, c32_t b, c32_t c, c32_t d)
+{
+  const c16_t value = {.r = round_interp_eighths(a.r + b.r + c.r + d.r), .i = round_interp_eighths(a.i + b.i + c.i + d.i)};
+  for (int i = 0; i < 4; i++)
+    out[i] = value;
+}
+
+static inline c32_t pdsch_interp_pair(const c16_t *ls, const c16_t *delay)
+{
+  const c16_t left = c16mulShift(ls[0], delay[0], 8);
+  const c16_t right = c16mulShift(ls[2], delay[2], 8);
+  return (c32_t){.r = left.r + right.r, .i = left.i + right.i};
+}
+
+static void interpolate_pdsch_pilots(c16_t *dl_ch, int symb_sz, const c16_t *ls, const c16_t *delay, int num_re)
+{
+  if (num_re == 0)
+    return;
+
+  // Each group of four subcarriers uses the average of four consecutive pairs.
+  // Repeat the first pair around the doubled first estimate to match filt16_ul_p0 and filt16_ul_p1p2.
+  const c16_t first = c16mulShift(ls[0], delay[0], 8);
+  c32_t a = pdsch_interp_pair(ls + 2, delay + 2);
+  c32_t b = {.r = 2 * first.r, .i = 2 * first.i};
+  c32_t c = a;
+  for (int k = 6; k < num_re - 2; k += 4) {
+    const c32_t d = pdsch_interp_pair(ls + k, delay + k);
+    store_pdsch_interp(dl_ch, a, b, c, d);
+    dl_ch += 4;
+    a = b;
+    b = c;
+    c = d;
+  }
+
+  // filt16_ul_last gives the last estimate weights of 2/8 and 4/8.
+  const int k = num_re - 2;
+  const c16_t last = c16mulShift(ls[k], delay[k], 8);
+  const c32_t edge = {.r = 2 * last.r, .i = 2 * last.i};
+  store_pdsch_interp(dl_ch, a, b, c, edge);
+  store_pdsch_interp(dl_ch + 4, b, c, edge, edge);
+
+  // Keep the original filter tail within the FFT buffer.
+  const c16_t tail = {.r = round_interp_eighths(c.r), .i = round_interp_eighths(c.i)};
+  for (int i = 0; i < 8 && num_re + i < symb_sz; i++)
+    dl_ch[8 + i] = i < 4 ? tail : (c16_t){0};
+}
+
 static void NFAPI_NR_DMRS_TYPE1_linear_interp(const NR_DL_FRAME_PARMS *frame_parms,
                                               c16_t *rxF,
                                               int delta,
@@ -834,23 +887,7 @@ static void NFAPI_NR_DMRS_TYPE1_linear_interp(const NR_DL_FRAME_PARMS *frame_par
   nr_est_delay(symb_sz, dl_ls_est, ch_estimates_time, &delay);
   int delay_idx = get_delay_idx(delay.est_delay, MAX_DELAY_COMP);
   const c16_t *dl_delay_table = frame_parms->delay_table[delay_idx];
-  c16_t *dl_ch = dl_ch0;
-  for (int pilot_cnt = 0; pilot_cnt < idx >> 1; pilot_cnt++) {
-    int k = pilot_cnt << 1;
-    c16_t ch = c16mulShift(dl_ls_est[k], dl_delay_table[k], 8);
-    if (pilot_cnt == 0) { // Treat first pilot
-      c16multaddVectRealComplex(filt16_ul_p0, &ch, dl_ch, 16);
-    } else if (pilot_cnt == 1 || pilot_cnt == 2) {
-      c16multaddVectRealComplex(filt16_ul_p1p2, &ch, dl_ch, 16);
-    } else if (pilot_cnt == (idx >> 1) - 1) { // Treat last pilot
-      c16multaddVectRealComplex(filt16_ul_last, &ch, dl_ch, 16);
-    } else { // Treat middle pilots
-      c16multaddVectRealComplex(filt16_ul_middle, &ch, dl_ch, 16);
-      if (pilot_cnt % 2 == 0) {
-        dl_ch += 4;
-      }
-    }
-  }
+  interpolate_pdsch_pilots(dl_ch0, symb_sz, dl_ls_est, dl_delay_table, idx);
 
   // Revert delay
   revert_delay(dl_ch0, idx, &delay, frame_parms->delay_table);
@@ -993,24 +1030,7 @@ static void NFAPI_NR_DMRS_TYPE2_linear_interp(const NR_DL_FRAME_PARMS *frame_par
   nr_est_delay(symb_sz, dl_ls_est, ch_estimates_time, &delay);
   int delay_idx = get_delay_idx(delay.est_delay, MAX_DELAY_COMP);
   const c16_t *dl_delay_table = frame_parms->delay_table[delay_idx];
-  // kept the same as before but unclear why  would it be nb_rb_pdsch / 2 and not / 3
-  c16_t *dl_ch = dl_ch0;
-  for (int pilot_cnt = 0; pilot_cnt < idx >> 1; pilot_cnt++) {
-    int k = pilot_cnt << 1;
-    c16_t ch = c16mulShift(dl_ls_est[k], dl_delay_table[k], 8);
-    if (pilot_cnt == 0) { // Treat first pilot
-      c16multaddVectRealComplex(filt16_ul_p0, &ch, dl_ch, 16);
-    } else if (pilot_cnt == 1 || pilot_cnt == 2) {
-      c16multaddVectRealComplex(filt16_ul_p1p2, &ch, dl_ch, 16);
-    } else if (pilot_cnt == (idx >> 1) - 1) { // Treat last pilot
-      c16multaddVectRealComplex(filt16_ul_last, &ch, dl_ch, 16);
-    } else { // Treat middle pilots
-      c16multaddVectRealComplex(filt16_ul_middle, &ch, dl_ch, 16);
-      if (pilot_cnt % 2 == 0) {
-        dl_ch += 4;
-      }
-    }
-  }
+  interpolate_pdsch_pilots(dl_ch0, symb_sz, dl_ls_est, dl_delay_table, idx);
 
   // Revert delay
   revert_delay(dl_ch0, idx, &delay, frame_parms->delay_table);
