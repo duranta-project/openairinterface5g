@@ -30,11 +30,11 @@
 //#define ONE_OVER_SQRT2 23170 // 32767/sqrt(2) = 23170 (ONE_OVER_SQRT2)
 //#define POLAR_CODING_DEBUG
 
-void nr_generate_pucch0(c16_t **txdataF,
-                        const NR_DL_FRAME_PARMS *frame_parms,
-                        const int16_t amp16,
-                        const int nr_slot_tx,
-                        const fapi_nr_ul_config_pucch_pdu *pucch_pdu)
+void nr_generate_control_format0(c16_t **txdataF,
+                                 const NR_DL_FRAME_PARMS *frame_parms,
+                                 const int16_t amp16,
+                                 const int nr_slot_tx,
+                                 const nr_control_format0_tx_params_t *params)
 {
 #ifdef DEBUG_NR_PUCCH_TX
   printf("\t [nr_generate_pucch0] start function at slot(nr_slot_tx)=%d\n",nr_slot_tx);
@@ -70,34 +70,43 @@ void nr_generate_pucch0(c16_t **txdataF,
   // the value of u,v (delta always 0 for PUCCH) has to be calculated according to TS 38.211 Subclause 6.3.2.2.1
   uint8_t u[2] = {0}, v[2] = {0};
 
-  LOG_D(PHY,"pucch0: slot %d nr_symbols %d, start_symbol %d, prb_start %d, second_hop_prb %d,  group_hop_flag %d, sequence_hop_flag %d, mcs %d\n",
-        nr_slot_tx,pucch_pdu->nr_of_symbols,pucch_pdu->start_symbol_index,pucch_pdu->prb_start,pucch_pdu->second_hop_prb,pucch_pdu->group_hop_flag,pucch_pdu->sequence_hop_flag,pucch_pdu->mcs);
+  LOG_D(PHY,
+        "pucch0: slot %d nr_symbols %d, start_symbol %d, prb_start %d, second_hop_prb %d,  group_hop_flag %d, sequence_hop_flag "
+        "%d, mcs %d\n",
+        nr_slot_tx,
+        params->nr_of_symbols,
+        params->start_symbol_index,
+        params->prb_start,
+        params->second_hop_prb,
+        params->group_hop_flag,
+        params->sequence_hop_flag,
+        params->mcs);
 
 #ifdef DEBUG_NR_PUCCH_TX
   printf("\t [nr_generate_pucch0] sequence generation: variable initialization for test\n");
 #endif
-  int startingPRB = pucch_pdu->prb_start + pucch_pdu->bwp_start;
-  pucch_GroupHopping_t pucch_GroupHopping = pucch_pdu->group_hop_flag + (pucch_pdu->sequence_hop_flag<<1);
+  int startingPRB = params->prb_start + params->bwp_start;
+  pucch_GroupHopping_t pucch_GroupHopping = params->group_hop_flag + (params->sequence_hop_flag << 1);
 
   // we proceed to calculate alpha according to TS 38.211 Subclause 6.3.2.2.2
   int prb_offset[2]={startingPRB,startingPRB};
-  nr_group_sequence_hopping(pucch_GroupHopping, pucch_pdu->hopping_id, 0, nr_slot_tx, u, v); // calculating u and v value
-  if (pucch_pdu->freq_hop_flag == 1) {
-    nr_group_sequence_hopping(pucch_GroupHopping, pucch_pdu->hopping_id, 1, nr_slot_tx, u + 1, v + 1); // calculating u and v value
-    prb_offset[1] = pucch_pdu->second_hop_prb + pucch_pdu->bwp_start;
+  nr_group_sequence_hopping(pucch_GroupHopping, params->hopping_id, 0, nr_slot_tx, u, v); // calculating u and v value
+  if (params->freq_hop_flag == 1) {
+    nr_group_sequence_hopping(pucch_GroupHopping, params->hopping_id, 1, nr_slot_tx, u + 1, v + 1); // calculating u and v value
+    prb_offset[1] = params->second_hop_prb + params->bwp_start;
   }
   /*
    * Implementing TS 38.211 Subclause 6.3.2.3.2 Mapping to physical resources FIXME!
    */
 
-  for (int l=0; l<pucch_pdu->nr_of_symbols; l++) {
-    const double alpha = nr_cyclic_shift_hopping(pucch_pdu->hopping_id,
-                                                 pucch_pdu->initial_cyclic_shift,
-                                                 pucch_pdu->mcs,
+  for (int l = 0; l < params->nr_of_symbols; l++) {
+    const double alpha = nr_cyclic_shift_hopping(params->hopping_id,
+                                                 params->initial_cyclic_shift,
+                                                 params->mcs,
                                                  l,
-                                                 pucch_pdu->start_symbol_index,
+                                                 params->start_symbol_index,
                                                  nr_slot_tx);
-    int l2 = l + pucch_pdu->start_symbol_index;
+    int l2 = l + params->start_symbol_index;
     int re_offset = NR_NB_SC_PER_RB * prb_offset[l];
 
     //txptr = &txdataF[0][re_offset];
@@ -107,7 +116,7 @@ void nr_generate_pucch0(c16_t **txdataF,
     c16_t *txdataFptr = txdataF[0] + l2 * frame_parms->ofdm_symbol_size;
     const int32_t amp = amp16;
     // TS 38.211, 6.3.2.2.1: use hop index 0 throughout a non-hopping PUCCH.
-    const unsigned group = u[pucch_pdu->freq_hop_flag ? l : 0];
+    const unsigned group = u[params->freq_hop_flag ? l : 0];
     for (int n=0; n<12; n++) {
       const c16_t angle = {lround(32767 * cos(alpha * n)), lround(32767 * sin(alpha * n))};
       const c16_t table = {table_5_2_2_2_2_Re[group][n], table_5_2_2_2_2_Im[group][n]};
@@ -128,6 +137,29 @@ void nr_generate_pucch0(c16_t **txdataF,
       re_offset++;
     }
   }
+}
+
+void nr_generate_pucch0(c16_t **txdataF,
+                        const NR_DL_FRAME_PARMS *frame_parms,
+                        const int16_t amp,
+                        const int nr_slot_tx,
+                        const fapi_nr_ul_config_pucch_pdu *pucch_pdu)
+{
+  // Keep the cellular FAPI PDU at the PUCCH entry point.
+  const nr_control_format0_tx_params_t params = {
+      .bwp_start = pucch_pdu->bwp_start,
+      .prb_start = pucch_pdu->prb_start,
+      .second_hop_prb = pucch_pdu->second_hop_prb,
+      .hopping_id = pucch_pdu->hopping_id,
+      .initial_cyclic_shift = pucch_pdu->initial_cyclic_shift,
+      .start_symbol_index = pucch_pdu->start_symbol_index,
+      .nr_of_symbols = pucch_pdu->nr_of_symbols,
+      .freq_hop_flag = pucch_pdu->freq_hop_flag,
+      .group_hop_flag = pucch_pdu->group_hop_flag,
+      .sequence_hop_flag = pucch_pdu->sequence_hop_flag,
+      .mcs = pucch_pdu->mcs,
+  };
+  nr_generate_control_format0(txdataF, frame_parms, amp, nr_slot_tx, &params);
 }
 
 void nr_generate_pucch1(c16_t **txdataF,
