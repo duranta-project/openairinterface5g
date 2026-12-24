@@ -592,7 +592,10 @@ int sl_psfch_pssch_slot_index(const SL_ResourcePool_params_t *pool, size_t phy_m
                               uint8_t min_time_gap, uint8_t psfch_period);
 int32_t nr_sl_psfch_feedback_offset(const NR_UE_MAC_INST_t *mac, uint64_t pssch_abs_slot);
 
-
+NR_CSI_ResourceConfigId_t find_CSI_resourceconfig(NR_CSI_MeasConfig_t *csi_measconfig,
+                                                  NR_BWP_Id_t dl_bwp_id,
+                                                  NR_NZP_CSI_RS_ResourceId_t csi_id,
+                                                  bool *is_last_res);
 
 int get_physical_sl_pool(NR_UE_MAC_INST_t *mac, BIT_STRING_t *sl_time_rsrc, BIT_STRING_t *phy_sl_bitmap);
 
