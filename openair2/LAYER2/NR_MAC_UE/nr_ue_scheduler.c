@@ -1552,7 +1552,7 @@ void schedule_RA_after_SR_failure(NR_UE_MAC_INST_t *mac)
   // TODO we don't have semi-persistent CSI reporting
 }
 
-static void nr_update_sr(NR_UE_MAC_INST_t *mac, bool BSRsent)
+static void nr_update_sr(NR_UE_MAC_INST_t *mac, bool BSRsent, bool ul_aligned)
 {
   NR_UE_SCHEDULING_INFO *sched_info = &mac->scheduling_info;
 
@@ -1569,7 +1569,7 @@ static void nr_update_sr(NR_UE_MAC_INST_t *mac, bool BSRsent)
   for (int idx = 0; idx < mac->lc_ordered_list.count && lc_info == NULL; idx++) {
     nr_lcordered_info_t *lc_info_loop = mac->lc_ordered_list.array[idx];
     NR_LC_SCHEDULING_INFO *lc_sched_info = get_scheduling_info_from_lcid(mac, lc_info_loop->lcid);
-    if (lc_sched_info->LCID_buffer_remain > 0)
+    if (!lc_info_loop->rb_suspended && lc_sched_info->LCID_buffer_remain > 0)
       lc_info = lc_info_loop;
   }
 
@@ -1585,6 +1585,12 @@ static void nr_update_sr(NR_UE_MAC_INST_t *mac, bool BSRsent)
         nr_timer_stop(&sr->prohibitTimer);
       }
     }
+    return;
+  }
+
+  // TS 38.300 9.2.6: pending UL data requires random access when uplink timing is lost.
+  if (!ul_aligned) {
+    trigger_MAC_UE_RA(mac, NULL);
     return;
   }
 
@@ -2825,13 +2831,6 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
         } else {
           if (ulcfg_pdu->pusch_config_pdu.pusch_data.new_data_indicator
               && (mac->state == UE_CONNECTED || (ra->ra_state == nrRA_WAIT_RAR && ra->cfra))) {
-            if (!nr_timer_is_active(&mac->time_alignment_timer) && mac->state == UE_CONNECTED
-                && !get_softmodem_params()->phy_test) {
-              // UL data arrival during RRC_CONNECTED when UL synchronisation status is "non-synchronised"
-              release_ul_config(ulcfg_pdu, false);
-              trigger_MAC_UE_RA(mac, NULL);
-              return;
-            }
             // Getting IP traffic to be transmitted
             int tx_power = pdu->tx_power;
             bool tp_enabled = pdu->transform_precoding == NR_PUSCH_Config__transformPrecoder_enabled;
@@ -2885,8 +2884,14 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
     release_ul_config(ulcfg_pdu, false);
   }
 
-  if(mac->state >= UE_PERFORMING_RA && mac->state < UE_DETACHING)
+  const bool ul_aligned = nr_timer_is_active(&mac->time_alignment_timer) || get_softmodem_params()->phy_test;
+  if (mac->state == UE_CONNECTED && !ul_aligned) {
+    // TS 38.321 5.2: Msg4/MsgB feedback cannot be sent after timing expires.
+    if (ra->ra_pucch)
+      free_and_zero(ra->ra_pucch);
+  } else if (mac->state >= UE_PERFORMING_RA && mac->state < UE_DETACHING) {
     nr_ue_pucch_scheduler(mac, frame_tx, slot_tx);
+  }
 
   if (mac->if_module != NULL && mac->if_module->scheduled_response != NULL) {
     LOG_D(NR_MAC, "3# scheduled_response transmitted,%d, %d\n", frame_tx, slot_tx);
@@ -2898,8 +2903,8 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
     mac->if_module->scheduled_response(&scheduled_response);
   }
 
-  if(mac->state == UE_CONNECTED)
-    nr_update_sr(mac, BSRsent);
+  if (mac->state == UE_CONNECTED)
+    nr_update_sr(mac, BSRsent, ul_aligned);
   // Triggered BSRs stay pending until a BSR is included in a transmitted MAC PDU (TS 38.321 5.4.5)
   if (BSRsent) {
     mac->scheduling_info.BSR_reporting_active = NR_BSR_TRIGGER_NONE;
