@@ -30,7 +30,13 @@ struct nr_rrc_du_container_t *get_du_for_ue(struct gNB_RRC_INST_s *rrc, uint32_t
 
 void dump_du_info(const struct gNB_RRC_INST_s *rrc, FILE *f);
 
+void rrc_gNB_send_xn_cell_update(const struct gNB_RRC_INST_s *rrc,
+                                 uint64_t old_nci,
+                                 const struct nr_rrc_cell_container_t *cell,
+                                 sctp_assoc_t assoc_id,
+                                 const f1ap_served_cell_info_t *updated_info);
 int get_ssb_arfcn(const struct nr_rrc_cell_container_t *cell);
+struct NR_MeasurementTimingConfiguration *extract_mtc(const uint8_t *buf, int buf_len);
 
 struct nr_rrc_du_container_t *find_target_du(struct gNB_RRC_INST_s *rrc, sctp_assoc_t source_assoc_id);
 

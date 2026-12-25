@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "xnap_common.h"
+#include "lib/xnap_gNB_interface_management.h"
 #include "common/openairinterface5g_limits.h"
 #include "common/utils/LOG/log.h"
 #include "assertions.h"
@@ -61,6 +62,13 @@ xnap_peer_t *xnap_add_peer(instance_t instance, xnap_gnb_inst_t *inst, sctp_asso
 void xnap_remove_peer(xnap_gnb_inst_t *inst, xnap_peer_t *peer)
 {
   RB_REMOVE(xnap_peer_map, &inst->peers, peer);
+  free_xnap_setup_response(&peer->remote_setup);
+  free_xnap_setup_response(&peer->pending_setup);
+  while (peer->update_head) {
+    xnap_update_tx_t *update = peer->update_head;
+    peer->update_head = update->next;
+    free(update);
+  }
   free(peer);
 }
 

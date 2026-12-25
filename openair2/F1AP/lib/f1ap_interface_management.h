@@ -49,6 +49,7 @@ struct F1AP_F1AP_PDU *encode_f1ap_du_configuration_update(const f1ap_gnb_du_conf
 bool decode_f1ap_du_configuration_update(const struct F1AP_F1AP_PDU *pdu, f1ap_gnb_du_configuration_update_t *out);
 bool eq_f1ap_du_configuration_update(const f1ap_gnb_du_configuration_update_t *a, const f1ap_gnb_du_configuration_update_t *b);
 f1ap_gnb_du_configuration_update_t cp_f1ap_du_configuration_update(const f1ap_gnb_du_configuration_update_t *msg);
+f1ap_served_cell_info_t copy_f1ap_served_cell_info(const f1ap_served_cell_info_t *src);
 void free_f1ap_du_configuration_update(const f1ap_gnb_du_configuration_update_t *msg);
 
 /* F1 gNB-CU Configuration Update */
