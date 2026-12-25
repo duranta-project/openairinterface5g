@@ -746,7 +746,7 @@ teid_t newGtpuCreateTunnel(instance_t instance,
 
   if (it != inst->ue2te_mapping.end() && it->second.bearers.find(outgoing_bearer_id) != it->second.bearers.end()) {
     LOG_W(GTPU, "[%ld] Create a config for a already existing GTP tunnel (ue id %lu)\n", instance, ue_id);
-    inst->ue2te_mapping.erase(it);
+    globGtp.te2ue_mapping.erase(it->second.bearers[outgoing_bearer_id].teid_incoming);
   }
 
   teid_t incoming_teid = gtpv1uNewTeid();
@@ -1042,6 +1042,7 @@ int gtpv1u_delete_s1u_tunnel(const instance_t instance, const gtpv1u_enb_delete_
             req_pP->eps_bearer_id[i]);
     } else {
       globGtp.te2ue_mapping.erase(ptr2->second.teid_incoming);
+      ptrRNTI->second.bearers.erase(ptr2);
       nb++;
     }
   }
