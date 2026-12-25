@@ -35,6 +35,7 @@
  * to avoid.
  */
 
+#include <pthread.h>
 #include <dlfcn.h>
 #include "nr_rate_matching.h"
 #include "PHY/CODING/coding_extern.h"
@@ -202,7 +203,7 @@ int32_t nrLDPC_coding_shutdown(void)
   return LDPCshutdown();
 }
 
-int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *slot)
+static int32_t decode_slot(nrLDPC_slot_decoding_parameters_t *slot)
 {
   int8_t *batch_llr = NULL;
   uint8_t *batch_out = NULL;
@@ -468,4 +469,28 @@ int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *slot)
     }
   }
   return 0;
+}
+
+/* The batch buffers and the queues to the DSPs exist once per process, while the UE decodes
+ * several slots at a time (one per DL actor): one caller at a time. Priority inheritance, as
+ * the callers are real-time threads. */
+static pthread_mutex_t decoder_lock;
+static pthread_once_t decoder_lock_once = PTHREAD_ONCE_INIT;
+
+static void decoder_lock_init(void)
+{
+  pthread_mutexattr_t attr;
+  pthread_mutexattr_init(&attr);
+  pthread_mutexattr_setprotocol(&attr, PTHREAD_PRIO_INHERIT);
+  pthread_mutex_init(&decoder_lock, &attr);
+  pthread_mutexattr_destroy(&attr);
+}
+
+int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *slot)
+{
+  pthread_once(&decoder_lock_once, decoder_lock_init);
+  mutexlock(decoder_lock);
+  const int32_t ret = decode_slot(slot);
+  mutexunlock(decoder_lock);
+  return ret;
 }
