@@ -262,26 +262,54 @@ static bool check_ul_bwp_config(NR_BWP_UplinkDedicated_t *bwp_Config)
   return true;
 }
 
+static bool check_spcell_config_common(const NR_ServingCellConfigCommon_t *scc)
+{
+  if (!scc->downlinkConfigCommon) {
+    LOG_E(NR_RRC, "downlinkConfigCommon missing in spCellConfigCommon\n");
+    return false;
+  }
+  const NR_FrequencyInfoDL_t *freq_dl = scc->downlinkConfigCommon->frequencyInfoDL;
+  if (freq_dl && freq_dl->absoluteFrequencySSB) {
+    /* 3GPP TS 38.331 §6.3.2: Cond HOAndServCellWithSSB and Cond AbsFreqSSB */
+    if (!scc->ssbSubcarrierSpacing) {
+      LOG_E(NR_RRC, "ssbSubcarrierSpacing missing under HOAndServCellWithSSB\n");
+      return false;
+    }
+    if (!scc->ssb_PositionsInBurst) {
+      LOG_E(NR_RRC, "ssb_PositionsInBurst missing under AbsFreqSSB\n");
+      return false;
+    }
+  }
+  return true;
+}
+
 bool check_cellgroup_config(const NR_CellGroupConfig_t *cgConfig)
 {
-  if (cgConfig->spCellConfig && cgConfig->spCellConfig->spCellConfigDedicated) {
-    NR_ServingCellConfig_t *spCellConfigDedicated = cgConfig->spCellConfig->spCellConfigDedicated;
-    if (spCellConfigDedicated->csi_MeasConfig) {
-      if (!check_csi_MeasConfig(spCellConfigDedicated->csi_MeasConfig))
+  if (cgConfig->spCellConfig) {
+    if (cgConfig->spCellConfig->reconfigurationWithSync
+        && cgConfig->spCellConfig->reconfigurationWithSync->spCellConfigCommon) {
+      if (!check_spcell_config_common(cgConfig->spCellConfig->reconfigurationWithSync->spCellConfigCommon))
         return false;
     }
-    if (spCellConfigDedicated->uplinkConfig) {
-      NR_UplinkConfig_t *ul_Config = spCellConfigDedicated->uplinkConfig;
-      if (ul_Config->initialUplinkBWP) {
-        if (!check_ul_bwp_config(ul_Config->initialUplinkBWP))
+    if (cgConfig->spCellConfig->spCellConfigDedicated) {
+      NR_ServingCellConfig_t *spCellConfigDedicated = cgConfig->spCellConfig->spCellConfigDedicated;
+      if (spCellConfigDedicated->csi_MeasConfig) {
+        if (!check_csi_MeasConfig(spCellConfigDedicated->csi_MeasConfig))
           return false;
       }
-      if (ul_Config->uplinkBWP_ToAddModList) {
-        for (int i = 0; i < ul_Config->uplinkBWP_ToAddModList->list.count; i++) {
-          NR_BWP_Uplink_t *ul_bwp = ul_Config->uplinkBWP_ToAddModList->list.array[i];
-          if (ul_bwp->bwp_Dedicated) {
-            if (!check_ul_bwp_config(ul_bwp->bwp_Dedicated))
-              return false;
+      if (spCellConfigDedicated->uplinkConfig) {
+        NR_UplinkConfig_t *ul_Config = spCellConfigDedicated->uplinkConfig;
+        if (ul_Config->initialUplinkBWP) {
+          if (!check_ul_bwp_config(ul_Config->initialUplinkBWP))
+            return false;
+        }
+        if (ul_Config->uplinkBWP_ToAddModList) {
+          for (int i = 0; i < ul_Config->uplinkBWP_ToAddModList->list.count; i++) {
+            NR_BWP_Uplink_t *ul_bwp = ul_Config->uplinkBWP_ToAddModList->list.array[i];
+            if (ul_bwp->bwp_Dedicated) {
+              if (!check_ul_bwp_config(ul_bwp->bwp_Dedicated))
+                return false;
+            }
           }
         }
       }
