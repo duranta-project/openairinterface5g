@@ -20,6 +20,7 @@
 #include "openair1/SCHED_NR/sched_nr.h"
 #include "PHY/MODULATION/nr_modulation.h"
 #include "PHY/INIT/nr_parms.h"
+#include "noise_device.h"
 
 pthread_cond_t sync_cond;
 pthread_mutex_t sync_mutex;
@@ -236,6 +237,12 @@ int main(int argc, char **argv)
   ru->threadPool = malloc(sizeof(tpool_t));
   initNamedTpool(pool, ru->threadPool, false, "ul_worker");
 
+  if (oru.ul_noise_dBFS < 0) {
+    const float sigma = 32767.0f * powf(10.0f, oru.ul_noise_dBFS / 20.0f);
+    oru.ul_noise = init_noise_device(sigma);
+    LOG_A(PHY, "UL thermal noise %.1f dBFS: standard deviation %.1f on each of I and Q\n", oru.ul_noise_dBFS, sigma);
+  }
+
   /* Create south before north so TX/RX start even if a north reader stalls. */
   threadCreate(&oru.south_read_thread,
                oru_south_read_thread,
@@ -279,6 +286,8 @@ int main(int argc, char **argv)
   }
   pthread_join(oru.south_read_thread, NULL);
   pthread_join(oru.south_write_thread, NULL);
+  if (oru.ul_noise)
+    free_noise_device(oru.ul_noise);
 
   if (ru->threadPool) {
     abortTpool(ru->threadPool);

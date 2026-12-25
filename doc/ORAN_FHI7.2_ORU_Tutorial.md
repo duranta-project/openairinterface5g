@@ -67,6 +67,7 @@ An example configuration file can be found at
 | `num_dl_symbols` | Integer | Number of DL symbols in the mixed slot | `7` |
 | `num_ul_symbols` | Integer | Number of UL symbols in the mixed slot | `3` |
 | `tx_core` | Integer | CPU core for the South (Split 8) write thread | `-1` |
+| `ul_noise_dBFS` | Float | UL thermal noise added to every received sample: standard deviation of each of I and Q, in dB relative to int16 full scale (as `channelmod.noise_power_dBFS`). Emulated radios (rfsimulator, vrtsim) deliver no noise of their own. `0` adds none | `0` |
 
 ### `ORUs.[0].fronthaul` parameters
 

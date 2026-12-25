@@ -164,3 +164,32 @@ void add_noise_vector(noise_device_t *dev, float *vector, int length)
     vector += add_size;
   }
 }
+
+// vector[0 .. n) += noise[0 .. 2n), one float each for I and Q: rounded to nearest, then a saturating
+// int16 add. 4 samples per simde vector.
+static void add_noise_block_c16(c16_t *restrict vector, const float *restrict noise, int n)
+{
+  int i = 0;
+  for (; i + 4 <= n; i += 4) {
+    simde__m128i lo = simde_mm_cvtps_epi32(simde_mm_loadu_ps(noise + 2 * i));
+    simde__m128i hi = simde_mm_cvtps_epi32(simde_mm_loadu_ps(noise + 2 * i + 4));
+    simde__m128i x = simde_mm_loadu_si128((simde__m128i *)(vector + i));
+    simde_mm_storeu_si128((simde__m128i *)(vector + i), simde_mm_adds_epi16(x, simde_mm_packs_epi32(lo, hi)));
+  }
+  for (; i < n; i++) {
+    vector[i].r = saturate_int16(vector[i].r + lrintf(noise[2 * i]));
+    vector[i].i = saturate_int16(vector[i].i + lrintf(noise[2 * i + 1]));
+  }
+}
+
+void add_noise_vector_c16(noise_device_t *dev, c16_t *vector, int length)
+{
+  int start_block = random_block(dev);
+  while (length > 0) {
+    int add_size = min(length, (NUM_BLOCKS - start_block) * BLOCK_SIZE / 2); // 2 floats per sample
+    add_noise_block_c16(vector, &dev->noise[start_block * BLOCK_SIZE], add_size);
+    start_block = 0;
+    length -= add_size;
+    vector += add_size;
+  }
+}
