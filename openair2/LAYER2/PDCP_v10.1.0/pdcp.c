@@ -1768,6 +1768,28 @@ rrc_pdcp_config_asn1_req(const protocol_ctxt_t *const  ctxt_pP,
 
   return 0;
 }
+
+/* A bearer added after the security mode command (security_modeP == 0xff) uses the AS security context of SRB1 */
+static void pdcp_inherit_security(const protocol_ctxt_t *const ctxt_pP, pdcp_t *const pdcp_pP)
+{
+  hash_key_t key = PDCP_COLL_KEY_VALUE(ctxt_pP->module_id, ctxt_pP->rntiMaybeUEid, ctxt_pP->enb_flag, DCCH, SRB_FLAG_YES);
+  pdcp_t *srb1 = NULL;
+  if (hashtable_get(pdcp_coll_p, key, (void **)&srb1) != HASH_TABLE_OK || !srb1->security_activated)
+    return;
+
+  pdcp_pP->cipheringAlgorithm = srb1->cipheringAlgorithm;
+  pdcp_pP->integrityProtAlgorithm = srb1->integrityProtAlgorithm;
+  memcpy(pdcp_pP->kRRCenc, srb1->kRRCenc, sizeof(pdcp_pP->kRRCenc));
+  memcpy(pdcp_pP->kRRCint, srb1->kRRCint, sizeof(pdcp_pP->kRRCint));
+  memcpy(pdcp_pP->kUPenc, srb1->kUPenc, sizeof(pdcp_pP->kUPenc));
+  pdcp_pP->security_container_rrc = stream_security_container_init(pdcp_pP->cipheringAlgorithm,
+                                                                   pdcp_pP->integrityProtAlgorithm,
+                                                                   pdcp_pP->kRRCenc,
+                                                                   pdcp_pP->kRRCint);
+  pdcp_pP->security_container_up = stream_security_container_init(pdcp_pP->cipheringAlgorithm, 0, pdcp_pP->kUPenc, NULL);
+  pdcp_pP->security_activated = 1;
+}
+
 static bool pdcp_config_req_asn1(const protocol_ctxt_t *const ctxt_pP,
                                  pdcp_t *const pdcp_pP,
                                  const srb_flag_t srb_flagP,
@@ -1857,6 +1879,8 @@ static bool pdcp_config_req_asn1(const protocol_ctxt_t *const ctxt_pP,
           kRRCenc_pP,
           kRRCint_pP,
           kUPenc_pP);
+      } else {
+        pdcp_inherit_security(ctxt_pP, pdcp_pP);
       }
 
       break;
