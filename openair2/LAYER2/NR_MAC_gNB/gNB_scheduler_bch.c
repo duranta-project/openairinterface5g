@@ -12,6 +12,10 @@
 #include "common/utils/LOG/log.h"
 #include "UTIL/OPT/opt.h"
 #include "common/utils/nr/nr_common.h"
+#include <errno.h>
+#include <inttypes.h>
+#include <string.h>
+#include <time.h>
 
 #define ENABLE_MAC_PAYLOAD_DEBUG
 
@@ -669,6 +673,24 @@ static bool test_other_sib_sched_occasion(int window_pos,
   return res;
 }
 
+// Set SIB9 timeInfoUTC to the frame boundary at or after the end of the current SI-window
+// (TS 38.331 6.3.1) and re-encode the SI message carrying it
+static void update_sib9_time(nr_cell_sched_t *cell, int slots_to_ref)
+{
+  NR_COMMON_channels_t *cc = &cell->common_channels;
+  // the scheduler runs sl_ahead slots before the air interface
+  const NR_IF_Module_t *if_inst = RC.nrmac[0]->if_inst;
+  const int sl_ahead = if_inst ? if_inst->sl_ahead : 0;
+  const int slot_us = 10000 / cell->frame_structure.numb_slots_frame;
+  struct timespec now;
+  AssertFatal(clock_gettime(CLOCK_REALTIME, &now) == 0, "clock_gettime() failed: %s\n", strerror(errno));
+  const uint64_t utc_10ms = nr_utc_10ms_since_1900(&now, (int64_t)(sl_ahead + slots_to_ref) * slot_us);
+  AssertFatal(asn_uint642INTEGER(&cc->sib9->timeInfo->timeInfoUTC, utc_10ms) == 0, "cannot set SIB9 timeInfoUTC\n");
+  cc->other_sib_bcch_length[0] = encode_sysinfo_ie(cc->other_sib_ie, cc->other_sib_bcch_pdu[0], sizeof(cc->other_sib_bcch_pdu[0]));
+  AssertFatal(cc->other_sib_bcch_length[0] > 0, "could not encode SI message with SIB9\n");
+  LOG_D(NR_MAC, "SIB9 timeInfoUTC %" PRIu64 " (10 ms units) for SI-window ending in %d slots\n", utc_10ms, slots_to_ref);
+}
+
 void schedule_nr_other_sib(nr_cell_sched_t *cell,
                            frame_t frame,
                            slot_t slot,
@@ -743,6 +765,9 @@ void schedule_nr_other_sib(nr_cell_sched_t *cell,
                                         rel_slot[ssb]))
         continue;
 
+      // all SSB beams of a window carry the same reference time: encode once per window
+      if (ssb == 0 && cell->common_channels.sib9)
+        update_sib9_time(cell, nr_si_window_end_slots(i + 1, window_length_sl, n_slots_frame, rel_frame[ssb], slot));
       other_sib_sched_control(cell, frame, slot, cc->ssb_index[ssb], ss, DL_req, TX_req, 0);
     }
     if (!schedInfo17)

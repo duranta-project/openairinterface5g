@@ -288,6 +288,26 @@ byte_array_t do_SIB4_NR(NR_SIB4_t *sib4)
   return msg;
 }
 
+byte_array_t do_SIB9_NR(long leap_seconds)
+{
+  byte_array_t msg = {.buf = NULL, .len = 0};
+  NR_SIB9_t sib9 = {0};
+  struct NR_SIB9__timeInfo time_info = {0};
+  sib9.timeInfo = &time_info;
+  time_info.leapSeconds = &leap_seconds;
+  // placeholder: the DU sets timeInfoUTC in every SI-window
+  AssertFatal(asn_uint642INTEGER(&time_info.timeInfoUTC, 0) == 0, "cannot set SIB9 timeInfoUTC\n");
+
+  int val = uper_encode_to_new_buffer(&asn_DEF_NR_SIB9, NULL, &sib9, (void **)&msg.buf);
+  ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_INTEGER, &time_info.timeInfoUTC);
+  if (val <= 0) {
+    LOG_E(NR_RRC, "Failed to encode SIB9\n");
+    return msg;
+  }
+  msg.len = val;
+  return msg;
+}
+
 int do_RRCReject(uint8_t *const buffer)
 {
     asn_enc_rval_t                                   enc_rval;

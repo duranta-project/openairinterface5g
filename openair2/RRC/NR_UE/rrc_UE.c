@@ -10,6 +10,7 @@
 #define RRC_UE_C
 
 #include "NR_UE-CapabilityRequestFilterNR.h"
+#include <inttypes.h>
 #include "LTE_MeasObjectToAddMod.h"
 #include "NR_DL-DCCH-Message.h"        //asn_DEF_NR_DL_DCCH_Message
 #include "NR_DL-CCCH-Message.h"        //asn_DEF_NR_DL_CCCH_Message
@@ -333,10 +334,14 @@ static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info, NR_SystemInformation_t *si,
         SI_info->sib8_validity = true;
         nr_timer_start(&SI_info->sib8_timer);
         break;
-      case NR_SystemInformation_IEs__sib_TypeAndInfo__Member_PR_sib9:
+      case NR_SystemInformation_IEs__sib_TypeAndInfo__Member_PR_sib9: {
+        const NR_SIB9_t *sib9 = typeandinfo->choice.sib9;
+        uint64_t utc_10ms = 0;
+        if (sib9->timeInfo && asn_INTEGER2uint64(&sib9->timeInfo->timeInfoUTC, &utc_10ms) == 0)
+          LOG_D(NR_RRC, "SIB9 timeInfoUTC %" PRIu64 " (10 ms units since 1900)\n", utc_10ms);
         SI_info->sib9_validity = true;
         nr_timer_start(&SI_info->sib9_timer);
-        break;
+      } break;
       case NR_SystemInformation_IEs__sib_TypeAndInfo__Member_PR_sib10_v1610:
         SI_info->sib10_validity = true;
         nr_timer_start(&SI_info->sib10_timer);
