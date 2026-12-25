@@ -41,8 +41,8 @@ The following table lists NAS messages with dedicated `encode_*` / `decode_*` co
 | 5GMM  | Configuration Update Command              | yes      | yes      | yes        |
 | 5GMM  | Configuration Update Complete             | yes      | no       | no         |
 | 5GSM  | PDU Session Establishment Request         | yes      | no       | no         |
-| 5GSM  | PDU Session Establishment Accept          | no       | yes      | no         |
-| 5GSM  | PDU Session Modification Command          | no       | yes      | no         |
+| 5GSM  | PDU Session Establishment Accept          | no       | yes      | yes        |
+| 5GSM  | PDU Session Modification Command          | no       | yes      | yes        |
 | 5GSM  | PDU Session Modification Complete         | yes      | no       | no         |
 
 ### Runtime-handled messages
@@ -191,6 +191,18 @@ Based on:
 * X9.63 KDF for key derivation
 
 (currently not supported)
+
+## PDU session establishment and modification
+
+On PDU Session Establishment Accept (TS 24.501 §6.4.1), the UE uses the default
+QoS rule indication (DQR) to select the default QFI. NAS installs the authorized
+QoS rules in SDAP before starting the TUN reader so that SDAP can classify
+uplink packets from the start of the session.
+
+On PDU Session Modification Command (TS 24.501 §6.3.2), NAS applies the rule
+operations to the same SDAP table. If adding a rule fails, the current implementation
+logs the failure, processes the remaining rules and sends PDU Session Modification
+Complete. The UE does not yet support PDU Session Modification Command Reject.
 
 ## UE-initiated Service Request (MO UL in 5GMM-IDLE)
 
