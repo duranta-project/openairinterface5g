@@ -255,7 +255,6 @@ static void schedule_nr_MsgA_pusch(NR_UplinkConfigCommon_t *uplinkConfigCommon,
   // Fill PUSCH PDU
   pusch_pdu->pdu_bit_map = PUSCH_PDU_BITMAP_PUSCH_DATA;
   pusch_pdu->rnti = ra_rnti;
-  pusch_pdu->handle = 0;
   pusch_pdu->rb_size = msgA_PUSCH_Resource->nrofPRBs_PerMsgA_PO_r16;
   pusch_pdu->mcs_table = 0;
   pusch_pdu->frequency_hopping =
@@ -280,6 +279,7 @@ static void schedule_nr_MsgA_pusch(NR_UplinkConfigCommon_t *uplinkConfigCommon,
   pusch_pdu->bwp_size = NRRIV2BW(locationAndBandwidth, MAX_BWP_SIZE);
   pusch_pdu->bwp_start = NRRIV2PRBOFFSET(locationAndBandwidth, MAX_BWP_SIZE);
   pusch_pdu->subcarrier_spacing = uplinkConfigCommon->frequencyInfoUL->scs_SpecificCarrierList.list.array[0]->subcarrierSpacing;
+  pusch_pdu->handle = nr_pusch_handle(pusch_pdu->rb_size, pusch_pdu->subcarrier_spacing, 0);
   pusch_pdu->cyclic_prefix = 0;
   pusch_pdu->uplink_frequency_shift_7p5khz = 0;
   pusch_pdu->vrb_to_prb_mapping = 0;
