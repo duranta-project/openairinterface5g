@@ -1,14 +1,20 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 
-if [ -z "$1" ] || [ -z "$2" ]; then
-    echo "Usage: $0 <bandwidth> <peer-mac> [reboot]"
+if [ -z "$1" ] || [ -z "$2" ] || [ -z "$3" ]; then
+    echo "Usage: $0 <bandwidth> <peer-mac> <o-ran|legacy> [reboot]"
     exit 1
 fi
 
 BANDWIDTH="$1"
 PEER_MAC="$2"
-DO_REBOOT="$3"
+POWER_SCALING="$3"
+DO_REBOOT="$4"
+
+if [ "$POWER_SCALING" != "o-ran" ] && [ "$POWER_SCALING" != "legacy" ]; then
+    echo "Invalid digital power scaling '$POWER_SCALING', expected 'o-ran' or 'legacy'"
+    exit 1
+fi
 
 RU_IP="10.10.0.115"
 HOST="root@$RU_IP"
@@ -17,6 +23,7 @@ LOGFILE="/tmp/radio_config_$(date +%Y%m%d_%H%M%S).log"
 echo "=== Starting at $(date) ===" | tee "$LOGFILE"
 echo "Target bandwidth: $BANDWIDTH" | tee -a "$LOGFILE"
 echo "Target peer MAC: $PEER_MAC" | tee -a "$LOGFILE"
+echo "Target digital power scaling: $POWER_SCALING" | tee -a "$LOGFILE"
 echo "Reboot before configuration: ${DO_REBOOT:-no}" | tee -a "$LOGFILE"
 
 if [ "$DO_REBOOT" == "reboot" ]; then
@@ -67,6 +74,9 @@ expect "(conf-rf 1)#"
 send "transport peer-mac ${PEER_MAC}\r"
 
 expect "(conf-rf 1)#"
+send "digital-power-scaling ${POWER_SCALING}\r"
+
+expect "(conf-rf 1)#"
 send "exit\r"
 
 expect "(config)#"
@@ -94,11 +104,17 @@ FOUND_MAC=$(grep -E "transport peer-mac[[:space:]]+" "$LOGFILE" \
     | awk '{print $3}' \
     | tr -d '\r[:space:]')
 
-if [ "$FOUND_BW" -eq "$BANDWIDTH" ] && [ "$FOUND_MAC" = "$PEER_MAC" ]; then
-    echo "✓ SUCCESS: Bandwidth correctly set to $FOUND_BW and peer MAC correctly set to $FOUND_MAC" | tee -a "$LOGFILE"
+FOUND_PS=$(grep -E "digital-power-scaling[[:space:]]+" "$LOGFILE" \
+    | tail -n 1 \
+    | awk '{print $2}' \
+    | tr -d '\r[:space:]')
+
+if [ "$FOUND_BW" -eq "$BANDWIDTH" ] && [ "$FOUND_MAC" = "$PEER_MAC" ] && [ "$FOUND_PS" = "$POWER_SCALING" ]; then
+    echo "✓ SUCCESS: Bandwidth $FOUND_BW, peer MAC $FOUND_MAC, digital power scaling $FOUND_PS" | tee -a "$LOGFILE"
     rm "$LOGFILE"
     exit 0
 else
-    echo "✖ ERROR: Expected bandwidth $BANDWIDTH and peer MAC $PEER_MAC but found bandwidth $FOUND_BW and peer MAC $FOUND_MAC" | tee -a "$LOGFILE"
+    echo "✖ ERROR: Expected bandwidth $BANDWIDTH, peer MAC $PEER_MAC, digital power scaling $POWER_SCALING" \
+         "but found bandwidth $FOUND_BW, peer MAC $FOUND_MAC, digital power scaling $FOUND_PS" | tee -a "$LOGFILE"
     exit 1
 fi

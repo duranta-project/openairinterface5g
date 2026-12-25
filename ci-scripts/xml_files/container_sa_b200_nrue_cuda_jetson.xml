@@ -32,10 +32,10 @@
 
   <testCase>
     <class>Custom_Script</class>
-    <desc>Configure 30 MHz bandwidth and set the DGX3 MAC address on WNC RU</desc>
+    <desc>Configure 30 MHz bandwidth and set the DGX3 MAC address and O-RAN digital power scaling on WNC RU</desc>
     <node>dgx3-oai</node>
     <script>scripts/set-wnc-params.sh</script>
-    <options>30 4c:bb:47:7e:58:aa</options>
+    <options>30 4c:bb:47:7e:58:aa o-ran</options>
   </testCase>
 
   <testCase>
@@ -141,10 +141,10 @@
   <testCase>
     <class>Custom_Script</class>
     <always_exec>true</always_exec>
-    <desc>Configure 100 MHz bandwidth and set GH1 MAC address (default) on WNC RU</desc>
+    <desc>Configure 100 MHz bandwidth and set GH1 MAC address and legacy digital power scaling (default) on WNC RU</desc>
     <node>dgx3-oai</node>
     <script>scripts/set-wnc-params.sh</script>
-    <options>100 c4:70:bd:57:24:cc</options>
+    <options>100 c4:70:bd:57:24:cc legacy</options>
   </testCase>
 
   <testCase>
