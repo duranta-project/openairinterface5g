@@ -1193,6 +1193,7 @@ bool nr_mac_configure_other_sib(nr_cell_sched_t *cell, int num_cu_sib, const f1a
   int config_sibs[num_cu_sib + num_du_sib];
   NR_SystemInformation_IEs_t *sysInfo = calloc(1, sizeof(*sysInfo)); //for SIB up to 14 included
   NR_SystemInformation_IEs_t *sysInfov17 = calloc(1, sizeof(*sysInfov17)); // for othersibs
+  NR_SIB9_t *new_sib9 = NULL;
   for (int i = 0; i < num_cu_sib; i++) {
     config_sibs[i] = cu_sib[i].SI_type;
     const byte_array_t *container = &cu_sib[i].SI_container;
@@ -1245,6 +1246,22 @@ bool nr_mac_configure_other_sib(nr_cell_sched_t *cell, int num_cu_sib, const f1a
         add_sib_to_systeminformation(sysInfo, type);
         break;
       }
+      case NR_SIB_9: {
+        struct NR_SystemInformation_IEs__sib_TypeAndInfo__Member *type = calloc_or_fail(1, sizeof(*type));
+        type->present = NR_SystemInformation_IEs__sib_TypeAndInfo__Member_PR_sib9;
+        NR_SIB9_t *sib9 = NULL;
+        asn_dec_rval_t dec_rval = uper_decode(NULL, &asn_DEF_NR_SIB9, (void **)&sib9, container->buf, container->len, 0, 0);
+        if (dec_rval.code != RC_OK) {
+          LOG_E(NR_MAC, "cannot decode SIB%d from CU\n", config_sibs[i]);
+          ASN_STRUCT_FREE(asn_DEF_NR_SIB9, sib9);
+          free(type);
+          break;
+        }
+        type->choice.sib9 = sib9;
+        new_sib9 = sib9;
+        add_sib_to_systeminformation(sysInfo, type);
+        break;
+      }
       default :
         AssertFatal(false, "Invalid or not supported SIB%d\n", config_sibs[i]);
     }
@@ -1273,10 +1290,19 @@ bool nr_mac_configure_other_sib(nr_cell_sched_t *cell, int num_cu_sib, const f1a
   AssertFatal(cc->sib1_bcch_length > 0, "could not encode SIB1\n");
 
   // generate otherSIB payloads
+  ASN_STRUCT_FREE(asn_DEF_NR_SystemInformation_IEs, cc->other_sib_sysinfo);
+  cc->other_sib_sysinfo = NULL;
+  cc->sib9 = NULL;
   cc->other_sib_bcch_length[0] = encode_sysinfo_ie(sysInfo, cc->other_sib_bcch_pdu[0], sizeof(cc->other_sib_bcch_pdu[0]));
   cc->other_sib_bcch_length[1] = encode_sysinfo_ie(sysInfov17, cc->other_sib_bcch_pdu[1], sizeof(cc->other_sib_bcch_pdu[1]));
 
-  ASN_STRUCT_FREE(asn_DEF_NR_SystemInformation_IEs, sysInfo);
+  // Keep payload-0 ASN.1 for SIB9 timeInfoUTC refresh (TS 38.331 clause 6.3.1)
+  if (cc->other_sib_bcch_length[0] > 0 && new_sib9) {
+    cc->other_sib_sysinfo = sysInfo;
+    cc->sib9 = new_sib9;
+  } else {
+    ASN_STRUCT_FREE(asn_DEF_NR_SystemInformation_IEs, sysInfo);
+  }
   ASN_STRUCT_FREE(asn_DEF_NR_SystemInformation_IEs, sysInfov17);
   return true;
 }

@@ -21,6 +21,7 @@
 #include "NR_RRCReconfiguration.h"
 #include "NR_MeasConfig.h"
 #include "NR_UL-DCCH-Message.h"
+#include "NR_SIB9.h"
 #include "uper_encoder.h"
 #include "uper_decoder.h"
 
@@ -41,6 +42,7 @@
 #include "common/utils/LOG/log.h"
 #include "conversions.h"
 #include "common/utils/ds/byte_array.h"
+#include "common/utils/utils.h"
 
 #ifndef CELLULAR
   #include "RRC/NR/MESSAGES/asn1_msg.h"
@@ -292,6 +294,43 @@ static void nr_rrc_process_ntnconfig(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *S
     nr_timer_start(&SI_info->SInfo_r17.sib19_timer);
 }
 
+static void log_sib9(const NR_SIB9_t *sib9)
+{
+  DevAssert(sib9);
+  if (!sib9->timeInfo) {
+    LOG_I(NR_RRC, "SIB9: timeInfo absent (optional)\n");
+    return;
+  }
+
+  uint64_t utc_10ms = 0;
+  if (asn_INTEGER2uint64(&sib9->timeInfo->timeInfoUTC, &utc_10ms) != 0 || utc_10ms / 100 < NTP_UNIX_EPOCH_OFFSET_S) {
+    return; // invalid or out-of-range timeInfoUTC
+  }
+  time_t sec = utc_10ms / 100 - NTP_UNIX_EPOCH_OFFSET_S;
+
+  struct tm tm = {0};
+  char date[32];
+  gmtime_r(&sec, &tm);
+  strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", &tm);
+  LOG_I(NR_RRC, "SIB9 timeInfoUTC: unixTime=%ld (%s UTC)\n", sec, date);
+
+  if (sib9->timeInfo->dayLightSavingTime)
+    LOG_I(NR_RRC, "SIB9: daylightSavingTime=%u\n", BIT_STRING_to_uint8(sib9->timeInfo->dayLightSavingTime));
+
+  if (sib9->timeInfo->leapSeconds)
+    LOG_I(NR_RRC, "SIB9: leapSeconds=%ld\n", *sib9->timeInfo->leapSeconds);
+
+  if (sib9->timeInfo->localTimeOffset) {
+    long q = *sib9->timeInfo->localTimeOffset;
+    long offset_min = q * 15L;
+    // TS 38.331 clause 6.3.1 SIB9: local time = UTC + localTimeOffset, dayLightSavingTime is not added
+    time_t lto_sec = sec + offset_min * 60L;
+    gmtime_r(&lto_sec, &tm);
+    strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", &tm);
+    LOG_I(NR_RRC, "SIB9: localTimeOffset=%ld (%ld min) - %s local\n", q, offset_min, date);
+  }
+}
+
 static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info, NR_SystemInformation_t *si, NR_UE_RRC_INST_t *rrc, int hfn, int frame)
 {
   if (si->criticalExtensions.present != NR_SystemInformation__criticalExtensions_PR_systemInformation) {
@@ -334,6 +373,7 @@ static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info, NR_SystemInformation_t *si,
         nr_timer_start(&SI_info->sib8_timer);
         break;
       case NR_SystemInformation_IEs__sib_TypeAndInfo__Member_PR_sib9:
+        log_sib9(typeandinfo->choice.sib9);
         SI_info->sib9_validity = true;
         nr_timer_start(&SI_info->sib9_timer);
         break;

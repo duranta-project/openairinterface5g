@@ -98,6 +98,7 @@ void nr_mac_cell_free(nr_cell_sched_t *cell)
   nr_mac_pcch_queue_free(cc);
   ASN_STRUCT_FREE(asn_DEF_NR_BCCH_BCH_Message, cc->mib);
   ASN_STRUCT_FREE(asn_DEF_NR_BCCH_DL_SCH_Message, cc->sib1);
+  ASN_STRUCT_FREE(asn_DEF_NR_SystemInformation_IEs, cc->other_sib_sysinfo);
   ASN_STRUCT_FREE(asn_DEF_NR_ServingCellConfigCommon, cc->ServingCellConfigCommon);
 #ifdef E3_AGENT
   e3_spectrum_mac_detach_cell(cell);

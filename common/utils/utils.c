@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <sched.h>
 #include <errno.h>
+#include <time.h>
 #include "utils.h"
 
 /****************************************************************************
@@ -155,4 +156,11 @@ int read_version(const char *version, uint8_t *major, uint8_t *minor, uint8_t *p
   if (ret == EOF)
     return 0;
   return ret; // ret has number of items matched
+}
+
+/** @brief UTC time in 10 ms units since 1900-01-01 (SIB9 timeInfoUTC) */
+uint64_t oai_utc_10ms(const struct timespec *unix_time)
+{
+  DevAssert(unix_time);
+  return (unix_time->tv_sec + NTP_UNIX_EPOCH_OFFSET_S) * 100 + unix_time->tv_nsec / 10000000;
 }

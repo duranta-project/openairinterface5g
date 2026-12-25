@@ -1184,6 +1184,64 @@ sequenceDiagram
   Note over UE,DU: After reselection, access/registration continues on selected cell DU as needed
 ```
 
+### SIB9 (time information)
+
+SIB9 broadcasts `timeInfoUTC` and the optional `dayLightSavingTime`, `leapSeconds`
+and `localTimeOffset` (TS 38.331 clause 6.3.1). The CU builds SIB9 from `sib9_config`
+once, at F1 Setup. The DU MAC re-stamps `timeInfoUTC` in every SI-window, because
+`timeInfoUTC` is the UTC at the SFN boundary at or after the end of the SI-window
+that carries it, and only the DU knows the SI-window timing.
+
+```mermaid
+sequenceDiagram
+  participant CU as CU-CP (RRC)
+  participant DU as DU (MAC)
+  participant UE as UE (RRC)
+
+  Note over CU,DU: F1 Setup (once per DU)
+  CU->>CU: get_sib9_from_cfg(): optional IEs from sib9_config, timeInfoUTC = 0
+  CU-->>DU: F1AP F1 Setup Response (SIB9 container)
+  DU->>DU: nr_mac_configure_other_sib(): decode SIB9, keep the other-SI message and cc->sib9, encode other_sib_bcch_pdu[0]
+
+  loop Every SI-window (default si_Periodicity rf16, si_WindowLength s10)
+    DU->>DU: schedule_nr_other_sib() -> refresh_sib9_timeinfoutc(): stamp timeInfoUTC, re-encode payload 0
+    DU-->>UE: BCCH-DL-SCH-Message (SystemInformation with SIB9 and the other CU SIBs)
+  end
+  UE->>UE: nr_decode_SI() -> log_sib9() (once per 3 h validity)
+```
+
+| Stage | File | Function |
+|-------|------|----------|
+| CU config load | `openair2/GNB_APP/gnb_config.c` | `fill_sib9_configuration()` |
+| CU encode + F1 | `openair2/RRC/NR/rrc_gNB_du.c` | `get_sib9_from_cfg()` |
+| DU ingest | `openair2/LAYER2/NR_MAC_gNB/config.c` | `nr_mac_configure_other_sib()` |
+| SIB1 scheduling info | `openair2/LAYER2/NR_MAC_gNB/nr_radio_config.c` | `update_SIB1_NR_SI()` |
+| `timeInfoUTC` refresh + TX | `openair2/LAYER2/NR_MAC_gNB/gNB_scheduler_bch.c` | `schedule_nr_other_sib()`, `refresh_sib9_timeinfoutc()`, `other_sib_sched_control()` |
+| UE decode/log | `openair2/RRC/NR_UE/rrc_UE.c` | `nr_decode_SI()`, `log_sib9()` |
+
+#### `timeInfoUTC` refresh
+
+At the first SSB occasion (`ssb == 0`) of each SI-window, `refresh_sib9_timeinfoutc()`:
+
+1. reads `CLOCK_REALTIME` and converts it with `oai_utc_10ms()` (10 ms units since 1900-01-01),
+2. adds the slots to the SFN boundary after the window end (`si_window_end_slots()`), rounded to 10 ms,
+3. re-encodes `other_sib_bcch_pdu[0]`.
+
+The accuracy depends on the host clock (NTP/PTP). The MAC schedules ahead of the air
+interface by a PHY-specific lead it cannot know (RU `sl_ahead`, plus the PNF lead with
+nFAPI), so the value is early by a few ms. A change of `timeInfoUTC` does not modify
+`valueTag` in SIB1 and does not trigger an SI change notification (TS 38.331 clause 6.3.1).
+
+#### Verification
+
+- CU: `added SIB9 to F1 Setup Response` is logged once per DU. It does not show over-the-air transmission.
+- DU: each other-SI transmission logs `otherSIB payload ... transmission` at `LOG_D` in
+  `other_sib_sched_control()`. To see `timeInfoUTC` advance, capture SI-RNTI PDUs with the
+  T tracer (`T_GNB_MAC_DL_PDU_WITH_DATA`, see [T tracer and Wireshark](../../common/utils/T/DOC/T/wireshark.md)).
+- UE: RRC keeps SIB9 valid for 3 h (`sib9_timer`, `init_SI_timers()`), and `check_si_status()` does
+  not request it again before expiry. `SIB9 timeInfoUTC: ...` is therefore logged once. Do not
+  use UE logs to check periodicity.
+
 ## UE Context
 
 UE context information is stored in `gNB_RRC_UE_t`, which includes:

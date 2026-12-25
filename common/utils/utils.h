@@ -166,6 +166,12 @@ char *itoa(int i);
 #define TO_STRING(S) STRINGIFY(S)
 int read_version(const char *version, uint8_t *major, uint8_t *minor, uint8_t *patch);
 
+/// Seconds from 1900-01-01 to 1970-01-01 (NTP / SIB9 timeInfoUTC epoch)
+#define NTP_UNIX_EPOCH_OFFSET_S 2208988800ULL
+struct timespec;
+/// UTC in 10 ms units since 1900-01-01 (TS 38.331 SIB9 timeInfoUTC)
+uint64_t oai_utc_10ms(const struct timespec *unix_time);
+
 #define findInList(keY, result, list, element_type) {\
     int i;\
     for (i=0; i<sizeof(list)/sizeof(element_type) ; i++)\
