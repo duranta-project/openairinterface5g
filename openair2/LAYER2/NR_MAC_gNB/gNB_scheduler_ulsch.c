@@ -1081,20 +1081,22 @@ static void _nr_rx_sdu_crc(gNB_MAC_INST *gNB_mac,
   }
 
   if (crc->tb_crc_status == 1) { // nack
+    const int pusch_failure_thres = cell->radio_config.pusch.failure_thres;
     if (crc->ul_cqi == 0xff || crc->ul_cqi <= 128) {
-      UE->UE_sched_ctrl.pusch_consecutive_dtx_cnt++;
+      if (pusch_failure_thres != -1)
+        UE_scheduling_control->pusch_consecutive_dtx_cnt++;
       UE->mac_stats.ulsch_DTX++;
       nr_mac_signal_dtx(&UE_scheduling_control->pusch_pc);
     }
 
-    const int pusch_failure_thres = cell->radio_config.pusch.failure_thres;
-    if (!get_softmodem_params()->phy_test && UE->UE_sched_ctrl.pusch_consecutive_dtx_cnt >= pusch_failure_thres) {
+    if (pusch_failure_thres != -1 && !get_softmodem_params()->phy_test
+        && UE_scheduling_control->pusch_consecutive_dtx_cnt >= pusch_failure_thres) {
       LOG_W(NR_MAC,
             "%4d.%2d UE %04x: Detected UL Failure on PUSCH after %d PUSCH DTX, stopping scheduling\n",
             frameP,
             slotP,
             UE->rnti,
-            UE->UE_sched_ctrl.pusch_consecutive_dtx_cnt);
+            UE_scheduling_control->pusch_consecutive_dtx_cnt);
       nr_mac_trigger_link_failure(UE);
     }
   }

@@ -279,9 +279,12 @@ In the `MACRLCs` section of the gNB/DU configuration file:
 * `pucch_FailureThres` (default 10): number of DTX on PUCCH after which
   scheduler declares UE in radio link failure and moves it to "out-of-sync
   state". **Currently not used**.
-* `pusch_FailureThres` (default 10): number of DTX on PUSCH after which
-  scheduler declares UE in radio link failure and moves it to "out-of-sync
-  state"
+* `pusch_FailureThres` (default 10): number of PUSCH DTX events since the
+  last successful PUSCH reception after which the gNB declares link failure
+  and stops scheduling the UE. Set this to `-1` to disable this trigger.
+  The gNB still records DTX and uses it for power control. If no other
+  release or failure occurs, it can keep scheduling an unreachable UE
+  indefinitely.
 * `dl_bler_target` (default 0.1): target for BLER (number of retransmissions
   over all [initial, retx] transmissions) to steer MCS selection
 * `dl_bler_step` (default 0.2): OLLA step size in dB: the SNR offset is reduced
