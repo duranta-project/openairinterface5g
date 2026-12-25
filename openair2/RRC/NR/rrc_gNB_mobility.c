@@ -351,11 +351,24 @@ static void nr_rrc_f1_ho_complete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
         source_ctx->cell->assoc_id);
 }
 
+/** @brief Undo the KgNB change of a full-config F1 HO that did not complete: the UE
+ * reverts to the configuration of the source PCell, keys included (TS 38.331 §5.3.5.8.3) */
+void nr_rrc_f1_ho_restore_kgnb(gNB_RRC_UE_t *ue)
+{
+  if (!ue->ho_context || !ue->ho_context->do_full_config)
+    return;
+  const nr_ho_source_cu_t *source_ctx = ue->ho_context->source;
+  LOG_W(NR_RRC, "UE %u: full-config HO not completed, restore KgNB of NCC %d\n", ue->rrc_ue_id, source_ctx->old_kgnb_ncc);
+  memcpy(ue->kgnb, source_ctx->old_kgnb, sizeof(ue->kgnb));
+  ue->kgnb_ncc = source_ctx->old_kgnb_ncc;
+}
+
 static void nr_rrc_cancel_f1_ho(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, nr_ho_cause_t cause)
 {
   DevAssert(UE->ho_context != NULL);
   nr_ho_target_cu_t *target_ctx = UE->ho_context->target;
   DevAssert(target_ctx != NULL);
+  nr_rrc_f1_ho_restore_kgnb(UE);
   f1ap_ue_context_rel_cmd_t cmd = {
       .gNB_CU_ue_id = UE->rrc_ue_id,
       .gNB_DU_ue_id = target_ctx->du_ue_id,
@@ -424,6 +437,10 @@ static void _nr_rrc_trigger_f1_ho(gNB_RRC_INST *rrc,
   ue->ho_context = alloc_ho_ctx(HO_CTX_BOTH);
   ue->ho_context->target->cell = target_cell;
   ue->ho_context->do_full_config = full_config;
+  if (full_config) {
+    memcpy(ue->ho_context->source->old_kgnb, ue->kgnb, sizeof(ue->kgnb));
+    ue->ho_context->source->old_kgnb_ncc = ue->kgnb_ncc;
+  }
 
   // corresponds to a "handover request", 38.300 Sec 9.3.2.3
   // see also 38.413 Sec 9.3.1.29 for information on source-CU to target-CU

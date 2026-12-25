@@ -61,6 +61,7 @@
 #include "rrc_gNB_du.h"
 #include "rrc_cell_management.h"
 #include "rrc_gNB_mobility.h"
+#include "rrc_gNB_security.h"
 #include "rrc_gNB_radio_bearers.h"
 #include "rrc_cell_management.h"
 #include "rrc_messages_types.h"
@@ -1265,13 +1266,9 @@ static void rrc_gNB_generate_RRCReestablishment(rrc_gNB_ue_context_t *ue_context
   uint32_t ssb_arfcn = get_ssb_arfcn(pcell);
   LOG_I(NR_RRC, "Reestablishment update key pci=%d, earfcn_dl=%u\n", pcell->info.pci, ssb_arfcn);
 
-  /* Per TS 33.501 6.9.2.3.4: When sending RRCReestablishment with nextHopChainingCount,
-   * we're staying at the same NCC level (not advancing), so use horizontal derivation
-   * from the currently active KgNB. Vertical derivation (from NH) is only used when
-   * advancing to a new NCC level, which happens during handover or masterKeyUpdate. */
-  const uint8_t *base_key = ue_p->kgnb;
-  nr_derive_key_ng_ran_star(pcell->info.pci, ssb_arfcn, base_key, ue_p->kgnb);
-  int size = do_RRCReestablishment(ue_context_pP->ue_context.nh_ncc, buffer, NR_RRC_BUF_SIZE, xid);
+  /* TS 33.501 §6.11: the UE derives the same KgNB* from the NCC in RRCReestablishment */
+  rrc_gNB_update_kgnb(ue_p, pcell->info.pci, ssb_arfcn);
+  int size = do_RRCReestablishment(ue_p->nh_ncc, buffer, NR_RRC_BUF_SIZE, xid);
 
   LOG_A(NR_RRC, "Send RRCReestablishment [%d bytes] to RNTI %04x\n", size, ue_p->rnti);
 
@@ -1637,15 +1634,20 @@ static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
 
   /* TS 38.331 5.3.7.4, TS 33.501 6.11: verify the shortMAC-I before using the context. If it
    * does not match, the UE context cannot be retrieved: do RRCSetup for the requesting UE and
-   * leave the existing UE untouched. */
+   * leave the existing UE untouched. During a HO, the UE uses the key of the source PCell,
+   * i.e. the KgNB from before a full-config HO re-keyed it. */
+  const bool full_config_ho = UE->ho_context && UE->ho_context->do_full_config;
+  const uint8_t *source_kgnb = full_config_ho ? UE->ho_context->source->old_kgnb : UE->kgnb;
   const BIT_STRING_t *short_mac_i = &req->ue_Identity.shortMAC_I;
   const uint16_t expected_short_mac_i =
-      nr_derive_short_mac_i(UE->integrity_algorithm, UE->kgnb, physCellId, current_cell->info.cell_id, old_rnti);
+      nr_derive_short_mac_i(UE->integrity_algorithm, source_kgnb, physCellId, current_cell->info.cell_id, old_rnti);
   if (short_mac_i->size != 2 || ((short_mac_i->buf[0] << 8) | short_mac_i->buf[1]) != expected_short_mac_i) {
     LOG_E(NR_RRC, "UE %d: shortMAC-I verification failed, fallback to RRC setup\n", UE->rrc_ue_id);
     ue_context_p = NULL;
     goto fallback_rrc_setup;
   }
+  /* the HO did not complete: the new KgNB* is derived from the source PCell KgNB */
+  nr_rrc_f1_ho_restore_kgnb(UE);
 
   /* TS 38.331 5.3.7.1: requires a retrieved valid UE context. Context without
    * SRB2 or any DRB is incomplete for re-establishment (UE initiation needs both,
@@ -2849,7 +2851,9 @@ static void rrc_CU_process_ue_context_setup_response(MessageDef *msg_p, instance
   }
 
   /* full config is used to reset PDCP COUNT, in which case we must
-   * derive a new K_gNB from the current one
+   * derive a new K_gNB (TS 33.501 §6.9.2.3.1), vertically if an unused
+   * {NH, NCC} is available (e.g. after a Path Switch Acknowledge).
+   * The HO command carries nh_ncc, from which the UE derives the same.
    * Note: in the future, if 'do_full_config' is to be used for another
    * procedure, the logic here needs to be adapted.
    */
@@ -2857,8 +2861,7 @@ static void rrc_CU_process_ue_context_setup_response(MessageDef *msg_p, instance
     nr_rrc_cell_container_t *ue_cell = rrc_get_pcell_for_ue(rrc, UE);
     AssertFatal(ue_cell != NULL, "cannot get source cell for UE %u\n", UE->rrc_ue_id);
     uint32_t ssb_arfcn = get_ssb_arfcn(ue_cell);
-    const uint8_t *base_key = UE->kgnb;
-    nr_derive_key_ng_ran_star(ue_cell->info.pci, ssb_arfcn, base_key, UE->kgnb);
+    rrc_gNB_update_kgnb(UE, ue_cell->info.pci, ssb_arfcn);
   }
 
   if (resp->drbs_len > 0) {

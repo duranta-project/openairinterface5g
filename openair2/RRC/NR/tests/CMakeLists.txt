@@ -22,3 +22,9 @@ target_link_libraries(rrc_cell_management_test PRIVATE
   asn1_lte_rrc_hdrs
 )
 target_compile_definitions(rrc_cell_management_test PRIVATE ENABLE_TESTS)
+
+add_executable(rrc_security_test rrc_security_test.c ../rrc_gNB_security.c)
+add_dependencies(tests rrc_security_test)
+add_test(NAME rrc_security_test COMMAND rrc_security_test)
+target_link_libraries(rrc_security_test PRIVATE SECURITY asn1_lte_rrc_hdrs asn1_nr_rrc_hdrs LOG ${T_LIB})
+target_compile_definitions(rrc_security_test PRIVATE ENABLE_TESTS)
