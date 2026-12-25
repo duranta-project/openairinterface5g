@@ -1316,6 +1316,19 @@ rrc_ue_process_radioResourceConfigDedicated(
     }
   }
 
+  // Release DRBs if present
+  if (radioResourceConfigDedicated->drb_ToReleaseList) {
+    LTE_DRB_ToReleaseList_t *drb_rel = radioResourceConfigDedicated->drb_ToReleaseList;
+    rrc_pdcp_config_asn1_req(ctxt_pP, NULL, NULL, drb_rel, 0, NULL, NULL, NULL, NULL, UE_rrc_inst[ctxt_pP->module_id].defaultDRB);
+    rrc_rlc_config_asn1_req(ctxt_pP, NULL, NULL, drb_rel, NULL, 0, 0);
+    for (i = 0; i < drb_rel->list.count; i++) {
+      const long drb_id = *drb_rel->list.array[i];
+      // not freed: UE MAC still points to its logicalChannelConfig
+      if (drb_id >= 1 && drb_id <= sizeofArray(UE_rrc_inst[ctxt_pP->module_id].DRB_config[eNB_index]))
+        UE_rrc_inst[ctxt_pP->module_id].DRB_config[eNB_index][drb_id - 1] = NULL;
+    }
+  }
+
   // Establish DRBs if present
   if (radioResourceConfigDedicated->drb_ToAddModList) {
     if ( (UE_rrc_inst[ctxt_pP->module_id].defaultDRB == NULL) &&
