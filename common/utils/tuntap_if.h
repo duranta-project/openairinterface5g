@@ -63,6 +63,11 @@ bool tun_config(const char* ifname, const char *ipv4, const char *ipv6);
 bool tun_config_netmask(const char *ifname, const char *ipv4, const char *ipv4_netmask, const char *ipv6);
 
 /*!
+ * \brief Update the IPv4 address and mask of an existing TUN without changing its IPv6 configuration.
+ */
+bool tun_update_ipv4(const char *ifname, const char *ipv4, const char *netmask);
+
+/*!
  * \brief Initializes and activates the TAP interface.
  * \param[in] ifname name of the interface
  * \return true on success, otherwise false
