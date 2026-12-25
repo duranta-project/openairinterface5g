@@ -78,12 +78,14 @@ int main(int argc, char **argv){
   get_softmodem_params()->sl_mode = 0;
   double SNR, snr0 = -2.0, snr1 = 0.0, ue_speed0 = 0.0, ue_speed1 = 0.0;
   double iqim = 0.0, delay_avg = 0, ue_speed = 0, fs=-1, bw;
-  int i, l, aa, aarx, trial, n_frames = 1, rx_prach_start; //, ntrials=1;
+  int i, l, aa, trial, n_frames = 1, rx_prach_start; //, ntrials=1;
   c16_t **txdata;
   int N_RB_UL = 106, delay = 0, NCS_config = 13, rootSequenceIndex = 1, threequarter_fs = 0, mu = 1, fd_occasion = 0,
       loglvl = OAILOG_INFO;
   uint8_t snr1set = 0, ue_speed1set = 0, transmission_mode = 1, n_tx = 1, n_rx = 1, awgn_flag = 0, msg1_frequencystart = 0, num_prach_fd_occasions = 1, prach_format=0;
   uint8_t config_index = 98, prach_sequence_length = 1, restrictedSetConfig = 0;
+  char gNBthreads[128] = "n";
+  bool compare_serial = false;
   uint16_t Nid_cell = 0, preamble_tx = 0, format0, format1;
   uint32_t tx_lev = 10000, prach_errors = 0;
   uint64_t SSB_positions = 0x01;
@@ -110,8 +112,7 @@ int main(int argc, char **argv){
   randominit();
 
   int c;
-  while ((c = getopt (argc, argv, "--:O:hHaA:Cc:l:r:p:g:m:n:s:S:t:x:y:v:V:z:N:F:d:Z:L:R:E")) != -1) {
-
+  while ((c = getopt(argc, argv, "--:O:hHaA:Cc:l:r:p:g:m:n:s:S:t:x:y:v:V:z:N:F:d:Z:L:R:EPX:")) != -1) {
     /* ignore long options starting with '--', option '-O' and their arguments that are handled by configmodule */
     /* with this opstring getopt returns 1 for non-option arguments, refer to 'man 3 getopt' */
     if (c == 1 || c == '-' || c == 'O')
@@ -294,6 +295,15 @@ int main(int argc, char **argv){
 
       break;
 
+    case 'P':
+      compare_serial = true;
+      break;
+
+    case 'X':
+      strncpy(gNBthreads, optarg, sizeof(gNBthreads) - 1);
+      gNBthreads[sizeof(gNBthreads) - 1] = 0;
+      break;
+
     case 'N':
       Nid_cell = atoi(optarg);
       break;
@@ -337,6 +347,8 @@ int main(int argc, char **argv){
       printf("-S Ending SNR, runs from SNR0 to SNR1\n");
       printf("-v Starting UE velocity in km/h, runs from 'v' to 'v+50km/h'. If n_frames is 1 just 'v' is simulated \n");
       printf("-V Ending UE velocity in km/h, runs from 'v' to 'V'");
+      printf("-P compare the detected preamble, energy and delay with the serial detector on the same samples\n");
+      printf("-X gNB thread-pool cores (e.g. -1,-1 for two unpinned workers, n disables workers)\n");
       printf("-z Number of RX antennas used in gNB\n");
       printf("-Z NCS_config (ZeroCorrelationZone) (0-15)\n");
       exit (-1);
@@ -357,6 +369,7 @@ int main(int argc, char **argv){
   RC.ru[0] = calloc_or_fail(1,sizeof(RU_t ));
   RC.nb_RU = 1;
   PHY_VARS_gNB *gNB = RC.gNB[0];
+  initNamedTpool(gNBthreads, &gNB->threadPool, false, "gNB-tpool");
   RU_t *ru = RC.ru[0];
   frame_parms  = &gNB->frame_parms;
   prach_config = &gNB->gNB_config.prach_config;
@@ -399,7 +412,7 @@ int main(int argc, char **argv){
   ru->gNB_list[0]    = gNB;
   gNB->num_RU = 1;
   gNB->gNB_config.carrier_config.num_tx_ant.value = 1;
-  gNB->gNB_config.carrier_config.num_rx_ant.value = 1;
+  gNB->gNB_config.carrier_config.num_rx_ant.value = n_rx;
   if (mu == 0)
     gNB->gNB_config.tdd_table.tdd_period.value = 7;
   else if (mu == 1)
@@ -601,8 +614,8 @@ int main(int argc, char **argv){
 
   int prach_start = subframe * frame_parms->samples_per_subframe;
   int slot_start = get_samples_slot_timestamp(frame_parms, slot);
-  c16_t *tx[frame_parms->nb_antennas_rx];
-  for (int i = 0; i < frame_parms->nb_antennas_rx; i++)
+  c16_t *tx[UE->frame_parms.nb_antennas_tx];
+  for (int i = 0; i < UE->frame_parms.nb_antennas_tx; i++)
     tx[i] = txdata[i] + slot_start;
   generate_nr_prach(UE, 0, frame, slot, AMP, tx);
 
@@ -610,24 +623,19 @@ int main(int argc, char **argv){
 
 #ifdef NR_PRACH_DEBUG
   LOG_M("txsig0.m", "txs0", &txdata[0][subframe*frame_parms->samples_per_subframe], frame_parms->samples_per_subframe, 1, 1);
-    LOG_M("txsig0_frame.m","txs0", txdata[0],frame_parms->samples_per_frame,1,1);
-  #endif
+  LOG_M("txsig0_frame.m", "txs0", txdata[0], frame_parms->samples_per_frame, 1, 1);
+#endif
 
+  // The UE transmits PRACH on antenna 0. In AWGN each RX antenna receives the same signal before noise is added.
   for (i = 0; i < frame_parms->samples_per_subframe; i++) {
-    for (aa=0; aa<1; aa++) {
-      if (awgn_flag == 0) {
-        s_re[aa][i] = txdata[aa][prach_start + i].r;
-        s_im[aa][i] = txdata[aa][prach_start + i].i;
-      } else {
-        for (aarx=0; aarx<gNB->frame_parms.nb_antennas_rx; aarx++) {
-          if (aa==0) {
-            r_re[aa][i] = txdata[aa][prach_start + i].r;
-            r_im[aa][i] = txdata[aa][prach_start + i].i;
-          } else {
-            r_re[aa][i] += txdata[aa][prach_start + i].r;
-            r_im[aa][i] += txdata[aa][prach_start + i].i;
-          }
-        }
+    const c16_t sample = txdata[0][prach_start + i];
+    if (awgn_flag == 0) {
+      s_re[0][i] = sample.r;
+      s_im[0][i] = sample.i;
+    } else {
+      for (int aarx = 0; aarx < frame_parms->nb_antennas_rx; aarx++) {
+        r_re[aarx][i] = sample.r;
+        r_im[aarx][i] = sample.i;
       }
     }
   }
@@ -727,7 +735,20 @@ int main(int argc, char **argv){
                 "ncs %d,num_seq %d\n",
                 prach_pdu.num_cs,
                 prach_config->num_prach_fd_occasions_list[fd_occasion].num_root_sequences.value);
-        rx_prach_out_t out = rx_nr_prach(in, prachOccasion);
+        rx_prach_out_t out = rx_nr_prach(in, prachOccasion, &gNB->threadPool);
+
+        if (compare_serial) {
+          time_stats_t stats = {0};
+          prach_item_t reference = *in;
+          reference.rx_prach = &stats;
+          rx_prach_out_t serial = rx_nr_prach(&reference, prachOccasion, NULL);
+          AssertFatal(out.max_preamble == serial.max_preamble && out.max_preamble_energy == serial.max_preamble_energy
+                          && out.max_preamble_delay_raw == serial.max_preamble_delay_raw
+                          && out.max_preamble_delay == serial.max_preamble_delay,
+                      "Parallel and serial PRACH detectors disagree for preamble %d, occasion %d\n",
+                      preamble_tx,
+                      prachOccasion);
+        }
 
         if (out.max_preamble != preamble_tx)
           prach_errors++;
@@ -769,6 +790,8 @@ int main(int argc, char **argv){
       break;
   } // SNR loop
   free_channel_desc_scm(UE2gNB);
+
+  abortTpool(&gNB->threadPool);
 
   nr_phy_free_RU(ru);
   free(RC.ru[0]);
