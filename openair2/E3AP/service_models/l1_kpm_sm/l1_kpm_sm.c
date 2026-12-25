@@ -189,6 +189,9 @@ e3_c_service_model_desc_t *create_l1_kpm_sm_model(void)
       L1_KPM_TID_TIMESTAMP,
       L1_KPM_TID_SFN,
       L1_KPM_TID_SLOT,
+      L1_KPM_TID_CELL_ID,
+      L1_KPM_TID_N_RX_ANT,
+      L1_KPM_TID_VALID_SYMBOL_MASK,
   };
 
   /* RAN-function descriptor for the setup response. Built once and cached; the

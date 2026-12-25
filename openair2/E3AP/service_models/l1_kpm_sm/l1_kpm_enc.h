@@ -6,10 +6,11 @@
  * @file l1_kpm_enc.h
  * @brief Encoder for the L1-KPM indication payload and RAN-function data.
  *
- * Single entry points for both wire formats: ASN.1 (APER) or JSON is selected
- * at runtime from the config file (E3Configuration.encoding), inside the
- * implementation, so callers carry no encoding awareness. The two forms are field-for-field
- * equivalent; the JSON form matches cuBB's KPM SM so aerial dApps connect
+ * Single entry points for the wire formats: ASN.1 (APER), JSON or Protobuf is
+ * selected at runtime from the config file (E3Configuration.encoding), inside the
+ * implementation, so callers carry no encoding awareness. The payloads follow
+ * E3SM-L1-KPM version 1 (slot fields at the root, the cell in cells[0]); the JSON
+ * keys are those of NVIDIA Aerial's E3 message schema, so aerial dApps connect
  * unchanged. The ASN.1 schema lives in MESSAGES/ASN1/V1/e3sm_l1_kpm.asn.
  */
 #ifndef L1_KPM_ENC_H
@@ -32,8 +33,9 @@ extern "C" {
 int l1_kpm_enc_indication(const e3_ran_buffers_slot_info_t *slot, uint8_t *out_buf, size_t out_buf_size);
 
 /**
- * Encode the given RAN-function descriptor (name/version/description) for the E3
- * setup response. Allocates *encoded_data (caller frees). Returns 0 on success,
+ * Encode the RAN-function data for the E3 setup response: the given
+ * name/version/description and one stream descriptor for each telemetry
+ * identifier. Allocates *encoded_data (caller frees). Returns 0 on success,
  * -1 on failure.
  */
 int l1_kpm_enc_ran_function_data(const char *name,
