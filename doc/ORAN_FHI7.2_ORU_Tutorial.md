@@ -75,6 +75,7 @@ An example configuration file can be found at
 | `dpdk_devices` | String List | PCIe address list of DPDK interfaces | **Mandatory** |
 | `rx_core` | Integer | CPU core for the DPDK RX worker thread | **Mandatory** |
 | `north_cores` | Integer Array | CPU affinity per DL north reader (`-1` = unpinned). **List length is the number of DL readers** (max `8`) | `[-1]` (one unpinned reader) |
+| `north_helper_cores` | Integer Array | CPU cores for the DL helper threads, the same count `n` for each DL reader (reader `i`: entries `[i * n, (i + 1) * n)`, `n` up to `7`). A reader and its helpers split the antennas of each DL symbol. Each helper busy-waits on its own core: every entry must be `>= 0` | `[]` (the reader does the whole symbol) |
 | `south_core` | Integer | CPU core for the south (UL) reader thread (`-1` = unpinned) | `-1` |
 | `ul_worker_cores` | Integer Array | CPU cores for UL Tpool workers; empty falls back to `RUs.tp_cores` | `[]` |
 | `du_mac_addr` | String List | Destination MAC addresses of the DU | **Mandatory** |
@@ -178,6 +179,10 @@ rotation), and contiguous format packing.
 * All RX antennas for a symbol are processed in parallel across the
   threadpool's worker threads, ensuring the data is processed and sent
   back to the O-DU within the timing budget.
+* PRACH symbols go to the same threadpool: the tasks of a PRACH symbol share
+  its RX antennas (one PRACH DFT each), and the task that finishes the last
+  DFT combines the beams and sends the PRACH U-plane. If the PRACH queue is
+  full, the symbol is dropped and counted in the self-diagnostic report.
 
 ### III. Parallel Downlink Processing
 For transmitted DL symbols, the O-RU must perform phase rotation, an
@@ -187,6 +192,12 @@ South (Split 8) write thread.
   the full read/process/publish loop for a symbol (e.g. `north_cores =
   [-1, -1, -1, -1]` starts four unpinned readers; `north_cores = [21, 22]`
   starts two pinned ones).
+* With `north_helper_cores`, each reader splits the antennas of a symbol
+  with its helpers: the reader resolves the streams and beam weights once,
+  then the reader and each helper combine and modulate a contiguous range of
+  antennas. With many antennas, this cuts the time of one DL symbol by about
+  the number of threads; more readers only add throughput, not a shorter
+  symbol.
 * Because several threads complete symbols concurrently, completions can
   arrive out of order. A generic reorder buffer
   (`common/utils/symbol_reorder`) tracks completions by absolute symbol
@@ -226,6 +237,7 @@ The report includes, per direction (DL/UL):
   diagnosis.
 * For UL, the number of jobs dropped because the threadpool queue was
   full — any nonzero count is reported as `CRITICAL`.
+* For PRACH, the number of symbols dropped because the PRACH queue was full.
 
 The report ends with an `OVERALL STATUS: PASS` or `OVERALL STATUS: FAIL`
 line, letting a deployment be validated for real-time operation just by

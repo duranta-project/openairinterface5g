@@ -39,15 +39,20 @@ void work_q_free(work_q_t *q)
   memset(q, 0, sizeof(*q));
 }
 
-void *work_q_push(work_q_t *q, const void *src)
+void *work_q_reserve(work_q_t *q)
 {
   const size_t idx = atomic_fetch_add_explicit(&q->prod_head, 1, memory_order_relaxed) & q->mask;
   if (atomic_exchange_explicit(&q->busy[idx], 1, memory_order_acq_rel)) {
     return NULL;
   }
+  return &q->slots[idx * q->stride];
+}
 
-  uint8_t *slot = &q->slots[idx * q->stride];
-  memcpy(slot, src, q->elsiz);
+void *work_q_push(work_q_t *q, const void *src)
+{
+  uint8_t *slot = work_q_reserve(q);
+  if (slot != NULL)
+    memcpy(slot, src, q->elsiz);
   return slot;
 }
 
