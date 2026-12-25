@@ -33,6 +33,8 @@ extern uint16_t ue_id_g;
   "Comma-separated cores for DL then UL actors (and SYNC if one spare). Must have at least num-dl-actors + num-ul-actors " \
   "entries; omit for no affinity\n"
 #define  CONFIG_HLP_DISABLE_BLIND_SEARCH   "Disable blind search for UE searches by neighboring cells\n"
+#define CONFIG_HLP_RA_BACKOFF_NO_BI \
+  "Random access backoff of up to 200 slots when the gNB sent no Backoff Indicator (not 3GPP compliant, for load tests)\n"
 #define CONFIG_HLP_UE_START_SPACING \
   "Delay in ms between the first cell search of consecutive UE instances (--num-ues), to spread their random accesses\n"
 #define  CONFIG_HLP_PDSCH_MIMO_RX         "multi-layer PDSCH receiver: mmse (default), ml (2-layer QPSK..64QAM), lbest (2-layer up to 256QAM)\n"
@@ -93,6 +95,7 @@ extern uint16_t ue_id_g;
   {"ue-fd",                    "Frequency-domain I/O through the UE Low-PHY (executables/ue_fd)",  PARAMFLAG_BOOL,  .iptr=&nrUE_params.use_ue_fd, .defintval=0, TYPE_INT, 0}, \
   {"ue-fd-sync-timeout",       "FD-UE sync search timeout in ms (default 5000)", 0, .iptr=&nrUE_params.ue_fd_sync_timeout_ms, .defintval=5000, TYPE_INT, 0}, \
   {"sync-ref",                     CONFIG_HLP_SL_SYNCSOURCEUE, 0,               .uptr=&(nrUE_params.sync_ref),               .defuintval=0,     TYPE_UINT32,   0}, \
+  {"ra-backoff-no-bi",             CONFIG_HLP_RA_BACKOFF_NO_BI, PARAMFLAG_BOOL, .iptr=&nrUE_params.ra_backoff_no_bi,         .defintval=0,      TYPE_INT,      0}, \
   {"ue-start-spacing",             CONFIG_HLP_UE_START_SPACING, 0,              .iptr=&nrUE_params.ue_start_spacing_ms,      .defintval=0,      TYPE_INT,      0}, \
   {"pdsch-mimo-receiver",          CONFIG_HLP_PDSCH_MIMO_RX,   0,               .strptr=&nrUE_params.pdsch_mimo_receiver,    .defstrval="mmse", TYPE_STRING,   0}, \
   {"remote-sim",                   CONFIG_HLP_REMOTE_SIM,      0,               .strptr=&nrUE_params.remote_sim,             .defstrval=NULL,   TYPE_STRING,   0}, \
@@ -144,6 +147,7 @@ typedef struct {
   int use_ue_fd; // frequency-domain UE threads on the UE Low-PHY
   int ue_fd_sync_timeout_ms;  // sync search timeout of the UE Low-PHY
   uint32_t sync_ref;
+  int ra_backoff_no_bi;
   int ue_start_spacing_ms;
   char *remote_sim;
 } nrUE_params_t;
