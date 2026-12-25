@@ -2713,6 +2713,7 @@ static int32_t ldpc_scalar_core(const int8_t *p_llr,
 typedef struct {
   const ldpc_q_batch_req_t *br;
   const int8_t *llr_base;
+  int16_t *harq_d; /* soft buffer of the TB (prep_on_dsp), looked up before the workers start */
   uint8_t *out_base;
   uint8_t *meta;
   uint32_t out_bytes;
@@ -2722,6 +2723,19 @@ typedef struct {
 } ldpc_batch_job_t;
 
 static ldpc_batch_job_t g_job;
+
+/* Soft buffer stride of one code block */
+static uint32_t ldpc_harq_stride(const ldpc_q_batch_req_t *br)
+{
+  return (br->BG == 1) ? (66u * br->Z) : (50u * br->Z);
+}
+
+/* Look the TB's soft buffer up, allocating it on first use. On the dispatching thread only:
+ * several workers doing it for the same TB free and allocate the same buffer at once. */
+static void ldpc_job_set_harq(const ldpc_q_batch_req_t *br)
+{
+  g_job.harq_d = br->prep_on_dsp ? ldpc_harq_d(br->harq_pid, (uint32_t)br->C * ldpc_harq_stride(br)) : NULL;
+}
 
 /* Decode one code block. Everything mutable is in `w`, everything shared is
  * read-only (the request, the LUTs, the input buffer), which is what makes this
@@ -2751,8 +2765,8 @@ static void ldpc_decode_one(ldpc_worker_t *w, int r_in, uint32_t *phase_us)
     if (br->prep_on_dsp) {
       /* bufs[0] is the TB codeword (int16); prep it here.
        * One `d` region per code block, stride N. */
-      const uint32_t dstride = (br->BG == 1) ? (66u * br->Z) : (50u * br->Z);
-      int16_t *dbase = ldpc_harq_d(br->harq_pid, (uint32_t)br->C * dstride);
+      const uint32_t dstride = ldpc_harq_stride(br);
+      int16_t *dbase = g_job.harq_d;
       if (dbase
           && ldpc_batch_prep(w, br, (const int16_t *)g_job.llr_base, r, dbase + (size_t)r * dstride, w->prep_out, numLLR) == 0)
         seg_in = w->prep_out;
@@ -3027,6 +3041,7 @@ AEEResult ldpc_hexagon_worker_start(remote_handle64 handle, uint64 queue_id)
       if (br->C == 0 || out_bytes > br->out_stride) {
         status = 1;
       } else {
+        ldpc_job_set_harq(br);
         if (nw > 1) {
           /* fan out: workers claim blocks with an atomic increment */
           g_job.br = br;

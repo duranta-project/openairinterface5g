@@ -226,6 +226,7 @@ static int tb_receive(const tb_case_t *tc,
   }
 
   g_job.br = &br;
+  ldpc_job_set_harq(&br);
   g_job.llr_base = (const int8_t *)tx->llr;
   g_job.out_base = out;
   g_job.meta = meta;
