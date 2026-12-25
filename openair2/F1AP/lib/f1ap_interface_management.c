@@ -98,7 +98,7 @@ F1AP_F1AP_PDU_t *encode_f1ap_reset(const f1ap_reset_t *msg)
   ieC2->id = F1AP_ProtocolIE_ID_id_Cause;
   ieC2->criticality = F1AP_Criticality_ignore;
   ieC2->value.present = F1AP_ResetIEs__value_PR_Cause;
-  ieC2->value.choice.Cause = encode_f1ap_cause(msg->cause, msg->cause_value);
+  ieC2->value.choice.Cause = encode_f1ap_cause(&msg->cause);
 
   /* (M) Reset type */
   asn1cSequenceAdd(reset->protocolIEs.list, F1AP_ResetIEs_t, ieC3);
@@ -156,7 +156,7 @@ bool decode_f1ap_reset(const F1AP_F1AP_PDU_t *pdu, f1ap_reset_t *out)
       case F1AP_ProtocolIE_ID_id_Cause:
         // (M) Cause
         _EQ_CHECK_INT(ie->value.present, F1AP_ResetIEs__value_PR_Cause);
-        if (!decode_f1ap_cause(ie->value.choice.Cause, &out->cause, &out->cause_value)) {
+        if (!decode_f1ap_cause(&ie->value.choice.Cause, &out->cause)) {
           PRINT_ERROR("could not decode F1AP Cause\n");
           return false;
         }
@@ -204,8 +204,8 @@ void free_f1ap_reset(f1ap_reset_t *msg)
 bool eq_f1ap_reset(const f1ap_reset_t *a, const f1ap_reset_t *b)
 {
   _EQ_CHECK_LONG(a->transaction_id, b->transaction_id);
-  _EQ_CHECK_INT(a->cause, b->cause);
-  _EQ_CHECK_LONG(a->cause_value, b->cause_value);
+  _EQ_CHECK_INT(a->cause.type, b->cause.type);
+  _EQ_CHECK_INT(a->cause.value, b->cause.value);
   _EQ_CHECK_INT(a->reset_type, b->reset_type);
   if (a->reset_type == F1AP_RESET_PART_OF_F1_INTERFACE) {
     _EQ_CHECK_INT(a->num_ue_to_reset, b->num_ue_to_reset);
@@ -222,7 +222,6 @@ f1ap_reset_t cp_f1ap_reset(const f1ap_reset_t *orig)
   f1ap_reset_t cp = {
       .transaction_id = orig->transaction_id,
       .cause = orig->cause,
-      .cause_value = orig->cause_value,
       .reset_type = orig->reset_type,
   };
   if (orig->reset_type == F1AP_RESET_PART_OF_F1_INTERFACE) {
@@ -1261,7 +1260,7 @@ F1AP_F1AP_PDU_t *encode_f1ap_setup_failure(const f1ap_setup_failure_t *msg)
   ie2->id = F1AP_ProtocolIE_ID_id_Cause;
   ie2->criticality = F1AP_Criticality_ignore;
   ie2->value.present = F1AP_F1SetupFailureIEs__value_PR_Cause;
-  ie2->value.choice.Cause = encode_f1ap_cause(msg->cause, msg->cause_value);
+  ie2->value.choice.Cause = encode_f1ap_cause(&msg->cause);
   /* optional */
   /* c3. TimeToWait */
   if (msg->time_to_wait) {
@@ -1294,7 +1293,7 @@ bool decode_f1ap_setup_failure(const F1AP_F1AP_PDU_t *pdu, f1ap_setup_failure_t 
         break;
       case F1AP_ProtocolIE_ID_id_Cause:
         /* Cause (M) */
-        if (!decode_f1ap_cause(ie->value.choice.Cause, &out->cause, &out->cause_value))
+        if (!decode_f1ap_cause(&ie->value.choice.Cause, &out->cause))
           return false;
         break;
       case F1AP_ProtocolIE_ID_id_TimeToWait:
@@ -1320,8 +1319,8 @@ bool decode_f1ap_setup_failure(const F1AP_F1AP_PDU_t *pdu, f1ap_setup_failure_t 
 bool eq_f1ap_setup_failure(const f1ap_setup_failure_t *a, const f1ap_setup_failure_t *b)
 {
   _EQ_CHECK_LONG(a->transaction_id, b->transaction_id);
-  _EQ_CHECK_INT(a->cause, b->cause);
-  _EQ_CHECK_LONG(a->cause_value, b->cause_value);
+  _EQ_CHECK_INT(a->cause.type, b->cause.type);
+  _EQ_CHECK_INT(a->cause.value, b->cause.value);
   _EQ_CHECK_OPTIONAL_IE(a, b, time_to_wait, _EQ_CHECK_INT);
   return true;
 }
@@ -1334,7 +1333,6 @@ f1ap_setup_failure_t cp_f1ap_setup_failure(const f1ap_setup_failure_t *msg)
   f1ap_setup_failure_t cp = {
       .transaction_id = msg->transaction_id,
       .cause = msg->cause,
-      .cause_value = msg->cause_value,
   };
   if (msg->time_to_wait) {
     cp.time_to_wait = malloc_or_fail(sizeof(*cp.time_to_wait));

@@ -3910,7 +3910,7 @@ F1AP_F1AP_PDU_t *encode_positioning_information_failure(const f1ap_positioning_i
   ie3->id = F1AP_ProtocolIE_ID_id_Cause;
   ie3->criticality = F1AP_Criticality_ignore;
   ie3->value.present = F1AP_PositioningInformationFailureIEs__value_PR_Cause;
-  ie3->value.choice.Cause = encode_f1ap_cause(msg->cause, msg->cause_value);
+  ie3->value.choice.Cause = encode_f1ap_cause(&msg->cause);
 
   return pdu;
 }
@@ -3952,7 +3952,7 @@ bool decode_positioning_information_failure(const F1AP_F1AP_PDU_t *pdu, f1ap_pos
         break;
       case F1AP_ProtocolIE_ID_id_Cause:
         _EQ_CHECK_INT(ie->value.present, F1AP_PositioningInformationFailureIEs__value_PR_Cause);
-        _F1_CHECK_EXP(decode_f1ap_cause(ie->value.choice.Cause, &out->cause, &out->cause_value));
+        _F1_CHECK_EXP(decode_f1ap_cause(&ie->value.choice.Cause, &out->cause));
         break;
       case F1AP_ProtocolIE_ID_id_CriticalityDiagnostics:
         PRINT_ERROR("F1AP_ProtocolIE_ID_id %ld not handled, skipping\n", ie->id);
@@ -3976,7 +3976,6 @@ f1ap_positioning_information_failure_t cp_positioning_information_failure(const 
       .gNB_CU_ue_id = orig->gNB_CU_ue_id,
       .gNB_DU_ue_id = orig->gNB_DU_ue_id,
       .cause = orig->cause,
-      .cause_value = orig->cause_value,
   };
 
   return cp;
@@ -3990,8 +3989,8 @@ bool eq_positioning_information_failure(const f1ap_positioning_information_failu
 {
   _EQ_CHECK_INT(a->gNB_CU_ue_id, b->gNB_CU_ue_id);
   _EQ_CHECK_INT(a->gNB_DU_ue_id, b->gNB_DU_ue_id);
-  _EQ_CHECK_INT(a->cause, b->cause);
-  _EQ_CHECK_LONG(a->cause_value, b->cause_value);
+  _EQ_CHECK_INT(a->cause.type, b->cause.type);
+  _EQ_CHECK_INT(a->cause.value, b->cause.value);
 
   return true;
 }
@@ -4331,7 +4330,7 @@ F1AP_F1AP_PDU_t *encode_positioning_activation_failure(const f1ap_positioning_ac
   ie3->id = F1AP_ProtocolIE_ID_id_Cause;
   ie3->criticality = F1AP_Criticality_ignore;
   ie3->value.present = F1AP_PositioningActivationFailureIEs__value_PR_Cause;
-  ie3->value.choice.Cause = encode_f1ap_cause(msg->cause, msg->cause_value);
+  ie3->value.choice.Cause = encode_f1ap_cause(&msg->cause);
 
   return pdu;
 }
@@ -4373,7 +4372,7 @@ bool decode_positioning_activation_failure(const F1AP_F1AP_PDU_t *pdu, f1ap_posi
         break;
       case F1AP_ProtocolIE_ID_id_Cause:
         _EQ_CHECK_INT(ie->value.present, F1AP_PositioningActivationFailureIEs__value_PR_Cause);
-        _F1_CHECK_EXP(decode_f1ap_cause(ie->value.choice.Cause, &out->cause, &out->cause_value));
+        _F1_CHECK_EXP(decode_f1ap_cause(&ie->value.choice.Cause, &out->cause));
         break;
       case F1AP_ProtocolIE_ID_id_CriticalityDiagnostics:
         PRINT_ERROR("F1AP_ProtocolIE_ID_id %ld not handled, skipping\n", ie->id);
@@ -4397,7 +4396,6 @@ f1ap_positioning_activation_failure_t cp_positioning_activation_failure(const f1
       .gNB_CU_ue_id = orig->gNB_CU_ue_id,
       .gNB_DU_ue_id = orig->gNB_DU_ue_id,
       .cause = orig->cause,
-      .cause_value = orig->cause_value,
   };
 
   return cp;
@@ -4411,8 +4409,8 @@ bool eq_positioning_activation_failure(const f1ap_positioning_activation_failure
 {
   _EQ_CHECK_INT(a->gNB_CU_ue_id, b->gNB_CU_ue_id);
   _EQ_CHECK_INT(a->gNB_DU_ue_id, b->gNB_DU_ue_id);
-  _EQ_CHECK_INT(a->cause, b->cause);
-  _EQ_CHECK_LONG(a->cause_value, b->cause_value);
+  _EQ_CHECK_INT(a->cause.type, b->cause.type);
+  _EQ_CHECK_INT(a->cause.value, b->cause.value);
 
   return true;
 }
@@ -5158,7 +5156,7 @@ F1AP_F1AP_PDU_t *encode_trp_information_failure(const f1ap_trp_information_failu
   ie3->id = F1AP_ProtocolIE_ID_id_Cause;
   ie3->criticality = F1AP_Criticality_ignore;
   ie3->value.present = F1AP_TRPInformationFailureIEs__value_PR_Cause;
-  ie3->value.choice.Cause = encode_f1ap_cause(msg->cause, msg->cause_value);
+  ie3->value.choice.Cause = encode_f1ap_cause(&msg->cause);
 
   return pdu;
 }
@@ -5187,7 +5185,7 @@ bool decode_trp_information_failure(const F1AP_F1AP_PDU_t *pdu, f1ap_trp_informa
         break;
       case F1AP_ProtocolIE_ID_id_Cause:
         _EQ_CHECK_INT(ie->value.present, F1AP_TRPInformationFailureIEs__value_PR_Cause);
-        _F1_CHECK_EXP(decode_f1ap_cause(ie->value.choice.Cause, &out->cause, &out->cause_value));
+        _F1_CHECK_EXP(decode_f1ap_cause(&ie->value.choice.Cause, &out->cause));
         break;
       case F1AP_ProtocolIE_ID_id_CriticalityDiagnostics:
         PRINT_ERROR("F1AP_ProtocolIE_ID_id %ld not handled, skipping\n", ie->id);
@@ -5210,7 +5208,6 @@ f1ap_trp_information_failure_t cp_trp_information_failure(const f1ap_trp_informa
   f1ap_trp_information_failure_t cp = {
       .transaction_id = orig->transaction_id,
       .cause = orig->cause,
-      .cause_value = orig->cause_value,
   };
 
   return cp;
@@ -5222,8 +5219,8 @@ f1ap_trp_information_failure_t cp_trp_information_failure(const f1ap_trp_informa
 bool eq_trp_information_failure(const f1ap_trp_information_failure_t *a, const f1ap_trp_information_failure_t *b)
 {
   _EQ_CHECK_INT(a->transaction_id, b->transaction_id);
-  _EQ_CHECK_INT(a->cause, b->cause);
-  _EQ_CHECK_LONG(a->cause_value, b->cause_value);
+  _EQ_CHECK_INT(a->cause.type, b->cause.type);
+  _EQ_CHECK_INT(a->cause.value, b->cause.value);
 
   return true;
 }
@@ -5834,7 +5831,7 @@ F1AP_F1AP_PDU_t *encode_positioning_measurement_failure(const f1ap_positioning_m
   ie4->id = F1AP_ProtocolIE_ID_id_Cause;
   ie4->criticality = F1AP_Criticality_ignore;
   ie4->value.present = F1AP_PositioningMeasurementFailureIEs__value_PR_Cause;
-  ie4->value.choice.Cause = encode_f1ap_cause(msg->cause, msg->cause_value);
+  ie4->value.choice.Cause = encode_f1ap_cause(&msg->cause);
 
   return pdu;
 }
@@ -5881,7 +5878,7 @@ bool decode_positioning_measurement_failure(const F1AP_F1AP_PDU_t *pdu, f1ap_pos
         break;
       case F1AP_ProtocolIE_ID_id_Cause:
         _EQ_CHECK_INT(ie->value.present, F1AP_PositioningMeasurementFailureIEs__value_PR_Cause);
-        _F1_CHECK_EXP(decode_f1ap_cause(ie->value.choice.Cause, &out->cause, &out->cause_value));
+        _F1_CHECK_EXP(decode_f1ap_cause(&ie->value.choice.Cause, &out->cause));
         break;
       case F1AP_ProtocolIE_ID_id_CriticalityDiagnostics:
         PRINT_ERROR("F1AP_ProtocolIE_ID_id %ld not handled, skipping\n", ie->id);
@@ -5906,7 +5903,6 @@ f1ap_positioning_measurement_failure_t cp_positioning_measurement_failure(const 
       .lmf_measurement_id = orig->lmf_measurement_id,
       .ran_measurement_id = orig->ran_measurement_id,
       .cause = orig->cause,
-      .cause_value = orig->cause_value,
   };
 
   return cp;
@@ -5921,8 +5917,8 @@ bool eq_positioning_measurement_failure(const f1ap_positioning_measurement_failu
   _EQ_CHECK_INT(a->transaction_id, b->transaction_id);
   _EQ_CHECK_INT(a->lmf_measurement_id, b->lmf_measurement_id);
   _EQ_CHECK_INT(a->ran_measurement_id, b->ran_measurement_id);
-  _EQ_CHECK_INT(a->cause, b->cause);
-  _EQ_CHECK_LONG(a->cause_value, b->cause_value);
+  _EQ_CHECK_INT(a->cause.type, b->cause.type);
+  _EQ_CHECK_INT(a->cause.value, b->cause.value);
 
   return true;
 }
@@ -6301,7 +6297,7 @@ F1AP_F1AP_PDU_t *encode_positioning_measurement_failure_indication(const f1ap_po
   ie4->id = F1AP_ProtocolIE_ID_id_Cause;
   ie4->criticality = F1AP_Criticality_ignore;
   ie4->value.present = F1AP_PositioningMeasurementFailureIndicationIEs__value_PR_Cause;
-  ie4->value.choice.Cause = encode_f1ap_cause(msg->cause, msg->cause_value);
+  ie4->value.choice.Cause = encode_f1ap_cause(&msg->cause);
 
   return pdu;
 }
@@ -6354,7 +6350,7 @@ bool decode_positioning_measurement_failure_indication(const F1AP_F1AP_PDU_t *pd
         break;
       case F1AP_ProtocolIE_ID_id_Cause:
         _EQ_CHECK_INT(ie->value.present, F1AP_PositioningMeasurementFailureIndicationIEs__value_PR_Cause);
-        _F1_CHECK_EXP(decode_f1ap_cause(ie->value.choice.Cause, &out->cause, &out->cause_value));
+        _F1_CHECK_EXP(decode_f1ap_cause(&ie->value.choice.Cause, &out->cause));
         break;
       default:
         PRINT_ERROR("F1AP_ProtocolIE_ID_id %ld unknown, skipping\n", ie->id);
@@ -6377,7 +6373,6 @@ f1ap_positioning_measurement_failure_indication_t cp_positioning_measurement_fai
       .lmf_measurement_id = orig->lmf_measurement_id,
       .ran_measurement_id = orig->ran_measurement_id,
       .cause = orig->cause,
-      .cause_value = orig->cause_value,
   };
 
   return cp;
@@ -6392,8 +6387,8 @@ bool eq_positioning_measurement_failure_indication(const f1ap_positioning_measur
   _EQ_CHECK_INT(a->transaction_id, b->transaction_id);
   _EQ_CHECK_INT(a->lmf_measurement_id, b->lmf_measurement_id);
   _EQ_CHECK_INT(a->ran_measurement_id, b->ran_measurement_id);
-  _EQ_CHECK_INT(a->cause, b->cause);
-  _EQ_CHECK_LONG(a->cause_value, b->cause_value);
+  _EQ_CHECK_INT(a->cause.type, b->cause.type);
+  _EQ_CHECK_INT(a->cause.value, b->cause.value);
 
   return true;
 }

@@ -776,6 +776,11 @@ typedef enum nrppa_cause_type_e {
   NRPPA_CAUSE_MISC,
 } nrppa_cause_type_t;
 
+/* CauseMisc (TS 38.455): ASN currently only defines unspecified */
+typedef enum {
+  NRPPA_MISC_CAUSE_UNSPECIFIED = 0,
+} nrppa_cause_misc_t;
+
 typedef struct nrppa_cause_e {
   nrppa_cause_type_t type;
   uint8_t value;

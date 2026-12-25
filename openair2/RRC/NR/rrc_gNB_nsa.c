@@ -545,8 +545,7 @@ void rrc_release_nsa_user(gNB_RRC_INST *rrc, rrc_gNB_ue_context_t *ue_context)
   f1ap_ue_context_rel_cmd_t cmd = {
       .gNB_CU_ue_id = UE->rrc_ue_id,
       .gNB_DU_ue_id = ue_data.secondary_ue,
-      .cause = F1AP_CAUSE_RADIO_NETWORK,
-      .cause_value = 10, // 10 = F1AP_CauseRadioNetwork_normal_release
+      .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_NORMAL_RELEASE},
   };
   rrc->mac_rrc.ue_context_release_command(ue_data.du_assoc_id, &cmd);
   rrc_remove_nsa_user_context(rrc, ue_context);

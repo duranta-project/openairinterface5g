@@ -340,8 +340,7 @@ static void nr_rrc_f1_ho_complete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
   f1ap_ue_context_rel_cmd_t cmd = {
       .gNB_CU_ue_id = UE->rrc_ue_id,
       .gNB_DU_ue_id = source_ctx->du_ue_id,
-      .cause = F1AP_CAUSE_RADIO_NETWORK,
-      .cause_value = 5, // 5 = F1AP_CauseRadioNetwork_interaction_with_other_procedure
+      .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_INTERACTION_WITH_OTHER_PROCEDURE},
   };
   rrc->mac_rrc.ue_context_release_command(source_ctx->cell->assoc_id, &cmd);
   LOG_I(NR_RRC,
@@ -359,13 +358,13 @@ static void nr_rrc_cancel_f1_ho(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, nr_ho_cause
   f1ap_ue_context_rel_cmd_t cmd = {
       .gNB_CU_ue_id = UE->rrc_ue_id,
       .gNB_DU_ue_id = target_ctx->du_ue_id,
-      .cause = F1AP_CAUSE_RADIO_NETWORK, // better
+      .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_UNSPECIFIED},
   };
   switch (cause) {
     case HO_CAUSE_UNSPECIFIED:
     case HO_CAUSE_FAILURE_IN_TARGET:
     case HO_CAUSE_RADIO_INTERFACE_FAILURE: // the target DU UE context is released for any cancel
-      cmd.cause_value = 5; // 5 = F1AP_CauseRadioNetwork_interaction_with_other_procedure
+      cmd.cause = (f1ap_cause_t){.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_INTERACTION_WITH_OTHER_PROCEDURE};
       break;
   }
   rrc->mac_rrc.ue_context_release_command(target_ctx->cell->assoc_id, &cmd);

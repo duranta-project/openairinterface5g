@@ -1307,10 +1307,9 @@ void nrdc_scg_ue_release(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue)
   LOG_I(NR_RRC, "NR-DC: release/deactivate SCG for UE %d\n", ue->rrc_ue_id);
 
   f1ap_ue_context_rel_cmd_t cmd = {
-    .gNB_CU_ue_id = ue->rrc_ue_id,
-    .gNB_DU_ue_id = nrdc->secondary_du_ue_id,
-    .cause = F1AP_CAUSE_RADIO_NETWORK,
-    .cause_value = 10, // 10 = F1AP_CauseRadioNetwork_normal_release
+      .gNB_CU_ue_id = ue->rrc_ue_id,
+      .gNB_DU_ue_id = nrdc->secondary_du_ue_id,
+      .cause = {.type = F1AP_CAUSE_RADIO_NETWORK, .value = F1AP_RADIO_CAUSE_NORMAL_RELEASE},
   };
   rrc->mac_rrc.ue_context_release_command(nrdc->du_assoc_id, &cmd);
 
