@@ -360,7 +360,8 @@ int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *slot)
     bool prep_ok[NR_LDPC_MAX_NUM_CB];
     bool prepped_on_dsp = false;
 
-    if (dsp_prep && prep_fits) {
+    // Host preparation uses the caller's buffer instead of the DSP's saved HARQ data.
+    if (dsp_prep && prep_fits && !tb->no_harq) {
       int16_t *cw = NULL;
       uint32_t max_g = 0;
       if (ldpc_hex_batch_cw(&cw, &max_g) == 0 && tb->G <= max_g) {

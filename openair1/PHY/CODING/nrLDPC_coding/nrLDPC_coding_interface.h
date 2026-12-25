@@ -76,6 +76,9 @@ typedef struct nrLDPC_TB_decoding_parameters_s{
   int16_t *d;
   bool d_to_be_cleared;
   bool decodeSuccess[NR_LDPC_MAX_NUM_CB];
+  // The caller supplies a scratch buffer in d and sets d_to_be_cleared.
+  // Do not read or update stored HARQ data for this TB.
+  bool no_harq;
   time_single_t ts_ldpc_decode[NR_LDPC_MAX_NUM_CB];
 } nrLDPC_TB_decoding_parameters_t;
 

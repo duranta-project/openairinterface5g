@@ -23,6 +23,7 @@
 #include "PHY/NR_REFSIG/ss_pbch_nr.h"
 #include "PHY/NR_UE_TRANSPORT/nr_transport_ue.h"
 #include "PHY/NR_UE_TRANSPORT/nr_transport_proto_ue.h"
+#include "harq_nr.h"
 #include "PHY/NR_UE_ESTIMATION/nr_estimation.h"
 #include "executables/softmodem-common.h"
 #include "executables/nr-uesoftmodem.h"
@@ -83,7 +84,7 @@ void nr_fill_rx_indication(fapi_nr_rx_indication_t *rx_ind,
     case FAPI_NR_RX_PDU_TYPE_DLSCH:
     case FAPI_NR_RX_PDU_TYPE_PCCH:
       if(dlsch) {
-        NR_DL_UE_HARQ_t *dl_harq = &ue->dl_harq_processes[dlsch->cw_info.tb_idx][harq_pid];
+        NR_DL_UE_HARQ_t *dl_harq = dlsch->harq;
         rx->pdsch_pdu.harq_pid = harq_pid;
         rx->pdsch_pdu.tb_idx = dlsch->cw_info.tb_idx;
         rx->pdsch_pdu.ack_nack = dl_harq->decodeResult;
@@ -454,7 +455,7 @@ static void nr_ue_measurement_procedures(uint16_t l,
 static int nr_ue_pdsch_procedures(PHY_VARS_NR_UE *ue,
                                   const UE_nr_rxtx_proc_t *proc,
                                   NR_UE_DLSCH_t *dlsch,
-                                  NR_DL_UE_HARQ_t *dlsch_harq,
+                                  pdsch_scratch_t *scratch,
                                   fapi_nr_dl_config_dlsch_pdu_rel15_t *dlschCfg,
                                   int16_t *llr,
                                   c16_t rxdataF[][ue->frame_parms.samples_per_slot_wCP],
@@ -488,7 +489,7 @@ static int nr_ue_pdsch_procedures(PHY_VARS_NR_UE *ue,
         frame_rx,
         nr_slot_rx,
         harq_pid,
-        dlsch_harq->status,
+        dlsch->harq->status,
         dlschCfg->BWPStart,
         freq_alloc->first_rb,
         freq_alloc->last_rb,
@@ -497,8 +498,6 @@ static int nr_ue_pdsch_procedures(PHY_VARS_NR_UE *ue,
         dmrs_symb_bitmap,
         dlsch->cw_info.Nl);
 
-  const int actor_idx = proc->nr_slot_rx % ue->pdsch_num_actors;
-  pdsch_scratch_t *scratch = &ue->pdsch_scratch[actor_idx];
   const uint32_t pdsch_est_size = scratch->pdsch_est_size;
   const uint32_t pdsch_buf_size_max = scratch->pdsch_buf_size_max;
   int32_t (*pdsch_dl_ch_estimates)[pdsch_est_size] = (int32_t (*)[pdsch_est_size])scratch->pdsch_dl_ch_estimates;
@@ -624,7 +623,7 @@ static int nr_ue_pdsch_procedures(PHY_VARS_NR_UE *ue,
                                  dlsch,
                                  freq_alloc,
                                  dlschCfg,
-                                 dlsch_harq,
+                                 dlsch->harq,
                                  m,
                                  (m == first_symbol_with_data),
                                  harq_pid,
@@ -735,7 +734,7 @@ static void nr_ue_dlsch_procedures(PHY_VARS_NR_UE *ue,
 
   NR_DL_FRAME_PARMS *fp = &ue->frame_parms;
   // exit dlsch procedures as there are no active dlsch
-  NR_DL_UE_HARQ_t *dl_harq = &ue->dl_harq_processes[dlsch->cw_info.tb_idx][harq_pid];
+  NR_DL_UE_HARQ_t *dl_harq = dlsch->harq;
   if (dl_harq->status != NR_ACTIVE) {
     /* Grant arrived (dlsch active, LLRs demodulated) but the HARQ process is no longer ACTIVE. */
     LOG_E(NR_PHY, "Internal error nr_ue_dlsch_procedure() no active cw slot %d harq %d (now %d.%d status %d activated %d.%d)\n",
@@ -800,8 +799,7 @@ static void nr_ue_dlsch_procedures(PHY_VARS_NR_UE *ue,
 
   /* The PID was re-armed while decoding: the soft buffer and segment parameters may belong to the newer grant,
      so this result is not trusted. The newer grant decodes and reports the TB. Not with downlinkHARQ-FeedbackDisabled
-     (NTN): the gNB reuses the process at once and every TB must be delivered. k1_feedback cannot tell: it is also 0 for
-     the SI-RNTI, P-RNTI and RA-RNTI PDSCHs, which have no HARQ feedback but are re-armed like the others. */
+     (NTN): the gNB reuses the process at once and every TB must be delivered. */
   const bool rearmed =
       !config->harq_feedback_disabled && (dl_harq->activated_frame != frame_rx || dl_harq->activated_slot != nr_slot_rx);
   if (rearmed)
@@ -1250,6 +1248,17 @@ int pbch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_da
   return sampleShift;
 }
 
+static void prepare_common_dlsch(NR_UE_DLSCH_t *dlsch, pdsch_scratch_t *scratch, const UE_nr_rxtx_proc_t *proc)
+{
+  // A later grant can already be queued for this worker. Only the worker may reset its buffer.
+  NR_DL_UE_HARQ_t *harq = &scratch->common_harq;
+  downlink_harq_process(harq, 0, 1, dlsch->cw_info.rv, dlsch->rnti_type);
+  harq->decodeResult = false;
+  harq->activated_frame = proc->frame_rx;
+  harq->activated_slot = proc->nr_slot_rx;
+  dlsch->harq = harq;
+}
+
 void pdsch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_data_t *phy_data)
 {
   int frame_rx = proc->frame_rx;
@@ -1320,8 +1329,8 @@ void pdsch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
     nr_prs_channel_estimation(prs->gnb_id, prs->rsc_id, nr_slot_rx, prs_pdu, ue, proc, rxdataF);
   }
 
-  const int actor_idx_llr = proc->nr_slot_rx % ue->pdsch_num_actors;
-  int16_t **llr = ue->pdsch_scratch[actor_idx_llr].llr;
+  pdsch_scratch_t *scratch = &ue->pdsch_scratch[nr_slot_rx % ue->pdsch_num_actors];
+  int16_t **llr = scratch->llr;
   fapi_nr_dl_config_dlsch_pdu_rel15_t *dlsch_config = &phy_data->dlsch_config;
   for (int c = 0; c < phy_data->n_dlsch_codewords; c++) {
     NR_UE_DLSCH_t *dlsch = &phy_data->dlsch[c];
@@ -1369,10 +1378,10 @@ void pdsch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
                      dlsch->cw_info.Nl);
     const uint32_t rx_llr_buf_sz = ALIGNARRAYSIZE(G, 32); // each LLR is 2 bytes hence 64 byte aligned
 
-    // dlsch_harq contains the previous transmissions data for this harq pid
-    NR_DL_UE_HARQ_t *harq = &ue->dl_harq_processes[dlsch->cw_info.tb_idx][dlsch_config->harq_process_nbr];
+    if (dlsch->rnti_type != TYPE_C_RNTI_)
+      prepare_common_dlsch(dlsch, scratch, proc);
     // it returns -1 in case of internal failure, or 0 in case of normal result
-    int ret_pdsch = nr_ue_pdsch_procedures(ue, proc, dlsch, harq, dlsch_config, llr[c], rxdataF, &freq_alloc);
+    int ret_pdsch = nr_ue_pdsch_procedures(ue, proc, dlsch, scratch, dlsch_config, llr[c], rxdataF, &freq_alloc);
     TracyCPlot("pdsch mcs", dlsch->cw_info.mcs);
 
     UEscopeCopy(ue, pdschLlr, llr[c], sizeof(int16_t), 1, G, 0);

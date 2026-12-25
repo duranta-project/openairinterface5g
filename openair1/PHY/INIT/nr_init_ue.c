@@ -260,18 +260,22 @@ void term_nr_ue_signal(PHY_VARS_NR_UE *ue)
   sl_ue_free(ue);
 }
 
+static void free_dl_harq_process(NR_DL_UE_HARQ_t *harq)
+{
+#ifdef LDPC_CUDA
+  gpuFreeHost(harq->c);
+#endif
+  free_and_zero(harq->d);
+  int ret = pthread_mutex_destroy(&harq->abort_decode.mutex_failure);
+  AssertFatal(ret == 0, "mutex destroy failed with %d\n", ret);
+}
+
 void free_nr_ue_dl_harq(NR_DL_UE_HARQ_t harq_list[2][NR_MAX_HARQ_PROCESSES], int number_of_processes, int num_rb)
 {
-  for (int j=0; j < 2; j++) {
-    for (int i = 0; i < number_of_processes; i++) {
-#ifdef LDPC_CUDA
-      gpuFreeHost(harq_list[j][i].c);
-#endif
-      free_and_zero(harq_list[j][i].d);
-      int ret = pthread_mutex_destroy(&harq_list[j][i].abort_decode.mutex_failure);
-      AssertFatal(ret == 0, "mutex destroy failed with %d\n", ret);
-    }
-  }
+  const int num_cw = NR_MAX_NB_LAYERS > 4 ? 2 : 1;
+  for (int j = 0; j < num_cw; j++)
+    for (int i = 0; i < number_of_processes; i++)
+      free_dl_harq_process(&harq_list[j][i]);
 }
 
 void free_nr_ue_ul_harq(NR_UL_UE_HARQ_t harq_list[NR_MAX_HARQ_PROCESSES], int number_of_processes, int num_rb, int num_ant_tx)
@@ -304,6 +308,7 @@ void free_nr_ue_ul_harq(NR_UL_UE_HARQ_t harq_list[NR_MAX_HARQ_PROCESSES], int nu
 void free_nr_ue_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors)
 {
   for (int i = 0; i < num_actors; i++) {
+    free_dl_harq_process(&buffers[i].common_harq);
     free_and_zero(buffers[i].rxdataF_comp);
     free_and_zero(buffers[i].dl_ch_mag);
     free_and_zero(buffers[i].dl_ch_magb);
@@ -353,6 +358,20 @@ static int nr_max_ldpc_segments(int num_rb, int layers)
   return (n_info + 24 + 8423) / 8424;
 }
 
+static void init_dl_harq_process(NR_DL_UE_HARQ_t *harq, int segments)
+{
+  memset(harq, 0, sizeof(*harq));
+  init_downlink_harq_status(harq);
+#ifdef LDPC_CUDA
+  harq->c = gpuHostAlloc_or_fail(segments * sizeof(uint8_t *) * 1056, gpuHostAllocMapped);
+  harq->cdev = gpuHostGetDevicePointer_or_fail(harq->c);
+#endif
+  // Segment r starts at r * Kc * Z, where Kc * Z is at most 68 * 384 (BG1).
+  harq->d = malloc16(segments * sizeof(*harq->d) * 68 * 384);
+  AssertFatal(harq->d, "Could not allocate DL HARQ soft buffer\n");
+  init_abort(&harq->abort_decode);
+}
+
 void nr_init_dl_harq_processes(NR_DL_UE_HARQ_t harq_list[2][NR_MAX_HARQ_PROCESSES],
                                int number_of_processes,
                                int num_rb,
@@ -367,22 +386,9 @@ void nr_init_dl_harq_processes(NR_DL_UE_HARQ_t harq_list[2][NR_MAX_HARQ_PROCESSE
   // the second codeword only exists above 4 layers (TS 38.211 Table 7.3.1.3-1)
   const int num_cw = NR_MAX_NB_LAYERS > 4 ? 2 : 1;
 
-  for (int j = 0; j < num_cw; j++) {
-    for (int i=0; i<number_of_processes; i++) {
-      memset(harq_list[j] + i, 0, sizeof(NR_DL_UE_HARQ_t));
-      init_downlink_harq_status(harq_list[j] + i);
-
-#ifdef LDPC_CUDA
-      harq_list[j][i].c = gpuHostAlloc_or_fail(a_segments * sizeof(uint8_t *) * 1056, gpuHostAllocMapped);
-      harq_list[j][i].cdev = gpuHostGetDevicePointer_or_fail(harq_list[j][i].c);
-#endif
-      // segment r of d starts at r * Kc * Z (nrLDPC_coding_segment_decoder.c): Kc * Z is at most 68 * 384 (BG1)
-      harq_list[j][i].d = malloc16(a_segments * sizeof(*harq_list[j][i].d) * 68 * 384);
-      init_abort(&harq_list[j][i].abort_decode);
-      harq_list[j][i].status  = 0;
-      harq_list[j][i].DLround = 0;
-    }
-  }
+  for (int j = 0; j < num_cw; j++)
+    for (int i = 0; i < number_of_processes; i++)
+      init_dl_harq_process(&harq_list[j][i], a_segments);
 }
 
 void nr_init_ul_harq_processes(NR_UL_UE_HARQ_t harq_list[NR_MAX_HARQ_PROCESSES], int number_of_processes, int num_rb, int num_ant_tx)
@@ -451,7 +457,9 @@ void nr_init_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors, const NR_DL
    * is needed for any multi-layer reception; skip it only when a single layer is possible. */
   const size_t rho_elems = max_layers > 1 ? (size_t)max_layers * max_layers * pdsch_buf_size_max : 0;
 
+  const int common_segments = min(nr_max_ldpc_segments(fp->N_RB_DL, 1), MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER);
   for (int i = 0; i < num_actors; i++) {
+    init_dl_harq_process(&buffers[i].common_harq, common_segments);
     buffers[i].pdsch_buf_size_max           = pdsch_buf_size_max;
     buffers[i].pdsch_est_size        = pdsch_est_size;
     buffers[i].llr_buf_max           = llr_buf_max;
