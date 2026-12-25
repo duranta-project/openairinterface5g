@@ -724,7 +724,7 @@ void tx_rf(RU_t *ru,
 
    VCD_SIGNAL_DUMPER_DUMP_FUNCTION_BY_NAME(VCD_SIGNAL_DUMPER_FUNCTIONS_TRX_WRITE, 0);
 
-   if (usrp_tx_thread == 0 && (txs != siglen + sf_extension)
+   if (!ru->rfdevice.write_thread.enabled && (txs != siglen + sf_extension)
        && (late_control == STATE_BURST_NORMAL)) { /* add fail safe for late command */
      late_control = STATE_BURST_TERMINATE;
      LOG_E(PHY, "TX : Timeout (sent %d/%d) state =%d\n", txs, siglen, late_control);
@@ -1532,16 +1532,8 @@ static void *ru_thread( void *param ) {
   ret = pthread_mutex_unlock(&proc->mutex_FH1);
   AssertFatal(!ret, "mutex_unlock returns %d\n", ret);
 
-  if(usrp_tx_thread == 1){
-     if (ru->start_write_thread){
-        if(ru->start_write_thread(ru) != 0){
-            LOG_E(HW,"Could not start tx write thread\n");
-        }
-        else{
-            LOG_I(PHY,"tx write thread ready\n");
-        }
-     }
-  }
+  if (ru->start_write_thread && ru->rfdevice.trx_write_init && ru->start_write_thread(ru) != 0)
+    LOG_E(HW, "Could not start tx write thread\n");
 
   while (!oai_exit) {
     if (ru->if_south != LOCAL_RF && ru->is_slave==1) {

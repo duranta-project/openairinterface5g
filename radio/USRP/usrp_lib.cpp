@@ -399,7 +399,7 @@ static int trx_set_beam(openair0_device_t *device, uint16_t *beams, int num_beam
   }
   // bit 13 enables gpio
   timestamp -= device->openair0_cfg->command_line_sample_advance + device->openair0_cfg->tx_sample_advance;
-  // trx_set_beam() can run concurrently with trx_usrp_write_thread() (--usrp-tx-thread-config 1),
+  // trx_set_beam() can run concurrently with trx_usrp_write_thread(),
   // which writes s->tx_md that cannot be reused here. Instead, create a new time variable
   const uhd::time_spec_t beam_time_spec = uhd::time_spec_t::from_ticks(timestamp, s->sample_rate);
 
@@ -426,7 +426,7 @@ static void trx_usrp_end(openair0_device_t *device)
   iqrecorder_end(device);
 
   LOG_I(HW, "releasing USRP\n");
-  if (usrp_tx_thread != 0)
+  if (device->write_thread.enabled)
     trx_usrp_write_reset(&device->write_thread);
 
   /* finish tx and rx */
@@ -464,7 +464,6 @@ static int trx_usrp_write(openair0_device_t *device,
 			  int flags)
 {
   int ret=0;
-  usrp_state_t *s = (usrp_state_t *)device->priv;
   timestamp -= device->openair0_cfg->command_line_sample_advance + device->openair0_cfg->tx_sample_advance;
 
   radio_tx_burst_flag_t flags_burst = (radio_tx_burst_flag_t) (flags & 0xf);
@@ -506,7 +505,8 @@ static int trx_usrp_write(openair0_device_t *device,
      last_packet_state  = true;
     }
 
-    if (usrp_tx_thread == 0) {
+    if (!write_thread->enabled) {
+      usrp_state_t *s = (usrp_state_t *)device->priv;
       s->tx_md.has_time_spec = true;
       s->tx_md.start_of_burst = (s->tx_count == 0) ? true : first_packet_state;
       s->tx_md.end_of_burst = last_packet_state;
@@ -646,15 +646,17 @@ void *trx_usrp_write_thread(void * arg)
 
 int trx_usrp_write_init(openair0_device_t *device)
 {
-  //uhd::set_thread_priority_safe(1.0);
-  openair0_thread_t *write_thread = &device->write_thread;
-  printf("initializing tx write thread\n");
+  const bool network_usrp = device->type == USRP_N300_DEV || device->type == USRP_X300_DEV || device->type == USRP_X400_DEV;
+  if (usrp_tx_thread == 0 || (usrp_tx_thread == -1 && !network_usrp)) {
+    LOG_I(HW, "Sending USRP samples directly\n");
+    return 0;
+  }
 
+  openair0_thread_t *write_thread = &device->write_thread;
   write_thread->start              = 0;
   write_thread->end                = 0;
   write_thread->count_write        = 0;
   write_thread->write_thread_exit  = false;
-  printf("end of tx write thread\n");
   pthread_mutex_init(&write_thread->mutex_write, NULL);
   pthread_cond_init(&write_thread->cond_write, NULL);
   threadCreate(&write_thread->pthread_write,
@@ -663,7 +665,8 @@ int trx_usrp_write_init(openair0_device_t *device)
                (char*)"trx_usrp_write_thread",
                -1,
                OAI_PRIORITY_RT_MAX);
-  return(0);
+  write_thread->enabled = true;
+  return 0;
 }
 
 static void trx_usrp_write_reset(openair0_thread_t *wt) {
@@ -1047,7 +1050,7 @@ extern "C" {
     device->trx_set_freq_func = trx_usrp_set_freq;
     device->trx_set_gains_func   = trx_usrp_set_gains;
     device->trx_write_init = trx_usrp_write_init;
-
+    device->write_thread.enabled = false;
 
     // hotfix! to be checked later
     //uhd::set_thread_priority_safe(1.0);

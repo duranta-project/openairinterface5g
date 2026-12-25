@@ -664,12 +664,8 @@ void *ru_thread(void *param)
     LOG_I(PHY, "RU %d rf device ready\n", ru->idx);
   }
 
-  if (usrp_tx_thread == 1 && ru->start_write_thread) {
-    if (ru->start_write_thread(ru) != 0)
-      LOG_E(HW, "Could not start tx write thread\n");
-    else
-      LOG_I(PHY, "tx write thread ready\n");
-  }
+  if (ru->start_write_thread && ru->rfdevice.trx_write_init && ru->start_write_thread(ru) != 0)
+    LOG_E(HW, "Could not start tx write thread\n");
 
   // This is a forever while loop, it loops over subframes which are scheduled by incoming samples from HW devices
   struct timespec slot_start;
