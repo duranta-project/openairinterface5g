@@ -103,6 +103,7 @@ typedef struct {
 } nr_meas_task_args_t;
 
 void nr_ue_meas_neighboring_cell(void *arg);
+bool nr_neighbor_meas_due(const PHY_VARS_NR_UE *ue, int cell_idx, int frame, int slot);
 void nr_ue_search_new_neighboring_cell(void *arg);
 
 void nr_ue_rrc_measurements(PHY_VARS_NR_UE *ue,
