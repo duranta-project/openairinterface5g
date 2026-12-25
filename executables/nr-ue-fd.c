@@ -503,8 +503,8 @@ static void fd_start_lowphy(const PHY_VARS_NR_UE *UE, int num_ues)
 void init_NR_UE_fd(PHY_VARS_NR_UE **UE_list, int num_ues)
 {
   AssertFatal(UE_list[0]->sl_mode == 0, "[fd-ue] sidelink is not supported in FD-UE mode\n");
-  AssertFatal(usrp_tx_thread == 0,
-              "[fd-ue] --usrp-tx-thread-config is not supported in FD-UE mode (the Low-PHY has its own TX thread)\n");
+  AssertFatal(usrp_tx_thread != 1,
+              "[fd-ue] --usrp-tx-thread-config 1 is not supported in FD-UE mode (the Low-PHY has its own TX thread)\n");
   fd_start_lowphy(UE_list[0], num_ues);
 
   for (int u = 0; u < num_ues; u++) {

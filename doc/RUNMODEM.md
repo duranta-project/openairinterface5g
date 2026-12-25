@@ -196,8 +196,15 @@ Build with `build_oai -w USRP`/`cmake -DOAI_USRP=ON`. The device is selected
 automatically. Common per-device recommendations:
 
 - B210: use `-E --continuous-tx`; limited to ~40 MHz bandwidth
-- N3xx/X3xx: use `--usrp-tx-thread-config 1`; consider `--tune-offset` or
+- N3xx/X3xx: consider `--tune-offset` or
   `ul_prbblacklist` for DC noise at high bandwidth
+
+By default, the gNB, eNB and nrUE use a separate TX thread for N3xx, X3xx
+and X4xx devices and send directly on B2xx devices. The driver decides for
+each radio independently. Use `--usrp-tx-thread-config 0` to send directly
+or `--usrp-tx-thread-config 1` to force the thread. Omit the option or set
+it to `-1` for automatic selection. With `--ue-fd`, the Low-PHY already
+has its own TX thread and forcing a second one is unsupported.
 
 For network tuning of 10G USRP devices (N300, X300):
 ```bash

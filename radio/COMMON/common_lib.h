@@ -296,6 +296,8 @@ typedef struct {
   pthread_mutex_t mutex_write;
   /// to inform the thread to exit
   bool write_thread_exit;
+  /// Set at startup when writes use this queue, including while it shuts down.
+  bool enabled;
 } openair0_thread_t;
 
 /* TX samples of the writers (TX threads, UEs sharing one RU) summed in a ring and sent in timestamp order.

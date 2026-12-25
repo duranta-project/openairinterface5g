@@ -348,8 +348,8 @@ void nrue_ru_start(void)
       AssertFatal(tmp == 0, "Could not load the device %d\n", ru_id);
       int tmp2 = dev->trx_start_func(dev);
       AssertFatal(tmp2 == 0, "Could not start the device %d\n", ru_id);
-      if (usrp_tx_thread == 1)
-        dev->trx_write_init(dev);
+      if (dev->trx_write_init && dev->trx_write_init(dev) != 0)
+        LOG_E(HW, "Could not start tx write thread\n");
     }
   }
   // a write is at most one reorder ring of the RU written
