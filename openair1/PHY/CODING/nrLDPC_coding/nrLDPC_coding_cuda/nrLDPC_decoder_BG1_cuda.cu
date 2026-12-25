@@ -18,16 +18,8 @@
 #include "nrLDPC_CUDA_mPassKernel_BG1.h"
 #include "nrLDPC_CUDA_shared_param.h"
 #include "nrLDPC_coding_cuda_ctx.h"
+#include "nrLDPC_coding_cuda_config.h"
 
-#ifndef JETSON_TARGET
-#define CUDA_THREADS 1024
-#define CUDA_BLOCKS_R13 30
-#define CUDA_BLOCKS_R23 14
-#else
-#define CUDA_THREADS 128
-#define CUDA_BLOCKS_R13 237 // ceil(30336/128)
-#define CUDA_BLOCKS_R23 108 // ceil(13824/128)
-#endif
 // Edge
 KernelLaunchConfig Kdim_R13_Edge[LDPC_CUDA_KDIM_SLOTS]; //
 KernelLaunchConfig Kdim_R23_Edge[LDPC_CUDA_KDIM_SLOTS];
@@ -75,7 +67,7 @@ __global__ void cnProcKernel_BG1_R13_int8_Edge(const int8_t *__restrict__ d_cnBu
                                                const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -132,7 +124,7 @@ __global__ void cnProcKernel_BG1_R13_int8_Node(const int8_t *__restrict__ d_cnBu
                                                const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -163,7 +155,7 @@ void nrLDPC_cnProc_BG1_R13_cuda_stream_core(int8_t *cnProcBuf,
                                             int8_t CudaStreamIdx,
                                             const uint8_t *skip)
 {
-  if (n_segments > NodeEdge_Switch_Cn_R13) {
+  if (n_segments > nodeEdge_switch.cn_r13) {
     cnProcKernel_BG1_R13_int8_Node<<<Kdim_cn_R13_Node[CudaStreamIdx].grid,
                                      Kdim_cn_R13_Node[CudaStreamIdx].block,
                                      0,
@@ -187,7 +179,7 @@ __global__ void bnProcKernel_BG1_R13_int8_Edge(const int8_t *__restrict__ d_bnPr
                                                const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -233,7 +225,7 @@ __global__ void bnProcKernel_BG1_R13_int8_Node(const int8_t *__restrict__ d_bnPr
                                                const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -281,7 +273,7 @@ void nrLDPC_bnProc_BG1_R13_cuda_stream_core(int8_t *bnProcBuf,
                                             int8_t CudaStreamIdx,
                                             const uint8_t *skip)
 {
-  if (n_segments > NodeEdge_Switch_Bn_R13) {
+  if (n_segments > nodeEdge_switch.bn_r13) {
     bnProcKernel_BG1_R13_int8_Node<<<Kdim_bn_R13_Node[CudaStreamIdx].grid,
                                      Kdim_bn_R13_Node[CudaStreamIdx].block,
                                      0,
@@ -304,7 +296,7 @@ __global__ void bnProcKernel_BG1_R13_int8_Edge_last(const int8_t *__restrict__ d
                                                     const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -350,7 +342,7 @@ __global__ void bnProcKernel_BG1_R13_int8_Node_last(const int8_t *__restrict__ d
                                                     const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -398,7 +390,7 @@ void nrLDPC_bnProc_BG1_R13_cuda_stream_core_last(int8_t *bnProcBuf,
                                                  int8_t CudaStreamIdx,
                                                  const uint8_t *skip)
 {
-  if (n_segments > NodeEdge_Switch_Bn_R13) {
+  if (n_segments > nodeEdge_switch.bn_r13) {
     bnProcKernel_BG1_R13_int8_Node_last<<<Kdim_bn_R13_Node[CudaStreamIdx].grid,
                                           Kdim_bn_R13_Node[CudaStreamIdx].block,
                                           0,
@@ -423,7 +415,7 @@ __global__ void cnProcKernel_BG1_R23_int8_Edge(const int8_t *__restrict__ d_cnBu
                                                const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -480,7 +472,7 @@ __global__ void cnProcKernel_BG1_R23_int8_Node(const int8_t *__restrict__ d_cnBu
                                                const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -511,7 +503,7 @@ void nrLDPC_cnProc_BG1_R23_cuda_stream_core(int8_t *cnProcBuf,
                                             int8_t CudaStreamIdx,
                                             const uint8_t *skip)
 {
-  if (n_segments > NodeEdge_Switch_Cn_R23) {
+  if (n_segments > nodeEdge_switch.cn_r23) {
     cnProcKernel_BG1_R23_int8_Node<<<Kdim_cn_R23_Node[CudaStreamIdx].grid,
                                      Kdim_cn_R23_Node[CudaStreamIdx].block,
                                      0,
@@ -534,7 +526,7 @@ __global__ void bnProcKernel_BG1_R23_int8_Edge(const int8_t *__restrict__ d_bnPr
                                                const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -581,7 +573,7 @@ __global__ void bnProcKernel_BG1_R23_int8_Node(const int8_t *__restrict__ d_bnPr
                                                const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -628,7 +620,7 @@ void nrLDPC_bnProc_BG1_R23_cuda_stream_core(int8_t *bnProcBuf,
                                             int8_t CudaStreamIdx,
                                             const uint8_t *skip)
 {
-  if (n_segments > NodeEdge_Switch_Bn_R23) {
+  if (n_segments > nodeEdge_switch.bn_r23) {
     bnProcKernel_BG1_R23_int8_Node<<<Kdim_bn_R23_Node[CudaStreamIdx].grid,
                                      Kdim_bn_R23_Node[CudaStreamIdx].block,
                                      0,
@@ -651,7 +643,7 @@ __global__ void bnProcKernel_BG1_R23_int8_Edge_last(const int8_t *__restrict__ d
                                                     const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -698,7 +690,7 @@ __global__ void bnProcKernel_BG1_R23_int8_Node_last(const int8_t *__restrict__ d
                                                     const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -745,7 +737,7 @@ void nrLDPC_bnProc_BG1_R23_cuda_stream_core_last(int8_t *bnProcBuf,
                                                  int8_t CudaStreamIdx,
                                                  const uint8_t *skip)
 {
-  if (n_segments > NodeEdge_Switch_Bn_R23) {
+  if (n_segments > nodeEdge_switch.bn_r23) {
     bnProcKernel_BG1_R23_int8_Node_last<<<Kdim_bn_R23_Node[CudaStreamIdx].grid,
                                           Kdim_bn_R23_Node[CudaStreamIdx].block,
                                           0,
@@ -768,7 +760,7 @@ __global__ void cnProcKernel_BG1_R89_int8_Edge(const int8_t *__restrict__ d_cnBu
                                                const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -825,7 +817,7 @@ __global__ void cnProcKernel_BG1_R89_int8_Node(const int8_t *__restrict__ d_cnBu
                                                const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -856,7 +848,7 @@ void nrLDPC_cnProc_BG1_R89_cuda_stream_core(int8_t *cnProcBuf,
                                             int8_t CudaStreamIdx,
                                             const uint8_t *skip)
 {
-  if (n_segments > NodeEdge_Switch_Cn_R89) {
+  if (n_segments > nodeEdge_switch.cn_r89) {
     cnProcKernel_BG1_R89_int8_Node<<<Kdim_cn_R89_Node[CudaStreamIdx].grid,
                                      Kdim_cn_R89_Node[CudaStreamIdx].block,
                                      0,
@@ -879,7 +871,7 @@ __global__ void bnProcKernel_BG1_R89_int8_Edge(const int8_t *__restrict__ d_bnPr
                                                const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -926,7 +918,7 @@ __global__ void bnProcKernel_BG1_R89_int8_Node(const int8_t *__restrict__ d_bnPr
                                                const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -973,7 +965,7 @@ void nrLDPC_bnProc_BG1_R89_cuda_stream_core(int8_t *bnProcBuf,
                                             int8_t CudaStreamIdx,
                                             const uint8_t *skip)
 {
-  if (n_segments > NodeEdge_Switch_Bn_R89) {
+  if (n_segments > nodeEdge_switch.bn_r89) {
     bnProcKernel_BG1_R89_int8_Node<<<Kdim_bn_R89_Node[CudaStreamIdx].grid,
                                      Kdim_bn_R89_Node[CudaStreamIdx].block,
                                      0,
@@ -996,7 +988,7 @@ __global__ void bnProcKernel_BG1_R89_int8_Edge_last(const int8_t *__restrict__ d
                                                     const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -1043,7 +1035,7 @@ __global__ void bnProcKernel_BG1_R89_int8_Node_last(const int8_t *__restrict__ d
                                                     const uint8_t *skip)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (skip && skip[segIdx]) // code block already decoded (early termination)
@@ -1090,7 +1082,7 @@ void nrLDPC_bnProc_BG1_R89_cuda_stream_core_last(int8_t *bnProcBuf,
                                                  int8_t CudaStreamIdx,
                                                  const uint8_t *skip)
 {
-  if (n_segments > NodeEdge_Switch_Bn_R89) {
+  if (n_segments > nodeEdge_switch.bn_r89) {
     bnProcKernel_BG1_R89_int8_Node_last<<<Kdim_bn_R89_Node[CudaStreamIdx].grid,
                                           Kdim_bn_R89_Node[CudaStreamIdx].block,
                                           0,
@@ -1114,7 +1106,7 @@ __global__ void llrPreProc_Kernel_BG1_int8_BIG_stream(ldpc_cuda_bridge_t *d_buff
                                                       uint32_t R)
 {
   uint32_t lane = threadIdx.x;
-  uint32_t row = (blockIdx.x << 2) + threadIdx.y;
+  uint32_t row = (blockIdx.x * blockDim.y) + threadIdx.y;
 
   uint32_t segIdx = blockIdx.y;
   if (row >= num_TotalBlocks_BG1_R13_Edge)
@@ -1246,9 +1238,9 @@ static inline uint32_t get_lut_col_index_host(uint32_t Zc)
     uint8_t ZcIdx = get_lut_col_index_host(Z);                                                                      \
     nrLDPC_llrPreProc_BG1_cuda_stream_core(buffer, numLLR, llrProcBuf, cnProcBuf, Z, ZcIdx, R, q_streams, q_idx);   \
     if (R == 13) {                                                                                                  \
-      for (int i = 0; i <= numMaxIter; i++) {                                                                       \
+      for (int i = 0; i < numMaxIter; i++) {                                                                       \
         nrLDPC_cnProc_BG1_R13_cuda_stream_core(cnProcBuf, bnProcBuf, n_segments, Z, ZcIdx, q_streams, q_idx, NULL); \
-        if (i == numMaxIter)                                                                                        \
+        if (i == numMaxIter - 1)                                                                                        \
           nrLDPC_bnProc_BG1_R13_cuda_stream_core_last(bnProcBuf,                                                    \
                                                       cnProcBuf,                                                    \
                                                       llrProcBuf,                                                   \
@@ -1272,9 +1264,9 @@ static inline uint32_t get_lut_col_index_host(uint32_t Zc)
                                                  NULL);                                                             \
       }                                                                                                             \
     } else if (R == 23) {                                                                                           \
-      for (int i = 0; i <= numMaxIter; i++) {                                                                       \
+      for (int i = 0; i < numMaxIter; i++) {                                                                       \
         nrLDPC_cnProc_BG1_R23_cuda_stream_core(cnProcBuf, bnProcBuf, n_segments, Z, ZcIdx, q_streams, q_idx, NULL); \
-        if (i == numMaxIter)                                                                                        \
+        if (i == numMaxIter - 1)                                                                                        \
           nrLDPC_bnProc_BG1_R23_cuda_stream_core_last(bnProcBuf,                                                    \
                                                       cnProcBuf,                                                    \
                                                       llrProcBuf,                                                   \
@@ -1298,9 +1290,9 @@ static inline uint32_t get_lut_col_index_host(uint32_t Zc)
                                                  NULL);                                                             \
       }                                                                                                             \
     } else if (R == 89) {                                                                                           \
-      for (int i = 0; i <= numMaxIter; i++) {                                                                       \
+      for (int i = 0; i < numMaxIter; i++) {                                                                       \
         nrLDPC_cnProc_BG1_R89_cuda_stream_core(cnProcBuf, bnProcBuf, n_segments, Z, ZcIdx, q_streams, q_idx, NULL); \
-        if (i == numMaxIter)                                                                                        \
+        if (i == numMaxIter - 1)                                                                                        \
           nrLDPC_bnProc_BG1_R89_cuda_stream_core_last(bnProcBuf,                                                    \
                                                       cnProcBuf,                                                    \
                                                       llrProcBuf,                                                   \
@@ -1431,26 +1423,33 @@ static inline uint32_t get_lut_col_index_host(uint32_t Zc)
 
 static void set_kernel_dims(uint8_t CudaStreamIdx, uint32_t Z, uint8_t n_segments)
 {
-  Kdim_R13_Edge[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-  Kdim_R13_Edge[CudaStreamIdx].grid = dim3((num_TotalBlocks_BG1_R13_Edge + 3) >> 2, n_segments, 1);
-  Kdim_R23_Edge[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-  Kdim_R23_Edge[CudaStreamIdx].grid = dim3((num_TotalBlocks_BG1_R23_Edge + 3) >> 2, n_segments, 1);
-  Kdim_R89_Edge[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-  Kdim_R89_Edge[CudaStreamIdx].grid = dim3((num_TotalBlocks_BG1_R89_Edge + 3) >> 2, n_segments, 1);
-  Kdim_llr[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-  Kdim_llr[CudaStreamIdx].grid = dim3((num_TotalBlocks_llr_llrRes + 3) >> 2, n_segments, 1);
-  Kdim_cn_R13_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-  Kdim_cn_R13_Node[CudaStreamIdx].grid = dim3((num_TotalBlocks_cn_BG1_R13_Node + 3) >> 2, n_segments, 1);
-  Kdim_bn_R13_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-  Kdim_bn_R13_Node[CudaStreamIdx].grid = dim3((num_TotalBlocks_bn_BG1_R13_Node + 3) >> 2, n_segments, 1);
-  Kdim_cn_R23_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-  Kdim_cn_R23_Node[CudaStreamIdx].grid = dim3((num_TotalBlocks_cn_BG1_R23_Node + 3) >> 2, n_segments, 1);
-  Kdim_bn_R23_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-  Kdim_bn_R23_Node[CudaStreamIdx].grid = dim3((num_TotalBlocks_bn_BG1_R23_Node + 3) >> 2, n_segments, 1);
-  Kdim_cn_R89_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-  Kdim_cn_R89_Node[CudaStreamIdx].grid = dim3((num_TotalBlocks_cn_BG1_R89_Node + 3) >> 2, n_segments, 1);
-  Kdim_bn_R89_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-  Kdim_bn_R89_Node[CudaStreamIdx].grid = dim3((num_TotalBlocks_bn_BG1_R89_Node + 3) >> 2, n_segments, 1);
+  const int block_scale = ldpc_cuda_get_config()->block_scale;
+  const uint32_t msgs_per_block = 1u << block_scale;
+
+  const dim3 block(Z >> 2, msgs_per_block, 1);
+
+  const auto make_dims = [=](uint32_t num_rows) -> KernelLaunchConfig {
+    const uint32_t num_blocks = (num_rows + msgs_per_block - 1) >> block_scale;
+    return {dim3(num_blocks, n_segments, 1), block};
+  };
+
+  // Edge-based kernels
+  Kdim_R13_Edge[CudaStreamIdx] = make_dims(num_TotalBlocks_BG1_R13_Edge);
+  Kdim_R23_Edge[CudaStreamIdx] = make_dims(num_TotalBlocks_BG1_R23_Edge);
+  Kdim_R89_Edge[CudaStreamIdx] = make_dims(num_TotalBlocks_BG1_R89_Edge);
+
+  // LLR processing kernels
+  Kdim_llr[CudaStreamIdx] = make_dims(num_TotalBlocks_llr_llrRes);
+
+  // Node-based kernels
+  Kdim_cn_R13_Node[CudaStreamIdx] = make_dims(num_TotalBlocks_cn_BG1_R13_Node);
+  Kdim_bn_R13_Node[CudaStreamIdx] = make_dims(num_TotalBlocks_bn_BG1_R13_Node);
+
+  Kdim_cn_R23_Node[CudaStreamIdx] = make_dims(num_TotalBlocks_cn_BG1_R23_Node);
+  Kdim_bn_R23_Node[CudaStreamIdx] = make_dims(num_TotalBlocks_bn_BG1_R23_Node);
+
+  Kdim_cn_R89_Node[CudaStreamIdx] = make_dims(num_TotalBlocks_cn_BG1_R89_Node);
+  Kdim_bn_R89_Node[CudaStreamIdx] = make_dims(num_TotalBlocks_bn_BG1_R89_Node);
 }
 
 // Device-side early termination. A code block passes when its hard decision (data followed by its CRC, zero initial
@@ -1776,29 +1775,7 @@ __global__ void ldpc_et_crc_kernel(const int8_t *__restrict__ llrRes,
     *isCreatedFlag = 0;
     gpuError_t err = gpuSuccess;
 
-    Kdim_R13_Edge[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_R13_Edge[CudaStreamIdx].grid = dim3((num_TotalBlocks_BG1_R13_Edge + 3) >> 2, n_segments, 1);
-    Kdim_R23_Edge[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_R23_Edge[CudaStreamIdx].grid = dim3((num_TotalBlocks_BG1_R23_Edge + 3) >> 2, n_segments, 1);
-    Kdim_R89_Edge[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_R89_Edge[CudaStreamIdx].grid = dim3((num_TotalBlocks_BG1_R89_Edge + 3) >> 2, n_segments, 1);
-    Kdim_llr[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_llr[CudaStreamIdx].grid = dim3((num_TotalBlocks_llr_llrRes + 3) >> 2, n_segments, 1);
-
-    Kdim_cn_R13_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_cn_R13_Node[CudaStreamIdx].grid = dim3((num_TotalBlocks_cn_BG1_R13_Node + 3) >> 2, n_segments, 1);
-    Kdim_bn_R13_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_bn_R13_Node[CudaStreamIdx].grid = dim3((num_TotalBlocks_bn_BG1_R13_Node + 3) >> 2, n_segments, 1);
-    Kdim_cn_R23_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_cn_R23_Node[CudaStreamIdx].grid = dim3((num_TotalBlocks_cn_BG1_R23_Node + 3) >> 2, n_segments, 1);
-    Kdim_bn_R23_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_bn_R23_Node[CudaStreamIdx].grid =
-        dim3((num_TotalBlocks_bn_BG1_R23_Node + 3) >> 2, n_segments, 1); // 35 is not devidable with 2^n
-    Kdim_cn_R89_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_cn_R89_Node[CudaStreamIdx].grid = dim3((num_TotalBlocks_cn_BG1_R89_Node + 3) >> 2, n_segments, 1);
-    Kdim_bn_R89_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_bn_R89_Node[CudaStreamIdx].grid =
-        dim3((num_TotalBlocks_bn_BG1_R89_Node + 3) >> 2, n_segments, 1); // 27 is not devidable with 2^n
+    set_kernel_dims(CudaStreamIdx, Z, n_segments);
 
     err = gpuStreamBeginCapture(stream, gpuStreamCaptureModeThreadLocal);
     if (err != gpuSuccess) {
@@ -1860,29 +1837,7 @@ __global__ void ldpc_et_crc_kernel(const int8_t *__restrict__ llrRes,
   {
     gpuStream_t stream = streams[CudaStreamIdx];
 
-    Kdim_R13_Edge[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_R13_Edge[CudaStreamIdx].grid = dim3((num_TotalBlocks_BG1_R13_Edge + 3) >> 2, n_segments, 1);
-    Kdim_R23_Edge[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_R23_Edge[CudaStreamIdx].grid = dim3((num_TotalBlocks_BG1_R23_Edge + 3) >> 2, n_segments, 1);
-    Kdim_R89_Edge[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_R89_Edge[CudaStreamIdx].grid = dim3((num_TotalBlocks_BG1_R89_Edge + 3) >> 2, n_segments, 1);
-    Kdim_llr[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_llr[CudaStreamIdx].grid = dim3((num_TotalBlocks_llr_llrRes + 3) >> 2, n_segments, 1);
-
-    Kdim_cn_R13_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_cn_R13_Node[CudaStreamIdx].grid = dim3((num_TotalBlocks_cn_BG1_R13_Node + 3) >> 2, n_segments, 1);
-    Kdim_bn_R13_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_bn_R13_Node[CudaStreamIdx].grid = dim3((num_TotalBlocks_bn_BG1_R13_Node + 3) >> 2, n_segments, 1);
-    Kdim_cn_R23_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_cn_R23_Node[CudaStreamIdx].grid = dim3((num_TotalBlocks_cn_BG1_R23_Node + 3) >> 2, n_segments, 1);
-    Kdim_bn_R23_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_bn_R23_Node[CudaStreamIdx].grid =
-        dim3((num_TotalBlocks_bn_BG1_R23_Node + 3) >> 2, n_segments, 1); // 35 is not devidable with 2^n
-    Kdim_cn_R89_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_cn_R89_Node[CudaStreamIdx].grid = dim3((num_TotalBlocks_cn_BG1_R89_Node + 3) >> 2, n_segments, 1);
-    Kdim_bn_R89_Node[CudaStreamIdx].block = dim3(Z >> 2, 4, 1);
-    Kdim_bn_R89_Node[CudaStreamIdx].grid =
-        dim3((num_TotalBlocks_bn_BG1_R89_Node + 3) >> 2, n_segments, 1); // 27 is not devidable with 2^n
+    set_kernel_dims(CudaStreamIdx, Z, n_segments);
 
     ENQUEUE_LDPC_DECODER_SEQUENCE(streams, CudaStreamIdx);
 

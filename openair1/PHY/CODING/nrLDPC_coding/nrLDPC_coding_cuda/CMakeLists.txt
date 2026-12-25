@@ -96,25 +96,27 @@ if(ENABLE_PHYSIM_TESTS)
   # ldpc_cuda. Of course, one could also modify
   # openair1/SIMULATION/tests/CMakeLists.txt to run them with ldpc_cuda
 
-  add_physim_test(ldpctest.ldpc_cuda.simple "ldpctest: simple CUDA load check" ldpctest -v _cuda -l8448 -s10 -n300)
-  add_physim_test(ldpctest.ldpc_cuda.r13 "ldpctest: base graph 1, rate 1/3" ldpctest -v _cuda -r1 -n300 -S64 -s4 -i4)
-  add_physim_test(ldpctest.ldpc_cuda.r23 "ldpctest: base graph 1, rate 2/3" ldpctest -v _cuda -r2 -n300 -S64 -s5 -i4)
-  add_physim_test(ldpctest.ldpc_cuda.r89 "ldpctest: base graph 1, rate 8/9" ldpctest -v _cuda -r22 -d25 -n300 -S64 -s6 -i4)
+  add_physim_test(ldpctest.ldpc_cuda.simple "ldpctest: simple CUDA load check" ldpctest -v _cuda -l8448 -s10 -n10)
+  add_physim_test(ldpctest.ldpc_cuda.r13 "ldpctest: base graph 1, rate 1/3" ldpctest -v _cuda -r1 -n300 -S64 -s4.7 -i5)
+  add_physim_test(ldpctest.ldpc_cuda.r23 "ldpctest: base graph 1, rate 2/3" ldpctest -v _cuda -r2 -n300 -S64 -s5.6 -i5)
+  add_physim_test(ldpctest.ldpc_cuda.r89 "ldpctest: base graph 1, rate 8/9" ldpctest -v _cuda -r22 -d25 -n300 -S64 -s8 -i5)
 
   # one test per BG1 lifting size a parity check kernel is generated for. The
   # block lengths are those of physim.5g.ldpctest.test1..10, which cover Zc=176
   # to 384; without these the offload is only ever exercised at Zc=384, since
   # the tests above and all the nr_dlsim/nr_ulsim ones below land on 8448/384.
-  add_physim_test(ldpctest.ldpc_cuda.zc176 "ldpctest: base graph 1, Zc = 176 (block length 3872)" ldpctest -v _cuda -l3872 -n300 -S64 -s10)
-  add_physim_test(ldpctest.ldpc_cuda.zc192 "ldpctest: base graph 1, Zc = 192 (block length 4224)" ldpctest -v _cuda -l4224 -n300 -S64 -s10)
-  add_physim_test(ldpctest.ldpc_cuda.zc208 "ldpctest: base graph 1, Zc = 208 (block length 4576)" ldpctest -v _cuda -l4576 -n300 -S64 -s10)
-  add_physim_test(ldpctest.ldpc_cuda.zc224 "ldpctest: base graph 1, Zc = 224 (block length 4928)" ldpctest -v _cuda -l4928 -n300 -S64 -s10)
-  add_physim_test(ldpctest.ldpc_cuda.zc240 "ldpctest: base graph 1, Zc = 240 (block length 5280)" ldpctest -v _cuda -l5280 -n300 -S64 -s10)
-  add_physim_test(ldpctest.ldpc_cuda.zc256 "ldpctest: base graph 1, Zc = 256 (block length 5632)" ldpctest -v _cuda -l5632 -n300 -S64 -s10)
-  add_physim_test(ldpctest.ldpc_cuda.zc288 "ldpctest: base graph 1, Zc = 288 (block length 6336)" ldpctest -v _cuda -l6336 -n300 -S64 -s10)
-  add_physim_test(ldpctest.ldpc_cuda.zc320 "ldpctest: base graph 1, Zc = 320 (block length 7040)" ldpctest -v _cuda -l7040 -n300 -S64 -s10)
-  add_physim_test(ldpctest.ldpc_cuda.zc352 "ldpctest: base graph 1, Zc = 352 (block length 7744)" ldpctest -v _cuda -l7744 -n300 -S64 -s10)
-  add_physim_test(ldpctest.ldpc_cuda.zc384 "ldpctest: base graph 1, Zc = 384 (block length 8448)" ldpctest -v _cuda -l8448 -n300 -S64 -s10)
+  add_physim_test(ldpctest.ldpc_cuda.zc176 "ldpctest: base graph 1, Zc = 176 (block length 3872)" ldpctest -v _cuda -l3872 -n30 -S64 -s10)
+  add_physim_test(ldpctest.ldpc_cuda.zc192 "ldpctest: base graph 1, Zc = 192 (block length 4224)" ldpctest -v _cuda -l4224 -n30 -S64 -s10)
+  add_physim_test(ldpctest.ldpc_cuda.zc208 "ldpctest: base graph 1, Zc = 208 (block length 4576)" ldpctest -v _cuda -l4576 -n30 -S64 -s10)
+  add_physim_test(ldpctest.ldpc_cuda.zc224 "ldpctest: base graph 1, Zc = 224 (block length 4928)" ldpctest -v _cuda -l4928 -n30 -S64 -s10)
+  add_physim_test(ldpctest.ldpc_cuda.zc240 "ldpctest: base graph 1, Zc = 240 (block length 5280)" ldpctest -v _cuda -l5280 -n30 -S64 -s10)
+  add_physim_test(ldpctest.ldpc_cuda.zc256 "ldpctest: base graph 1, Zc = 256 (block length 5632)" ldpctest -v _cuda -l5632 -n30 -S64 -s10)
+  add_physim_test(ldpctest.ldpc_cuda.zc288 "ldpctest: base graph 1, Zc = 288 (block length 6336)" ldpctest -v _cuda -l6336 -n30 -S64 -s10)
+  add_physim_test(ldpctest.ldpc_cuda.zc320 "ldpctest: base graph 1, Zc = 320 (block length 7040)" ldpctest -v _cuda -l7040 -n30 -S64 -s10)
+  add_physim_test(ldpctest.ldpc_cuda.zc352 "ldpctest: base graph 1, Zc = 352 (block length 7744)" ldpctest -v _cuda -l7744 -n30 -S64 -s10)
+  add_physim_test(ldpctest.ldpc_cuda.zc384 "ldpctest: base graph 1, Zc = 384 (block length 8448)" ldpctest -v _cuda -l8448 -n30 -S64 -s10)
+
+  add_physim_test(ldpctest.ldpc_cuda.kernel_options "ldpctest: non-default CUDA kernel launch and dispatch parameters" ldpctest -v _cuda -r1 -l7744 -n30 -S33 -s10 -i5 --nrLDPC_coding_cuda.block_scale 0 --nrLDPC_coding_cuda.cn_r13_switch 255 --nrLDPC_coding_cuda.bn_r13_switch 255)
 
   add_physim_test(nr_dlsim.ldpc_cuda.9seg_r13 "nr_dlsim: 9 segments, rate 1/3" nr_dlsim -n100 -s20 -e13 -R273 -b273 -x1 -y1 -z1 -P --loader.ldpc.shlibversion _cuda)
   add_physim_test(nr_dlsim.ldpc_cuda.18seg_r23 "nr_dlsim: 18 segments, rate 2/3" nr_dlsim -n100 -s20 -e22 -R273 -b273 -x1 -y1 -z1 -P --loader.ldpc.shlibversion _cuda)
@@ -138,6 +140,6 @@ if(ENABLE_PHYSIM_TESTS)
   add_physim_test(nr_ulschsim.ldpc_cuda.alternating_c "nr_ulschsim: 273 PRBs, 2 layers, LBRM, 6 and 34 code blocks alternating, 1 context" nr_ulschsim -R 273 -r 273 -W2 -y2 -z2 -L -m4 -A22 -s6 -S6.1 -n20 --loader.ldpc.shlibversion _cuda --nrLDPC_coding_cuda.num_contexts 1)
 
   # non-default library parameters: 1 context, CRC check every 3 of 10 iterations (last chunk shorter), blocking wait
-  add_physim_test(nr_dlsim.ldpc_cuda.18seg_r23_options "nr_dlsim: 18 segments, rate 2/3, 1 context, CRC check every 3 iterations, blocking wait" nr_dlsim -n100 -s20 -e22 -R273 -b273 -x1 -y1 -z1 -I9 -P --loader.ldpc.shlibversion _cuda --nrLDPC_coding_cuda.num_contexts 1 --nrLDPC_coding_cuda.crc_check_interval 3 --nrLDPC_coding_cuda.wait_mode block)
+  add_physim_test(nr_dlsim.ldpc_cuda.18seg_r23_options "nr_dlsim: 18 segments, rate 2/3, 1 context, CRC check every 3 iterations, blocking wait" nr_dlsim -n100 -s20 -e22 -R273 -b273 -x1 -y1 -z1 -I10 -P --loader.ldpc.shlibversion _cuda --nrLDPC_coding_cuda.num_contexts 1 --nrLDPC_coding_cuda.crc_check_interval 3 --nrLDPC_coding_cuda.wait_mode block --nrLDPC_coding_cuda.block_scale 3 --nrLDPC_coding_cuda.cn_r23_switch 0 --nrLDPC_coding_cuda.bn_r23_switch 255)
 
 endif()

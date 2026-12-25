@@ -65,6 +65,9 @@ int32_t LDPCdecoder(t_nrLDPC_dec_params* p_decParams,
   uint32_t numLLR;
   t_nrLDPC_lut lut;
   t_nrLDPC_lut* p_lut = &lut;
+  AssertFatal(p_decParams->numMaxIter > 0,
+              "Invalid numMaxIter %d: LDPC decoder requires at least one iteration\n",
+              p_decParams->numMaxIter);
 
   // Initialize decoder core(s) with correct LUTs
   numLLR = nrLDPC_init(p_decParams, p_lut);
@@ -75,7 +78,7 @@ int32_t LDPCdecoder(t_nrLDPC_dec_params* p_decParams,
     LOG_D(PHY, "set abort: %d, %d\n", numIter, p_decParams->numMaxIter);
     set_abort(ab, true);
   }
-    return numIter;
+  return numIter;
 }
 
 /**

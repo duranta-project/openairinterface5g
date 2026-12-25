@@ -54,9 +54,49 @@ int8_t* p_out_dev;
 
 extern int pageable, integrated, pageable_uses_host;
 
+nodeEdge_switch_t nodeEdge_switch;
+
 int cuda_support_init_decoder()
 {
-  // use gpuMalloc for all inner buffers
+  const ldpc_cuda_config_t *cfg = ldpc_cuda_get_config();
+
+  AssertFatal(cfg->block_scale >= 0 &&
+                  cfg->block_scale <= LDPC_CUDA_BLOCK_SCALE_MAX,
+              "Invalid block_scale %d: expected a value in [0, %d]\n",
+              cfg->block_scale,
+              LDPC_CUDA_BLOCK_SCALE_MAX);
+
+  int sm_count = 0;
+  gpuError_t err = gpuDeviceGetAttribute(&sm_count,
+                                         gpuDevAttrMultiProcessorCount,
+                                         0);
+
+  if (err != gpuSuccess) {
+    LOG_W(NR_PHY,
+          "CUDA LDPC: failed to query multiprocessor count: %s\n",
+          gpuGetErrorString(err));
+    sm_count = 0;
+  }
+
+  nodeEdge_switch = ldpc_cuda_resolve_node_edge_switch(sm_count);
+
+  LOG_I(NR_PHY,
+        "CUDA LDPC: %d SMs, block_scale %d, %u messages/nodes per block\n",
+        sm_count,
+        cfg->block_scale,
+        1u << cfg->block_scale);
+
+  LOG_I(NR_PHY,
+        "CUDA LDPC: Node/Edge thresholds: R13 (CN %d, BN %d), "
+        "R23 (CN %d, BN %d), R89 (CN %d, BN %d)\n",
+        nodeEdge_switch.cn_r13,
+        nodeEdge_switch.bn_r13,
+        nodeEdge_switch.cn_r23,
+        nodeEdge_switch.bn_r23,
+        nodeEdge_switch.cn_r89,
+        nodeEdge_switch.bn_r89);
+
+  // Use gpuMalloc for all inner buffers
   cnProcBuf_dev = gpuMalloc_or_fail(sizeof(int8_t) * MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4 * NR_LDPC_SIZE_CN_PROC_BUF);
   bnProcBuf_dev = gpuMalloc_or_fail(sizeof(int8_t) * MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4 * NR_LDPC_SIZE_BN_PROC_BUF);
   llrRes_dev = gpuMalloc_or_fail(sizeof(int8_t) * MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER * 4 * NR_LDPC_MAX_NUM_LLR);
@@ -454,6 +494,9 @@ int32_t LDPCdecoder_cuda(t_nrLDPC_dec_params* p_decParams,
     AssertFatal(false, "Format cuda not support, only support BG = 1, Zc >= 128 and R = 13, 23, 89 right now\n");
     return 0;
   }
+  AssertFatal(p_decParams->numMaxIter > 0,
+              "Invalid numMaxIter %d: LDPC decoder requires at least one iteration\n",
+              p_decParams->numMaxIter);
   // Launch LDPC decoder core for all segments
   int n_segments = p_decParams->n_segments;
 
@@ -654,7 +697,7 @@ static inline uint32_t nrLDPC_decoder_core_dynamic(int8_t* p_llr,
  *
  * Early termination: every nrLDPC_coding_cuda.crc_check_interval iterations, a kernel checks the CRC of every code
  * block not yet decoded (the test of check_crc()); a code block that passes keeps that hard decision and is skipped by
- * every later kernel. The decode stops when all code blocks passed or the iteration budget (numMaxIter + 1
+ * every later kernel. The decode stops when all code blocks passed or the iteration budget (numMaxIter
  * check/bit-node rounds, as the full-length path) is used up. See LDPCdecoder_cuda_ctx().
  * ------------------------------------------------------------------------------------------------------------------- */
 #include <pthread.h>
@@ -1084,7 +1127,10 @@ int LDPCdecoder_cuda_ctx(int ci, t_nrLDPC_dec_params* p_decParams, uint8_t* p_ou
   const uint32_t K = 22 * Z;
   const uint32_t Kb = K >> 3;
   const uint32_t numLLR = (R == 13) ? NR_LDPC_NCOL_BG1_R13 * Z : ((R == 89) ? NR_LDPC_NCOL_BG1_R89 * Z : NR_LDPC_NCOL_BG1_R23 * Z);
-  const int budget = p_decParams->numMaxIter + 1;
+  AssertFatal(p_decParams->numMaxIter > 0,
+            "Invalid numMaxIter %d: LDPC decoder requires at least one iteration\n",
+            p_decParams->numMaxIter);
+  const int budget = p_decParams->numMaxIter;
   const int chunk = ldpc_chunk < budget ? ldpc_chunk : budget;
   const int crc =
       p_decParams->crc_type == CRC24_A ? 0 : (p_decParams->crc_type == CRC24_B ? 1 : (p_decParams->crc_type == CRC16 ? 2 : -1));
