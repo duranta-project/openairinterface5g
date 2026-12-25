@@ -2198,12 +2198,13 @@ void nr_rrc_mac_config_req_paging_ue_id(module_id_t module_id, uint64_t fiveG_S_
 
 static void nr_mac_start_ra(NR_UE_MAC_INST_t *mac, module_id_t module_id, nr_mac_ra_start_cause_t cause)
 {
+  // RRC setup and re-establishment both need a CCCH message in Msg3.
+  mac->msg3_C_RNTI = false;
   switch (cause) {
     case NR_MAC_RA_START_SETUP:
     case NR_MAC_RA_START_T300:
       reset_ra(mac, false);
       reset_mac_inst(mac);
-      mac->msg3_C_RNTI = false;
       mac->state = UE_PERFORMING_RA;
       break;
     case NR_MAC_RA_START_REESTABLISHMENT: {
