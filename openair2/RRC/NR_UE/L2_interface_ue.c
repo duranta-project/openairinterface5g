@@ -192,9 +192,10 @@ void nr_ue_rrc_timer_trigger(int instance, int hfn, int frame, int gnb_id)
   itti_send_msg_to_task(TASK_RRC_NRUE, instance, message_p);
 }
 
-void nr_mac_rrc_ra_ind(const module_id_t mod_id, bool success)
+void nr_mac_rrc_ra_ind(const module_id_t mod_id, bool success, int rnti)
 {
   MessageDef *message_p = itti_alloc_new_message(TASK_MAC_UE, 0, NR_RRC_MAC_RA_IND);
-  NR_RRC_MAC_RA_IND (message_p).RA_succeeded = success;
+  // the message is not zeroed at allocation: no field may stay unset (gnb_index)
+  NR_RRC_MAC_RA_IND(message_p) = (NRRrcMacRaInd){.RA_succeeded = success, .rnti = rnti};
   itti_send_msg_to_task(TASK_RRC_NRUE, GNB_MODULE_ID_TO_INSTANCE(mod_id), message_p);
 }

@@ -2575,6 +2575,8 @@ static void nr_rrc_process_rrcreject(NR_UE_RRC_INST_t *rrc, const NR_RRCReject_t
     nr_timer_setup(&timers->T302, *waitTime * 1000, 10);
     nr_timer_start(&timers->T302);
     rrc->access_barred = true;
+    // the connection establishment failed: retry it when the barring is alleviated
+    rrc->setup_rejected = rrc->nrRrcState == RRC_STATE_IDLE_NR;
   } else {
     RRCLOG_W("Error: waitTime should be always included in RRCReject message\n");
   }
@@ -2606,6 +2608,16 @@ static int8_t nr_rrc_ue_decode_ccch(NR_UE_RRC_INST_t *rrc, const NRRrcMacCcchDat
     return -1;
    }
 
+   /* RRCSetup and RRCReject only answer a request of the UE (TS 38.331 5.3.3, 5.3.7, 5.3.13). Outside of these
+      procedures a CCCH SDU comes from a transport block decoded by error: an all-zero SDU reads as an RRCReject
+      without waitTime, and processing it resets the MAC of a connected UE, which then stays silent for good. */
+   const NR_UE_Timers_Constants_t *tac = &rrc->timers_and_constants;
+   if (!nr_timer_is_active(&tac->T300) && !nr_timer_is_active(&tac->T301) && !nr_timer_is_active(&tac->T319)) {
+     RRCLOG_W("Ignoring a DL-CCCH message (%d bytes) received while no RRC request is pending\n", ind->sdu_size);
+     ASN_STRUCT_FREE(asn_DEF_NR_DL_CCCH_Message, dl_ccch_msg);
+     return 0;
+   }
+
    if (dl_ccch_msg->message.present == NR_DL_CCCH_MessageType_PR_c1) {
      switch (dl_ccch_msg->message.choice.c1->present) {
        case NR_DL_CCCH_MessageType__c1_PR_NOTHING:
@@ -2614,6 +2626,11 @@ static int8_t nr_rrc_ue_decode_ccch(NR_UE_RRC_INST_t *rrc, const NRRrcMacCcchDat
          break;
 
        case NR_DL_CCCH_MessageType__c1_PR_rrcReject:
+         // a re-establishment request is answered by RRCReestablishment or RRCSetup only (TS 38.331 5.3.7)
+         if (!nr_timer_is_active(&tac->T300) && !nr_timer_is_active(&tac->T319)) {
+           RRCLOG_W("Ignoring an RRCReject received while no setup or resume request is pending\n");
+           break;
+         }
          RRCLOG_W("Logical Channel DL-CCCH (SRB0), Received RRCReject \n");
          nr_rrc_process_rrcreject(rrc, dl_ccch_msg->message.choice.c1->choice.rrcReject);
          rval = 0;
@@ -3555,6 +3572,9 @@ void *rrc_nrue(void *notUsed)
 
   case NR_RRC_MAC_RA_IND:
     RRCLOG_D("Received %s: RA %s\n", ITTI_MSG_NAME(msg_p), NR_RRC_MAC_RA_IND(msg_p).RA_succeeded ? "successful" : "failed");
+    // the C-RNTI of a 2-step RA is only known at the successRAR
+    if (NR_RRC_MAC_RA_IND(msg_p).RA_succeeded)
+      rrc->rnti = NR_RRC_MAC_RA_IND(msg_p).rnti;
     nr_rrc_handle_ra_indication(rrc, NR_RRC_MAC_RA_IND(msg_p).RA_succeeded, NR_RRC_MAC_RA_IND(msg_p).gnb_index);
     break;
 
@@ -4065,6 +4085,24 @@ void handle_302_expired_stopped(NR_UE_RRC_INST_t *rrc)
   // for each Access Category for which T390 (TODO not implemented) is not running
   // consider the barring for this Access Category to be alleviated
   rrc->access_barred = false;
+  /* TS 38.331 5.3.3.7: upon RRCReject to an RRCSetupRequest, the upper layers are informed of the failure to setup
+     the RRC connection and retry later (TS 24.501 5.5.1.2.7, T3511). There is no such retry in the NAS: retry the
+     RRC connection establishment here, else the UE stays idle forever. Only when T302 expires: a stopped T302 means
+     another procedure took over */
+  const bool retry = rrc->setup_rejected && nr_timer_expired(&rrc->timers_and_constants.T302);
+  rrc->setup_rejected = false;
+  if (retry && rrc->nrRrcState == RRC_STATE_IDLE_NR && IS_SA_MODE(get_softmodem_params())) {
+    RRCLOG_I("Retrying the RRC connection establishment rejected before\n");
+    /* as for the initial access: acquire SIB1 again at the next MIB, the MAC starts the random access once SIB1
+       is applied (the MAC resynchronizes after the barring, it cannot start the random access right away) */
+    rrc->ra_trigger = RRC_CONNECTION_SETUP;
+    for (int i = 0; i < NB_CNX_UE; i++) {
+      rrc->perNB[i].SInfo.sib1_validity = false;
+      // on NTN the MAC starts the random access when SIB19 is applied: read it again too
+      rrc->perNB[i].SInfo.SInfo_r17.sib19_validity = false;
+      rrc->perNB[i].SInfo.sib_pending = false;
+    }
+  }
 }
 
 void handle_t300_expiry(NR_UE_RRC_INST_t *rrc)
