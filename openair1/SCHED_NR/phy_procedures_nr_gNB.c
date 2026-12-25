@@ -1314,6 +1314,33 @@ static void handle_pusch_rx_group_trigger(PHY_VARS_gNB *gNB,
   stop_meas(&gNB->rx_pusch_stats);
 }
 
+// next free LLR of each per-channel LLR array of the slot
+typedef struct {
+  int16_t *ulsch;
+  int16_t *ack;
+  int16_t *csi1;
+  int16_t *csi2;
+} pusch_llr_next_t;
+
+/* Points the LLR buffers of a PUSCH to the next slice of each per-channel LLR array of the slot, of its maximum size
+   (pusch_vars->llr_max), 64 bytes aligned */
+static void set_pusch_llr_buffers(PHY_VARS_gNB *gNB, NR_gNB_PUSCH *pusch_vars, pusch_llr_next_t *next)
+{
+  const nr_pusch_llr_max_t *max = &pusch_vars->llr_max;
+  pusch_vars->ulsch_llrs = next->ulsch;
+  next->ulsch += ceil_mod(max->ulsch, 32);
+#ifdef LDPC_CUDA
+  // the GPU reads the UL-SCH LLRs from the persistent buffer (mapped memory)
+  pusch_vars->llr_dev = gNB->ulsch_llr_persistent_dev + (pusch_vars->ulsch_llrs - gNB->ulsch_llr_persistent);
+#endif
+  pusch_vars->ack_llrs = next->ack;
+  next->ack += ceil_mod(max->ack, 32);
+  pusch_vars->csi1_llrs = next->csi1;
+  next->csi1 += ceil_mod(max->csi1, 32);
+  pusch_vars->csi2_llrs = next->csi2;
+  next->csi2 += ceil_mod(max->csi2, 32);
+}
+
 static bool pusch_signal_detected(PHY_VARS_gNB *gNB, NR_gNB_PUSCH *pusch_vars, NR_gNB_ULSCH_t *ulsch)
 {
   const bool detected =
@@ -1567,34 +1594,54 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB,
   int ulsch_idx_to_decode[MAX_UL_PDUS_PER_SLOT];
   int num_pusch = 0;
 
-  /* LLRs of the PUSCH of this slot, from the demodulation to the decoding, sliced per PUSCH by
-     nr_rx_pusch_group_tp(). Short HARQ-ACK punctures data and needs additional LLR storage; it can span
-     more than one symbol. The size also includes alignment of the four slices. */
-  int llr_need = 0;
-  for (int i = 0; i < n_pusch_jobs; i++) {
-    const nfapi_nr_pusch_pdu_t *p = &pusch[i].pusch_pdu;
-    llr_need += nr_get_pusch_llr_size(p);
-  }
-  // the PUSCH of a slot share the grid: check it before the stack array (no stack clash protection in the build)
-  const int llr_grid = frame_parms->N_RB_UL * NR_NB_SC_PER_RB * (2 * frame_parms->symbols_per_slot) * 8 * NR_MAX_NB_LAYERS
-                       + 4 * 32 * MAX_UL_PDUS_PER_SLOT;
-  AssertFatal(llr_need <= llr_grid,
-              "PUSCH of slot %d.%d need %d LLRs, more than the grid (%d)\n",
-              frame_rx,
-              slot_rx,
-              llr_need,
-              llr_grid);
-  // out of this call, the pool is not NULL only if persistent (init_nr_gNB_pusch_llr_pool())
-  const bool persistent_pool = gNB->pusch_llr_pool != NULL;
-  int16_t llr_stack[persistent_pool ? 1 : max(llr_need, 1)] __attribute__((aligned(64)));
-  if (!persistent_pool) {
-    gNB->pusch_llr_pool = llr_stack;
-    gNB->pusch_llr_pool_size = llr_need;
-  }
-  gNB->pusch_llr_pool_used = 0;
-
   // Group the jobs using group index
   NR_MU_MIMO_job_groups_t pusch_groups = group_pusch_jobs(gNB, pusch, n_pusch_jobs);
+
+  /* LLRs of the PUSCH of this slot, from the demodulation to the decoding: one stack array of this call per channel
+     (UL-SCH, HARQ-ACK, CSI part 1, CSI part 2), where each PUSCH gets a slice of its maximum size from the PDU. The
+     UL-SCH LLRs come instead from gNB->ulsch_llr_persistent when it is allocated (GPU mapped memory, simulators reading
+     them after this call). */
+  int ulsch_llr_need = 0;
+  int ack_llr_need = 0;
+  int csi1_llr_need = 0;
+  int csi2_llr_need = 0;
+  for (int i = 0; i < pusch_groups.n_active_groups; i++) {
+    int g = pusch_groups.active_groups[i];
+    for (int u = 0; u < pusch_groups.size[g]; u++) {
+      int ulsch_id = pusch_groups.jobs[g][u];
+      nr_pusch_llr_max_t *max = &gNB->pusch_vars[ulsch_id].llr_max;
+      *max = nr_get_pusch_llr_max(&gNB->ulsch[ulsch_id].harq_process->ulsch_pdu);
+      ulsch_llr_need += ceil_mod(max->ulsch, 32);
+      ack_llr_need += ceil_mod(max->ack, 32);
+      csi1_llr_need += ceil_mod(max->csi1, 32);
+      csi2_llr_need += ceil_mod(max->csi2, 32);
+    }
+  }
+  // size of the persistent buffer, and limit of each stack array (no stack clash protection in the build): each UCI
+  // maximum is at most the alpha share (alpha <= 1) of the REs of its PUSCH, so at most its UL-SCH maximum
+  const int llr_max_slot = nr_get_ulsch_llr_slot_max(frame_parms);
+  AssertFatal(ulsch_llr_need <= llr_max_slot
+              && ack_llr_need <= llr_max_slot
+              && csi1_llr_need <= llr_max_slot
+              && csi2_llr_need <= llr_max_slot,
+              "PUSCH of slot %d.%d need %d UL-SCH, %d HARQ-ACK, %d CSI part 1 and %d CSI part 2 LLRs, maximum %d each\n",
+              frame_rx,
+              slot_rx,
+              ulsch_llr_need,
+              ack_llr_need,
+              csi1_llr_need,
+              csi2_llr_need,
+              llr_max_slot);
+  // max(n, 1): no zero length array
+  const bool persistent = gNB->ulsch_llr_persistent != NULL;
+  int16_t ulsch_llr_stack[persistent ? 1 : max(ulsch_llr_need, 1)] __attribute__((aligned(64)));
+  int16_t ack_llr_stack[max(ack_llr_need, 1)] __attribute__((aligned(64)));
+  int16_t csi1_llr_stack[max(csi1_llr_need, 1)] __attribute__((aligned(64)));
+  int16_t csi2_llr_stack[max(csi2_llr_need, 1)] __attribute__((aligned(64)));
+  pusch_llr_next_t llr_next = {.ulsch = persistent ? gNB->ulsch_llr_persistent : ulsch_llr_stack,
+                               .ack = ack_llr_stack,
+                               .csi1 = csi1_llr_stack,
+                               .csi2 = csi2_llr_stack};
 
   for (int i = 0; i < pusch_groups.n_active_groups; i++) {
     int g = pusch_groups.active_groups[i];
@@ -1609,6 +1656,7 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB,
       pusch_vars_group[u] = &gNB->pusch_vars[ulsch_id];
       ulsch_pdu_group[u] = &gNB->ulsch[ulsch_id].harq_process->ulsch_pdu;
       unav_res_group[u] = &gNB->ulsch[ulsch_id].unav_res;
+      set_pusch_llr_buffers(gNB, pusch_vars_group[u], &llr_next);
     }
 
     handle_pusch_rx_group_trigger(gNB, pusch_vars_group, ulsch_pdu_group, unav_res_group, gsz, frame_rx, slot_rx);
@@ -1668,10 +1716,6 @@ int phy_procedures_gNB_uespec_RX(PHY_VARS_gNB *gNB,
   }
 #endif // E3_AGENT
 
-  if (!persistent_pool) {
-    gNB->pusch_llr_pool = NULL; // stack array of this call
-    gNB->pusch_llr_pool_size = 0;
-  }
   return pusch_DTX;
 }
 

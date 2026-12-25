@@ -321,6 +321,7 @@ typedef struct
 
 #define NFAPI_NR_CONFIG_RSSI_MEASUREMENT_TAG 0x1028
 #define NFAPI_NR_CONFIG_TDD_TABLE 0x1035
+#define NFAPI_NR_CONFIG_UCI_CONFIGURATION_TAG 0x1036 // UCI configuration (SCF222.10.02 onwards)
 #define NFAPI_NR_CONFIG_PRECODING_TABLE_V6_TAG 0x104B // This tag was added in version 6 of the SCF222 standard ( Table 3-52 of SCF222.10.06 )
 #ifdef ENABLE_AERIAL
   #define NFAPI_NR_CONFIG_NUM_TX_PORT_TAG 0xA016
@@ -514,6 +515,45 @@ typedef struct {
   nfapi_uint8_tlv_t analog_bf_vendor_ext;
 } nfapi_nr_analog_beamforming_ve_t;
 
+// Max Part 1 parameters a single Part 2 size depends on: CRI, RI
+#define NFAPI_NR_MAX_NUM_PART1_PARAMS 2
+// maxNumPart1Params-v7 on the wire: fixed size of paramOffsets/paramSizes in the Part 1 to Part 2 correspondence
+#define NFAPI_NR_FAPI_MAX_NUM_PART1_PARAMS 4
+// Max Part 2 entries per PDU: Wideband-only = 1 per report
+#define NFAPI_NR_MAX_NUM_UCI_PART2 1
+#define NFAPI_NR_DYNAMIC_CSI_PART2 0xFFFF
+// Max sum of sizes_part1_params: a UCI Part 2 map holds 2^sum entries
+#define NFAPI_NR_MAX_UCI_PART2_MAP_BITS 12
+
+typedef struct
+{
+  uint8_t num_part1_params;
+  uint8_t sizes_part1_params[NFAPI_NR_MAX_NUM_PART1_PARAMS];
+  uint16_t *map; // 2^(sum of sizes_part1_params) entries: Part 2 size in bits
+} nfapi_nr_uci_part2_map_t;
+
+typedef struct
+{
+  uint16_t num_uci2_maps;
+  nfapi_nr_uci_part2_map_t *uci2_maps;
+} nfapi_nr_uci_config_t;
+
+typedef struct {
+  nfapi_tl_t tl;
+  nfapi_nr_uci_config_t value;
+} nfapi_nr_uci_config_tlv_t;
+
+/// Number of entries of a UCI Part 2 map, 2^(sum of sizes_part1_params), or -1 if the parameters are out of range
+static inline int nfapi_nr_uci_part2_map_entries(const nfapi_nr_uci_part2_map_t *map)
+{
+  if (map->num_part1_params > NFAPI_NR_MAX_NUM_PART1_PARAMS)
+    return -1;
+  int bits = 0;
+  for (int i = 0; i < map->num_part1_params; i++)
+    bits += map->sizes_part1_params[i];
+  return bits <= NFAPI_NR_MAX_UCI_PART2_MAP_BITS ? 1 << bits : -1;
+}
+
 // ERROR enums
 typedef enum {    // Table 2-22
   NFAPI_NR_PARAM_MSG_OK = 0, 
@@ -628,6 +668,7 @@ typedef struct {
   nfapi_nr_pm_list_t            pmi_list;
   nfapi_nr_dbt_pdu_t            dbt_config;
   nfapi_nr_analog_beamforming_ve_t analog_beamforming_ve;
+  nfapi_nr_uci_config_t uci_config;
 } nfapi_nr_config_request_scf_t;
 
 typedef enum {
@@ -1349,6 +1390,8 @@ typedef struct
 {
   uint16_t harq_ack_bit_length;
   uint16_t csi_part1_bit_length;
+  // SCF 222.10 flagCsiPart2: kept as csi_part2_bit_length for backward compatibility
+  // 0xFFFF -> CSI Part 2 size from the Part1->Part2 correspondence (bc_ext_v7.uci_p1top2_map)
   uint16_t csi_part2_bit_length;
   uint8_t  alpha_scaling;
   uint8_t  beta_offset_harq_ack;
@@ -1403,6 +1446,25 @@ typedef struct {
 #endif
 } nfapi_v3_pusch_maintenance_parameters_t;
 
+// SCF 222.10 "UCI information for determining UCI Part1 to Part2 correspondence"
+typedef struct {
+  uint16_t priority;
+  uint8_t num_part1_params;
+  uint16_t param_offsets[NFAPI_NR_MAX_NUM_PART1_PARAMS]; // bit offset in Part 1 payload
+  uint8_t param_sizes[NFAPI_NR_MAX_NUM_PART1_PARAMS];
+  uint16_t part2_size_map_index;
+  uint8_t part2_size_map_scope; // 0: Common/PHY Group context, 1: this PHY's context
+} nfapi_nr_uci_part1_to_part2_t;
+
+typedef struct {
+  uint16_t num_part2s;
+  nfapi_nr_uci_part1_to_part2_t p1top2[NFAPI_NR_MAX_NUM_UCI_PART2];
+} nfapi_nr_uci_p1top2_maps_v7;
+
+typedef struct {
+  nfapi_nr_uci_p1top2_maps_v7 uci_p1top2_map;
+} nfapi_nr_pusch_pdu_bc_ext_v7_t;
+
 typedef struct
 {
   uint16_t pdu_bit_map;//Bitmap indicating presence of optional PDUs (see above)
@@ -1451,6 +1513,8 @@ typedef struct
   nfapi_v3_pusch_maintenance_parameters_t maintenance_parms_v3;
   // Spatial stream indexing for MU-MIMO
   nfapi_nr_spatial_stream_index_t param_v4;
+  // backwardCompatibleExtension-v7 for UCI on PUSCH dynamic CSI part 2 size
+  nfapi_nr_pusch_pdu_bc_ext_v7_t bc_ext_v7;
 } nfapi_nr_pusch_pdu_t;
 
 //for pucch_pdu:

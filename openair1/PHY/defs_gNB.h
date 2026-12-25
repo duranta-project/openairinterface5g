@@ -253,6 +253,24 @@ typedef struct {
   const nfapi_nr_dig_beam_t **dbt_lut;
 } NR_gNB_COMMON;
 
+/// Maximum number of LLRs of each LLR buffer of a PUSCH, from the PDU alone (nr_get_pusch_llr_max())
+typedef struct {
+  uint32_t ulsch;
+  uint32_t ack;
+  uint32_t csi1;
+  uint32_t csi2;
+} nr_pusch_llr_max_t;
+
+typedef struct {
+  /// REs per symbol left for CSI part 2 and UL-SCH after HARQ-ACK and CSI part 1,
+  /// kept for the late CSI part 2 split
+  uint32_t re_csi2_ulsch[NR_SYMBOLS_PER_SLOT];
+  /// symbols where CSI can be mapped
+  uint32_t csi_symb_mask;
+  uint32_t s1;
+  uint32_t sumKr;
+} nr_csip2_dynamic_t;
+
 typedef struct NR_gNB_PUSCH_s {
   /// The channel estimates, the compensated signal, log2_maxh and ul_valid_re_per_slot are only used by the sidelink receiver
   /// of the UE, where the PSSCH reuses this structure: the gNB keeps them local to nr_rx_pusch_group_tp() and never allocates them
@@ -277,8 +295,9 @@ typedef struct NR_gNB_PUSCH_s {
   uint32_t ulsch_noise_power[8];
   /// total noise over antennas
   uint32_t ulsch_noise_power_tot;
-  /// LLRs of the slot being processed: data, ACK, CSI part 1 and 2, slices of gNB->pusch_llr_pool set by
-  /// nr_rx_pusch_group_tp(), valid during phy_procedures_gNB_uespec_RX()
+  /// LLRs of the slot being processed: UL-SCH, HARQ-ACK, CSI part 1 and 2, each of its maximum size from the PDU, set by
+  /// phy_procedures_gNB_uespec_RX() and valid during it. The UL-SCH LLRs stay valid after it if they come from
+  /// gNB->ulsch_llr_persistent.
   int16_t *ulsch_llrs;
 #ifdef LDPC_CUDA
   /// \brief llr values link to device memory
@@ -287,12 +306,16 @@ typedef struct NR_gNB_PUSCH_s {
   int16_t *ack_llrs;
   int16_t *csi1_llrs;
   int16_t *csi2_llrs;
+  /// sizes of ulsch_llrs, ack_llrs, csi1_llrs and csi2_llrs
+  nr_pusch_llr_max_t llr_max;
   /// flag to indicate DTX on reception
   int DTX;
   /// delay estimation
   delay_t delay;
   /// information for UCI on PUSCH
   rate_match_info_uci_t uci_info;
+  /// information for dynamic CSIp2 size
+  nr_csip2_dynamic_t csip2_info;
 } NR_gNB_PUSCH;
 
 /// Context data structure for RX/TX portion of slot processing
@@ -405,16 +428,14 @@ typedef struct PHY_VARS_gNB_s {
   // TODO: can we remove c from NR_gNB_DLSCH_t and put it on the stack?
   NR_gNB_DLSCH_t *dlsch;
   NR_gNB_PUSCH *pusch_vars;
-  /// LLRs of all the PUSCH of the slot being processed, sliced per PUSCH: a stack array of
-  /// phy_procedures_gNB_uespec_RX(), sized by the PUSCH of the slot, NULL out of it; or a buffer allocated by
-  /// init_nr_gNB_pusch_llr_pool(), kept after the call (GPU mapped memory, simulators reading the LLRs): not NULL
-  /// out of the call
-  int16_t *pusch_llr_pool;
+  /// UL-SCH LLRs of the PUSCH of a slot, kept after phy_procedures_gNB_uespec_RX() (GPU mapped memory, simulators
+  /// reading the LLRs after the call): allocated by init_nr_gNB_ulsch_llr_persistent(). NULL otherwise: the UL-SCH LLRs
+  /// are then on the stack of phy_procedures_gNB_uespec_RX(), like the UCI LLRs always are.
+  int16_t *ulsch_llr_persistent;
 #ifdef LDPC_CUDA
-  int16_t *pusch_llr_pool_dev;
+  /// device address of ulsch_llr_persistent
+  int16_t *ulsch_llr_persistent_dev;
 #endif
-  int pusch_llr_pool_size;
-  int pusch_llr_pool_used;
   spsc_q_t pucch_queue;
   spsc_q_t pusch_queue;
   spsc_q_t srs_queue;

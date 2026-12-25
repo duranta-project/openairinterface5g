@@ -91,37 +91,32 @@ void reset_active_stats(PHY_VARS_gNB *gNB, int frame)
   }
 }
 
-/* Persistent PUSCH LLR buffer instead of the stack array of phy_procedures_gNB_uespec_RX(), for the GPU (mapped
-   memory) or a simulator reading the LLRs after the call. Worst case of a slot: the PUSCH share the grid, the layers
-   of a MU-MIMO group add up to at most NR_MAX_NB_LAYERS, 8 bits per RE and layer at most (256QAM), the UCI LLRs
-   come from the same REs. Short HARQ-ACK also occupies a separate slice, so reserve at most two copies
-   of the grid, plus slice alignment. */
-void init_nr_gNB_pusch_llr_pool(PHY_VARS_gNB *gNB)
+/* UL-SCH LLRs of the PUSCH of a slot kept after phy_procedures_gNB_uespec_RX(), instead of its stack, for the GPU
+   (mapped memory) or a simulator reading the UL-SCH LLRs after the call. Only the UL-SCH LLRs: the UCI is decoded on the
+   CPU during the call and checked through its decoded payloads. */
+void init_nr_gNB_ulsch_llr_persistent(PHY_VARS_gNB *gNB)
 {
-  if (gNB->pusch_llr_pool)
+  if (gNB->ulsch_llr_persistent)
     return;
-  const NR_DL_FRAME_PARMS *fp = &gNB->frame_parms;
-  gNB->pusch_llr_pool_size =
-      fp->N_RB_UL * NR_NB_SC_PER_RB * (2 * fp->symbols_per_slot) * 8 * NR_MAX_NB_LAYERS + 4 * 32 * MAX_UL_PDUS_PER_SLOT;
+  const int size = nr_get_ulsch_llr_slot_max(&gNB->frame_parms);
 #ifdef LDPC_CUDA
-  gNB->pusch_llr_pool = gpuHostAlloc_or_fail(gNB->pusch_llr_pool_size * sizeof(int16_t), gpuHostAllocMapped);
-  gNB->pusch_llr_pool_dev = gpuHostGetDevicePointer_or_fail(gNB->pusch_llr_pool);
+  gNB->ulsch_llr_persistent = gpuHostAlloc_or_fail(size * sizeof(int16_t), gpuHostAllocMapped);
+  gNB->ulsch_llr_persistent_dev = gpuHostGetDevicePointer_or_fail(gNB->ulsch_llr_persistent);
 #else
-  gNB->pusch_llr_pool = malloc16(gNB->pusch_llr_pool_size * sizeof(int16_t));
+  gNB->ulsch_llr_persistent = malloc16(size * sizeof(int16_t));
 #endif
 }
 
-void free_nr_gNB_pusch_llr_pool(PHY_VARS_gNB *gNB)
+void free_nr_gNB_ulsch_llr_persistent(PHY_VARS_gNB *gNB)
 {
-  // not NULL out of phy_procedures_gNB_uespec_RX(): the persistent buffer
-  if (!gNB->pusch_llr_pool)
+  if (!gNB->ulsch_llr_persistent)
     return;
 #ifdef LDPC_CUDA
-  gpuFreeHost(gNB->pusch_llr_pool);
+  gpuFreeHost(gNB->ulsch_llr_persistent);
 #else
-  free(gNB->pusch_llr_pool);
+  free(gNB->ulsch_llr_persistent);
 #endif
-  gNB->pusch_llr_pool = NULL;
+  gNB->ulsch_llr_persistent = NULL;
 }
 
 void alloc_nr_gNB_pusch_llrs(NR_gNB_PUSCH *pusch_vars, int n)
@@ -238,7 +233,7 @@ void phy_init_nr_gNB(PHY_VARS_gNB *gNB)
   init_nr_prach(gNB);
 
 #ifdef LDPC_CUDA
-  init_nr_gNB_pusch_llr_pool(gNB); // the GPU reads the LLRs: mapped memory, not the stack
+  init_nr_gNB_ulsch_llr_persistent(gNB); // the GPU reads the UL-SCH LLRs: mapped memory, not the stack
 #endif
 
   gNB->pusch_vars = (NR_gNB_PUSCH *)malloc16_clear(gNB->max_nb_pusch * sizeof(NR_gNB_PUSCH));
@@ -277,7 +272,7 @@ void phy_free_nr_gNB(PHY_VARS_gNB *gNB)
   free_and_zero(common_vars->rxdataF);
 
   free(gNB->pusch_vars);
-  free_nr_gNB_pusch_llr_pool(gNB);
+  free_nr_gNB_ulsch_llr_persistent(gNB);
 
   free_nrLDPC_coding_interface(&gNB->nrLDPC_coding_interface);
 }

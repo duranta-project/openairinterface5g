@@ -236,6 +236,23 @@ static void fill_config_request_tlv_tdd_rand(nfapi_nr_config_request_scf_t *nfap
     nfapi_resp->num_tlv++;
   }
 
+  nfapi_nr_uci_config_t *uci_config = &nfapi_resp->uci_config;
+  uci_config->num_uci2_maps = rand16_range(1, 4);
+  uci_config->uci2_maps = calloc(uci_config->num_uci2_maps, sizeof(*uci_config->uci2_maps));
+  for (int i = 0; i < uci_config->num_uci2_maps; i++) {
+    nfapi_nr_uci_part2_map_t *map = &uci_config->uci2_maps[i];
+    map->num_part1_params = rand8_range(1, NFAPI_NR_MAX_NUM_PART1_PARAMS);
+    int bits = 0;
+    for (int j = 0; j < map->num_part1_params; j++) {
+      map->sizes_part1_params[j] = rand8_range(0, NFAPI_NR_MAX_UCI_PART2_MAP_BITS / NFAPI_NR_MAX_NUM_PART1_PARAMS);
+      bits += map->sizes_part1_params[j];
+    }
+    map->map = calloc(1 << bits, sizeof(*map->map));
+    for (int j = 0; j < 1 << bits; j++)
+      map->map[j] = rand16();
+  }
+  nfapi_resp->num_tlv++;
+
   nfapi_resp->nfapi_config.p7_vnf_address_ipv4.tl.tag = NFAPI_NR_NFAPI_P7_VNF_ADDRESS_IPV4_TAG;
   for (int i = 0; i < NFAPI_IPV4_ADDRESS_LENGTH; ++i) {
     nfapi_resp->nfapi_config.p7_vnf_address_ipv4.address[i] = rand8();
