@@ -70,6 +70,10 @@ void nr_mac_rrc_verification_failed(const module_id_t mod_id)
 {
   UNUSED(mod_id);
 }
+void nr_rlc_create_ue(int ue_id)
+{
+  UNUSED(ue_id);
+}
 bool nr_rlc_activate_srb0(int ue_id,
                           void *data,
                           void (*send_initial_ul_rrc_message)(int ue_id, const uint8_t *sdu, sdu_size_t sdu_len, void *data))
