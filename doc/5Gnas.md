@@ -44,6 +44,8 @@ The following table lists NAS messages with dedicated `encode_*` / `decode_*` co
 | 5GSM  | PDU Session Establishment Accept          | no       | yes      | no         |
 | 5GSM  | PDU Session Modification Command          | no       | yes      | no         |
 | 5GSM  | PDU Session Modification Complete         | yes      | no       | no         |
+| 5GSM  | PDU Session Release Command               | no       | yes      | yes        |
+| 5GSM  | PDU Session Release Complete              | yes      | no       | yes        |
 
 ### Runtime-handled messages
 
@@ -59,6 +61,7 @@ These network-originated messages are handled in [`nr_nas_msg.c`](../openair3/NA
 * Service Reject
 * PDU Session Modification Command
 * Configuration Update Command
+* PDU Session Release Command
 
 ## Integration testing
 
