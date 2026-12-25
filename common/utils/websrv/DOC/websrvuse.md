@@ -301,8 +301,8 @@ Some front-end  objects, which usage are less intuitive  provide a tooltip to he
 
 ## some webserver screenshots
 
-- [main page](main.png)
-- [Configuring logs](logscfg.png)
-- [scope interface](scope.png)
+- [main page](https://raw.githubusercontent.com/duranta-project/assets/f6db2c61ad781b82afba7c50b919d91431d44841/openairinterface5g/images/common/utils/websrv/DOC/main.png)
+- [Configuring logs](https://raw.githubusercontent.com/duranta-project/assets/f6db2c61ad781b82afba7c50b919d91431d44841/openairinterface5g/images/common/utils/websrv/DOC/logscfg.png)
+- [scope interface](https://raw.githubusercontent.com/duranta-project/assets/f6db2c61ad781b82afba7c50b919d91431d44841/openairinterface5g/images/common/utils/websrv/DOC/scope.png)
 
 [oai web serverinterface  home](websrv.md)

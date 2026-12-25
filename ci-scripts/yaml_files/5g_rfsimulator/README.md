@@ -42,7 +42,7 @@ $ docker logout
 
 # 2. Deploy containers #
 
-![Deployment](./oai-end-to-end.jpg)
+![Deployment](https://raw.githubusercontent.com/duranta-project/assets/f6db2c61ad781b82afba7c50b919d91431d44841/openairinterface5g/images/ci-scripts/yaml_files/5g_rfsimulator/oai-end-to-end.jpg)
 
 **CAUTION: this SHALL be done in multiple steps.**
 

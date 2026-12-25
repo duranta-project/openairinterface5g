@@ -41,7 +41,7 @@ safety being priority. The goal is to never show incorrect data on the screen an
 If correctness cannot be achieved e.g. due to performance issues when using thread safe implementation user should be warned
 clearly on the screen.
 
-![image](./imscope/imscope_screenshot.png)
+![image](https://raw.githubusercontent.com/duranta-project/assets/f6db2c61ad781b82afba7c50b919d91431d44841/openairinterface5g/images/openair1/PHY/TOOLS/imscope/imscope_screenshot.png)
 
 ## Prerequisites
 
