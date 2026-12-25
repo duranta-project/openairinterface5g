@@ -109,6 +109,9 @@ void nr_ofdm_mod_symbol(const NR_DL_FRAME_PARMS *fp,
                         c16_t *txdataF,
                         c16_t *txdata);
 
+/// Add the current occasion's cyclic prefix and repetitions to one time-domain period.
+void nr_prach_copy_waveform(const c16_t *scratch, int dftlen, int ncp, int repetitions, c16_t *txdata);
+
 /// PRACH preamble in time: IDFT of dftlen bins (native layout), CP of the last ncp
 /// samples, then the IDFT output repeated.
 /// @param scratch dftlen samples, 32-byte aligned
