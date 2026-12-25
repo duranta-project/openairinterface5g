@@ -3512,6 +3512,19 @@ int generate_ue_ulsch_params_from_dci(void *dci_pdu,
       return(-1);
     }
 
+    // TS 36.211 5.3.4: a PUSCH of 12 * nb_rb subcarriers must be a size in dftsizes (2^a2 * 3^a3 * 5^a5 RBs)
+    const uint16_t nb_rb = RIV2nb_rb_LUT[rballoc];
+    const uint16_t Msc_PUSCH = 12 * nb_rb;
+    if (!bsearch(&Msc_PUSCH, dftsizes, sizeofArray(dftsizes), sizeof(*dftsizes), compareints)) {
+      LOG_W(PHY,
+            "frame %d, subframe %d, rnti %x: DCI0 grants %d RBs, not a valid PUSCH size, discarding\n",
+            proc->frame_rx,
+            subframe,
+            rnti,
+            nb_rb);
+      ulsch->harq_processes[harq_pid]->subframe_scheduling_flag = 0;
+      return -1;
+    }
 
     // indicate that this process is to be serviced in subframe n+4
     if ((rnti >= cba_rnti) && (rnti < p_rnti))
@@ -3525,7 +3538,7 @@ int generate_ue_ulsch_params_from_dci(void *dci_pdu,
 
     ulsch->harq_processes[harq_pid]->TPC                                   = TPC;
     ulsch->harq_processes[harq_pid]->first_rb                              = RIV2first_rb_LUT[rballoc];
-    ulsch->harq_processes[harq_pid]->nb_rb                                 = RIV2nb_rb_LUT[rballoc];
+    ulsch->harq_processes[harq_pid]->nb_rb                                 = nb_rb;
 
     if (ue->ul_power_control_dedicated[eNB_id].accumulationEnabled == 1) {
       LOG_D(PHY,"[UE %d][PUSCH %d] Frame %d subframe %d: f_pusch (ACC) %d, adjusting by %d (TPC %d)\n",
