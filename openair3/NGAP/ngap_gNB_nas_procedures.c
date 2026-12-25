@@ -768,7 +768,7 @@ int ngap_gNB_initial_ctxt_fail(instance_t instance, ngap_initial_context_setup_f
     ie->id = NGAP_ProtocolIE_ID_id_Cause;
     ie->criticality = NGAP_Criticality_ignore;
     ie->value.present = NGAP_InitialContextSetupFailureIEs__value_PR_Cause;
-    encode_ngap_cause(&ie->value.choice.Cause, &initial_ctxt_fail->cause);
+    ie->value.choice.Cause = encode_ngap_cause(&initial_ctxt_fail->cause);
   }
   if (LOG_DEBUGFLAG(DEBUG_ASN1)) {
     xer_fprint(stdout, &asn_DEF_NGAP_NGAP_PDU, &pdu);

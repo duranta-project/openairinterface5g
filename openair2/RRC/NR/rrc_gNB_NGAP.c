@@ -639,13 +639,17 @@ void rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(gNB_RRC_INST *rrc, gNB_RRC_UE_
     if (session->status == PDU_SESSION_STATUS_NEW) {
       resp->pdusessions[pdu_sessions_done++] = fill_ngap_pdusession_setup(&session->param);
       session->status = PDU_SESSION_STATUS_ESTABLISHED;
-    } else if (session->status != PDU_SESSION_STATUS_ESTABLISHED) {
-      session->status = PDU_SESSION_STATUS_FAILED;
-      ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_UNKNOWN_PDU_SESSION_ID};
+    } else if (session->status == PDU_SESSION_STATUS_FAILED) {
       fill_pdu_session_resource_failed_to_setup_item(&resp->pdusessions_failed[pdu_sessions_failed],
                                                      session->param.pdusession_id,
-                                                     cause);
+                                                     session->cause);
       pdu_sessions_failed++;
+    } else {
+      AssertFatal(session->status == PDU_SESSION_STATUS_ESTABLISHED,
+                  "UE %d: unexpected PDU Session status %d for PDU Session %d\n",
+                  UE->rrc_ue_id,
+                  session->status,
+                  session->param.pdusession_id);
     }
   }
 
@@ -765,13 +769,17 @@ void rrc_gNB_send_NGAP_PDUSESSION_SETUP_RESP(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE
     if (session->status == PDU_SESSION_STATUS_NEW) {
       resp->pdusessions[pdu_sessions_done++] = fill_ngap_pdusession_setup(&session->param);
       session->status = PDU_SESSION_STATUS_ESTABLISHED;
-    } else if (session->status != PDU_SESSION_STATUS_ESTABLISHED) {
-      session->status = PDU_SESSION_STATUS_FAILED;
+    } else if (session->status == PDU_SESSION_STATUS_FAILED) {
       pdusession_failed_t *fail = &resp->pdusessions_failed[pdu_sessions_failed];
       fail->pdusession_id = session->param.pdusession_id;
-      fail->cause.type = NGAP_CAUSE_RADIO_NETWORK;
-      fail->cause.value = NGAP_CAUSE_RADIO_NETWORK_UNKNOWN_PDU_SESSION_ID;
+      fail->cause = session->cause;
       pdu_sessions_failed++;
+    } else {
+      AssertFatal(session->status == PDU_SESSION_STATUS_ESTABLISHED,
+                  "UE %d: unexpected PDU Session status %d for PDU Session %d\n",
+                  UE->rrc_ue_id,
+                  session->status,
+                  session->param.pdusession_id);
     }
     resp->nb_of_pdusessions = pdu_sessions_done;
     resp->nb_of_pdusessions_failed = pdu_sessions_failed;
@@ -1249,7 +1257,6 @@ int rrc_gNB_process_NGAP_PDUSESSION_MODIFY_REQ(const ngap_pdusession_modify_req_
       all_failed = false;
       session->status = PDU_SESSION_STATUS_TOMODIFY;
       session->xid = xid;
-      session->cause.type = NGAP_CAUSE_NOTHING;
       nr_rrc_update_pdusession(rrc, UE, session, sessMod, &e1_req);
     }
   }
@@ -1309,7 +1316,6 @@ int rrc_gNB_send_NGAP_PDUSESSION_MODIFY_RESP(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE
       LOG_I(NR_RRC, "PDU Session Modify successful (pdusession_id=%d) \n", session->param.pdusession_id);
       // Update status
       session->status = PDU_SESSION_STATUS_ESTABLISHED;
-      session->cause.type = NGAP_CAUSE_NOTHING;
       // Fill response
       DevAssert(resp->nb_of_pdusessions <= NR_MAX_NB_PDU_SESSIONS);
       pdusession_modify_t *p = &resp->pdusessions[resp->nb_of_pdusessions++];

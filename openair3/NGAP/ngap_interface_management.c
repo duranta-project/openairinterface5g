@@ -58,7 +58,7 @@ NGAP_NGAP_PDU_t *encode_ng_error_indication(const ngap_error_indication_t *msg)
     ie->id = NGAP_ProtocolIE_ID_id_Cause;
     ie->criticality = NGAP_Criticality_ignore;
     ie->value.present = NGAP_ErrorIndicationIEs__value_PR_Cause;
-    encode_ngap_cause(&ie->value.choice.Cause, &msg->cause);
+    ie->value.choice.Cause = encode_ngap_cause(&msg->cause);
   }
 
   /* Criticality Diagnostics (optional) */
@@ -111,8 +111,9 @@ bool decode_ng_error_indication(ngap_error_indication_t *out, const NGAP_NGAP_PD
   /* Cause (optional) */
   NGAP_FIND_PROTOCOLIE_BY_ID(NGAP_ErrorIndicationIEs_t, ie, container, NGAP_ProtocolIE_ID_id_Cause, false);
   if (ie != NULL) {
+    if (!decode_ngap_cause(&ie->value.choice.Cause, &out->cause))
+      return false;
     out->has_cause = true;
-    out->cause = decode_ngap_cause(&ie->value.choice.Cause);
   }
 
   /* Criticality Diagnostics (optional) */

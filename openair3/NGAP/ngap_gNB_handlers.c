@@ -1009,7 +1009,10 @@ static bool decodePDUSessionResourceModify(pdusession_mod_req_transfer_t *out, c
             return false;
           }
           out->qos_to_release[i].qfi = item->qosFlowIdentifier;
-          out->qos_to_release[i].cause = decode_ngap_cause(&item->cause);
+          if (!decode_ngap_cause(&item->cause, &out->qos_to_release[i].cause)) {
+            ASN_STRUCT_FREE(asn_DEF_NGAP_PDUSessionResourceModifyRequestTransfer, pdusessionTransfer);
+            return false;
+          }
         }
         break;
       }
@@ -1208,7 +1211,12 @@ static int ngap_gNB_handle_pdusession_release_command(sctp_assoc_t assoc_id, uin
       return -1;
     }
     NGAP_PDUSessionResourceReleaseCommandTransfer_t *transfer = decoded;
-    ngap_cause_t cause = decode_ngap_cause(&transfer->cause);
+    ngap_cause_t cause = {0};
+    if (!decode_ngap_cause(&transfer->cause, &cause)) {
+      ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_NGAP_PDUSessionResourceReleaseCommandTransfer, transfer);
+      free(transfer);
+      return -1;
+    }
     NGAP_INFO("PDU Session %d release command: Cause type=%d value=%d\n", msg->pdusession_ids[i], cause.type, cause.value);
     ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_NGAP_PDUSessionResourceReleaseCommandTransfer, transfer);
     free(transfer);

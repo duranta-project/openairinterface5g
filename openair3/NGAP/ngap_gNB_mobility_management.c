@@ -57,7 +57,7 @@ NGAP_NGAP_PDU_t *encode_ng_handover_required(const ngap_handover_required_t *msg
   ie4->id = NGAP_ProtocolIE_ID_id_Cause;
   ie4->criticality = NGAP_Criticality_ignore;
   ie4->value.present = NGAP_HandoverRequiredIEs__value_PR_Cause;
-  encode_ngap_cause(&ie4->value.choice.Cause, &msg->cause);
+  ie4->value.choice.Cause = encode_ngap_cause(&msg->cause);
 
   // Target ID (M)
   asn1cSequenceAdd(out->protocolIEs.list, NGAP_HandoverRequiredIEs_t, ie5);
@@ -145,7 +145,7 @@ NGAP_NGAP_PDU_t *encode_ng_handover_required(const ngap_handover_required_t *msg
   // HO Cause Value (O)
   if (msg->source2target->ue_history_info.cause) {
     asn1cCalloc(lastVisitedNR->hOCauseValue, lastVisitedCause);
-    encode_ngap_cause(lastVisitedCause, msg->source2target->ue_history_info.cause);
+    *lastVisitedCause = encode_ngap_cause(msg->source2target->ue_history_info.cause);
   }
   // Time UE Stayed in Cell (M)
   lastVisitedNR->timeUEStayedInCell = msg->source2target->ue_history_info.time_in_cell;
@@ -207,7 +207,7 @@ NGAP_NGAP_PDU_t *encode_ng_handover_failure(const ngap_handover_failure_t *msg)
     ie->id = NGAP_ProtocolIE_ID_id_Cause;
     ie->criticality = NGAP_Criticality_ignore;
     ie->value.present = NGAP_HandoverFailureIEs__value_PR_Cause;
-    encode_ngap_cause(&ie->value.choice.Cause, &msg->cause);
+    ie->value.choice.Cause = encode_ngap_cause(&msg->cause);
   }
 
   return pdu;
@@ -273,7 +273,8 @@ int decode_ng_handover_request(ngap_handover_request_t *out, const NGAP_NGAP_PDU
 
   // Cause (M)
   NGAP_FIND_PROTOCOLIE_BY_ID(NGAP_HandoverRequestIEs_t, ie, container, NGAP_ProtocolIE_ID_id_Cause, true);
-  out->cause = decode_ngap_cause(&ie->value.choice.Cause);
+  if (!decode_ngap_cause(&ie->value.choice.Cause, &out->cause))
+    return -1;
 
   // Source to Target Transparent Container
   NGAP_FIND_PROTOCOLIE_BY_ID(NGAP_HandoverRequestIEs_t,
@@ -640,7 +641,7 @@ NGAP_NGAP_PDU_t *encode_ng_handover_cancel(const ngap_handover_cancel_t *msg)
   ie3->id = NGAP_ProtocolIE_ID_id_Cause;
   ie3->criticality = NGAP_Criticality_reject;
   ie3->value.present = NGAP_HandoverCancelIEs__value_PR_Cause;
-  encode_ngap_cause(&ie3->value.choice.Cause, &msg->cause);
+  ie3->value.choice.Cause = encode_ngap_cause(&msg->cause);
 
   return pdu;
 }
