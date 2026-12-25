@@ -6,5 +6,6 @@ iperf_*.*
 phones_list.txt
 modules_list.txt
 test_results*.html
+kpi*.jsonl
 pMain*
 __pycache__

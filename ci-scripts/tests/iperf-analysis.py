@@ -23,9 +23,15 @@ class TestIperfAnalysis(unittest.TestCase):
 		target_bitrate = "1"
 		with open(msg_filename_ok, 'r') as file:
 			expected_msg_ok = file.read().strip()
-		success, msg = cls_oaicitest.Iperf_analyzeV3UDP(filename_ok, self.iperf_bitrate_threshold, self.iperf_packetloss_threshold, target_bitrate)
+		success, msg, kpis = cls_oaicitest.Iperf_analyzeV3UDP(filename_ok, self.iperf_bitrate_threshold, self.iperf_packetloss_threshold, target_bitrate)
 		self.assertEqual(msg, expected_msg_ok)
 		self.assertTrue(success)
+		self.assertEqual(kpis, {
+			'bitrate_tx': (0.996, 'Mbps'),
+			'bitrate_rx': (0.996, 'Mbps'),
+			'jitter': (0.029, 'ms'),
+			'packetloss': (0.0, '%'),
+		})
 
 	def test_iperf_analyzeV3UDP_ok2(self):
 		filename_ok = "tests/log/iperf_udp_test_ok2.log"
@@ -33,7 +39,7 @@ class TestIperfAnalysis(unittest.TestCase):
 		target_bitrate = "4.67"
 		with open(msg_filename_ok, 'r') as file:
 			expected_msg_ok = file.read().strip()
-		success, msg = cls_oaicitest.Iperf_analyzeV3UDP(filename_ok, self.iperf_bitrate_threshold, self.iperf_packetloss_threshold, target_bitrate)
+		success, msg, kpis = cls_oaicitest.Iperf_analyzeV3UDP(filename_ok, self.iperf_bitrate_threshold, self.iperf_packetloss_threshold, target_bitrate)
 		self.assertEqual(msg, expected_msg_ok)
 		self.assertTrue(success)
 
@@ -43,7 +49,7 @@ class TestIperfAnalysis(unittest.TestCase):
 		target_bitrate = "1"
 		with open(msg_filename_nok, 'r') as file:
 			expected_msg_nok = file.read().strip()
-		success, msg = cls_oaicitest.Iperf_analyzeV3UDP(filename_nok, self.iperf_bitrate_threshold, self.iperf_packetloss_threshold, target_bitrate)
+		success, msg, kpis = cls_oaicitest.Iperf_analyzeV3UDP(filename_nok, self.iperf_bitrate_threshold, self.iperf_packetloss_threshold, target_bitrate)
 		self.assertEqual(msg, expected_msg_nok)
 		self.assertFalse(success)
 
@@ -53,7 +59,7 @@ class TestIperfAnalysis(unittest.TestCase):
 		target_bitrate = "80"
 		with open(msg_filename_nok, 'r') as file:
 			expected_msg_nok = file.read().strip()
-		success, msg = cls_oaicitest.Iperf_analyzeV3UDP(filename_nok, self.iperf_bitrate_threshold, self.iperf_packetloss_threshold, target_bitrate)
+		success, msg, kpis = cls_oaicitest.Iperf_analyzeV3UDP(filename_nok, self.iperf_bitrate_threshold, self.iperf_packetloss_threshold, target_bitrate)
 		self.assertEqual(msg, expected_msg_nok)
 		self.assertFalse(success)
 
@@ -63,16 +69,17 @@ class TestIperfAnalysis(unittest.TestCase):
 		target_bitrate = "4.67"
 		with open(msg_filename_nok, 'r') as file:
 			expected_msg_nok = file.read().strip()
-		success, msg = cls_oaicitest.Iperf_analyzeV3UDP(filename_nok, self.iperf_bitrate_threshold, self.iperf_packetloss_threshold, target_bitrate)
+		success, msg, kpis = cls_oaicitest.Iperf_analyzeV3UDP(filename_nok, self.iperf_bitrate_threshold, self.iperf_packetloss_threshold, target_bitrate)
 		self.assertEqual(msg, expected_msg_nok)
 		self.assertFalse(success)
 
 	def test_iperf_analyzeV3UDP_notfound(self):
 		filename_notfound = "tests/log/iperf_udp_test_notfound.log"
 		target_bitrate = "1"
-		success, msg = cls_oaicitest.Iperf_analyzeV3UDP(filename_notfound, self.iperf_bitrate_threshold, self.iperf_packetloss_threshold, target_bitrate)
+		success, msg, kpis = cls_oaicitest.Iperf_analyzeV3UDP(filename_notfound, self.iperf_bitrate_threshold, self.iperf_packetloss_threshold, target_bitrate)
 		self.assertEqual(msg, "Iperf3 UDP: Log file not present")
 		self.assertFalse(success)
+		self.assertEqual(kpis, {})
 
 	def test_iperf_analyzeV2UDP(self):
 		filename_ok = "tests/log/iperf_udp_v2_ok.log"
@@ -82,9 +89,10 @@ class TestIperfAnalysis(unittest.TestCase):
 		packetloss_thresh = 25
 		with open(msg_filename_ok, 'r') as file:
 			expected_msg_ok = file.read().strip()
-		success, msg = cls_oaicitest.Iperf_analyzeV2UDP(filename_ok, bitrate_thresh, packetloss_thresh, target_bitrate)
+		success, msg, kpis = cls_oaicitest.Iperf_analyzeV2UDP(filename_ok, bitrate_thresh, packetloss_thresh, target_bitrate)
 		self.assertEqual(msg, expected_msg_ok)
 		self.assertTrue(success)
+		self.assertEqual(kpis, {'bitrate_rx': (2.08, 'Mbps'), 'jitter': (21.383, 'ms'), 'packetloss': (0.0, '%')})
 
 if __name__ == '__main__':
 	unittest.main()

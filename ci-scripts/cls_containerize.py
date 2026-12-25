@@ -21,6 +21,7 @@ from typing import NamedTuple
 import cls_cmd
 import cls_analysis
 from cls_ci_helper import archiveArtifact, branchToImageTag
+import cls_oai_json
 
 #-----------------------------------------------------------
 # Helper functions used here and in other classes
@@ -694,4 +695,5 @@ class Containerize():
 		logging.info(f"check against thresholds from {thresholds}")
 		success, datalog_rt_stats = cls_analysis.Analysis.analyze_rt_stats(thresholds, local_files)
 		HTML.CreateHtmlDataLogTable(datalog_rt_stats, thresholds)
+		ctx.kpis.extend(cls_oai_json.RTStatsKpis(datalog_rt_stats))
 		return success

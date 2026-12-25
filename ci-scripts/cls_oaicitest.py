@@ -26,6 +26,7 @@ import cls_module
 import cls_corenetwork
 import cls_analysis
 import cls_cmd
+import cls_oai_json
 from cls_ci_helper import archiveArtifact
 
 #-----------------------------------------------------------
@@ -110,12 +111,13 @@ def Iperf_analyzeV3TCPJson(filename, iperf_tcp_rate_target):
 		sender_bitrate   = round(results['end']['streams'][0]['sender']['bits_per_second'] / 1000000, 2)
 		receiver_bitrate = round(results['end']['streams'][0]['receiver']['bits_per_second'] / 1000000, 2)
 	except json.JSONDecodeError as e:
-		return (False, f'Could not decode JSON log file {filename}: {e}')
+		return (False, f'Could not decode JSON log file {filename}: {e}', {})
 	except KeyError as e:
 		e_msg = results.get('error', f'error report not found in {filename}')
-		return (False, f'While parsing Iperf3 results: missing key {e}, {e_msg}')
+		return (False, f'While parsing Iperf3 results: missing key {e}, {e_msg}', {})
 	except Exception as e:
-		return (False, f'While parsing Iperf3 results: exception: {e}')
+		return (False, f'While parsing Iperf3 results: exception: {e}', {})
+	kpis = {'bitrate_tx': (sender_bitrate, 'Mbps'), 'bitrate_rx': (receiver_bitrate, 'Mbps')}
 	snd_msg = f'Sender Bitrate   : {sender_bitrate} Mbps'
 	rcv_msg = f'Receiver Bitrate : {receiver_bitrate} Mbps'
 	success = True
@@ -125,7 +127,7 @@ def Iperf_analyzeV3TCPJson(filename, iperf_tcp_rate_target):
 			rcv_msg += f" (target: {iperf_tcp_rate_target})"
 		else:
 			rcv_msg += f" (too low! < {iperf_tcp_rate_target})"
-	return(success, f'{snd_msg}\n{rcv_msg}')
+	return (success, f'{snd_msg}\n{rcv_msg}', kpis)
 
 def Iperf_analyzeV3BIDIRJson(filename):
 	try:
@@ -136,24 +138,30 @@ def Iperf_analyzeV3BIDIRJson(filename):
 		sender_bitrate_dl   = round(results['end']['streams'][1]['sender']['bits_per_second'] / 1000000, 2)
 		receiver_bitrate_dl = round(results['end']['streams'][1]['receiver']['bits_per_second'] / 1000000, 2)
 	except json.JSONDecodeError as e:
-		return (False, f'Could not decode JSON log file: {e}')
+		return (False, f'Could not decode JSON log file: {e}', {})
 	except KeyError as e:
 		e_msg = results.get('error', f'error report not found in {filename}')
-		return (False, f'While parsing Iperf3 results: missing key {e}, {e_msg}')
+		return (False, f'While parsing Iperf3 results: missing key {e}, {e_msg}', {})
 	except Exception as e:
-		return (False, f'While parsing Iperf3 results: exception: {e}')
+		return (False, f'While parsing Iperf3 results: exception: {e}', {})
 
+	kpis = {
+		'dl_bitrate_tx': (sender_bitrate_dl, 'Mbps'),
+		'dl_bitrate_rx': (receiver_bitrate_dl, 'Mbps'),
+		'ul_bitrate_tx': (sender_bitrate_ul, 'Mbps'),
+		'ul_bitrate_rx': (receiver_bitrate_ul, 'Mbps'),
+	}
 	msg = f'Sender Bitrate DL   : {sender_bitrate_dl} Mbps\n'
 	msg += f'Receiver Bitrate DL : {receiver_bitrate_dl} Mbps\n'
 	msg += f'Sender Bitrate UL   : {sender_bitrate_ul} Mbps\n'
 	msg += f'Receiver Bitrate UL : {receiver_bitrate_ul} Mbps\n'
-	return (True, msg)
+	return (True, msg, kpis)
 
 def Iperf_analyzeV3UDP(filename, iperf_bitrate_threshold, iperf_packetloss_threshold, target_bitrate):
 	if not os.path.isfile(filename):
-		return (False, 'Iperf3 UDP: Log file not present')
+		return (False, 'Iperf3 UDP: Log file not present', {})
 	if os.path.getsize(filename) == 0:
-		return (False, 'Iperf3 UDP: Log file is empty')
+		return (False, 'Iperf3 UDP: Log file is empty', {})
 
 	sender_data = None
 	receiver_data = None
@@ -166,7 +174,7 @@ def Iperf_analyzeV3UDP(filename, iperf_bitrate_threshold, iperf_packetloss_thres
 			if res_receiver:
 				receiver_data = extract_iperf_data(res_receiver)
 	if not sender_data or not receiver_data:
-		return (False, 'Could not analyze iperf report')
+		return (False, 'Could not analyze iperf report', {})
 
 	br_perf = 100 * receiver_data['bitrate_mbps'] / float(target_bitrate)
 	br_perf_str = f'{br_perf:.2f}%'
@@ -179,20 +187,26 @@ def Iperf_analyzeV3UDP(filename, iperf_bitrate_threshold, iperf_packetloss_thres
 	if float(receiver_data['packetloss']) > float(iperf_packetloss_threshold):
 		pal_msg += f' (too high! > {iperf_packetloss_threshold}%)'
 	result = br_perf >= float(iperf_bitrate_threshold) and float(receiver_data['packetloss']) <= float(iperf_packetloss_threshold)
-	return (result, f'{req_msg}\n{bir_msg}\n{jit_msg}\n{pal_msg}')
+	kpis = {
+		'bitrate_tx': (sender_data['bitrate_mbps'], 'Mbps'),
+		'bitrate_rx': (receiver_data['bitrate_mbps'], 'Mbps'),
+		'jitter': (float(receiver_data['jitter'].split()[0]), 'ms'),
+		'packetloss': (float(receiver_data['packetloss']), '%'),
+	}
+	return (result, f'{req_msg}\n{bir_msg}\n{jit_msg}\n{pal_msg}', kpis)
 
 def Iperf_analyzeV2UDP(server_filename, iperf_bitrate_threshold, iperf_packetloss_threshold, target_bitrate):
 		result = None
 		if (not os.path.isfile(server_filename)):
-			return (False, 'Iperf UDP: Server report not found!')
+			return (False, 'Iperf UDP: Server report not found!', {})
 		if (os.path.getsize(server_filename)==0):
-			return (False, 'Iperf UDP: Log file is empty')
+			return (False, 'Iperf UDP: Log file is empty', {})
 		statusTemplate = r'(?:|\[ *\d+\].*) +0\.0+-\s*(?P<duration>[0-9\.]+) +sec +[0-9\.]+ [kKMG]Bytes +(?P<bitrate>[0-9\.]+) (?P<magnitude>[kKMG])bits\/sec +(?P<jitter>[0-9\.]+) ms +(\d+\/ *\d+) +(\((?P<packetloss>[0-9\.]+)%\))'
 		with open(server_filename, 'r') as server_file:
 			for line in server_file.readlines():
 				result = re.search(statusTemplate, str(line)) or result
 		if result is None:
-			return (False, 'Could not parse server report!')
+			return (False, 'Could not parse server report!', {})
 		bitrate_val = float(result.group('bitrate'))
 		magnitude = result.group('magnitude')
 		bitrate = convert_to_mbps(bitrate_val, magnitude)
@@ -211,7 +225,8 @@ def Iperf_analyzeV2UDP(server_filename, iperf_bitrate_threshold, iperf_packetlos
 		pal_msg = f'Packet Loss : {packetloss}'
 		if float(packetloss) > float(iperf_packetloss_threshold):
 			pal_msg += f' (too high! >{iperf_packetloss_threshold}%)'
-		return (result, f'{req_msg}\n{bir_msg}\n{brl_msg}\n{jit_msg}\n{pal_msg}')
+		kpis = {'bitrate_rx': (bitrate, 'Mbps'), 'jitter': (jitter, 'ms'), 'packetloss': (packetloss, '%')}
+		return (result, f'{req_msg}\n{bir_msg}\n{brl_msg}\n{jit_msg}\n{pal_msg}', kpis)
 
 def Custom_Command(HTML, node, command):
     logging.info(f"Executing custom command on {node}")
@@ -407,10 +422,10 @@ class OaiCiTest():
 	def Ping_common(ctx, cn, ue, opt):
 		ueIP = ue.getIP()
 		if not ueIP:
-			return (False, f"UE {ue.getName()} has no IP address")
+			return (False, f"UE {ue.getName()} has no IP address", {})
 		svrIP = cn.getIP()
 		if not svrIP:
-			return (False, f"CN {cn.getName()} has no IP address")
+			return (False, f"CN {cn.getName()} has no IP address", {})
 		ping_log_file = f'/tmp/ping_{ue.getName()}.log'
 		ping_time = re.findall(r"-c *(\d+)", opt.args)
 		if re.search('%cn_ip%', opt.args) or re.search(r'[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+', opt.args):
@@ -422,7 +437,7 @@ class OaiCiTest():
 		ue_header = f'UE {ue.getName()} ({ueIP})'
 		if response.returncode != 0:
 			message = ue_header + ': ping crashed: TIMEOUT?'
-			return (False, message)
+			return (False, message, {})
 
 		local_ping_log_file = archiveArtifact(cmd, ctx, ping_log_file)
 		cmd.close()
@@ -432,12 +447,12 @@ class OaiCiTest():
 		result = re.search(r', (?P<packetloss>[0-9\.]+)% packet loss, time [0-9\.]+ms', ping_output)
 		if result is None:
 			message = ue_header + ': Packet Loss Not Found!'
-			return (False, message)
+			return (False, message, {})
 		packetloss = result.group('packetloss')
 		result = re.search(r'rtt min\/avg\/max\/mdev = (?P<rtt_min>[0-9\.]+)\/(?P<rtt_avg>[0-9\.]+)\/(?P<rtt_max>[0-9\.]+)\/[0-9\.]+ ms', ping_output)
 		if result is None:
 			message = ue_header + ': Ping RTT_Min RTT_Avg RTT_Max Not Found!'
-			return (False, message)
+			return (False, message, {})
 		rtt_min = result.group('rtt_min')
 		rtt_avg = result.group('rtt_avg')
 		rtt_max = result.group('rtt_max')
@@ -448,11 +463,17 @@ class OaiCiTest():
 		max_msg = f'RTT(Max)   : {rtt_max} ms'
 
 		message = f'{ue_header}\n{pal_msg}\n{min_msg}\n{avg_msg}\n{max_msg}'
+		kpis = {
+			'ping.packetloss': (packetloss, '%'),
+			'ping.rtt_min': (rtt_min, 'ms'),
+			'ping.rtt_avg': (rtt_avg, 'ms'),
+			'ping.rtt_max': (rtt_max, 'ms'),
+		}
 
 		#checking packet loss compliance
 		if float(packetloss) > opt.packetloss_threshold:
 			message += '\nPacket Loss too high'
-			return (False, message)
+			return (False, message, kpis)
 		elif float(packetloss) > 0:
 			message += '\nPacket Loss is not 0%'
 
@@ -460,9 +481,9 @@ class OaiCiTest():
 			if float(rtt_avg) > opt.rttavg_threshold:
 				ping_rttavg_error_msg = f'RTT(Avg) too high: {rtt_avg} ms; Target: {opt.rttavg_threshold} ms'
 				message += f'\n {ping_rttavg_error_msg}'
-				return (False, message)
+				return (False, message, kpis)
 
-		return (True, message)
+		return (True, message, kpis)
 
 	def Ping(ctx, HTML, opt, ep, infra_file="ci_infra.yaml"):
 		if not ep.valid():
@@ -472,8 +493,8 @@ class OaiCiTest():
 		with concurrent.futures.ThreadPoolExecutor(max_workers=64) as executor:
 			futures = [executor.submit(OaiCiTest.Ping_common, ctx, cn, ue, opt) for ue in ues]
 			results = [f.result() for f in futures]
-			# each result in results is a tuple, first member goes to successes, second to messages
-			successes, messages = map(list, zip(*results))
+			# each result in results is a tuple (success, message, kpis)
+			successes, messages, kpis = map(list, zip(*results))
 
 		success = len(successes) == len(ues) and all(successes)
 		logger = logging.info if success else logging.error
@@ -484,6 +505,7 @@ class OaiCiTest():
 			logger(f'{hcolor} ping result for {lines[0]} \u001B[0m')
 			for l in lines[1:]:
 				logger(f'{lcolor}    {l}\u001B[0m')
+		ctx.kpis.extend(cls_oai_json.UeKpis(ues, successes, kpis, opt.args))
 
 		if success:
 			HTML.CreateHtmlTestRowQueue(opt.args, 'OK', messages)
@@ -494,10 +516,10 @@ class OaiCiTest():
 	def Iperf_Module(ctx, cn, ue, idx, ue_num, opt):
 		ueIP = ue.getIP()
 		if not ueIP:
-			return (False, f"UE {ue.getName()} has no IP address")
+			return (False, f"UE {ue.getName()} has no IP address", {})
 		svrIP = cn.getIP()
 		if not svrIP:
-			return (False, f"Iperf server {cn.getName()} has no IP address")
+			return (False, f"Iperf server {cn.getName()} has no IP address", {})
 		iperf_opt = opt.args
 		jsonReport = "--json"
 		serverReport = ""
@@ -530,18 +552,24 @@ class OaiCiTest():
 				cmd_svr.run(f'{cn.getCmdPrefix()} sh -c "for i in \\$(seq 50); do ss -Hltn | grep -qF \'{svrIP}:{port} \' && exit 0; sleep 0.1; done; exit 1"', timeout=10, reportNonZero=False)
 			client_ret = cmd_ue.run(f'{ue.getCmdPrefix()} timeout -vk3 {t} {iperf_ue} -c {svrIP} {iperf_opt} {jsonReport} {serverReport} -O 5 >> {client_filename}', timeout=t, reportNonZero=False)
 			dest_filename = archiveArtifact(cmd_ue, ctx, client_filename)
+		# the iperf3 client runs on the UE: reverse mode means DL
+		direction = 'dl' if re.search(r'(^|\s)(-R|--reverse)(\s|$)', opt.args) else 'ul'
 		if udpIperf:
-			status, msg = Iperf_analyzeV3UDP(dest_filename, opt.bitrate_threshold, opt.packetloss_threshold, target_bitrate)
+			status, msg, kpis = Iperf_analyzeV3UDP(dest_filename, opt.bitrate_threshold, opt.packetloss_threshold, target_bitrate)
+			prefix = f'iperf.udp.{direction}'
 		elif bidirIperf:
-			status, msg = Iperf_analyzeV3BIDIRJson(dest_filename)
+			status, msg, kpis = Iperf_analyzeV3BIDIRJson(dest_filename)
+			prefix = 'iperf.bidir'
 		else:
-			status, msg = Iperf_analyzeV3TCPJson(dest_filename, opt.tcp_rate_target)
+			status, msg, kpis = Iperf_analyzeV3TCPJson(dest_filename, opt.tcp_rate_target)
+			prefix = f'iperf.tcp.{direction}'
+		kpis = {f'{prefix}.{k}': v for k, v in kpis.items()}
 
 		# add some diagnostic messages if the actual iperf command returned non-zero
 		if client_ret.returncode != 0:
 			msg = f'{msg}\nIperf client command failed on {bindIP} -> {svrIP}:{port} (return code: {client_ret.returncode})'
 
-		return (status, f'{ue_header}\n{msg}')
+		return (status, f'{ue_header}\n{msg}', kpis)
 
 	def Iperf(ctx, HTML, opt, ep, infra_file="ci_infra.yaml"):
 		logging.debug(f'Iperf: {opt}')
@@ -553,8 +581,8 @@ class OaiCiTest():
 		with concurrent.futures.ThreadPoolExecutor(max_workers=64) as executor:
 			futures = [executor.submit(OaiCiTest.Iperf_Module, ctx, cn, ue, i, len(ues), opt) for i, ue in enumerate(ues)]
 			results = [f.result() for f in futures]
-			# each result in results is a tuple, first member goes to successes, second to messages
-			successes, messages = map(list, zip(*results))
+			# each result in results is a tuple (success, message, kpis)
+			successes, messages, kpis = map(list, zip(*results))
 
 		success = len(successes) == len(ues) and all(successes)
 		logger = logging.info if success else logging.error
@@ -565,6 +593,7 @@ class OaiCiTest():
 			logger(f'{hcolor} iperf result for {lines[0]} \u001B[0m')
 			for l in lines[1:]:
 				logger(f'{lcolor}    {l}\u001B[0m')
+		ctx.kpis.extend(cls_oai_json.UeKpis(ues, successes, kpis, opt.args))
 
 		if success:
 			HTML.CreateHtmlTestRowQueue(opt.args, 'OK', messages)
@@ -592,7 +621,10 @@ class OaiCiTest():
 			cmd_ue.run(f'{ue.getCmdPrefix()} timeout -vk3 {t} iperf -B {ueIP} -s -u -i1 >> {server_filename} &', timeout=t)
 			cmd_svr.run(f'{cn.getCmdPrefix()} timeout -vk3 {t} iperf -c {ueIP} -B {svrIP} {iperf_opt} -i1 >> /dev/null', timeout=t)
 			local = archiveArtifact(cmd_ue, ctx, server_filename)
-		success, msg = Iperf_analyzeV2UDP(local, opt.bitrate_threshold, opt.packetloss_threshold, target_bitrate)
+		success, msg, kpis = Iperf_analyzeV2UDP(local, opt.bitrate_threshold, opt.packetloss_threshold, target_bitrate)
+		# iperf2 server runs on the UE, client on the CN: DL
+		kpis = {f'iperf2.udp.dl.{k}': v for k, v in kpis.items()}
+		ctx.kpis.extend(cls_oai_json.UeKpis([ue], [success], [kpis], opt.args))
 		ue_header = f'UE {ue.getName()} ({ueIP})'
 		logging.info(f'\u001B[1;37;45m iperf result for {ue_header}\u001B[0m')
 		for l in msg.split('\n'):
