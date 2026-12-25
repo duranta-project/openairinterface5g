@@ -709,6 +709,7 @@ static bool get_cw_info(NR_UE_MAC_INST_t *mac,
                         int number_rbs,
                         int nb_re_dmrs,
                         int nb_rb_oh,
+                        uint8_t tb_scaling,
                         int rv,
                         int mcs,
                         int ndi,
@@ -767,7 +768,7 @@ static bool get_cw_info(NR_UE_MAC_INST_t *mac,
                                   dlsch_pdu->number_symbols,
                                   nb_re_dmrs * get_num_dmrs(dlsch_pdu->dlDmrsSymbPos),
                                   nb_rb_oh,
-                                  0,
+                                  tb_scaling,
                                   cw_info->Nl);
     // storing for possible retransmissions
     if (!cw_info->new_data_indicator && current_harq->TBS != cw_info->TBS) {
@@ -830,7 +831,6 @@ static int nr_ue_process_dci_dl_10_p_rnti(NR_UE_MAC_INST_t *mac,
 {
   static NR_UE_DL_HARQ_STATUS_t prnti_harq;
 
-  const int nb_rb_oh = mac->sc_info.xOverhead_PDSCH ? 6 * (1 + *mac->sc_info.xOverhead_PDSCH) : 0;
   const int nb_re_dmrs = ((dlsch_pdu->dmrsConfigType == NFAPI_NR_DMRS_TYPE1) ? 6 : 4) * dlsch_pdu->n_dmrs_cdm_groups;
   dlsch_pdu->cw_info[0].tb_idx = 0;
   if (!get_cw_info(mac,
@@ -840,7 +840,8 @@ static int nr_ue_process_dci_dl_10_p_rnti(NR_UE_MAC_INST_t *mac,
                    &dlsch_pdu->cw_info[0],
                    dlsch_pdu->number_rbs,
                    nb_re_dmrs,
-                   nb_rb_oh,
+                   0, // No xOverhead for paging (TS 38.214 clause 5.1.3.2).
+                   dci->tb_scaling,
                    0,
                    dci->mcs,
                    1,
@@ -861,14 +862,6 @@ static int nr_ue_process_dci_dl_10_p_rnti(NR_UE_MAC_INST_t *mac,
   dlsch_pdu->n_codewords = 1;
   dlsch_pdu->harq_process_nbr = 0;
 
-  /* TB scaling field for DCI 1_0 with CRC scrambled by P-RNTI/RA-RNTI/MsgB-RNTI
-   * (TS 38.214 §5.1.3.2, Table 5.1.3.2-2). */
-  if (dci->tb_scaling > 3) {
-    LOG_W(NR_MAC_DCI, "[%04d.%02d] Reject P-RNTI DCI: invalid tb_scaling=%d\n", frame, slot, dci->tb_scaling);
-    return -1;
-  }
-  const float factor[] = {1, 0.5, 0.25, 0};
-  dlsch_pdu->scaling_factor_S = factor[dci->tb_scaling];
   dlsch_pdu->k1_feedback = 0;
   dlsch_pdu->harq_feedback_disabled = false;
   return 0;
@@ -970,6 +963,15 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
           dci->short_messages_indicator,
           dci->short_messages);
   }
+
+  // TS 38.214 clause 5.1.3.2, Table 5.1.3.2-2.
+  static const double scaling_factors[] = {1.0, 0.5, 0.25};
+  const uint8_t tb_scaling = (rnti_type == TYPE_RA_RNTI_ || rnti_type == TYPE_P_RNTI_) ? dci->tb_scaling : 0;
+  if (tb_scaling >= sizeofArray(scaling_factors)) {
+    LOG_W(NR_MAC_DCI, "[%04d.%02d] Reject DCI 1_0: reserved TB scaling %u\n", frame, slot, tb_scaling);
+    return -1;
+  }
+  dlsch_pdu->scaling_factor_S = scaling_factors[tb_scaling];
 
   int mux_pattern = 1;
   if (rnti_type == TYPE_SI_RNTI_) {
@@ -1138,7 +1140,8 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
                    &dlsch_pdu->cw_info[0],
                    dlsch_pdu->number_rbs,
                    nb_re_dmrs,
-                   nb_rb_oh,
+                   rnti_type == TYPE_C_RNTI_ || rnti_type == TYPE_TC_RNTI_ ? nb_rb_oh : 0,
+                   tb_scaling,
                    dci->rv,
                    dci->mcs,
                    dci->ndi,
@@ -1152,14 +1155,6 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
 
   /* HARQ_PROCESS_NUMBER (only if CRC scrambled by C-RNTI or CS-RNTI or new-RNTI or TC-RNTI)*/
   dlsch_pdu->harq_process_nbr = dci->harq_pid.val;
-  /* TB_SCALING (only if CRC scrambled by P-RNTI or RA-RNTI) */
-  // according to TS 38.214 Table 5.1.3.2-3
-  if (dci->tb_scaling > 3) {
-    LOG_E(MAC, "invalid tb_scaling %d\n", dci->tb_scaling);
-    return -1;
-  }
-  const float factor[] = {1, 0.5, 0.25, 0};
-  dlsch_pdu->scaling_factor_S = factor[dci->tb_scaling];
   /* TPC_PUCCH (only if CRC scrambled by C-RNTI or CS-RNTI or new-RNTI or TC-RNTI)*/
   // according to TS 38.213 Table 7.2.1-1
   if (dci->tpc > 3) {
@@ -1576,6 +1571,7 @@ static int nr_ue_process_dci_dl_11(NR_UE_MAC_INST_t *mac,
                      number_rbs,
                      nb_re_dmrs,
                      nb_rb_oh,
+                     0, // No TB scaling field in DCI 1_1.
                      tb_idx == 0 ? dci->rv : dci->rv2.val,
                      tb_idx == 0 ? dci->mcs : dci->mcs2.val,
                      tb_idx == 0 ? dci->ndi : dci->ndi2.val,
