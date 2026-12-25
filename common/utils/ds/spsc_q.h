@@ -28,6 +28,10 @@ typedef struct spsc_q {
 bool spsc_q_alloc(spsc_q_t *rbn, size_t cnt, size_t elsiz);
 void spsc_q_free(spsc_q_t *rb);
 
+/* Single producer: fill the next entry in place, then publish it. A full queue returns NULL.
+   The producer can reuse the storage after the consumer removes this entry. */
+void *spsc_q_reserve(spsc_q_t *rb, size_t elsiz);
+void spsc_q_publish(spsc_q_t *rb);
 bool spsc_q_put(spsc_q_t *rb, const void *src, size_t elsiz);
 bool spsc_q_get(spsc_q_t *rb, void *dest, size_t elsiz);
 
