@@ -67,7 +67,7 @@ void nr_preprocessor_phytest(gNB_MAC_INST *mac, nr_cell_sched_t *cell, post_proc
     return;
   }
 
-  const int tda = get_dl_tda(mac, cell, slot);
+  const int tda = get_dl_tda(cell, slot);
   NR_tda_info_t tda_info = get_dl_tda_info(dl_bwp,
                                            sched_ctrl->search_space->searchSpaceType->present,
                                            tda,

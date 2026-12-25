@@ -1667,6 +1667,9 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
   if (!is_dl_slot(slotP, &cell->frame_structure)) {
     return false;
   }
+  // if there is CSI-RS in the slot we don't schedule to prevnt overlap
+  if (nr_mac->UE_info.sched_csirs)
+    return false;
 
   NR_COMMON_channels_t *cc = &cell->common_channels;
   NR_UE_DL_BWP_t *dl_bwp = &UE->current_DL_BWP;
@@ -1720,7 +1723,7 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
   AssertFatal(coreset, "Coreset cannot be null for RA-Msg2\n");
   const int coresetid = coreset->controlResourceSetId;
   // Calculate number of symbols
-  int time_domain_assignment = get_dl_tda(nr_mac, cell, slotP);
+  int time_domain_assignment = get_dl_tda(cell, slotP);
   int ssb_index = get_ssbidx_from_beam(cell, UE->UE_beam_index);
   NR_Type0_PDCCH_CSS_config_t *type0_PDCCH_CSS_config = &cell->type0_PDCCH_CSS_config[ssb_index];
   int mux_pattern = type0_PDCCH_CSS_config ? type0_PDCCH_CSS_config->type0_pdcch_ss_mux_pattern : 1;
@@ -1929,280 +1932,279 @@ static void nr_generate_Msg4_MsgB(gNB_MAC_INST *nr_mac,
   NR_UE_DL_BWP_t *dl_bwp = &UE->current_DL_BWP;
 
   // if it is a DL slot, if the RA is in MSG4 state
-  if (is_dl_slot(slotP, &cell->frame_structure)) {
-    NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
-    NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
-    NR_SearchSpace_t *ss = sched_ctrl->search_space;
-    NR_RA_t *ra = UE->ra;
-    DevAssert(!ra->cfra);
-    const char *ra_type_str = ra->ra_type == RA_2_STEP ? "MsgB" : "Msg4";
-    NR_ControlResourceSet_t *coreset = sched_ctrl->coreset;
-    AssertFatal(coreset != NULL, "Coreset cannot be null for RA %s\n", ra_type_str);
+  if (!is_dl_slot(slotP, &cell->frame_structure))
+    return;
+  // if there is CSI-RS in the slot we don't schedule to prevnt overlap
+  if (nr_mac->UE_info.sched_csirs)
+    return;
 
-    uint16_t mac_sdu_length = 0;
-    /* get the PID of a HARQ process awaiting retrnasmission, or -1 otherwise */
-    int current_harq_pid = sched_ctrl->retrans_dl_harq.head;
+  NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
+  NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
+  NR_SearchSpace_t *ss = sched_ctrl->search_space;
+  NR_RA_t *ra = UE->ra;
+  DevAssert(!ra->cfra);
+  const char *ra_type_str = ra->ra_type == RA_2_STEP ? "MsgB" : "Msg4";
+  NR_ControlResourceSet_t *coreset = sched_ctrl->coreset;
+  AssertFatal(coreset != NULL, "Coreset cannot be null for RA %s\n", ra_type_str);
 
-    logical_chan_id_t lcid = 0;
-    if (current_harq_pid < 0) {
-      const logical_chan_id_t lcid_l[2] = {DL_SCH_LCID_CCCH, DL_SCH_LCID_DCCH};
-      mac_rlc_status_resp_t stat[2];
-      nr_mac_rlc_status_ind(UE->rnti, frameP, 2, lcid_l, stat);
+  uint16_t mac_sdu_length = 0;
+  /* get the PID of a HARQ process awaiting retrnasmission, or -1 otherwise */
+  int current_harq_pid = sched_ctrl->retrans_dl_harq.head;
 
-      if (stat[0].bytes_in_buffer > 0) {
-        // some data in SRB0 (likely RRCSetup)
-        mac_sdu_length = stat[0].bytes_in_buffer;
-        lcid = lcid_l[0];
-      } else if (stat[1].bytes_in_buffer > 0) {
-        // some data in SRB1 (likely RRCReestablishmnt/RRCReconfiguration)
-        mac_sdu_length = stat[1].bytes_in_buffer;
-        lcid = lcid_l[1];
-      } else {
-        return; // no data to forward
-      }
-    }
+  logical_chan_id_t lcid = 0;
+  if (current_harq_pid < 0) {
+    const logical_chan_id_t lcid_l[2] = {DL_SCH_LCID_CCCH, DL_SCH_LCID_DCCH};
+    mac_rlc_status_resp_t stat[2];
+    nr_mac_rlc_status_ind(UE->rnti, frameP, 2, lcid_l, stat);
 
-    const int n_slots_frame = cell->frame_structure.numb_slots_frame;
-    NR_beam_alloc_t beam = beam_allocation_procedure(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame);
-    if (beam.idx < 0)
-      return;
-
-    // get CCEindex, needed also for PUCCH and then later for PDCCH
-    int aggregation_level;
-    int CCEIndex = get_cce_index(cell, slotP, 0,
-                                 &aggregation_level,
-                                 beam.idx,
-                                 ss,
-                                 coreset,
-                                 &sched_ctrl->sched_pdcch,
-                                 0);
-
-    if (CCEIndex < 0) {
-      LOG_E(NR_MAC, "Cannot find free CCE for RA RNTI 0x%04x!\n", UE->rnti);
-      reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
-      return;
-    }
-
-    // Checking if the DCI allocation is feasible in current subframe
-    nfapi_nr_dl_tti_request_body_t *dl_req = &DL_req->dl_tti_request_body;
-    if (dl_req->nPDUs > NFAPI_NR_MAX_DL_TTI_PDUS - 2) {
-      LOG_I(NR_MAC, "UE %04x: %d.%d FAPI DL structure is full\n", UE->rnti, frameP, slotP);
-      reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
-      return;
-    }
-    int ssb_index = get_ssbidx_from_beam(cell, UE->UE_beam_index);
-    uint8_t time_domain_assignment = get_dl_tda(nr_mac, cell, slotP);
-    NR_Type0_PDCCH_CSS_config_t *type0_PDCCH_CSS_config = &cell->type0_PDCCH_CSS_config[ssb_index];
-    int mux_pattern = type0_PDCCH_CSS_config ? type0_PDCCH_CSS_config->type0_pdcch_ss_mux_pattern : 1;
-    NR_tda_info_t msg4_tda = get_dl_tda_info(dl_bwp,
-                                             ss->searchSpaceType->present,
-                                             time_domain_assignment,
-                                             scc->dmrs_TypeA_Position,
-                                             mux_pattern,
-                                             TYPE_TC_RNTI_,
-                                             coreset->controlResourceSetId,
-                                             false);
-    if (!msg4_tda.valid_tda) {
-      reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
-      return;
-    }
-
-    uint16_t pdu_length;
-    if(current_harq_pid >= 0) { // in case of retransmission
-      NR_UE_harq_t *harq = &sched_ctrl->harq_processes[current_harq_pid];
-      DevAssert(!harq->is_waiting);
-      pdu_length = harq->tb_size;
+    if (stat[0].bytes_in_buffer > 0) {
+      // some data in SRB0 (likely RRCSetup)
+      mac_sdu_length = stat[0].bytes_in_buffer;
+      lcid = lcid_l[0];
+    } else if (stat[1].bytes_in_buffer > 0) {
+      // some data in SRB1 (likely RRCReestablishmnt/RRCReconfiguration)
+      mac_sdu_length = stat[1].bytes_in_buffer;
+      lcid = lcid_l[1];
     } else {
-      uint8_t subheader_len = (mac_sdu_length < 256) ? sizeof(NR_MAC_SUBHEADER_SHORT) : sizeof(NR_MAC_SUBHEADER_LONG);
-      pdu_length = mac_sdu_length + subheader_len + 13; // 13 is contention resolution length of msgB. It is divided into 3 parts:
-      // BI MAC subheader (1 Oct) + SuccessRAR MAC subheader (1 Oct) + SuccessRAR (11 Oct)
+      return; // no data to forward
     }
-
-    NR_pdsch_dmrs_t dmrs_info = get_dl_dmrs_params(scc, dl_bwp, &msg4_tda, 1);
-    bwp_info_t bwp_info = get_pdsch_bwp_start_size(cell, UE);
-    uint8_t mcsTableIdx = dl_bwp->mcsTableIdx;
-    uint8_t mcsIndex = 0;
-    uint8_t tb_scaling = 0;
-    uint32_t tb_size = 0;
-    int msg4_nr_rb = 0;
-    // increase PRBs until we get to BWPSize or TBS is bigger than MAC PDU size
-    do {
-      if(msg4_nr_rb < bwp_info.bwpSize)
-        msg4_nr_rb++;
-      else
-        mcsIndex++;
-      LOG_D(NR_MAC,"Calling nr_compute_tbs with N_PRB_DMRS %d, N_DMRS_SLOT %d\n",dmrs_info.N_PRB_DMRS,dmrs_info.N_DMRS_SLOT);
-      tb_size = nr_compute_tbs(nr_get_Qm_dl(mcsIndex, mcsTableIdx),
-                               nr_get_code_rate_dl(mcsIndex, mcsTableIdx),
-                               msg4_nr_rb,
-                               msg4_tda.nrOfSymbols,
-                               dmrs_info.N_PRB_DMRS * dmrs_info.N_DMRS_SLOT,
-                               0,
-                               tb_scaling,1) >> 3;
-    } while (tb_size < pdu_length && mcsIndex<=28);
-
-    AssertFatal(tb_size >= pdu_length, "Cannot allocate %s\n", ra_type_str);
-
-    int rbStart = 0;
-    int rbSize = 0;
-    const uint16_t msg4_mask = SL_to_bitmap(msg4_tda.startSymbolIndex, msg4_tda.nrOfSymbols);
-    uint16_t *vrb_map = cc->vrb_map[beam.idx];
-    if (!get_rb_alloc(msg4_nr_rb, msg4_nr_rb, bwp_info.bwpStart, bwp_info.bwpSize, vrb_map, msg4_mask, &rbStart, &rbSize)) {
-      LOG_E(NR_MAC, "Cannot find free vrb_map for RNTI %04x!\n", UE->rnti);
-      reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
-      return;
-    }
-
-    int r_pucch = nr_get_pucch_resource(coreset, UE->current_UL_BWP.pucch_Config, CCEIndex);
-    LOG_D(NR_MAC, "Msg4 r_pucch %d CCEIndex %d\n", r_pucch, CCEIndex);
-    int alloc = nr_acknack_scheduling(cell, UE, frameP, slotP, UE->UE_beam_index, r_pucch, 1);
-    if (alloc < 0) {
-      LOG_D(NR_MAC,"Couldn't find a pucch allocation for ack nack (msg4) in frame %d slot %d\n", frameP, slotP);
-      reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
-      return;
-    }
-
-    // HARQ management
-    if (current_harq_pid < 0) {
-      AssertFatal(sched_ctrl->available_dl_harq.head >= 0,
-                  "UE context not initialized: no HARQ processes found\n");
-      current_harq_pid = sched_ctrl->available_dl_harq.head;
-      id_list_pop_front(&sched_ctrl->available_dl_harq);
-    }
-
-    NR_UE_harq_t *harq = &sched_ctrl->harq_processes[current_harq_pid];
-    NR_sched_pucch_t *pucch = &sched_ctrl->sched_pucch[alloc];
-    DevAssert(!harq->is_waiting);
-    id_list_push_back(&sched_ctrl->feedback_dl_harq, current_harq_pid);
-    harq->feedback_slot = pucch->ul_slot;
-    harq->feedback_frame = pucch->frame;
-    harq->is_waiting = true;
-    ra->harq_pid = current_harq_pid;
-    UE->mac_stats.dl.rounds[harq->round]++;
-    harq->tb_size = tb_size;
-    uint8_t *buf = allocate_transportBlock_buffer(&harq->transportBlock, tb_size);
-    // Bytes to be transmitted
-    if (harq->round == 0) {
-      uint16_t mac_pdu_length = 0;
-      if (ra->ra_type == RA_4_STEP) {
-        // UE Contention Resolution Identity MAC CE
-        mac_pdu_length = nr_write_ce_dlsch_pdu(nr_mac, sched_ctrl, buf, 255, ra->cont_res_id);
-      } else if (ra->ra_type == RA_2_STEP) {
-        mac_pdu_length = nr_fill_successrar(sched_ctrl,
-                                            UE->rnti,
-                                            ra->cont_res_id,
-                                            pucch->resource_indicator,
-                                            pucch->timing_indicator,
-                                            buf,
-                                            mac_pdu_length);
-      } else {
-        AssertFatal(false, "RA type %d not implemented!\n", ra->ra_type);
-      }
-
-      uint8_t buffer[CCCH_SDU_SIZE];
-      uint8_t mac_subheader_len = sizeof(NR_MAC_SUBHEADER_SHORT);
-      // Get RLC data on the SRB (RRCSetup, RRCReestablishment)
-      mac_sdu_length = nr_mac_rlc_data_req(nr_mac->Mod_id, UE->rnti, true, lcid, CCCH_SDU_SIZE, (char *)buffer);
-
-      if (mac_sdu_length < 256) {
-        ((NR_MAC_SUBHEADER_SHORT *)&buf[mac_pdu_length])->R = 0;
-        ((NR_MAC_SUBHEADER_SHORT *)&buf[mac_pdu_length])->F = 0;
-        ((NR_MAC_SUBHEADER_SHORT *)&buf[mac_pdu_length])->LCID = lcid;
-        ((NR_MAC_SUBHEADER_SHORT *)&buf[mac_pdu_length])->L = mac_sdu_length;
-        ra->mac_pdu_length = mac_pdu_length + mac_sdu_length + sizeof(NR_MAC_SUBHEADER_SHORT);
-      } else {
-        mac_subheader_len = sizeof(NR_MAC_SUBHEADER_LONG);
-        ((NR_MAC_SUBHEADER_LONG *)&buf[mac_pdu_length])->R = 0;
-        ((NR_MAC_SUBHEADER_LONG *)&buf[mac_pdu_length])->F = 1;
-        ((NR_MAC_SUBHEADER_LONG *)&buf[mac_pdu_length])->LCID = lcid;
-        ((NR_MAC_SUBHEADER_LONG *)&buf[mac_pdu_length])->L = htons(mac_sdu_length);
-        ra->mac_pdu_length = mac_pdu_length + mac_sdu_length + sizeof(NR_MAC_SUBHEADER_LONG);
-      }
-      memcpy(&buf[mac_pdu_length + mac_subheader_len], buffer, mac_sdu_length);
-    }
-
-    rnti_t rnti = ra->ra_type == RA_4_STEP ? UE->rnti : ra->MsgB_rnti;
-    const nr_pdsch_AntennaPorts_t *p = &cell->radio_config.pdsch_AntennaPorts;
-    const int num_log_ports = p->N1 * p->N2 * p->XP;
-    NR_sched_pdsch_t sched_pdsch = {
-        .R = nr_get_code_rate_dl(mcsIndex, mcsTableIdx),
-        .Qm = nr_get_Qm_dl(mcsIndex, mcsTableIdx),
-        .mcs = mcsIndex,
-        .time_domain_allocation = time_domain_assignment,
-        .nrOfLayers = 1,
-        .dmrs_parms = dmrs_info,
-        .tda_info = msg4_tda,
-        .pm_index = 0,
-        .tb_size = tb_size,
-        .bwp_info = bwp_info,
-        .rbStart = rbStart,
-        .rbSize = rbSize,
-        .alloc_type = PDSCH_TYPE1,
-        .ant_port_idx = {.numSpatialStreamIndices = 1,
-                         .spatialStreamIndices[0] = cell->radio_config.spatial_stream_index[beam.idx * num_log_ports]}};
-
-    const int pduindex = cell->pdu_index++;
-    prepare_dl_pdus(cell,
-                    UE,
-                    &sched_pdsch,
-                    dl_req,
-                    pucch,
-                    TYPE_TC_RNTI_,
-                    aggregation_level,
-                    CCEIndex,
-                    current_harq_pid,
-                    rnti,
-                    harq->round,
-                    tb_scaling,
-                    pduindex);
-
-    // Add padding header and zero rest out if there is space left
-    if (ra->mac_pdu_length < harq->tb_size) {
-      NR_MAC_SUBHEADER_FIXED *padding = (NR_MAC_SUBHEADER_FIXED *) &buf[ra->mac_pdu_length];
-      padding->R = 0;
-      padding->LCID = DL_SCH_LCID_PADDING;
-      for(int k = ra->mac_pdu_length+1; k<harq->tb_size; k++) {
-        buf[k] = 0;
-      }
-    }
-
-    T(T_GNB_MAC_DL_PDU_WITH_DATA, T_INT(nr_mac->Mod_id), T_INT(cell->nr_cellid), T_INT(UE->rnti),
-      T_INT(frameP), T_INT(slotP), T_INT(current_harq_pid), T_BUFFER(harq->transportBlock.buf, harq->tb_size));
-
-    // DL TX request
-    nfapi_nr_pdu_t *tx_req = &TX_req->pdu_list[TX_req->Number_of_PDUs];
-    tx_req->TLVs[0].tag = 0;
-    memcpy(tx_req->TLVs[0].value.direct, harq->transportBlock.buf, sizeof(uint8_t) * harq->tb_size);
-    tx_req->PDU_index = pduindex;
-#ifdef ENABLE_10_04
-    tx_req->cw_index = 0;
-#endif
-    tx_req->num_TLV = 1;
-    tx_req->TLVs[0].length =  harq->tb_size;
-    tx_req->PDU_length = compute_PDU_length(tx_req->num_TLV, tx_req->TLVs[0].length);
-    TX_req->SFN = frameP;
-    TX_req->Number_of_PDUs++;
-    TX_req->Slot = slotP;
-
-    // Mark the corresponding symbols and RBs as used
-    fill_pdcch_vrb_map(cell,
-                       &sched_ctrl->sched_pdcch,
-                       CCEIndex,
-                       aggregation_level,
-                       beam.idx);
-    for (int rb = 0; rb < rbSize; rb++) {
-      vrb_map[bwp_info.bwpStart + rb + rbStart] |= msg4_mask;
-    }
-
-    ra->ra_state = nrRA_WAIT_Msg4_MsgB_ACK;
-    LOG_I(NR_MAC,
-          "UE %04x Generate %s: feedback at %4d.%2d, payload %d bytes, next state nrRA_WAIT_Msg4_MsgB_ACK\n",
-          UE->rnti,
-          ra_type_str,
-          pucch->frame,
-          pucch->ul_slot,
-          harq->tb_size);
   }
+
+  const int n_slots_frame = cell->frame_structure.numb_slots_frame;
+  NR_beam_alloc_t beam = beam_allocation_procedure(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame);
+  if (beam.idx < 0)
+    return;
+
+  // get CCEindex, needed also for PUCCH and then later for PDCCH
+  int aggregation_level;
+  int CCEIndex = get_cce_index(cell, slotP, 0,
+                               &aggregation_level,
+                               beam.idx,
+                               ss,
+                               coreset,
+                               &sched_ctrl->sched_pdcch,
+                               0);
+
+  if (CCEIndex < 0) {
+    LOG_E(NR_MAC, "Cannot find free CCE for RA RNTI 0x%04x!\n", UE->rnti);
+    reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
+    return;
+  }
+
+  // Checking if the DCI allocation is feasible in current subframe
+  nfapi_nr_dl_tti_request_body_t *dl_req = &DL_req->dl_tti_request_body;
+  if (dl_req->nPDUs > NFAPI_NR_MAX_DL_TTI_PDUS - 2) {
+    LOG_I(NR_MAC, "UE %04x: %d.%d FAPI DL structure is full\n", UE->rnti, frameP, slotP);
+    reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
+    return;
+  }
+  int ssb_index = get_ssbidx_from_beam(cell, UE->UE_beam_index);
+  uint8_t time_domain_assignment = get_dl_tda(cell, slotP);
+  NR_Type0_PDCCH_CSS_config_t *type0_PDCCH_CSS_config = &cell->type0_PDCCH_CSS_config[ssb_index];
+  int mux_pattern = type0_PDCCH_CSS_config ? type0_PDCCH_CSS_config->type0_pdcch_ss_mux_pattern : 1;
+  NR_tda_info_t msg4_tda = get_dl_tda_info(dl_bwp,
+                                           ss->searchSpaceType->present,
+                                           time_domain_assignment,
+                                           scc->dmrs_TypeA_Position,
+                                           mux_pattern,
+                                           TYPE_TC_RNTI_,
+                                           coreset->controlResourceSetId,
+                                           false);
+  if (!msg4_tda.valid_tda) {
+    reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
+    return;
+  }
+
+  uint16_t pdu_length;
+  if(current_harq_pid >= 0) { // in case of retransmission
+    NR_UE_harq_t *harq = &sched_ctrl->harq_processes[current_harq_pid];
+    DevAssert(!harq->is_waiting);
+    pdu_length = harq->tb_size;
+  } else {
+    uint8_t subheader_len = (mac_sdu_length < 256) ? sizeof(NR_MAC_SUBHEADER_SHORT) : sizeof(NR_MAC_SUBHEADER_LONG);
+    pdu_length = mac_sdu_length + subheader_len + 13; // 13 is contention resolution length of msgB. It is divided into 3 parts:
+    // BI MAC subheader (1 Oct) + SuccessRAR MAC subheader (1 Oct) + SuccessRAR (11 Oct)
+  }
+
+  NR_pdsch_dmrs_t dmrs_info = get_dl_dmrs_params(scc, dl_bwp, &msg4_tda, 1);
+  bwp_info_t bwp_info = get_pdsch_bwp_start_size(cell, UE);
+  uint8_t mcsTableIdx = dl_bwp->mcsTableIdx;
+  uint8_t mcsIndex = 0;
+  uint8_t tb_scaling = 0;
+  uint32_t tb_size = 0;
+  int msg4_nr_rb = 0;
+  // increase PRBs until we get to BWPSize or TBS is bigger than MAC PDU size
+  do {
+    if(msg4_nr_rb < bwp_info.bwpSize)
+      msg4_nr_rb++;
+    else
+      mcsIndex++;
+    LOG_D(NR_MAC,"Calling nr_compute_tbs with N_PRB_DMRS %d, N_DMRS_SLOT %d\n",dmrs_info.N_PRB_DMRS,dmrs_info.N_DMRS_SLOT);
+    tb_size = nr_compute_tbs(nr_get_Qm_dl(mcsIndex, mcsTableIdx),
+                             nr_get_code_rate_dl(mcsIndex, mcsTableIdx),
+                             msg4_nr_rb,
+                             msg4_tda.nrOfSymbols,
+                             dmrs_info.N_PRB_DMRS * dmrs_info.N_DMRS_SLOT,
+                             0,
+                             tb_scaling,1) >> 3;
+  } while (tb_size < pdu_length && mcsIndex<=28);
+
+  AssertFatal(tb_size >= pdu_length, "Cannot allocate %s\n", ra_type_str);
+
+  int rbStart = 0;
+  int rbSize = 0;
+  const uint16_t msg4_mask = SL_to_bitmap(msg4_tda.startSymbolIndex, msg4_tda.nrOfSymbols);
+  uint16_t *vrb_map = cc->vrb_map[beam.idx];
+  if (!get_rb_alloc(msg4_nr_rb, msg4_nr_rb, bwp_info.bwpStart, bwp_info.bwpSize, vrb_map, msg4_mask, &rbStart, &rbSize)) {
+    LOG_E(NR_MAC, "Cannot find free vrb_map for RNTI %04x!\n", UE->rnti);
+    reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
+    return;
+  }
+
+  int r_pucch = nr_get_pucch_resource(coreset, UE->current_UL_BWP.pucch_Config, CCEIndex);
+  LOG_D(NR_MAC, "Msg4 r_pucch %d CCEIndex %d\n", r_pucch, CCEIndex);
+  int alloc = nr_acknack_scheduling(cell, UE, frameP, slotP, UE->UE_beam_index, r_pucch, 1);
+  if (alloc < 0) {
+    LOG_D(NR_MAC,"Couldn't find a pucch allocation for ack nack (msg4) in frame %d slot %d\n", frameP, slotP);
+    reset_beam_status(&cell->beam_info, frameP, slotP, UE->UE_beam_index, n_slots_frame, beam.new_beam);
+    return;
+  }
+
+  // HARQ management
+  if (current_harq_pid < 0) {
+    AssertFatal(sched_ctrl->available_dl_harq.head >= 0, "UE context not initialized: no HARQ processes found\n");
+    current_harq_pid = sched_ctrl->available_dl_harq.head;
+    id_list_pop_front(&sched_ctrl->available_dl_harq);
+  }
+
+  NR_UE_harq_t *harq = &sched_ctrl->harq_processes[current_harq_pid];
+  NR_sched_pucch_t *pucch = &sched_ctrl->sched_pucch[alloc];
+  DevAssert(!harq->is_waiting);
+  id_list_push_back(&sched_ctrl->feedback_dl_harq, current_harq_pid);
+  harq->feedback_slot = pucch->ul_slot;
+  harq->feedback_frame = pucch->frame;
+  harq->is_waiting = true;
+  ra->harq_pid = current_harq_pid;
+  UE->mac_stats.dl.rounds[harq->round]++;
+  harq->tb_size = tb_size;
+  uint8_t *buf = allocate_transportBlock_buffer(&harq->transportBlock, tb_size);
+  // Bytes to be transmitted
+  if (harq->round == 0) {
+    uint16_t mac_pdu_length = 0;
+    if (ra->ra_type == RA_4_STEP) {
+      // UE Contention Resolution Identity MAC CE
+      mac_pdu_length = nr_write_ce_dlsch_pdu(nr_mac, sched_ctrl, buf, 255, ra->cont_res_id);
+    } else if (ra->ra_type == RA_2_STEP) {
+      mac_pdu_length = nr_fill_successrar(sched_ctrl,
+                                          UE->rnti,
+                                          ra->cont_res_id,
+                                          pucch->resource_indicator,
+                                          pucch->timing_indicator,
+                                          buf,
+                                          mac_pdu_length);
+    } else {
+      AssertFatal(false, "RA type %d not implemented!\n", ra->ra_type);
+    }
+
+    uint8_t buffer[CCCH_SDU_SIZE];
+    uint8_t mac_subheader_len = sizeof(NR_MAC_SUBHEADER_SHORT);
+    // Get RLC data on the SRB (RRCSetup, RRCReestablishment)
+    mac_sdu_length = nr_mac_rlc_data_req(nr_mac->Mod_id, UE->rnti, true, lcid, CCCH_SDU_SIZE, (char *)buffer);
+
+    if (mac_sdu_length < 256) {
+      ((NR_MAC_SUBHEADER_SHORT *)&buf[mac_pdu_length])->R = 0;
+      ((NR_MAC_SUBHEADER_SHORT *)&buf[mac_pdu_length])->F = 0;
+      ((NR_MAC_SUBHEADER_SHORT *)&buf[mac_pdu_length])->LCID = lcid;
+      ((NR_MAC_SUBHEADER_SHORT *)&buf[mac_pdu_length])->L = mac_sdu_length;
+      ra->mac_pdu_length = mac_pdu_length + mac_sdu_length + sizeof(NR_MAC_SUBHEADER_SHORT);
+    } else {
+      mac_subheader_len = sizeof(NR_MAC_SUBHEADER_LONG);
+      ((NR_MAC_SUBHEADER_LONG *)&buf[mac_pdu_length])->R = 0;
+      ((NR_MAC_SUBHEADER_LONG *)&buf[mac_pdu_length])->F = 1;
+      ((NR_MAC_SUBHEADER_LONG *)&buf[mac_pdu_length])->LCID = lcid;
+      ((NR_MAC_SUBHEADER_LONG *)&buf[mac_pdu_length])->L = htons(mac_sdu_length);
+      ra->mac_pdu_length = mac_pdu_length + mac_sdu_length + sizeof(NR_MAC_SUBHEADER_LONG);
+    }
+    memcpy(&buf[mac_pdu_length + mac_subheader_len], buffer, mac_sdu_length);
+  }
+
+  rnti_t rnti = ra->ra_type == RA_4_STEP ? UE->rnti : ra->MsgB_rnti;
+  const nr_pdsch_AntennaPorts_t *p = &cell->radio_config.pdsch_AntennaPorts;
+  const int num_log_ports = p->N1 * p->N2 * p->XP;
+  NR_sched_pdsch_t sched_pdsch = {
+      .R = nr_get_code_rate_dl(mcsIndex, mcsTableIdx),
+      .Qm = nr_get_Qm_dl(mcsIndex, mcsTableIdx),
+      .mcs = mcsIndex,
+      .time_domain_allocation = time_domain_assignment,
+      .nrOfLayers = 1,
+      .dmrs_parms = dmrs_info,
+      .tda_info = msg4_tda,
+      .pm_index = 0,
+      .tb_size = tb_size,
+      .bwp_info = bwp_info,
+      .rbStart = rbStart,
+      .rbSize = rbSize,
+      .alloc_type = PDSCH_TYPE1,
+      .ant_port_idx = {.numSpatialStreamIndices = 1,
+                       .spatialStreamIndices[0] = cell->radio_config.spatial_stream_index[beam.idx * num_log_ports]}};
+
+  const int pduindex = cell->pdu_index++;
+  prepare_dl_pdus(cell,
+                  UE,
+                  &sched_pdsch,
+                  dl_req,
+                  pucch,
+                  TYPE_TC_RNTI_,
+                  aggregation_level,
+                  CCEIndex,
+                  current_harq_pid,
+                  rnti,
+                  harq->round,
+                  tb_scaling,
+                  pduindex);
+
+  // Add padding header and zero rest out if there is space left
+  if (ra->mac_pdu_length < harq->tb_size) {
+    NR_MAC_SUBHEADER_FIXED *padding = (NR_MAC_SUBHEADER_FIXED *) &buf[ra->mac_pdu_length];
+    padding->R = 0;
+    padding->LCID = DL_SCH_LCID_PADDING;
+    for(int k = ra->mac_pdu_length+1; k<harq->tb_size; k++) {
+      buf[k] = 0;
+    }
+  }
+
+  T(T_GNB_MAC_DL_PDU_WITH_DATA, T_INT(nr_mac->Mod_id), T_INT(cell->nr_cellid), T_INT(UE->rnti),
+    T_INT(frameP), T_INT(slotP), T_INT(current_harq_pid), T_BUFFER(harq->transportBlock.buf, harq->tb_size));
+
+  // DL TX request
+  nfapi_nr_pdu_t *tx_req = &TX_req->pdu_list[TX_req->Number_of_PDUs];
+  tx_req->TLVs[0].tag = 0;
+  memcpy(tx_req->TLVs[0].value.direct, harq->transportBlock.buf, sizeof(uint8_t) * harq->tb_size);
+  tx_req->PDU_index = pduindex;
+#ifdef ENABLE_10_04
+  tx_req->cw_index = 0;
+#endif
+  tx_req->num_TLV = 1;
+  tx_req->TLVs[0].length =  harq->tb_size;
+  tx_req->PDU_length = compute_PDU_length(tx_req->num_TLV, tx_req->TLVs[0].length);
+  TX_req->SFN = frameP;
+  TX_req->Number_of_PDUs++;
+  TX_req->Slot = slotP;
+
+  // Mark the corresponding symbols and RBs as used
+  fill_pdcch_vrb_map(cell, &sched_ctrl->sched_pdcch, CCEIndex, aggregation_level, beam.idx);
+  for (int rb = 0; rb < rbSize; rb++) {
+    vrb_map[bwp_info.bwpStart + rb + rbStart] |= msg4_mask;
+  }
+
+  ra->ra_state = nrRA_WAIT_Msg4_MsgB_ACK;
+  LOG_I(NR_MAC,
+        "UE %04x Generate %s: feedback at %4d.%2d, payload %d bytes, next state nrRA_WAIT_Msg4_MsgB_ACK\n",
+        UE->rnti,
+        ra_type_str,
+        pucch->frame,
+        pucch->ul_slot,
+        harq->tb_size);
 }
 
 bool nr_check_Msg4_MsgB_Ack(gNB_MAC_INST *nr_mac, nr_cell_sched_t *cell, frame_t frame, slot_t slot, NR_UE_info_t *UE, bool success)

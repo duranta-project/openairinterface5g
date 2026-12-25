@@ -215,7 +215,7 @@ void nr_dlsim_preprocessor(gNB_MAC_INST *nr_mac, nr_cell_sched_t *cell, post_pro
   /* the following might override the table that is mandated by RRC
    * configuration */
   current_BWP->mcsTableIdx = g_mcsTableIdx;
-  sched_pdsch.time_domain_allocation = get_dl_tda(nr_mac, cell, pp_pdsch->slot);
+  sched_pdsch.time_domain_allocation = get_dl_tda(cell, pp_pdsch->slot);
   AssertFatal(sched_pdsch.time_domain_allocation >= 0,"Unable to find PDSCH time domain allocation in list\n");
 
   sched_pdsch.tda_info = get_dl_tda_info(current_BWP,
