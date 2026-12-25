@@ -3573,8 +3573,8 @@ static void rrc_gNB_process_e1_bearer_context_setup_resp(e1ap_bearer_setup_resp_
     }
   }
 
-  // If HO Preparation Info is stored, N2 handover is ongoing
-  if (UE->ho_context) {
+  // On the target of an N2 or Xn handover, the bearer setup is part of the handover preparation
+  if (UE->ho_context && UE->ho_context->target && UE->ho_context->target->ho_trigger) {
     LOG_I(NR_RRC, "Received Bearer Context Setup Response for UE %d with valid HO Context\n", UE->rrc_ue_id);
     UE->ho_context->target->ho_trigger(rrc, UE);
     return;
