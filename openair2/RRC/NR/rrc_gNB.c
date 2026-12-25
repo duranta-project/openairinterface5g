@@ -1246,10 +1246,10 @@ static void cuup_notify_reestablishment(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue_p)
  * This function implements the gNB side of the RRC Connection Re-establishment procedure
  * as specified in 3GPP TS 38.331 clause 5.3.7.4.
  * @param ue_context_pP UE context pointer
- * @param old_rnti Previous RNTI of the UE before re-establishment
+ * @param old_gNB_DU_ue_id gNB-DU UE ID of the UE before re-establishment
  * @param du DU container containing cell information for key derivation */
 static void rrc_gNB_generate_RRCReestablishment(rrc_gNB_ue_context_t *ue_context_pP,
-                                                const rnti_t old_rnti,
+                                                uint32_t old_gNB_DU_ue_id,
                                                 const nr_rrc_cell_container_t *cell)
 {
   module_id_t module_id = 0;
@@ -1306,7 +1306,6 @@ static void rrc_gNB_generate_RRCReestablishment(rrc_gNB_ue_context_t *ue_context
   /* F1AP DL RRC Message Transfer */
   f1_ue_data_t ue_data = cu_get_f1_ue_data(ue_p->rrc_ue_id);
   RETURN_IF_INVALID_ASSOC_ID(ue_data.du_assoc_id);
-  uint32_t old_gNB_DU_ue_id = old_rnti;
   f1ap_dl_rrc_message_t dl_rrc = {.gNB_CU_ue_id = ue_p->rrc_ue_id,
                                   .gNB_DU_ue_id = ue_data.secondary_ue,
                                   .srb_id = DL_SCH_LCID_DCCH,
@@ -1669,11 +1668,9 @@ static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
   nr_ho_source_cu_t *source_ctx = UE->ho_context ? UE->ho_context->source : NULL;
   DevAssert(!source_ctx || source_ctx->cell != NULL);
   const nr_rrc_cell_container_t *source_cell = source_ctx ? source_ctx->cell : NULL;
-  bool ho_reestab_on_source = source_cell && current_cell->info.cell_id == source_cell->info.cell_id;
 
-  if (ho_reestab_on_source) {
-    /* the UE came back on the source DU while doing handover, release at
-     * target DU and and update the association to the initial DU one */
+  if (source_ctx) {
+    /* re-establishment while doing handover: release at target DU and go back to the source DU association */
     LOG_W(NR_RRC, "handover for UE %d/RNTI %04x failed, rollback to original cell\n", UE->rrc_ue_id, UE->rnti);
 
     // find the transaction of handover (the corresponding reconfig) and abort it
@@ -1683,71 +1680,65 @@ static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
     }
 
     source_ctx->ho_cancel(rrc, UE, HO_CAUSE_RADIO_INTERFACE_FAILURE);
-    f1u_dl_gtp_rollback(UE);
+    if (UE->ho_context->target) {
+      /* F1 handover: restore the source DU state saved at handover preparation */
+      f1u_dl_gtp_rollback(UE);
 
-    /* we need the original CellGroupConfig */
-    store_cgc(UE, &source_ctx->old_cgc);
+      /* we need the original CellGroupConfig */
+      store_cgc(UE, &source_ctx->old_cgc);
 
-    /* update to old DU assoc id -- RNTI + secondary DU UE ID further below */
-    ue_data.du_assoc_id = source_cell->assoc_id;
-    bool success = cu_update_f1_ue_data(UE->rrc_ue_id, &ue_data);
-    DevAssert(success);
-    nr_rrc_finalize_ho(UE);
-  } else if (physCellId != current_cell->info.pci) {
-    /* Check if this is a different DU scenario or "too fast movement" scenario */
-    if (assoc_id != ue_data.du_assoc_id) {
-      /* Different DU scenario - physCellId differs because UE is re-establishing on a different DU.
-       * Re-establishment is allowed, UE Context Setup will be triggered at RRCReestablishmentComplete. */
-      // Store original du_assoc_id and du_ue_id for immediate release
-      const sctp_assoc_t old_du_assoc_id = ue_data.du_assoc_id;
-      const uint32_t old_du_ue_id = ue_data.secondary_ue;
-      LOG_I(NR_RRC,
-            "UE %d: Re-establishment on different DU (physCellId %ld from old cell != %d from new DU, du_assoc_id %d -> %d) releasing UE on old DU\n",
-            UE->rrc_ue_id,
-            physCellId,
-            current_cell->info.pci,
-            ue_data.du_assoc_id,
-            assoc_id);
-
-      // Update to new DU
-      ue_data.du_assoc_id = assoc_id;
-
-      /* Release old DU context immediately per 3GPP TS 38.473 §8.3.3.2:
-       * "Interactions with UE Context Setup procedure:
-       * The UE Context Release procedure may be performed before the UE Context Setup
-       * procedure to release an existing UE-associated logical F1-connection and related
-       * resources in the gNB-DU" */
-      DevAssert(old_du_ue_id != 0);
-      RETURN_IF_INVALID_ASSOC_ID(old_du_assoc_id);
-      f1ap_ue_context_rel_cmd_t cmd = {
-          .gNB_CU_ue_id = UE->rrc_ue_id,
-          .gNB_DU_ue_id = old_du_ue_id,
-          .cause = F1AP_CAUSE_RADIO_NETWORK,
-          .cause_value = F1AP_CauseRadioNetwork_normal_release,
-      };
-      rrc->mac_rrc.ue_context_release_command(old_du_assoc_id, &cmd);
-      LOG_I(NR_RRC,
-            "UE %d: Re-establishment on different DU - releasing old DU immediately (assoc_id %d, DU UE ID %u)\n",
-            UE->rrc_ue_id,
-            old_du_assoc_id,
-            old_du_ue_id);
-
-      // on a new DU: we will have to send f1_ue_context again
-      UE->f1_ue_context_active = false;
-
-      // Update f1_ue_data after release
+      /* update to old DU assoc id and DU UE ID (sent as old gNB-DU UE ID) -- RNTI + new DU UE ID further below */
+      ue_data.du_assoc_id = source_cell->assoc_id;
+      ue_data.secondary_ue = source_ctx->du_ue_id;
       bool success = cu_update_f1_ue_data(UE->rrc_ue_id, &ue_data);
       DevAssert(success);
-    } else {
-      /* Same DU but different physCellId - "too fast movement" scenario:
-       * UE was moving from previous cell so quickly that RRCReestablishment for previous cell was received in this cell */
-      LOG_I(NR_RRC,
-            "RRC Reestablishment Request from different physCellId (%ld) than current physCellId (%d), fallback to RRC setup\n",
-            physCellId,
-            current_cell->info.pci);
-      ngap_cause = NGAP_CAUSE_RADIO_NETWORK_RELEASE_DUE_TO_NGRAN_GENERATED_REASON;
-      goto fallback_rrc_setup;
     }
+    nr_rrc_finalize_ho(UE);
+  }
+
+  if (ue_data.du_assoc_id != assoc_id) {
+    /* Different DU scenario - physCellId differs because UE is re-establishing on a different DU.
+     * Re-establishment is allowed, UE Context Setup will be triggered at RRCReestablishmentComplete. */
+    // Store original du_assoc_id and du_ue_id for immediate release
+    const sctp_assoc_t old_du_assoc_id = ue_data.du_assoc_id;
+    const uint32_t old_du_ue_id = ue_data.secondary_ue;
+    LOG_I(NR_RRC,
+          "UE %d: Re-establishment on different DU (physCellId %ld from old cell != %d from new DU, du_assoc_id %d -> %d) releasing UE on old DU\n",
+          UE->rrc_ue_id,
+          physCellId,
+          current_cell->info.pci,
+          ue_data.du_assoc_id,
+          assoc_id);
+
+    // Update to new DU
+    ue_data.du_assoc_id = assoc_id;
+
+    /* Release old DU context immediately per 3GPP TS 38.473 §8.3.3.2:
+     * "Interactions with UE Context Setup procedure:
+     * The UE Context Release procedure may be performed before the UE Context Setup
+     * procedure to release an existing UE-associated logical F1-connection and related
+     * resources in the gNB-DU" */
+    DevAssert(old_du_ue_id != 0);
+    RETURN_IF_INVALID_ASSOC_ID(old_du_assoc_id);
+    f1ap_ue_context_rel_cmd_t cmd = {
+        .gNB_CU_ue_id = UE->rrc_ue_id,
+        .gNB_DU_ue_id = old_du_ue_id,
+        .cause = F1AP_CAUSE_RADIO_NETWORK,
+        .cause_value = F1AP_CauseRadioNetwork_normal_release,
+    };
+    rrc->mac_rrc.ue_context_release_command(old_du_assoc_id, &cmd);
+    LOG_I(NR_RRC,
+          "UE %d: Re-establishment on different DU - releasing old DU immediately (assoc_id %d, DU UE ID %u)\n",
+          UE->rrc_ue_id,
+          old_du_assoc_id,
+          old_du_ue_id);
+
+    // on a new DU: we will have to send f1_ue_context again
+    UE->f1_ue_context_active = false;
+
+    // Update f1_ue_data after release
+    bool success = cu_update_f1_ue_data(UE->rrc_ue_id, &ue_data);
+    DevAssert(success);
   }
 
   /* TODO: start timer in ITTI and drop UE if it does not come back */
@@ -1756,14 +1747,21 @@ static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
   UE->rnti = msg->crnti;
 
   /* Update PCell in serving_cells array */
-  // use current_cell (where the request arrived), not the previous cell
   DevAssert(current_cell->info.cell_id == msg->nr_cellid);
+  if (UE->f1_ue_context_active && rrc_get_pcell_for_ue(rrc, UE) != current_cell) {
+    // built for the previous PCell; on another DU, the UE Context Setup at RRCReestablishmentComplete rebuilds it
+    free_MeasConfig(UE->measConfig);
+    reset_all_measurement_ids(UE);
+    UE->measConfig = nr_rrc_get_measconfig(rrc, current_cell->info.cell_id, UE);
+  }
   added = rrc_update_ue_pcell(UE, current_cell);
   if (added == NULL) {
     LOG_E(NR_RRC, "Reestablishment: failed to add PCell (cell %ld)\n", current_cell->info.cell_id);
     return;
   }
 
+  // update to use new gNB-DU UE ID, retain old for DL RRC transfer
+  uint32_t old_gNB_DU_ue_id = ue_data.secondary_ue;
   ue_data.secondary_ue = msg->gNB_DU_ue_id;
   bool success = cu_update_f1_ue_data(UE->rrc_ue_id, &ue_data);
   DevAssert(success);
@@ -1774,7 +1772,7 @@ static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
       UE->xids[xid] = RRC_ACTION_NONE;
     }
   }
-  rrc_gNB_generate_RRCReestablishment(ue_context_p, old_rnti, current_cell);
+  rrc_gNB_generate_RRCReestablishment(ue_context_p, old_gNB_DU_ue_id, current_cell);
   return;
 
 fallback_rrc_setup:

@@ -2339,7 +2339,7 @@ NR_UE_info_t **get_periodic_ue(periodic_ue_sched_t *p, int ul_idx, int index)
   return &p->list[ul_idx * p->max_ue_per_slot + index];
 }
 
-static void reset_periodic_info(const NR_UE_info_t *UE, periodic_ue_sched_t *periodic_config, int ue_periodic_offset)
+void reset_periodic_info(const NR_UE_info_t *UE, periodic_ue_sched_t *periodic_config, int ue_periodic_offset)
 {
   if (periodic_config->list && ue_periodic_offset >= 0) {
     for (int i = 0; i < periodic_config->max_ue_per_slot; i++) {
@@ -2941,6 +2941,16 @@ static void gnb_rlf_handler(int rnti)
     // if the UE does not come back, will eventually trigger UE context release request
     nr_mac_trigger_link_failure(UE);
   }
+}
+
+/** @brief Drop the UE state that refers to its PCell: beam measurements, SRS channel, pending beam/BWP switch and BWP restore */
+void nr_mac_reset_cell_state(NR_UE_info_t *UE)
+{
+  for (int i = 0; i < MAX_NUM_OF_SSB; i++)
+    UE->beam_rsrp[i] = UE->beam_sinr[i] = INT16_MIN;
+  nr_srs_channel_free(&UE->srs_channel);
+  UE->cm_info.trigger_info = NO_TRIGGER;
+  UE->pending_bwp_restore = false;
 }
 
 /* @brief returns a new UE allocated instance.

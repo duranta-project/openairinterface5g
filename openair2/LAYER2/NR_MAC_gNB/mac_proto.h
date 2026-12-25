@@ -33,6 +33,7 @@ int get_full_dl_slots_per_period(const frame_structure_t *fs);
 int get_ul_slot_offset(const frame_structure_t *fs, int idx, bool count_mixed);
 int get_ul_period_idx_from_abs_slot(const frame_structure_t *fs, int slot, bool count_mixed, int max_period);
 NR_UE_info_t **get_periodic_ue(periodic_ue_sched_t *p, int ul_idx, int index);
+void reset_periodic_info(const NR_UE_info_t *UE, periodic_ue_sched_t *periodic_config, int ue_periodic_offset);
 gNB_MAC_INST *mac_top_init_gNB(ngran_node_t node_type, const nr_rlc_configuration_t *default_rlc_config);
 void mac_top_destroy_gNB(gNB_MAC_INST *mac);
 void nr_mac_send_f1_setup_req(void);
@@ -298,6 +299,7 @@ void configure_UE_BWP(nr_cell_sched_t *cell,
 
 /* functions for creating/deleting UE data */
 NR_UE_info_t *get_new_nr_ue_inst(uid_allocator_t *uia, rnti_t rnti, NR_CellGroupConfig_t *CellGroup, nr_cell_sched_t *cell);
+void nr_mac_reset_cell_state(NR_UE_info_t *UE);
 void release_nr_ue_inst(uid_allocator_t *uia, NR_UE_info_t *UE);
 void delete_nr_ue_data(void *UE); /* void * so can pass into collections */
 
