@@ -148,10 +148,13 @@ static void rx_rf(RU_t *ru, int *frame, int *slot)
   openair0_timestamp_t ts;
   unsigned int rxs;
   rxs = ru->rfdevice.trx_read_func(&ru->rfdevice, &ts, rxp, samples_per_slot, nb);
-  proc->timestamp_rx = ts-ru->ts_offset;
-
-  if (rxs != samples_per_slot)
+  if (rxs != samples_per_slot) {
     LOG_E(PHY, "rx_rf: Asked for %d samples, got %d from USRP\n", samples_per_slot, rxs);
+    // Without a complete first slot there is no reliable starting frame and slot.
+    if (proc->first_rx)
+      exit(EXIT_FAILURE);
+  }
+  proc->timestamp_rx = ts - ru->ts_offset;
 
   if (proc->first_rx != 1) {
     uint32_t samples_per_slot_prev = get_samples_per_slot((*slot - 1) % fp->slots_per_frame, fp);
@@ -216,8 +219,10 @@ static void rx_rf(RU_t *ru, int *frame, int *slot)
 
       // Read and discard the samples in the first_rx to align to the slot boundary
       rxs = ru->rfdevice.trx_read_func(&ru->rfdevice, &ts, rxp, samples_to_slot_boundary, nb);
-      if (rxs != samples_to_slot_boundary)
+      if (rxs != samples_to_slot_boundary) {
         LOG_E(PHY, "rx_rf: Asked for %ld samples, got %d from USRP\n", samples_to_slot_boundary, rxs);
+        exit(EXIT_FAILURE);
+      }
 
       proc->timestamp_rx += samples_to_slot_boundary;
       if (*slot + 1 >= fp->slots_per_frame)
