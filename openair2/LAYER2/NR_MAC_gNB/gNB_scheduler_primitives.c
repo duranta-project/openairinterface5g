@@ -4176,11 +4176,11 @@ bool nr_mac_request_release_ue(const gNB_MAC_INST *nrmac, NR_UE_info_t *UE)
   nrmac->mac_rrc.ue_context_release_request(&request);
 
   NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
-  if (!sched_ctrl->link_failure) {
-    // link_failure encodes also the time for automatic release when CU doesn't answer
+  const int grace = LINK_FAILURE_REQ_GRACE << UE->current_UL_BWP.scs;
+  if (!sched_ctrl->link_failure || sched_ctrl->link_failure_timer > grace) {
+    // A final Msg4 NACK may have started the link failure timer. Do not request release again when it reaches grace.
     sched_ctrl->link_failure = true;
-    // avoid double release send by reducing the timer by 1
-    sched_ctrl->link_failure_timer = (LINK_FAILURE_REQ_GRACE << UE->current_UL_BWP.scs) - 1;
+    sched_ctrl->link_failure_timer = grace - 1;
   }
   return true;
 }

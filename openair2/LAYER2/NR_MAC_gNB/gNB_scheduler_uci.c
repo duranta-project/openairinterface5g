@@ -1402,7 +1402,7 @@ void handle_nr_uci_pucch_0_1(gNB_MAC_INST *nrmac,
   bool is_ra = false;
   if (!UE) {
     UE = find_ra_ue(&nrmac->UE_info, uci_01->rnti);
-    if (UE)
+    if (UE && UE->pcell == cell)
       is_ra = true;
     else {
       LOG_E(NR_MAC, "Unknown RNTI %04x in PUCCH UCI\n", uci_01->rnti);
@@ -1410,6 +1410,9 @@ void handle_nr_uci_pucch_0_1(gNB_MAC_INST *nrmac,
     }
   }
   NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
+  // A late Msg4 ACK must not reconnect a UE after the gNB has ended the access attempt.
+  if (is_ra && UE->ra->ra_state != nrRA_WAIT_Msg4_MsgB_ACK)
+    return;
   if (((uci_01->pduBitmap >> 1) & 0x01)) {
     // iterate over received harq bits
     for (int harq_bit = 0; harq_bit < uci_01->harq.num_harq; harq_bit++) {

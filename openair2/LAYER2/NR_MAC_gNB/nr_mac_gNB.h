@@ -83,10 +83,11 @@ typedef enum {
   nrRA_Msg4,
   nrRA_MsgB,
   nrRA_WAIT_Msg4_MsgB_ACK,
+  nrRA_WAIT_RELEASE,
 } RA_gNB_state_t;
 
 static const char *const nrra_text[] =
-    {"IDLE", "Msg2", "WAIT_MsgA_PUSCH", "WAIT_Msg3", "Msg3_retransmission", "Msg4", "MsgB", "WAIT_Msg4_MsgB_ACK"};
+    {"IDLE", "Msg2", "WAIT_MsgA_PUSCH", "WAIT_Msg3", "Msg3_retransmission", "Msg4", "MsgB", "WAIT_Msg4_MsgB_ACK", "WAIT_RELEASE"};
 
 typedef enum nr_periodic_channel_e {
   CSI_RS,
