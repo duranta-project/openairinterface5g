@@ -2091,8 +2091,35 @@ void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
   free_byte_array(msg);
 }
 
+/* follow initial connection setup: if initial PDU sessions received, set them
+ * up, else forward the received NAS message */
+void rrc_gNB_handle_initial_pdu_sess_forward_nas(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
+{
+  if (UE->n_initial_pdu > 0) {
+    /* there were PDU sessions with the NG UE Context setup, but we had to set
+     * up security and request capabilities, so trigger PDU sessions now. The
+     * UE NAS message will be forwarded in the corresponding reconfiguration,
+     * the Initial context setup response after reconfiguration complete. */
+    if (!is_cuup_associated(rrc)) {
+      LOG_W(NR_RRC, "Failed to setup bearers for UE %d: send Initial Context Setup Response\n", UE->rrc_ue_id);
+      rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
+      rrc_forward_ue_nas_message(rrc, UE);
+      return;
+    }
+    // Add to UE context lists
+    nr_rrc_add_bearers(rrc, UE, UE->n_initial_pdu, UE->initial_pdus);
+    // Trigger bearer setup
+    trigger_bearer_setup(rrc, UE, UE->ambr.dl_br);
+  } else {
+    rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
+    rrc_forward_ue_nas_message(rrc, UE);
+  }
+}
+
 static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const NR_UECapabilityInformation_t *ue_cap_info)
 {
+  /* TODO what if no AS security? */
+
   int xid = ue_cap_info->rrc_TransactionIdentifier;
   rrc_action_t a = UE->xids[xid];
   UE->xids[xid] = RRC_ACTION_NONE;
@@ -2205,25 +2232,7 @@ static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, 
 
   rrc_gNB_send_NGAP_UE_CAPABILITIES_IND(rrc, UE, ue_cap_info);
 
-  if (UE->n_initial_pdu > 0) {
-    /* there were PDU sessions with the NG UE Context setup, but we had to set
-     * up security and request capabilities, so trigger PDU sessions now. The
-     * UE NAS message will be forwarded in the corresponding reconfiguration,
-     * the Initial context setup response after reconfiguration complete. */
-    if (!is_cuup_associated(rrc)) {
-      LOG_W(NR_RRC, "Failed to setup bearers for UE %d: send Initial Context Setup Response\n", UE->rrc_ue_id);
-      rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
-      rrc_forward_ue_nas_message(rrc, UE);
-      return;
-    }
-    // Add to UE context lists
-    nr_rrc_add_bearers(rrc, UE, UE->n_initial_pdu, UE->initial_pdus);
-    // Trigger bearer setup
-    trigger_bearer_setup(rrc, UE, UE->ambr.dl_br);
-  } else {
-    rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
-    rrc_forward_ue_nas_message(rrc, UE);
-  }
+  rrc_gNB_handle_initial_pdu_sess_forward_nas(rrc, UE);
 
   return;
 }
@@ -2405,6 +2414,20 @@ static void rrc_gNB_generate_UECapabilityEnquiry(gNB_RRC_INST *rrc, gNB_RRC_UE_t
   nr_rrc_transfer_protected_rrc_message(rrc, ue, DL_SCH_LCID_DCCH, msg_id, buffer, size);
 }
 
+static bool validate_gnb_cu_du_ue_id(uint32_t cu_ue_id, uint32_t du_ue_id)
+{
+  if (!cu_exists_f1_ue_data(cu_ue_id)) {
+    LOG_E(NR_RRC, "unexpected/unknown CU UE ID %u received\n", cu_ue_id);
+    return false;
+  }
+  f1_ue_data_t ued = cu_get_f1_ue_data(cu_ue_id);
+  if (ued.secondary_ue != du_ue_id) {
+    LOG_E(NR_RRC, "unexpected DU UE ID: received %u, expected %u\n", du_ue_id, ued.secondary_ue);
+    return false;
+  }
+  return true;
+}
+
 static int rrc_gNB_decode_dcch(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *msg)
 {
   /* we look up by CU UE ID! Do NOT change back to RNTI! */
@@ -2484,30 +2507,11 @@ static int rrc_gNB_decode_dcch(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *m
         nr_rrc_pdcp_config_security(UE, true);
         UE->as_security_active = true;
 
-        /* trigger UE capability enquiry if we don't have them yet */
-        if (UE->ue_cap_buffer.len == 0) {
-          rrc_gNB_generate_UECapabilityEnquiry(rrc, UE);
-          /* else blocks are executed after receiving UE capability info */
-        } else if (UE->n_initial_pdu > 0) {
-          /* there were PDU sessions with the NG UE Context setup, but we had
-           * to set up security, so trigger PDU sessions now. The UE NAS
-           * message will be forwarded in the corresponding reconfiguration,
-           * the Initial context setup response after reconfiguration complete. */
-          if (!is_cuup_associated(rrc)) {
-            LOG_W(NR_RRC, "Failed to setup bearers for UE %d: send Initial Context Setup Response\n", UE->rrc_ue_id);
-            rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
-            rrc_forward_ue_nas_message(rrc, UE);
-            return -1;
-          }
-          // Add to UE context lists
-          nr_rrc_add_bearers(rrc, UE, UE->n_initial_pdu, UE->initial_pdus);
-          // Trigger bearer setup
-          trigger_bearer_setup(rrc, UE, UE->ambr.dl_br);
-        } else {
-          /* we already have capabilities, and no PDU sessions to setup, ack
-           * this UE */
-          rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
-          rrc_forward_ue_nas_message(rrc, UE);
+        if (UE->ue_cap_buffer.len > 0) {
+          // if we have UE capabilities, this means we did not request them. In
+          // that case, continue connection setup, else UE capabilities
+          // reception will trigger this
+          rrc_gNB_handle_initial_pdu_sess_forward_nas(rrc, UE);
         }
         break;
       }
@@ -3825,6 +3829,27 @@ static void srb_max_count_reached(gNB_RRC_INST *rrc, const nr_rrc_pdcp_srb_max_c
   trigger_intra_cell_handover_for_pdcp_count_wrap(rrc, UE);
 }
 
+static void rrc_gNB_process_raw_pdcp(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *msg)
+{
+  if (!validate_gnb_cu_du_ue_id(msg->gNB_CU_ue_id, msg->gNB_DU_ue_id))
+    return;
+
+  nr_pdcp_sdu_t *sdu = nr_pdcp_srb_recv_pdu(msg->gNB_CU_ue_id, msg->srb_id, msg->rrc_container, msg->rrc_container_length);
+  while (sdu != NULL) {
+    nr_pdcp_sdu_t *next = sdu->next;
+    f1ap_ul_rrc_message_t tmp = {
+      .gNB_CU_ue_id = msg->gNB_CU_ue_id,
+      .gNB_DU_ue_id = msg->gNB_DU_ue_id,
+      .srb_id = msg->srb_id,
+      .rrc_container = (uint8_t *)sdu->buffer,
+      .rrc_container_length = sdu->size
+    };
+    (void)rrc_gNB_decode_dcch(rrc, &tmp);
+    nr_pdcp_free_sdu(sdu);
+    sdu = next;
+  }
+}
+
 static void print_meas_result_quantity(FILE *f, const NR_MeasQuantityResults_t *mqr)
 {
   fprintf(f, "      resultSSB:");
@@ -4021,7 +4046,7 @@ void *rrc_gnb_task(void *args_p)
       /* Messages from PDCP */
       /* From DU -> CU */
       case F1AP_UL_RRC_MESSAGE:
-        rrc_gNB_decode_dcch(RC.nrrrc[instance], &F1AP_UL_RRC_MESSAGE(msg_p));
+        rrc_gNB_process_raw_pdcp(RC.nrrrc[instance], &F1AP_UL_RRC_MESSAGE(msg_p));
         free_ul_rrc_message_transfer(&F1AP_UL_RRC_MESSAGE(msg_p));
         break;
 
@@ -4303,6 +4328,16 @@ void rrc_gNB_generate_SecurityModeCommand(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue_p)
 
   const uint32_t msg_id = NR_DL_DCCH_MessageType__c1_PR_securityModeCommand;
   nr_rrc_transfer_protected_rrc_message(rrc, ue_p, DL_SCH_LCID_DCCH, msg_id, buffer, size);
+
+  // if we don't have UE capabilities yet, request them
+  if (ue_p->ue_cap_buffer.len == 0) {
+    // this is what commercial gNBs seem to ds: send security mode command + UE cap
+    // enq together, where the second is encrypted. This saves time
+    nr_rrc_pdcp_config_security(ue_p, true);
+    rrc_gNB_generate_UECapabilityEnquiry(rrc, ue_p);
+    // disable ciphering for reception of security mode command
+    nr_rrc_pdcp_config_security(ue_p, false);
+  }
 }
 
 //-----------------------------------------------------------------------------

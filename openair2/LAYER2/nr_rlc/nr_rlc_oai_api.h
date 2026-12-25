@@ -51,7 +51,7 @@ tbs_size_t nr_mac_rlc_data_req(const module_id_t  module_idP,
                                const logical_chan_id_t channel_idP,
                                const tb_size_t tb_sizeP,
                                char *buffer_pP);
-int nr_rlc_data_req(const protocol_ctxt_t *const ctxt_pP,
+int nr_rlc_data_req(int ue_id,
                     const srb_flag_t srb_flagP,
                     const rb_id_t rb_idP,
                     const mui_t muiP,
