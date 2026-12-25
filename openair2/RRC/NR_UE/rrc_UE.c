@@ -405,14 +405,17 @@ static void nr_rrc_configure_default_SI(NR_UE_RRC_SI_INFO *SI_info,
                                         NR_SI_SchedulingInfo_t *si_SchedulingInfo,
                                         NR_SI_SchedulingInfo_v1700_t *si_SchedulingInfo_v1700)
 {
-  for (int i = 0; i < MAX_SI_GROUPS; i++)
+  for (int i = 0; i < MAX_SI_GROUPS; i++) {
     SI_info->default_otherSI_map[i] = 0;
+    SI_info->otherSI_broadcast[i] = false;
+  }
   int nb_groups = 0;
   if (si_SchedulingInfo) {
     nb_groups = si_SchedulingInfo->schedulingInfoList.list.count;
     AssertFatal(nb_groups <= MAX_SI_GROUPS, "Exceeding max number of SI groups configured\n");
     for (int i = 0; i < nb_groups; i++) {
       NR_SchedulingInfo_t *schedulingInfo = si_SchedulingInfo->schedulingInfoList.list.array[i];
+      SI_info->otherSI_broadcast[i] = schedulingInfo->si_BroadcastStatus == NR_SchedulingInfo__si_BroadcastStatus_broadcasting;
       for (int j = 0; j < schedulingInfo->sib_MappingInfo.list.count; j++) {
         NR_SIB_TypeInfo_t *sib_Type = schedulingInfo->sib_MappingInfo.list.array[j];
         SI_info->default_otherSI_map[i] |= 1 << sib_Type->type;
@@ -426,6 +429,8 @@ static void nr_rrc_configure_default_SI(NR_UE_RRC_SI_INFO *SI_info,
     AssertFatal(nb_groups <= MAX_SI_GROUPS, "Exceeding max number of SI groups configured\n");
     for (int i = 0; i < si_SchedulingInfo_v1700->schedulingInfoList2_r17.list.count; i++) {
       NR_SchedulingInfo2_r17_t *schedulingInfo2 = si_SchedulingInfo_v1700->schedulingInfoList2_r17.list.array[i];
+      SI_info->otherSI_broadcast[start_idx + i] =
+          schedulingInfo2->si_BroadcastStatus_r17 == NR_SchedulingInfo2_r17__si_BroadcastStatus_r17_broadcasting;
       for (int j = 0; j < schedulingInfo2->sib_MappingInfo_r17.list.count; j++) {
         NR_SIB_TypeInfo_v1700_t *sib_TypeInfo_v1700 = schedulingInfo2->sib_MappingInfo_r17.list.array[j];
         if (sib_TypeInfo_v1700->sibType_r17.present == NR_SIB_TypeInfo_v1700__sibType_r17_PR_type1_r17) {
@@ -559,6 +564,8 @@ static bool nr_rrc_process_sib1(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *SI_inf
   SI_info->si_windowlength = (sib1->si_SchedulingInfo) ? sib1->si_SchedulingInfo->si_WindowLength : 0;
   // configure default SI
   nr_rrc_configure_default_SI(SI_info, sib1->si_SchedulingInfo, si_SchedInfo_v1700);
+  // MAC clears the previous requests when it installs this schedule.
+  SI_info->sib_pending = 0;
   rrc->is_NTN_UE = verify_NTN_access(SI_info, sib1_v1700);
   if (rrc->is_NTN_UE)
     get_sib19_schedinfo(SI_info, si_SchedInfo_v1700);
@@ -2131,33 +2138,38 @@ bool check_si_validity_r17(NR_UE_RRC_SI_INFO_r17 *SI_info, int si_type)
   return true;
 }
 
+// TS 38.331 5.2.2.4.2: acquire each broadcast SI message containing a SIB without a valid stored copy.
 static int check_si_status(NR_UE_RRC_SI_INFO *SI_info)
 {
-  // schedule reception of SIB1 if RRC doesn't have it
   if (!SI_info->sib1_validity)
-    return 1;
-  else {
-    for (int j = 0; j < MAX_SI_GROUPS; j++) {
-      if (!SI_info->default_otherSI_map[j])
+    return NR_SCHED_SIB1;
+  int get_sib = 0;
+  for (int j = 0; j < MAX_SI_GROUPS; j++) {
+    // On-demand SI acquisition is not supported.
+    if (!SI_info->default_otherSI_map[j] || !SI_info->otherSI_broadcast[j])
+      continue;
+    for (int i = 2; i < 22; i++) {
+      if (!((SI_info->default_otherSI_map[j] >> (i - 2)) & 0x01))
         continue;
-      // Check if RRC has configured default SI
-      // TODO can be used for on demand SI when (if) implemented
-      for (int i = 2; i < 22; i++) {
-        if (!((SI_info->default_otherSI_map[j] >> (i - 2)) & 0x01))
-          continue;
-        // if RRC has no valid version of one of the default configured SI
-        // Then schedule reception of otherSI
-        if (i < 15) {
-          if (!check_si_validity(SI_info, i - 2))
-            return 2 + j;
-        } else {
-          if (!check_si_validity_r17(&SI_info->SInfo_r17, i - 15))
-            return 2 + j;
-        }
+      const bool valid = i < 15 ? check_si_validity(SI_info, i - 2) : check_si_validity_r17(&SI_info->SInfo_r17, i - 15);
+      if (!valid) {
+        get_sib |= NR_SCHED_OTHER_SI(j);
+        break;
       }
     }
   }
-  return 0;
+  return get_sib;
+}
+
+static void request_si(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *SI_info, int get_sib)
+{
+  if (get_sib == SI_info->sib_pending)
+    return;
+
+  SI_info->sib_pending = get_sib;
+  nr_mac_rrc_message_t msg = {.payload_type = NR_MAC_RRC_SCHED_SIB};
+  msg.payload.sched_sib.get_sib = get_sib;
+  nr_rrc_send_msg_to_mac(rrc, &msg);
 }
 
 /*brief decode BCCH-BCH (MIB) message*/
@@ -2206,7 +2218,7 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
     // stored SIB1 is not valid for another cell
     if (cell_changed) {
       SI_info->sib1_validity = false;
-      SI_info->sib_pending = false;
+      SI_info->sib_pending = 0;
     }
 
     // apply the default MAC Cell Group configuration
@@ -2217,15 +2229,6 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
   }
 
   bool barred = rrc->access_barred || bcch_message->message.choice.mib->cellBarred == NR_MIB__cellBarred_barred;
-  int get_sib = 0;
-  if (IS_SA_MODE(get_softmodem_params())
-      && !SI_info->sib_pending
-      && bcch_message->message.present == NR_BCCH_BCH_MessageType_PR_mib
-      && !barred
-      && rrc->nrRrcState != RRC_STATE_DETACH_NR) {
-    // to schedule MAC to get SI if required
-    get_sib = check_si_status(SI_info);
-  }
   if (bcch_message->message.present == NR_BCCH_BCH_MessageType_PR_mib) {
     nr_mac_rrc_message_t rrc_msg = {0};
     rrc_msg.payload_type = NR_MAC_RRC_CONFIG_MIB;
@@ -2233,13 +2236,10 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
     config_mib->bcch = bcch_message;
     config_mib->access_barred = barred;
     nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
-    if (get_sib) {
-      SI_info->sib_pending = true;
-      nr_mac_rrc_message_t sib_msg = {0};
-      sib_msg.payload_type = NR_MAC_RRC_SCHED_SIB;
-      sib_msg.payload.sched_sib.get_sib = get_sib;
-      nr_rrc_send_msg_to_mac(rrc, &sib_msg);
-    }
+    // A SIB can expire while another is still missing, even if MAC never received a grant for it.
+    if (IS_SA_MODE(get_softmodem_params()) && !barred && rrc->nrRrcState != RRC_STATE_DETACH_NR
+        && SI_info->sib_pending != NR_SCHED_SIB1)
+      request_si(rrc, SI_info, check_si_status(SI_info));
   } else {
     RRCLOG_E("RRC-received BCCH message is not a MIB\n");
     ASN_STRUCT_FREE(asn_DEF_NR_BCCH_BCH_Message, bcch_message);
@@ -2348,9 +2348,12 @@ static void nr_rrc_ue_decode_NR_BCCH_DL_SCH_Message(NR_UE_RRC_INST_t *rrc,
                                                     int slot)
 {
   NR_UE_RRC_SI_INFO *SI_info = &rrc->perNB[gNB_index].SInfo;
-  SI_info->sib_pending = false;
-  if (Sdu_len == 0) // decoding failed in L2
+  if (Sdu_len == 0) // MAC keeps monitoring the same SI windows after a failed reception.
     return;
+
+  const bool requested_sib1 = SI_info->sib_pending == NR_SCHED_SIB1;
+  if (requested_sib1)
+    SI_info->sib_pending = 0;
 
   NR_BCCH_DL_SCH_Message_t *bcch_message = NULL;
   asn_dec_rval_t dec_rval = uper_decode_complete(NULL,
@@ -2377,12 +2380,16 @@ static void nr_rrc_ue_decode_NR_BCCH_DL_SCH_Message(NR_UE_RRC_INST_t *rrc,
         if (nr_rrc_process_sib1(rrc, SI_info, bcch_message->message.choice.c1->choice.systemInformationBlockType1, false)) {
           // MAC now owns the accepted SIB1.
           bcch_message->message.choice.c1->choice.systemInformationBlockType1 = NULL;
+          if (requested_sib1)
+            request_si(rrc, SI_info, check_si_status(SI_info));
         }
         break;
       case NR_BCCH_DL_SCH_MessageType__c1_PR_systemInformation:
         RRCLOG_I("%d:%d Decoding SI\n", frame, slot);
         NR_SystemInformation_t *si = bcch_message->message.choice.c1->choice.systemInformation;
         nr_decode_SI(SI_info, si, rrc, hfn, frame);
+        if (SI_info->sib_pending)
+          request_si(rrc, SI_info, check_si_status(SI_info));
         break;
       case NR_BCCH_DL_SCH_MessageType__c1_PR_NOTHING:
       default:
@@ -3409,11 +3416,7 @@ static void nr_rrc_handle_ra_indication(NR_UE_RRC_INST_t *rrc, bool ra_succeeded
     if (rrc->sched_reconfsync_sib1) {
       rrc->sched_reconfsync_sib1 = false;
       NR_UE_RRC_SI_INFO *SI_info = &rrc->perNB[gNB_index].SInfo;
-      SI_info->sib_pending = true;
-      nr_mac_rrc_message_t sib_msg = {0};
-      sib_msg.payload_type = NR_MAC_RRC_SCHED_SIB;
-      sib_msg.payload.sched_sib.get_sib = 1;
-      nr_rrc_send_msg_to_mac(rrc, &sib_msg);
+      request_si(rrc, SI_info, NR_SCHED_SIB1);
     }
   } else if (!ra_succeeded) {
     // upon random access problem indication from MCG MAC
@@ -3865,6 +3868,7 @@ void handle_t304_expiry(NR_UE_RRC_INST_t *rrc)
       const int copy_result = asn_copy(&asn_DEF_NR_SIB1, (void **)&sib1, SI_info->sib1);
       AssertFatal(copy_result == 0, "unable to copy NR_SIB1_t\n");
       nr_rrc_send_sib1_to_mac(rrc, sib1, false, false);
+      SI_info->sib_pending = 0;
     }
     if (rrc->ho_source.meas_config)
       RRCLOG_E("Reverting back to the source PCell measConfig not handled (handover command included measConfig)\n");
@@ -3999,9 +4003,10 @@ void nr_rrc_going_to_IDLE(NR_UE_RRC_INST_t *rrc,
     rrcPerNB_t *nb = &rrc->perNB[i];
     NR_UE_RRC_SI_INFO *SI_info = &nb->SInfo;
     init_SI_timers(SI_info);
-    SI_info->sib_pending = false;
-    if (!preserve_camped_context)
+    if (!preserve_camped_context) {
+      SI_info->sib_pending = 0;
       SI_info->sib1_validity = false;
+    }
     SI_info->sib2_validity = false;
     SI_info->sib3_validity = false;
     SI_info->sib4_validity = false;

@@ -465,7 +465,7 @@ typedef struct {
   bool can_start_ra;
 } nr_mac_rrc_config_other_sib_t;
 typedef struct {
-  int get_sib;
+  int get_sib; // NR_SCHED_SIB1 or a mask of NR_SCHED_OTHER_SI(i)
 } nr_mac_rrc_sched_sib_t;
 
 typedef struct {

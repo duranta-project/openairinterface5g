@@ -102,8 +102,9 @@ typedef struct UE_RRC_SI_INFO_NR_r17_s {
 } NR_UE_RRC_SI_INFO_r17;
 
 typedef struct UE_RRC_SI_INFO_NR_s {
-  bool sib_pending;
+  int sib_pending; // Last SI request sent to MAC
   uint32_t default_otherSI_map[MAX_SI_GROUPS];
+  bool otherSI_broadcast[MAX_SI_GROUPS];
   bool sib1_validity;
   NR_timer_t sib1_timer;
   /// stored SIB1, to revert back to the source PCell upon T304 expiry
