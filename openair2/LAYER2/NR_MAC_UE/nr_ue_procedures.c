@@ -197,20 +197,19 @@ void nr_ue_decode_mib(NR_UE_MAC_INST_t *mac, int cc_id)
 
 }
 
-static void configure_ratematching_csi(fapi_nr_dl_config_dlsch_pdu_rel15_t *dlsch_pdu,
-                                       const fapi_nr_dl_config_request_t *dl_config,
+static bool configure_ratematching_csi(fapi_nr_dl_config_dlsch_pdu_rel15_t *dlsch_pdu,
+                                       const NR_UE_MAC_INST_t *mac,
                                        int rnti_type,
                                        int frame,
                                        int slot,
-                                       int mu,
-                                       int slots_per_frame,
-                                       const NR_PDSCH_Config_t *pdsch_config,
-                                       NR_CSI_MeasConfig_t *csi_MeasConfig)
+                                       const NR_PDSCH_Config_t *pdsch_config)
 {
+  dlsch_pdu->numCsiRsForRateMatching = 0;
   // only for C-RNTI, MCS-C-RNTI, CS-RNTI (and only C-RNTI is supported for now)
   if (rnti_type != TYPE_C_RNTI_)
-    return;
+    return true;
 
+  const int slots_per_frame = mac->frame_structure.numb_slots_frame;
   if (pdsch_config && pdsch_config->zp_CSI_RS_ResourceToAddModList) {
     bool found = false;
     const NR_SetupRelease_ZP_CSI_RS_ResourceSet_t *zp_set = pdsch_config->p_ZP_CSI_RS_ResourceSet;
@@ -231,17 +230,14 @@ static void configure_ratematching_csi(fapi_nr_dl_config_dlsch_pdu_rel15_t *dlsc
       csi_period_offset(NULL, zp_res->periodicityAndOffset, &period, &offset);
       if (!is_periodic_occasion(frame, slot, slots_per_frame, period, offset))
         continue;
-      AssertFatal(dlsch_pdu->numCsiRsForRateMatching < NFAPI_MAX_NUM_CSI_RATEMATCH, "csiRsForRateMatching out of bounds\n");
-      fapi_nr_dl_config_csirs_pdu_rel15_t *csi_pdu = &dlsch_pdu->csiRsForRateMatching[dlsch_pdu->numCsiRsForRateMatching];
-      csi_pdu->csi_type = 2; // ZP-CSI
-      csi_pdu->subcarrier_spacing = mu;
-      configure_csi_resource_mapping(csi_pdu, &zp_res->resourceMapping, dlsch_pdu->BWPSize, dlsch_pdu->BWPStart);
-      dlsch_pdu->numCsiRsForRateMatching++;
+      if (!nr_ue_add_csi_for_rate_matching(dlsch_pdu, &zp_res->resourceMapping, 2))
+        return false;
     }
   }
 
   // Handle NZP CSI-RS for rate matching
-  if (csi_MeasConfig && csi_MeasConfig->nzp_CSI_RS_ResourceToAddModList) {
+  const NR_CSI_MeasConfig_t *csi_MeasConfig = mac->sc_info.csi_MeasConfig;
+  if (mac->current_DL_BWP && csi_MeasConfig && csi_MeasConfig->nzp_CSI_RS_ResourceToAddModList) {
     for (int i = 0; i < csi_MeasConfig->nzp_CSI_RS_ResourceToAddModList->list.count; i++) {
       NR_NZP_CSI_RS_Resource_t *nzp_res = csi_MeasConfig->nzp_CSI_RS_ResourceToAddModList->list.array[i];
       if (nzp_res->periodicityAndOffset) {
@@ -249,15 +245,12 @@ static void configure_ratematching_csi(fapi_nr_dl_config_dlsch_pdu_rel15_t *dlsc
         csi_period_offset(NULL, nzp_res->periodicityAndOffset, &period, &offset);
         if (!is_periodic_occasion(frame, slot, slots_per_frame, period, offset))
           continue;
-        AssertFatal(dlsch_pdu->numCsiRsForRateMatching < NFAPI_MAX_NUM_CSI_RATEMATCH, "csiRsForRateMatching out of bounds\n");
-        fapi_nr_dl_config_csirs_pdu_rel15_t *csi_pdu = &dlsch_pdu->csiRsForRateMatching[dlsch_pdu->numCsiRsForRateMatching];
-        csi_pdu->csi_type = 1; // NZP CSI-RS
-        csi_pdu->subcarrier_spacing = mu;
-        configure_csi_resource_mapping(csi_pdu, &nzp_res->resourceMapping, dlsch_pdu->BWPSize, dlsch_pdu->BWPStart);
-        dlsch_pdu->numCsiRsForRateMatching++;
+        if (!nr_ue_add_nzp_csi_for_rate_matching(dlsch_pdu, csi_MeasConfig, mac->current_DL_BWP->bwp_id, nzp_res))
+          return false;
       }
     }
   }
+  return true;
 }
 
 void nr_ue_decode_BCCH_DL_SCH(NR_UE_MAC_INST_t *mac,
@@ -996,18 +989,6 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
     }
   }
 
-  dlsch_pdu->numCsiRsForRateMatching = 0;
-  int slots_frame = mac->frame_structure.numb_slots_frame;
-  configure_ratematching_csi(dlsch_pdu,
-                             dl_config,
-                             rnti_type,
-                             frame,
-                             slot,
-                             dlsch_pdu->SubcarrierSpacing,
-                             slots_frame,
-                             pdsch_config,
-                             mac->sc_info.csi_MeasConfig);
-
   /* IDENTIFIER_DCI_FORMATS */
   /* FREQ_DOM_RESOURCE_ASSIGNMENT_DL */
   if (nr_ue_process_dci_freq_dom_resource_assignment(NULL,
@@ -1094,6 +1075,10 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
   /* VRB_TO_PRB_MAPPING */
   dlsch_pdu->vrb_to_prb_mapping =
       (dci->vrb_to_prb_mapping.val == 0) ? vrb_to_prb_mapping_non_interleaved : vrb_to_prb_mapping_interleaved;
+  if (!configure_ratematching_csi(dlsch_pdu, mac, rnti_type, frame, slot, pdsch_config)) {
+    LOG_W(NR_MAC, "[%d.%d] Ignoring DCI: invalid CSI-RS mapping for PDSCH rate matching\n", frame, slot);
+    return -1;
+  }
   /* MCS TABLE INDEX */
   dlsch_pdu->mcs_table = get_dlsch_mcs_table(NR_DL_DCI_FORMAT_1_0,
                                              rnti_type,
@@ -1343,17 +1328,6 @@ static int nr_ue_process_dci_dl_11(NR_UE_MAC_INST_t *mac,
   dlsch_pdu->SubcarrierSpacing = current_DL_BWP->scs;
 
   nr_rnti_type_t rnti_type = get_rnti_type(mac, dci_ind->rnti);
-  dlsch_pdu->numCsiRsForRateMatching = 0;
-  int slots_frame = mac->frame_structure.numb_slots_frame;
-  configure_ratematching_csi(dlsch_pdu,
-                             dl_config,
-                             rnti_type,
-                             frame,
-                             slot,
-                             current_DL_BWP->scs,
-                             slots_frame,
-                             pdsch_Config,
-                             mac->sc_info.csi_MeasConfig);
 
   /* IDENTIFIER_DCI_FORMATS */
   /* CARRIER_IND */
@@ -1437,9 +1411,13 @@ static int nr_ue_process_dci_dl_11(NR_UE_MAC_INST_t *mac,
   dlsch_pdu->dmrsConfigType = dl_dmrs_config->dmrs_Type == NULL ? NFAPI_NR_DMRS_TYPE1 : NFAPI_NR_DMRS_TYPE2;
 
   /* VRB_TO_PRB_MAPPING */
-  if ((pdsch_Config->resourceAllocation == 1) && (pdsch_Config->vrb_ToPRB_Interleaver != NULL))
-    dlsch_pdu->vrb_to_prb_mapping =
-        (dci->vrb_to_prb_mapping.val == 0) ? vrb_to_prb_mapping_non_interleaved : vrb_to_prb_mapping_interleaved;
+  dlsch_pdu->vrb_to_prb_mapping = vrb_to_prb_mapping_non_interleaved;
+  if (dlsch_pdu->resource_alloc == 1 && pdsch_Config->vrb_ToPRB_Interleaver && dci->vrb_to_prb_mapping.val)
+    dlsch_pdu->vrb_to_prb_mapping = vrb_to_prb_mapping_interleaved;
+  if (!configure_ratematching_csi(dlsch_pdu, mac, rnti_type, frame, slot, pdsch_Config)) {
+    LOG_W(NR_MAC, "[%d.%d] Ignoring DCI: invalid CSI-RS mapping for PDSCH rate matching\n", frame, slot);
+    return -1;
+  }
   /* PRB_BUNDLING_SIZE_IND */
   dlsch_pdu->prb_bundling_size_ind = dci->prb_bundling_size_indicator.val;
   /* RATE_MATCHING_IND */

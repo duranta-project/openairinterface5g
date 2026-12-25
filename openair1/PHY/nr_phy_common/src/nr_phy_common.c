@@ -3,6 +3,7 @@
  */
 
 #include "nr_phy_common.h"
+#include "nr_phy_common_csi_rs.h"
 #include <complex.h>
 #include "common/utils/bits.h"
 #include "PHY/impl_defs_top.h"
@@ -79,25 +80,9 @@ int nr_idft_prescale_shift(const c16_t *x, int n)
   return shift;
 }
 
-static bool overlap_csi_symbol(int row, int l0, int l1, int symbol)
-{
-  // From Table 7.4.1.5.3-1 of 38.211
-  static const int num_l0[18] = {1, 1, 1, 1, 2, 1, 2, 2, 1, 2, 2, 2, 2, 2, 4, 2, 2, 4};
-  int n = num_l0[row - 1];
-  if (symbol >= l0 && symbol < l0 + n)
-    return true;
-  // check also l1 if relevant
-  if (row == 13 || row == 14 || row == 16 || row == 17) {
-    // two consecutive symbols including l1
-    if (symbol >= l1 && symbol < l1 + 2)
-      return true;
-  }
-  return false;
-}
-
 uint32_t build_csi_overlap_bitmap(int row, int l0, int l1, int density, int freq_domain, int dlsch_symbol)
 {
-  if (!overlap_csi_symbol(row, l0, l1, dlsch_symbol))
+  if (!nr_csi_rs_overlaps_symbols(row, l0, l1, dlsch_symbol, 1))
     return 0;
 
   // LS 16 bits for even RBs, MS 16 bits for odd RBs

@@ -2,8 +2,11 @@
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  */
  
-#include "rrc_proto.h"
+#include "verify_RRC.h"
+#include "common/utils/LOG/log.h"
 #include "common/utils/bits.h"
+#include "common/utils/nr/nr_common.h"
+#include "common/utils/oai_asn1.h"
  
 static bool check_resourcesForInterference(const NR_CSI_MeasConfig_t *meas, NR_CSI_ResourceConfigId_t res_id, bool is_CSIIM)
 {
@@ -67,21 +70,44 @@ static bool check_resourcesForChannelMeasurement(const NR_CSI_MeasConfig_t *meas
   return true;
 }
 
+static int csi_allocation_count(const BIT_STRING_t *allocation, int bits)
+{
+  const int bytes = (bits + 7) / 8;
+  if (!allocation->buf || allocation->size != bytes || allocation->bits_unused != bytes * 8 - bits)
+    return 0;
+  const uint32_t bitmap = BIT_STRING_to_uint16(allocation);
+  return count_bits(&bitmap, 1);
+}
+
 static bool check_csi_resourceMapping_consistency(NR_CSI_RS_ResourceMapping_t resourceMapping)
 {
+  // TS 38.331 section 6.3.2, CSI-FrequencyOccupation: check the signalled width before MAC clips it to the active BWP.
+  const long start = resourceMapping.freqBand.startingRB;
+  const long width = resourceMapping.freqBand.nrofRBs;
+  if (start < 0 || start >= MAX_BWP_SIZE || start % 4 != 0 || width < 24 || width > MAX_BWP_SIZE + 1 || width % 4 != 0)
+    return false;
+  const long *l1 = resourceMapping.firstOFDMSymbolInTimeDomain2;
+  if (resourceMapping.firstOFDMSymbolInTimeDomain < 0 || resourceMapping.firstOFDMSymbolInTimeDomain >= NR_SYMBOLS_PER_SLOT
+      || (l1 && (*l1 < 2 || *l1 > 12)))
+    return false;
+
   bool valid = true;
   struct NR_CSI_RS_ResourceMapping__density *density = &resourceMapping.density;
-  switch(resourceMapping.frequencyDomainAllocation.present) {
+  // TS 38.211 Table 7.4.1.5.3-1: PHY needs one set bit for each frequency offset in the selected row.
+  switch (resourceMapping.frequencyDomainAllocation.present) {
     case NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_row1:
+      if (csi_allocation_count(&resourceMapping.frequencyDomainAllocation.choice.row1, 4) != 1)
+        return false;
       if (resourceMapping.nrofPorts != NR_CSI_RS_ResourceMapping__nrofPorts_p1)
         valid = false;
       else if (resourceMapping.cdm_Type != NR_CSI_RS_ResourceMapping__cdm_Type_noCDM)
         valid = false;
-      else if (density->present != NR_CSI_RS_ResourceMapping__density_PR_three
-               && density->present != NR_CSI_RS_ResourceMapping__density_PR_NOTHING)
+      else if (density->present != NR_CSI_RS_ResourceMapping__density_PR_three)
         valid = false;
       break;
     case NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_row2:
+      if (csi_allocation_count(&resourceMapping.frequencyDomainAllocation.choice.row2, 12) != 1)
+        return false;
       if (resourceMapping.nrofPorts != NR_CSI_RS_ResourceMapping__nrofPorts_p1)
         valid = false;
       else if (resourceMapping.cdm_Type != NR_CSI_RS_ResourceMapping__cdm_Type_noCDM)
@@ -91,21 +117,24 @@ static bool check_csi_resourceMapping_consistency(NR_CSI_RS_ResourceMapping_t re
         valid = false;
       break;
     case NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_row4:
+      if (csi_allocation_count(&resourceMapping.frequencyDomainAllocation.choice.row4, 3) != 1)
+        return false;
       if (resourceMapping.nrofPorts != NR_CSI_RS_ResourceMapping__nrofPorts_p4)
         valid = false;
       else if (resourceMapping.cdm_Type != NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2)
         valid = false;
-      else if (density->present != NR_CSI_RS_ResourceMapping__density_PR_one
-               && density->present != NR_CSI_RS_ResourceMapping__density_PR_NOTHING)
+      else if (density->present != NR_CSI_RS_ResourceMapping__density_PR_one)
         valid = false;
       break;
-    case NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_other:
-      switch(resourceMapping.nrofPorts) {
+    case NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_other: {
+      const int offsets = csi_allocation_count(&resourceMapping.frequencyDomainAllocation.choice.other, 6);
+      const bool cdm4 = resourceMapping.cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2;
+      switch (resourceMapping.nrofPorts) {
         case NR_CSI_RS_ResourceMapping__nrofPorts_p1:
           valid = false;  // 1 port is row 1 or 2 not other
           break;
         case NR_CSI_RS_ResourceMapping__nrofPorts_p2:
-          if (resourceMapping.cdm_Type != NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2)
+          if (offsets != 1 || resourceMapping.cdm_Type != NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2)
             valid = false;
           else if (density->present != NR_CSI_RS_ResourceMapping__density_PR_dot5
                    && density->present != NR_CSI_RS_ResourceMapping__density_PR_one)
@@ -113,44 +142,37 @@ static bool check_csi_resourceMapping_consistency(NR_CSI_RS_ResourceMapping_t re
           break;
         case NR_CSI_RS_ResourceMapping__nrofPorts_p4:
           // row 5 -> l0+1
-          if (resourceMapping.firstOFDMSymbolInTimeDomain == 13)
+          if (offsets != 1 || resourceMapping.firstOFDMSymbolInTimeDomain == 13)
             valid = false;
           else if (resourceMapping.cdm_Type != NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2)
             valid = false;
-          else if (density->present != NR_CSI_RS_ResourceMapping__density_PR_one
-                   && density->present != NR_CSI_RS_ResourceMapping__density_PR_NOTHING)
+          else if (density->present != NR_CSI_RS_ResourceMapping__density_PR_one)
             valid = false;
           break;
-        case NR_CSI_RS_ResourceMapping__nrofPorts_p8: {
-          uint32_t freq32 = 0;
-          freq32 = (uint32_t)BIT_STRING_to_uint8(&resourceMapping.frequencyDomainAllocation.choice.other);
-          if (resourceMapping.cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2 || count_bits(&freq32, 1) != 4) {
-            // row 7 and 8 -> l0+1
-            if (resourceMapping.firstOFDMSymbolInTimeDomain == 13)
-              valid = false;
-          }
-          if (resourceMapping.cdm_Type != NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2
-              && resourceMapping.cdm_Type != NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2)
+        case NR_CSI_RS_ResourceMapping__nrofPorts_p8:
+          if (offsets != 2 && (cdm4 || offsets != 4))
+            return false;
+          // Rows 7 and 8 occupy l0 and l0+1.
+          if (offsets == 2 && resourceMapping.firstOFDMSymbolInTimeDomain == 13)
             valid = false;
-          else if (density->present != NR_CSI_RS_ResourceMapping__density_PR_one
-                   && density->present != NR_CSI_RS_ResourceMapping__density_PR_NOTHING)
+          if (resourceMapping.cdm_Type != NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2 && !cdm4)
+            valid = false;
+          else if (density->present != NR_CSI_RS_ResourceMapping__density_PR_one)
             valid = false;
           break;
-        }
         case NR_CSI_RS_ResourceMapping__nrofPorts_p12:
-          if (resourceMapping.cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2) {
+          if (offsets != (cdm4 ? 3 : 6) || density->present != NR_CSI_RS_ResourceMapping__density_PR_one)
+            return false;
+          if (cdm4) {
             // row 10 -> l0+1
             if (resourceMapping.firstOFDMSymbolInTimeDomain == 13)
               valid = false;
           } else if (resourceMapping.cdm_Type != NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2)
             valid = false;
-          else if (density->present != NR_CSI_RS_ResourceMapping__density_PR_one
-                   && density->present != NR_CSI_RS_ResourceMapping__density_PR_NOTHING)
-            valid = false;
           break;
         case NR_CSI_RS_ResourceMapping__nrofPorts_p16:
           // l0 + 1 in all cases
-          if (resourceMapping.firstOFDMSymbolInTimeDomain == 13)
+          if (offsets != 4 || resourceMapping.firstOFDMSymbolInTimeDomain == 13)
             valid = false;
           else if (resourceMapping.cdm_Type != NR_CSI_RS_ResourceMapping__cdm_Type_fd_CDM2
                    && resourceMapping.cdm_Type != NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2)
@@ -161,6 +183,8 @@ static bool check_csi_resourceMapping_consistency(NR_CSI_RS_ResourceMapping_t re
           break;
         case NR_CSI_RS_ResourceMapping__nrofPorts_p24:
         case NR_CSI_RS_ResourceMapping__nrofPorts_p32:
+          if (offsets != (resourceMapping.nrofPorts == NR_CSI_RS_ResourceMapping__nrofPorts_p24 ? 3 : 4))
+            return false;
           if (resourceMapping.cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_noCDM)
             valid = false;
           else if (resourceMapping.cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2
@@ -185,12 +209,11 @@ static bool check_csi_resourceMapping_consistency(NR_CSI_RS_ResourceMapping_t re
           valid = false;
       }
       break;
+    }
     default:
       valid = false;
   }
-  if (!valid)
-    return false;
-  return true;
+  return valid;
 }
 
 bool check_csi_report_consistency(const NR_CSI_MeasConfig_t *meas)
@@ -219,8 +242,10 @@ static bool check_csi_resource_consistency(const NR_CSI_MeasConfig_t *meas)
     return true;
   for (int i = 0; i < meas->nzp_CSI_RS_ResourceToAddModList->list.count; i++) {
     NR_NZP_CSI_RS_Resource_t *res = meas->nzp_CSI_RS_ResourceToAddModList->list.array[i];
-    if (!check_csi_resourceMapping_consistency(res->resourceMapping))
+    if (!check_csi_resourceMapping_consistency(res->resourceMapping)) {
+      LOG_E(NR_RRC, "Invalid NZP CSI-RS resource mapping for resource %ld\n", res->nzp_CSI_RS_ResourceId);
       return false;
+    }
   }
   return true;
 }
@@ -234,6 +259,25 @@ static bool check_csi_MeasConfig(struct NR_SetupRelease_CSI_MeasConfig *csi_Meas
     return false;
   if (!check_csi_resource_consistency(meas))
     return false;
+  return true;
+}
+
+static bool check_dl_bwp_config(const NR_BWP_DownlinkDedicated_t *bwp)
+{
+  if (!bwp || !bwp->pdsch_Config || bwp->pdsch_Config->present != NR_SetupRelease_PDSCH_Config_PR_setup)
+    return true;
+  const NR_PDSCH_Config_t *pdsch = bwp->pdsch_Config->choice.setup;
+  if (!pdsch)
+    return false;
+  if (!pdsch->zp_CSI_RS_ResourceToAddModList)
+    return true;
+  for (int i = 0; i < pdsch->zp_CSI_RS_ResourceToAddModList->list.count; i++) {
+    const NR_ZP_CSI_RS_Resource_t *res = pdsch->zp_CSI_RS_ResourceToAddModList->list.array[i];
+    if (!check_csi_resourceMapping_consistency(res->resourceMapping)) {
+      LOG_E(NR_RRC, "Invalid ZP CSI-RS resource mapping for resource %ld\n", res->zp_CSI_RS_ResourceId);
+      return false;
+    }
+  }
   return true;
 }
 
@@ -269,6 +313,15 @@ bool check_cellgroup_config(const NR_CellGroupConfig_t *cgConfig)
     if (spCellConfigDedicated->csi_MeasConfig) {
       if (!check_csi_MeasConfig(spCellConfigDedicated->csi_MeasConfig))
         return false;
+    }
+    if (!check_dl_bwp_config(spCellConfigDedicated->initialDownlinkBWP))
+      return false;
+    if (spCellConfigDedicated->downlinkBWP_ToAddModList) {
+      for (int i = 0; i < spCellConfigDedicated->downlinkBWP_ToAddModList->list.count; i++) {
+        const NR_BWP_Downlink_t *bwp = spCellConfigDedicated->downlinkBWP_ToAddModList->list.array[i];
+        if (!check_dl_bwp_config(bwp->bwp_Dedicated))
+          return false;
+      }
     }
     if (spCellConfigDedicated->uplinkConfig) {
       NR_UplinkConfig_t *ul_Config = spCellConfigDedicated->uplinkConfig;

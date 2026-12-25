@@ -1194,34 +1194,28 @@ static bool nr_rrc_cellgroup_configuration(NR_UE_RRC_INST_t *rrc,
   return true;
 }
 
-static bool nr_rrc_ue_process_masterCellGroup(NR_UE_RRC_INST_t *rrc,
-                                              OCTET_STRING_t *masterCellGroup,
-                                              long *fullConfig,
-                                              int gNB_index,
-                                              bool dedicatedsib1,
-                                              bool *reconf_with_sync_scc)
+static bool nr_rrc_ue_process_cell_group(NR_UE_RRC_INST_t *rrc,
+                                         const OCTET_STRING_t *encoded,
+                                         int gNB_index,
+                                         bool dedicatedsib1,
+                                         bool *reconf_with_sync_scc)
 {
-  AssertFatal(!fullConfig, "fullConfig not supported yet\n");
   NR_CellGroupConfig_t *cellGroupConfig = NULL;
-  asn_dec_rval_t dec_rval = uper_decode(NULL,
-                                        &asn_DEF_NR_CellGroupConfig, //might be added prefix later
-                                        (void **)&cellGroupConfig,
-                                        (uint8_t *)masterCellGroup->buf,
-                                        masterCellGroup->size, 0, 0);
-  if ((dec_rval.code != RC_OK) && (dec_rval.consumed == 0)) {
+  asn_dec_rval_t dec_rval =
+      uper_decode(NULL, &asn_DEF_NR_CellGroupConfig, (void **)&cellGroupConfig, encoded->buf, encoded->size, 0, 0);
+  if (dec_rval.code != RC_OK) {
     RRCLOG_E("CellGroupConfig decode error\n");
-    // if the ASN1 decoding fails for the received CellGroup configuration
-    // we call the function for RLF (re-establishment if security is activated, going to IDLE otherwise)
+    ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, cellGroupConfig);
     handle_rlf_detection(rrc);
     return false;
   }
-  if (LOG_DEBUGFLAG(DEBUG_ASN1)) {
-    xer_fprint(stdout, &asn_DEF_NR_CellGroupConfig, (const void *) cellGroupConfig);
-  }
+  if (LOG_DEBUGFLAG(DEBUG_ASN1))
+    xer_fprint(stdout, &asn_DEF_NR_CellGroupConfig, cellGroupConfig);
 
-  bool ret = nr_rrc_cellgroup_configuration(rrc, cellGroupConfig, gNB_index, dedicatedsib1, reconf_with_sync_scc);
-  if (!ret)
+  if (!nr_rrc_cellgroup_configuration(rrc, cellGroupConfig, gNB_index, dedicatedsib1, reconf_with_sync_scc)) {
+    ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, cellGroupConfig);
     return false;
+  }
 
   RRCLOG_D("Sending CellGroupConfig to MAC the pointer will be managed by mac\n");
   nr_mac_rrc_message_t rrc_msg = {0};
@@ -1245,13 +1239,8 @@ static bool nr_rrc_process_reconfiguration_v1530(NR_UE_RRC_INST_t *rrc, NR_RRCRe
   bool reconf_with_sync_scc = false;
   const bool dedicatedsib1 = rec_1530->dedicatedSIB1_Delivery != NULL;
   if (rec_1530->masterCellGroup) {
-    bool ret = nr_rrc_ue_process_masterCellGroup(rrc,
-                                                 rec_1530->masterCellGroup,
-                                                 rec_1530->fullConfig,
-                                                 gNB_index,
-                                                 dedicatedsib1,
-                                                 &reconf_with_sync_scc);
-    if (!ret)
+    AssertFatal(!rec_1530->fullConfig, "fullConfig not supported yet\n");
+    if (!nr_rrc_ue_process_cell_group(rrc, rec_1530->masterCellGroup, gNB_index, dedicatedsib1, &reconf_with_sync_scc))
       return false;
   }
   if (rec_1530->masterKeyUpdate) {
@@ -1326,7 +1315,7 @@ static bool nr_rrc_process_reconfiguration_v1530(NR_UE_RRC_INST_t *rrc, NR_RRCRe
       }
     }
   }
-  return dedicatedsib1;
+  return true;
 }
 
 static void handle_meas_reporting_remove(rrcPerNB_t *rrc, int id, NR_UE_Timers_Constants_t *timers)
@@ -1814,7 +1803,7 @@ static void nr_rrc_ue_process_measConfig(rrcPerNB_t *rrc,
   }
 }
 
-static void nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_index, NR_RRCReconfiguration_t *reconfiguration)
+static bool nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_index, NR_RRCReconfiguration_t *reconfiguration)
 {
   rrcPerNB_t *rrcNB = rrc->perNB + gNB_index;
 
@@ -1822,9 +1811,8 @@ static void nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_
     case NR_RRCReconfiguration__criticalExtensions_PR_rrcReconfiguration: {
       NR_RRCReconfiguration_IEs_t *ie = reconfiguration->criticalExtensions.choice.rrcReconfiguration;
 
-      bool dedicatedsib1 = false;
-      if (ie->nonCriticalExtension)
-        dedicatedsib1 = nr_rrc_process_reconfiguration_v1530(rrc, ie->nonCriticalExtension, gNB_index);
+      if (ie->nonCriticalExtension && !nr_rrc_process_reconfiguration_v1530(rrc, ie->nonCriticalExtension, gNB_index))
+        return false;
       if (rrc->ho_source.valid)
         rrc->ho_source.meas_config = ie->measConfig != NULL;
 
@@ -1842,37 +1830,14 @@ static void nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_
         nr_rrc_process_dedicatedNAS_MessageList(rrc, ie->nonCriticalExtension);
 
       if (ie->secondaryCellGroup) {
-        NR_CellGroupConfig_t *cellGroupConfig = NULL;
-        asn_dec_rval_t dec_rval = uper_decode(NULL,
-                                              &asn_DEF_NR_CellGroupConfig, // might be added prefix later
-                                              (void **)&cellGroupConfig,
-                                              (uint8_t *)ie->secondaryCellGroup->buf,
-                                              ie->secondaryCellGroup->size,
-                                              0,
-                                              0);
-        if ((dec_rval.code != RC_OK) && (dec_rval.consumed == 0)) {
-          RRCLOG_E("NR_CellGroupConfig decode error, size: %ld\n", ie->secondaryCellGroup->size);
-          // free the memory
-          SEQUENCE_free(&asn_DEF_NR_CellGroupConfig, (void *)cellGroupConfig, 1);
-          // if the ASN1 decoding fails for the received CellGroup configuration
-          // we call the function for RLF (re-establishment if security is activated, going to IDLE otherwise)
+        if (IS_SA_MODE(get_softmodem_params())) {
+          RRCLOG_E("secondaryCellGroup is only supported in NSA mode\n");
           handle_rlf_detection(rrc);
-        } else {
-          if (LOG_DEBUGFLAG(DEBUG_ASN1))
-            xer_fprint(stdout, &asn_DEF_NR_CellGroupConfig, (const void *) cellGroupConfig);
-
-          bool ret = nr_rrc_cellgroup_configuration(rrc, cellGroupConfig, gNB_index, dedicatedsib1, NULL);
-          AssertFatal(ret, "CellGroup has wrong configuration for the UE. Unexpected\n");
-          AssertFatal(!IS_SA_MODE(get_softmodem_params()), "secondaryCellGroup only used in NSA for now\n");
-          nr_mac_rrc_message_t rrc_msg = {0};
-          rrc_msg.payload_type = NR_MAC_RRC_CONFIG_CG;
-          nr_mac_rrc_config_cg_t *config_cg = &rrc_msg.payload.config_cg;
-          config_cg->cellGroupConfig = cellGroupConfig;
-          config_cg->UE_NR_Capability = rrc->UECap.UE_NR_Capability;
-          config_cg->hfn = rrc->current_hfn;
-          config_cg->frame = rrc->current_frame;
-          nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
+          return false;
         }
+        const bool dedicatedsib1 = ie->nonCriticalExtension && ie->nonCriticalExtension->dedicatedSIB1_Delivery;
+        if (!nr_rrc_ue_process_cell_group(rrc, ie->secondaryCellGroup, gNB_index, dedicatedsib1, NULL))
+          return false;
       }
       if (ie->measConfig) {
         RRCLOG_I("RRCReconfiguration includes Measurement Configuration\n");
@@ -1898,7 +1863,7 @@ static void nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_
     default:
       break;
   }
-  return;
+  return true;
 }
 
 void process_nsa_message(NR_UE_RRC_INST_t *rrc, nsa_message_t nsa_message_type, void *message, int msg_len)
@@ -2512,8 +2477,7 @@ static void nr_rrc_process_rrcsetup(NR_UE_RRC_INST_t *rrc, const NR_RRCSetup_t *
     nr_rrc_rrcsetup_fallback(rrc);
 
   // perform the cell group configuration procedure in accordance with the received masterCellGroup
-  bool ret = nr_rrc_ue_process_masterCellGroup(rrc, &rrcSetup->criticalExtensions.choice.rrcSetup->masterCellGroup, NULL, 0, false, NULL);
-  if (!ret)
+  if (!nr_rrc_ue_process_cell_group(rrc, &rrcSetup->criticalExtensions.choice.rrcSetup->masterCellGroup, 0, false, NULL))
     return;
   // perform the radio bearer configuration procedure in accordance with the received radioBearerConfig
   nr_rrc_ue_process_RadioBearerConfig(rrc, &rrcSetup->criticalExtensions.choice.rrcSetup->radioBearerConfig);
@@ -3060,8 +3024,8 @@ static int nr_rrc_ue_decode_dcch(NR_UE_RRC_INST_t *rrc,
             }
             rrc->reconfig_after_reestab = false;
           }
-          nr_rrc_ue_process_rrcReconfiguration(rrc, gNB_indexP, c1->choice.rrcReconfiguration);
-          nr_rrc_ue_generate_RRCReconfigurationComplete(rrc, Srb_id, c1->choice.rrcReconfiguration->rrc_TransactionIdentifier);
+          if (nr_rrc_ue_process_rrcReconfiguration(rrc, gNB_indexP, c1->choice.rrcReconfiguration))
+            nr_rrc_ue_generate_RRCReconfigurationComplete(rrc, Srb_id, c1->choice.rrcReconfiguration->rrc_TransactionIdentifier);
         } break;
 
         case NR_DL_DCCH_MessageType__c1_PR_rrcResume:

@@ -1151,51 +1151,6 @@ static void schedule_ta_command(fapi_nr_dl_config_request_t *dl_config, NR_UE_MA
   ul_time_alignment->ta_apply = no_ta;
 }
 
-static NR_CSI_ResourceConfigId_t find_CSI_resourceconfig(NR_CSI_MeasConfig_t *csi_measconfig,
-                                                         NR_BWP_Id_t dl_bwp_id,
-                                                         NR_NZP_CSI_RS_ResourceId_t csi_id,
-                                                         bool *is_last_res)
-{
-  bool found = false;
-  for (int csi_list = 0; csi_list < csi_measconfig->csi_ResourceConfigToAddModList->list.count; csi_list++) {
-    NR_CSI_ResourceConfig_t *csires = csi_measconfig->csi_ResourceConfigToAddModList->list.array[csi_list];
-    if(csires->bwp_Id != dl_bwp_id)
-      continue;
-    struct NR_CSI_ResourceConfig__csi_RS_ResourceSetList *resset = &csires->csi_RS_ResourceSetList;
-    if(resset->present != NR_CSI_ResourceConfig__csi_RS_ResourceSetList_PR_nzp_CSI_RS_SSB)
-      continue;
-    if(!resset->choice.nzp_CSI_RS_SSB->nzp_CSI_RS_ResourceSetList)
-      continue;
-    for(int i = 0; i < resset->choice.nzp_CSI_RS_SSB->nzp_CSI_RS_ResourceSetList->list.count; i++) {
-      NR_NZP_CSI_RS_ResourceSetId_t *res_id = resset->choice.nzp_CSI_RS_SSB->nzp_CSI_RS_ResourceSetList->list.array[i];
-      AssertFatal(res_id, "NR_NZP_CSI_RS_ResourceSetId shouldn't be NULL\n");
-      struct NR_CSI_MeasConfig__nzp_CSI_RS_ResourceSetToAddModList *res_list = csi_measconfig->nzp_CSI_RS_ResourceSetToAddModList;
-      AssertFatal(res_list, "nzp_CSI_RS_ResourceSetToAddModList shouldn't be NULL\n");
-      for (int j = 0; j < res_list->list.count; j++) {
-        NR_NZP_CSI_RS_ResourceSet_t *csi_res = res_list->list.array[j];
-        if (*res_id != csi_res->nzp_CSI_ResourceSetId)
-          continue;
-        for (int k = 0; k < csi_res->nzp_CSI_RS_Resources.list.count; k++) {
-          AssertFatal(csi_res->nzp_CSI_RS_Resources.list.array[k], "NZP_CSI_RS_ResourceId shoulan't be NULL\n");
-          if (csi_id == *csi_res->nzp_CSI_RS_Resources.list.array[k]) {
-            found = true;
-            *is_last_res = (k == (csi_res->nzp_CSI_RS_Resources.list.count - 1));
-            break;
-          }
-        }
-        if (found && csi_res->trs_Info)
-          /* CRI-RS for Tracking. In this case there is no associated CSI report
-           * therefore to signal this we return a value higher than
-           * maxNrofCSI-ResourceConfigurations. */
-          return NR_maxNrofCSI_ResourceConfigurations + 1;
-        else if (found)
-          return csires->csi_ResourceConfigId;
-      }
-    }
-  }
-  return -1; // not found any CSI-resource in current DL BWP associated with this CSI-RS ID
-}
-
 static uint8_t set_csirs_measurement_bitmap(NR_CSI_MeasConfig_t *csi_measconfig, NR_CSI_ResourceConfigId_t csi_res_id)
 {
   uint8_t meas_bitmap = 0;
@@ -1234,7 +1189,7 @@ static uint8_t set_csirs_measurement_bitmap(NR_CSI_MeasConfig_t *csi_measconfig,
   return meas_bitmap;
 }
 
-static void configure_csirs_pdu(fapi_nr_dl_config_csirs_pdu_rel15_t *csirs_config_pdu,
+static bool configure_csirs_pdu(fapi_nr_dl_config_csirs_pdu_rel15_t *csirs_config_pdu,
                                 NR_CSI_MeasConfig_t *csi_measconfig,
                                 NR_CSI_ResourceConfigId_t csi_res_id,
                                 NR_UE_DL_BWP_t *current_DL_BWP,
@@ -1261,7 +1216,7 @@ static void configure_csirs_pdu(fapi_nr_dl_config_csirs_pdu_rel15_t *csirs_confi
     csirs_config_pdu->power_control_offset_ss = *powerControlOffsetSS;
   else
     csirs_config_pdu->power_control_offset_ss = 1; // 0 dB
-  configure_csi_resource_mapping(csirs_config_pdu, resourceMapping, current_DL_BWP->BWPSize, current_DL_BWP->BWPStart);
+  return configure_csi_resource_mapping(csirs_config_pdu, resourceMapping, current_DL_BWP->BWPSize, current_DL_BWP->BWPStart);
 }
 
 static bool report_has_pmi(NR_CSI_ReportConfig__reportQuantity_PR quantity)
@@ -1334,6 +1289,9 @@ static void nr_schedule_csirs_reception(NR_UE_MAC_INST_t *mac, int frame, int sl
   NR_UE_DL_BWP_t *current_DL_BWP = mac->current_DL_BWP;
   NR_BWP_Id_t dl_bwp_id = current_DL_BWP->bwp_id;
 
+  const int first_csi_pdu = dl_config->number_pdus;
+  bool invalid_trs = false;
+
   for (int id = 0; id < csi_measconfig->nzp_CSI_RS_ResourceToAddModList->list.count; id++) {
     NR_NZP_CSI_RS_Resource_t *nzpcsi = csi_measconfig->nzp_CSI_RS_ResourceToAddModList->list.array[id];
     int period = 0, offset = 0;
@@ -1342,24 +1300,39 @@ static void nr_schedule_csirs_reception(NR_UE_MAC_INST_t *mac, int frame, int sl
     if (!is_periodic_occasion(frame, slot, mac->frame_structure.numb_slots_frame, period, offset))
       continue;
     bool is_last_res = false;
-    NR_CSI_ResourceConfigId_t csi_res_id = find_CSI_resourceconfig(csi_measconfig, dl_bwp_id, nzpcsi->nzp_CSI_RS_ResourceId, &is_last_res);
-    // do not schedule reseption of this CSI-RS if not associated with current BWP
-    if(csi_res_id < 0)
+    NR_CSI_ResourceConfigId_t csi_res_id =
+        nr_ue_find_csi_resource_config(csi_measconfig, dl_bwp_id, nzpcsi->nzp_CSI_RS_ResourceId, &is_last_res);
+    if (csi_res_id < 0)
       continue;
     LOG_D(MAC,"Scheduling reception of CSI-RS in frame %d slot %d\n", frame, slot);
     fapi_nr_dl_config_csirs_pdu_rel15_t *csirs_config_pdu = &dl_config->dl_config_list[dl_config->number_pdus].csirs_config_pdu.csirs_config_rel15;
-    configure_csirs_pdu(csirs_config_pdu,
-                        csi_measconfig,
-                        csi_res_id,
-                        current_DL_BWP,
-                        is_last_res,
-                        nzpcsi->scramblingID,
-                        nzpcsi->powerControlOffset,
-                        nzpcsi->powerControlOffsetSS,
-                        &nzpcsi->resourceMapping);
+    if (!configure_csirs_pdu(csirs_config_pdu,
+                             csi_measconfig,
+                             csi_res_id,
+                             current_DL_BWP,
+                             is_last_res,
+                             nzpcsi->scramblingID,
+                             nzpcsi->powerControlOffset,
+                             nzpcsi->powerControlOffsetSS,
+                             &nzpcsi->resourceMapping)) {
+      LOG_W(NR_MAC, "Skipping CSI-RS resource %ld with invalid resource mapping\n", nzpcsi->nzp_CSI_RS_ResourceId);
+      invalid_trs |= csirs_config_pdu->csi_type == 0;
+      continue;
+    }
+
     set_csirs_codebook(mac, csi_measconfig, csi_res_id, csirs_config_pdu);
     dl_config->dl_config_list[dl_config->number_pdus].pdu_type = FAPI_NR_DL_CONFIG_TYPE_CSI_RS;
     dl_config->number_pdus += 1;
+  }
+  if (invalid_trs) {
+    // PHY tracking requires both resources in a slot; do not submit an incomplete pair.
+    int retained_pdus = first_csi_pdu;
+    for (int i = first_csi_pdu; i < dl_config->number_pdus; i++) {
+      const fapi_nr_dl_config_request_pdu_t *pdu = &dl_config->dl_config_list[i];
+      if (pdu->csirs_config_pdu.csirs_config_rel15.csi_type != 0)
+        dl_config->dl_config_list[retained_pdus++] = *pdu;
+    }
+    dl_config->number_pdus = retained_pdus;
   }
 }
 
@@ -2969,111 +2942,4 @@ int nr_ue_pusch_scheduler(const NR_UE_MAC_INST_t *mac,
 
   LOG_D(NR_MAC, "[%04d.%02d] UL transmission in [%04d.%02d] (k2 %ld delta %d)\n", current_frame, current_slot, *frame_tx, *slot_tx, k2, delta);
   return 0;
-}
-
-void configure_csi_resource_mapping(fapi_nr_dl_config_csirs_pdu_rel15_t *csirs_config_pdu,
-                                    const NR_CSI_RS_ResourceMapping_t *resourceMapping,
-                                    uint32_t bwp_size,
-                                    uint32_t bwp_start)
-{
-  // According to last paragraph of TS 38.214 5.2.2.3.1
-  if (resourceMapping->freqBand.startingRB < bwp_start)
-    csirs_config_pdu->start_rb = bwp_start;
-  else
-    csirs_config_pdu->start_rb = resourceMapping->freqBand.startingRB;
-  if (resourceMapping->freqBand.nrofRBs > (bwp_start + bwp_size - csirs_config_pdu->start_rb))
-    csirs_config_pdu->nr_of_rbs = bwp_start + bwp_size - csirs_config_pdu->start_rb;
-  else
-    csirs_config_pdu->nr_of_rbs = resourceMapping->freqBand.nrofRBs;
-  AssertFatal(csirs_config_pdu->nr_of_rbs >= 24, "CSI-RS has %d RBs, but the minimum is 24\n", csirs_config_pdu->nr_of_rbs);
-
-  csirs_config_pdu->symb_l0 = resourceMapping->firstOFDMSymbolInTimeDomain;
-  if (resourceMapping->firstOFDMSymbolInTimeDomain2)
-    csirs_config_pdu->symb_l1 = *resourceMapping->firstOFDMSymbolInTimeDomain2;
-  csirs_config_pdu->cdm_type = resourceMapping->cdm_Type;
-
-  csirs_config_pdu->freq_density = resourceMapping->density.present;
-  if ((resourceMapping->density.present == NR_CSI_RS_ResourceMapping__density_PR_dot5)
-      && (resourceMapping->density.choice.dot5 == NR_CSI_RS_ResourceMapping__density__dot5_evenPRBs))
-    csirs_config_pdu->freq_density--;
-
-  switch(resourceMapping->frequencyDomainAllocation.present){
-    case NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_row1:
-      csirs_config_pdu->row = 1;
-      csirs_config_pdu->freq_domain = ((resourceMapping->frequencyDomainAllocation.choice.row1.buf[0]) >> 4) & 0x0f;
-      break;
-    case NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_row2:
-      csirs_config_pdu->row = 2;
-      csirs_config_pdu->freq_domain = (((resourceMapping->frequencyDomainAllocation.choice.row2.buf[1] >> 4) & 0x0f)
-                                       | ((resourceMapping->frequencyDomainAllocation.choice.row2.buf[0] << 4) & 0xff0));
-      break;
-    case NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_row4:
-      csirs_config_pdu->row = 4;
-      csirs_config_pdu->freq_domain = ((resourceMapping->frequencyDomainAllocation.choice.row4.buf[0]) >> 5) & 0x07;
-      break;
-    case NR_CSI_RS_ResourceMapping__frequencyDomainAllocation_PR_other:
-      csirs_config_pdu->freq_domain = ((resourceMapping->frequencyDomainAllocation.choice.other.buf[0]) >> 2) & 0x3f;
-      // determining the row of table 7.4.1.5.3-1 in 38.211
-      switch (resourceMapping->nrofPorts) {
-        case NR_CSI_RS_ResourceMapping__nrofPorts_p1:
-          AssertFatal(1 == 0, "Resource with 1 CSI port shouldn't be within other rows\n");
-          break;
-        case NR_CSI_RS_ResourceMapping__nrofPorts_p2:
-          csirs_config_pdu->row = 3;
-          break;
-        case NR_CSI_RS_ResourceMapping__nrofPorts_p4:
-          csirs_config_pdu->row = 5;
-          break;
-        case NR_CSI_RS_ResourceMapping__nrofPorts_p8:
-          if (resourceMapping->cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2)
-            csirs_config_pdu->row = 8;
-          else {
-            int num_k = 0;
-            for (int k = 0; k < 6; k++)
-              num_k += (((csirs_config_pdu->freq_domain) >> k) & 0x01);
-            if (num_k == 4)
-              csirs_config_pdu->row = 6;
-            else
-              csirs_config_pdu->row = 7;
-          }
-          break;
-        case NR_CSI_RS_ResourceMapping__nrofPorts_p12:
-          if (resourceMapping->cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2)
-            csirs_config_pdu->row = 10;
-          else
-            csirs_config_pdu->row = 9;
-          break;
-        case NR_CSI_RS_ResourceMapping__nrofPorts_p16:
-          if (resourceMapping->cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2)
-            csirs_config_pdu->row = 12;
-          else
-            csirs_config_pdu->row = 11;
-          break;
-        case NR_CSI_RS_ResourceMapping__nrofPorts_p24:
-          if (resourceMapping->cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2)
-            csirs_config_pdu->row = 14;
-          else {
-            if (resourceMapping->cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm8_FD2_TD4)
-              csirs_config_pdu->row = 15;
-            else
-              csirs_config_pdu->row = 13;
-          }
-          break;
-        case NR_CSI_RS_ResourceMapping__nrofPorts_p32:
-          if (resourceMapping->cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm4_FD2_TD2)
-            csirs_config_pdu->row = 17;
-          else {
-            if (resourceMapping->cdm_Type == NR_CSI_RS_ResourceMapping__cdm_Type_cdm8_FD2_TD4)
-              csirs_config_pdu->row = 18;
-            else
-              csirs_config_pdu->row = 16;
-          }
-          break;
-        default:
-          AssertFatal(false, "Invalid number of ports in CSI-RS resource\n");
-      }
-      break;
-    default:
-      AssertFatal(false, "Invalid freqency domain allocation in CSI-RS resource\n");
-  }
 }
