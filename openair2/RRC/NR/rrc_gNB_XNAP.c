@@ -148,12 +148,12 @@ bool rrc_gNB_send_XNAP_HANDOVER_REQUEST(gNB_RRC_INST *rrc,
     }
   }
 
-  /* Derive NG-RAN* key: use NH when NCC > 0, otherwise fall back to KgNB */
+  /* Derive NG-RAN* key (TS 33.501 6.9.2.3.2): vertically from an unused NH (from a Path Switch Request Acknowledge),
+   * otherwise horizontally from KgNB. The NH of an N2 handover is used for the KgNB of the target: it is cleared then. */
+  static const uint8_t no_nh[SECURITY_KEY_LENGTH] = {0};
+  const bool fresh_nh = memcmp(UE->nh, no_nh, SECURITY_KEY_LENGTH) != 0;
   uint8_t as_key_ranstar[32];
-  nr_derive_key_ng_ran_star(neighbour->physicalCellId,
-                            neighbour->absoluteFrequencySSB,
-                            UE->nh_ncc > 0 ? UE->nh : UE->kgnb,
-                            as_key_ranstar);
+  nr_derive_key_ng_ran_star(neighbour->physicalCellId, neighbour->absoluteFrequencySSB, fresh_nh ? UE->nh : UE->kgnb, as_key_ranstar);
 
   /* UE context information */
   xnap_ue_context_info_t ue_context = {

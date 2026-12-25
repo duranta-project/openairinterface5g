@@ -63,6 +63,11 @@ static void init_context_sss_nr(int N_ID_2, int start_nid1, int nb_nid1, int16_t
   }
 }
 
+void nr_sss_sequence(int Nid_cell, int16_t d_sss[LENGTH_SSS_NR])
+{
+  init_context_sss_nr(Nid_cell % NUMBER_PSS_SEQUENCE, Nid_cell / NUMBER_PSS_SEQUENCE, 1, (int16_t (*)[LENGTH_SSS_NR])d_sss);
+}
+
 // #define DEBUG_SSS_NR
 // #define DEBUG_PLOT_SSS
 
