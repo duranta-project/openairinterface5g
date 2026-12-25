@@ -3547,6 +3547,10 @@ void *rrc_nrue(void *notUsed)
     break;
 
   case NR_RRC_MAC_MSG3_IND:
+    // MAC may have queued this indication before RRC released SRB1.
+    if (rrc->ra_trigger == RRC_CONNECTION_REESTABLISHMENT
+        && (rrc->nrRrcState == RRC_STATE_IDLE_NR || rrc->nrRrcState == RRC_STATE_DETACH_NR))
+      break;
     if (NR_RRC_MAC_MSG3_IND(msg_p).prepare_payload)
       nr_rrc_prepare_msg3_payload(rrc);
     else
