@@ -2527,7 +2527,7 @@ static int ldpc_batch_prep(ldpc_worker_t *w,
 /* First iteration on which the CRC is tested. The test is not free (gather +
  * pack + CRC), and an iteration that could never have converged is a test spent
  * for nothing. At 273 PRB / MCS 20 / 2 layers / SNR 13.2 the earliest
- * termination observed over 1530 codewords is iteration 3, so testing from 2
+ * termination observed over 1530 codewords is iteration 4, so testing from 2
  * costs nothing measurable and skips one test per codeword.
  *
  * Raising this trades a cheaper decode for the risk of one wasted iteration on
@@ -2583,25 +2583,6 @@ static int32_t ldpc_scalar_core(const int8_t *p_llr,
   w->dbg_hash[0] = ldpc_fnv64(cn_msg, NR_LDPC_SIZE_CN_PROC_BUF);
 #endif
 
-  // First iteration without parity check
-  _t = HAP_perf_get_time_us();
-  cnProc_fused(cn_msg, bn_msg, p_lut, Z, BG);
-  phase_us[LDPC_PHASE_CNPROC] += (uint32_t)(HAP_perf_get_time_us() - _t);
-#ifdef LDPC_HEX_DBG_HASH
-  w->dbg_hash[1] = ldpc_fnv64(bn_msg, NR_LDPC_SIZE_BN_PROC_BUF);
-#endif
-
-  _t = HAP_perf_get_time_us();
-  hvx_bnProcPc(p_lut, bn_msg, llrProcBuf, llrRes, Z);
-  phase_us[LDPC_PHASE_BNPROCPC] += (uint32_t)(HAP_perf_get_time_us() - _t);
-
-  _t = HAP_perf_get_time_us();
-  bnProc_fused(bn_msg, llrRes, cn_msg, p_lut, Z, BG, ac);
-  phase_us[LDPC_PHASE_BNPROC] += (uint32_t)(HAP_perf_get_time_us() - _t);
-#ifdef LDPC_HEX_DBG_HASH
-  w->dbg_hash[2] = ldpc_fnv64(cn_msg, NR_LDPC_SIZE_CN_PROC_BUF);
-#endif
-
   // BP iteration loop with parity check.
   // cnProcPc runs immediately after bnProcPc so llrRes is still hot in L1.
   // bnProc_fused is skipped when converged or on the last iteration (cn_msg
@@ -2636,6 +2617,10 @@ static int32_t ldpc_scalar_core(const int8_t *p_llr,
     _t = HAP_perf_get_time_us();
     cnProc_fused(cn_msg, bn_msg, p_lut, Z, BG);
     phase_us[LDPC_PHASE_CNPROC] += (uint32_t)(HAP_perf_get_time_us() - _t);
+#ifdef LDPC_HEX_DBG_HASH
+    if (numIter == 0)
+      w->dbg_hash[1] = ldpc_fnv64(bn_msg, NR_LDPC_SIZE_BN_PROC_BUF);
+#endif
 
     _t = HAP_perf_get_time_us();
     hvx_bnProcPc(p_lut, bn_msg, llrProcBuf, llrRes, Z);
@@ -2677,6 +2662,10 @@ static int32_t ldpc_scalar_core(const int8_t *p_llr,
       _t = HAP_perf_get_time_us();
       bnProc_fused(bn_msg, llrRes, cn_msg, p_lut, Z, BG, ac);
       phase_us[LDPC_PHASE_BNPROC] += (uint32_t)(HAP_perf_get_time_us() - _t);
+#ifdef LDPC_HEX_DBG_HASH
+      if (numIter == 1)
+        w->dbg_hash[2] = ldpc_fnv64(cn_msg, NR_LDPC_SIZE_CN_PROC_BUF);
+#endif
     }
   }
   /* When the CRC test ran, the gather it needed already produced llr_out for
