@@ -140,6 +140,21 @@ static void nr_rrc_trigger_mac_ra(NR_UE_RRC_INST_t *rrc, nr_mac_ra_start_cause_t
   nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
 }
 
+// A camped UE may need fresh system information before it can act on a NAS request.
+static void request_pending_setup(NR_UE_RRC_INST_t *rrc)
+{
+  const NR_UE_RRC_SI_INFO *si = &rrc->perNB[0].SInfo;
+  if (rrc->nrRrcState != RRC_STATE_IDLE_NR || !rrc->pending_initial_nas.nas_data || rrc->access_barred || !si->sib1_validity)
+    return;
+
+  // SIB19 refresh can start before uplink timing expires.
+  if (rrc->is_NTN_UE && !si->SInfo_r17.sib19_validity && !nr_timer_is_active(&rrc->timers_and_constants.T430))
+    return;
+
+  rrc->ra_trigger = RRC_CONNECTION_SETUP;
+  nr_rrc_trigger_mac_ra(rrc, NR_MAC_RA_START_SETUP);
+}
+
 NR_UE_RRC_INST_t *get_NR_UE_rrc_inst(int instance)
 {
   AssertFatal(instance >= 0 && instance < MAX_NUM_NR_UE_INST, "RRC instance %d out of bounds\n", instance);
@@ -377,6 +392,7 @@ static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info, NR_SystemInformation_t *si,
     sib19_msg->frame = frame;
     sib19_msg->can_start_ra = rrc->is_NTN_UE;
     nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
+    request_pending_setup(rrc);
   }
 }
 
@@ -573,6 +589,7 @@ static bool nr_rrc_process_sib1(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *SI_inf
   AssertFatal(copy_result == 0, "unable to copy NR_SIB1_t\n");
 
   nr_rrc_send_sib1_to_mac(rrc, sib1, !rrc->is_NTN_UE, is_dedicatedSIB1);
+  request_pending_setup(rrc);
   return true;
 }
 
@@ -2217,6 +2234,11 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
   }
 
   bool barred = rrc->access_barred || bcch_message->message.choice.mib->cellBarred == NR_MIB__cellBarred_barred;
+  // After barring, MAC waits for SIB19 again when it reacquires SIB1 on an NTN cell.
+  if (barred && rrc->nrRrcState == RRC_STATE_IDLE_NR && rrc->is_NTN_UE) {
+    SI_info->SInfo_r17.sib19_validity = false;
+    SI_info->sib_pending = false;
+  }
   int get_sib = 0;
   if (IS_SA_MODE(get_softmodem_params())
       && !SI_info->sib_pending
@@ -2232,6 +2254,10 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
     nr_mac_rrc_config_mib_t *config_mib = &rrc_msg.payload.config_mib;
     config_mib->bcch = bcch_message;
     config_mib->access_barred = barred;
+    // Initial registration can need a T300 retry even without a buffered NAS message.
+    const bool retry = nr_timer_elapsed_time(&timers->T300) > 0 && nr_timer_expired(&timers->T300);
+    config_mib->reacquire_sib1_for_setup = SI_info->sib1_validity && IS_SA_MODE(get_softmodem_params())
+                                           && rrc->nrRrcState == RRC_STATE_IDLE_NR && (rrc->pending_initial_nas.nas_data || retry);
     nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
     if (get_sib) {
       SI_info->sib_pending = true;
@@ -3649,14 +3675,7 @@ void *rrc_nrue(void *notUsed)
       RRCLOG_I("Initial NAS UL: no SRB yet; buffered %u B for RRCSetupComplete dedicatedNAS (RRC state=%d)\n",
                req->nasMsg.length,
                rrc->nrRrcState);
-      /* Without a valid SIB1, cell selection is ongoing: SIB1 reception starts RA (nr_rrc_process_sib1()). */
-      if (rrc->nrRrcState == RRC_STATE_IDLE_NR && rrc->perNB[0].SInfo.sib1_validity) {
-        RA_trigger_t prev_trigger = rrc->ra_trigger;
-        rrc->ra_trigger = RRC_CONNECTION_SETUP;
-        nr_rrc_ue_prepare_RRCSetupRequest(rrc);
-        nr_rrc_trigger_mac_ra(rrc, NR_MAC_RA_START_SETUP);
-        RRCLOG_I("Triggering MAC RA for RRCSetupComplete pending NAS (prev_trigger=%d)\n", prev_trigger);
-      }
+      request_pending_setup(rrc);
       break;
     }
     RRCLOG_W("Initial NAS UL requested but SRB established: dropping request (length=%u)\n", req->nasMsg.length);
@@ -4065,13 +4084,14 @@ void handle_302_expired_stopped(NR_UE_RRC_INST_t *rrc)
   // for each Access Category for which T390 (TODO not implemented) is not running
   // consider the barring for this Access Category to be alleviated
   rrc->access_barred = false;
+  // Stopping T302 on successful setup or release clears its elapsed time.
+  if (nr_timer_elapsed_time(&rrc->timers_and_constants.T302) > 0)
+    request_pending_setup(rrc);
 }
 
 void handle_t300_expiry(NR_UE_RRC_INST_t *rrc)
 {
   rrc->ra_trigger = RRC_CONNECTION_SETUP;
-  nr_rrc_ue_prepare_RRCSetupRequest(rrc);
-
   nr_rrc_trigger_mac_ra(rrc, NR_MAC_RA_START_T300);
 
   // TODO handle connEstFailureControl
