@@ -352,6 +352,23 @@ static void xnap_gNB_generate_handover_cancel(instance_t instance, xnap_handover
  * connections), and dial every configured candidate gNB */
 static void xnap_gNB_handle_register_gnb(instance_t instance, xnap_register_gnb_req_t *req)
 {
+  xnap_gnb_inst_t *existing = xnap_get_inst(instance);
+  if (existing != NULL) {
+    /* NG Setup was done again (AMF reconnection): keep the Xn listener and
+     * associations, Xn does not depend on NG availability (TS 38.423) */
+    if (!eq_xnap_setup_request(&existing->setup_info, &req->ng_setup_info))
+      LOG_W(XNAP,
+            "[gNB %ld] NG setup information changed: Xn peers keep the previous one (no NG-RAN node Configuration Update)\n",
+            instance);
+    free_xnap_setup_request(&existing->setup_info);
+    existing->setup_info = req->ng_setup_info;
+    free(req->net_config.gnb_xn_interface_ip_address);
+    for (int i = 0; i < req->net_config.nb_of_candidate_gNBs; i++)
+      free(req->net_config.candidate_gnb_address_for_xnc[i]);
+    LOG_I(XNAP, "[gNB %ld] Xn already registered, NG setup information updated\n", instance);
+    return;
+  }
+
   xnap_create_inst(instance, &req->ng_setup_info, &req->net_config);
   xnap_gnb_inst_t *inst = xnap_get_inst(instance);
 
