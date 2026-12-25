@@ -530,6 +530,10 @@ static int trx_usrp_write(openair0_device_t *device,
       return ret;
     } else {
       pthread_mutex_lock(&write_thread->mutex_write);
+      if (write_thread->write_thread_exit) {
+        pthread_mutex_unlock(&write_thread->mutex_write);
+        return -1;
+      }
 
       if (write_thread->count_write >= MAX_WRITE_THREAD_PACKAGE) {
         LOG_W(HW,
@@ -586,11 +590,12 @@ void *trx_usrp_write_thread(void * arg)
   printf("trx_usrp_write_thread started on cpu %d\n",sched_getcpu());
   while(1){
     pthread_mutex_lock(&write_thread->mutex_write);
-    while (write_thread->count_write == 0) {
-      pthread_cond_wait(&write_thread->cond_write,&write_thread->mutex_write); // this unlocks mutex_rxtx while waiting and then locks it again
-    }
-    if (write_thread->write_thread_exit)
+    while (write_thread->count_write == 0 && !write_thread->write_thread_exit)
+      pthread_cond_wait(&write_thread->cond_write, &write_thread->mutex_write);
+    if (write_thread->write_thread_exit) {
+      pthread_mutex_unlock(&write_thread->mutex_write);
       break;
+    }
     VCD_SIGNAL_DUMPER_DUMP_FUNCTION_BY_NAME( VCD_SIGNAL_DUMPER_FUNCTIONS_TRX_WRITE_THREAD, 1 );
     s = (usrp_state_t *)device->priv;
     start = write_thread->start;
@@ -663,7 +668,6 @@ int trx_usrp_write_init(openair0_device_t *device)
 
 static void trx_usrp_write_reset(openair0_thread_t *wt) {
   pthread_mutex_lock(&wt->mutex_write);
-  wt->count_write = 1;
   wt->write_thread_exit = true;
   pthread_cond_signal(&wt->cond_write);
   pthread_mutex_unlock(&wt->mutex_write);
