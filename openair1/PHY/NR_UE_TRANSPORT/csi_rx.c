@@ -65,7 +65,8 @@ bool is_csi_rs_in_symbol(const fapi_nr_dl_config_csirs_pdu_rel15_t csirs_config_
       break;
     case 15:
     case 18:
-      if(symbol == csirs_config_pdu.symb_l0 || symbol == (csirs_config_pdu.symb_l0+1) || symbol == (csirs_config_pdu.symb_l0+2) ) {
+      // CDM8 with 4 time-domain REs: l0 to l0 + 3
+      if (symbol >= csirs_config_pdu.symb_l0 && symbol <= csirs_config_pdu.symb_l0 + 3) {
         ret = true;
       }
       break;
@@ -76,21 +77,20 @@ bool is_csi_rs_in_symbol(const fapi_nr_dl_config_csirs_pdu_rel15_t csirs_config_
   return ret;
 }
 
+// RSRP and noise of the CSI-RS resource; returns the number of REs the noise is measured on
 static int nr_get_csi_rs_signal(const PHY_VARS_NR_UE *ue,
                                 const UE_nr_rxtx_proc_t *proc,
                                 const fapi_nr_dl_config_csirs_pdu_rel15_t *csirs_config_pdu,
-                                const nr_csi_info_t *nr_csi_info,
                                 const csi_mapping_parms_t *csi_mapping,
-                                const int CDM_group_size,
-                                c16_t csi_rs_received_signal[][ue->frame_parms.samples_per_slot_wCP],
                                 uint32_t *rsrp,
                                 int *rsrp_dBm,
                                 uint32_t *noise_power,
                                 const c16_t rxdataF[][ue->frame_parms.samples_per_slot_wCP])
 {
   const NR_DL_FRAME_PARMS *fp = &ue->frame_parms;
-  uint16_t meas_count = 0;
-  uint32_t rsrp_sum = 0;
+  // up to 32 ports x 273 RBs x 8 RX REs
+  uint32_t meas_count = 0;
+  uint64_t rsrp_sum = 0;
 
   // Variables for calculating noise power
   int64_t sum_nr = 0;
@@ -109,51 +109,44 @@ static int nr_get_csi_rs_signal(const PHY_VARS_NR_UE *ue,
       }
 
       for (int cdm_id = 0; cdm_id < csi_mapping->size; cdm_id++) {
-        for (int s = 0; s < CDM_group_size; s++) {
-          // loop over frequency resource elements within a group
-          for (int kp = 0; kp <= csi_mapping->kprime; kp++) {
-            const uint k = rb * NR_NB_SC_PER_RB + csi_mapping->koverline[cdm_id] + kp;
+        // loop over frequency resource elements within a group
+        for (int kp = 0; kp <= csi_mapping->kprime; kp++) {
+          const uint k = rb * NR_NB_SC_PER_RB + csi_mapping->koverline[cdm_id] + kp;
 
-            // loop over time resource elements within a group
-            for (int lp = 0; lp <= csi_mapping->lprime; lp++) {
-              uint16_t symb = lp + csi_mapping->loverline[cdm_id];
-              uint64_t symbol_offset = symb * fp->ofdm_symbol_size;
-              const c16_t *rx_signal = &rxdataF[ant_rx][symbol_offset];
-              c16_t *rx_csi_rs_signal = &csi_rs_received_signal[ant_rx][symbol_offset];
-              rx_csi_rs_signal[k] = rx_signal[k];
-              rsrp_sum += squaredMod(rx_csi_rs_signal[k]);
+          // loop over time resource elements within a group
+          for (int lp = 0; lp <= csi_mapping->lprime; lp++) {
+            uint16_t symb = lp + csi_mapping->loverline[cdm_id];
+            uint64_t symbol_offset = symb * fp->ofdm_symbol_size;
+            const c16_t *rx_signal = &rxdataF[ant_rx][symbol_offset];
+            // unsigned: |-32768 - 32768i|^2 = 2^31
+            rsrp_sum += (uint32_t)(rx_signal[k].r * rx_signal[k].r) + (uint32_t)(rx_signal[k].i * rx_signal[k].i);
 
-              meas_count++;
+            meas_count++;
 
-              // For calculating noise power
-              for (int kh = k_prev + 1; kh < k; kh++) {
-                sum_nr += rx_signal[kh].r;
-                sum_nr2 += rx_signal[kh].r * rx_signal[kh].r;
-                sum_ni += rx_signal[kh].i;
-                sum_ni2 += rx_signal[kh].i * rx_signal[kh].i;
-                n_count++;
-              }
-              k_prev = k;
+            // For calculating noise power
+            for (int kh = k_prev + 1; kh < k; kh++) {
+              sum_nr += rx_signal[kh].r;
+              sum_nr2 += rx_signal[kh].r * rx_signal[kh].r;
+              sum_ni += rx_signal[kh].i;
+              sum_ni2 += rx_signal[kh].i * rx_signal[kh].i;
+              n_count++;
+            }
+            k_prev = k;
 
 #ifdef NR_CSIRS_DEBUG
-              int dataF_offset = proc->nr_slot_rx * fp->samples_per_slot_wCP;
-              uint16_t port_tx = s + csi_mapping->j[cdm_id] * CDM_group_size;
-              c16_t *tx_csi_rs_signal = &nr_csi_info->csi_rs_generated_signal[port_tx][symbol_offset + dataF_offset];
-              LOG_I(NR_PHY,
-                    "l,k (%2d,%4d) |\tport_tx %d (%4d,%4d)\tant_rx %d (%4d,%4d)\n",
-                    symb,
-                    k,
-                    port_tx + 3000,
-                    tx_csi_rs_signal[k].r,
-                    tx_csi_rs_signal[k].i,
-                    ant_rx,
-                    rx_csi_rs_signal[k].r,
-                    rx_csi_rs_signal[k].i);
+            LOG_I(NR_PHY,
+                  "%d.%d l,k (%2d,%4d) |\tcdm %d\tant_rx %d (%4d,%4d)\n",
+                  proc->frame_rx,
+                  proc->nr_slot_rx,
+                  symb,
+                  k,
+                  cdm_id,
+                  ant_rx,
+                  rx_signal[k].r,
+                  rx_signal[k].i);
 #else
-              UNUSED(proc);
-              UNUSED(nr_csi_info);
+            UNUSED(proc);
 #endif
-            }
           }
         }
       }
@@ -165,170 +158,148 @@ static int nr_get_csi_rs_signal(const PHY_VARS_NR_UE *ue,
               - ((int)openair0_cfg_g[ue->rf_map.card].rx_gain[0] - (int)openair0_cfg_g[ue->rf_map.card].rx_gain_offset[0])
               - dB_fixed(fp->ofdm_symbol_size);
 
-  *noise_power =
-    sum_nr2 / n_count - (sum_nr / n_count) * (sum_nr / n_count) + sum_ni2 / n_count - (sum_ni / n_count) * (sum_ni / n_count);
+  // no sample when the CSI-RS leaves no subcarrier free between its REs (row 9 fills the RB)
+  *noise_power = n_count ? sum_nr2 / n_count - (sum_nr / n_count) * (sum_nr / n_count) + sum_ni2 / n_count
+                               - (sum_ni / n_count) * (sum_ni / n_count)
+                         : 0;
 
 #ifdef NR_CSIRS_DEBUG
   LOG_I(NR_PHY, "RSRP = %i (%i dBm)\n", *rsrp, *rsrp_dBm);
   LOG_I(NR_PHY, "Noise power estimation based on CSI-RS: %i\n", *noise_power);
 #endif
 
-  return 0;
+  return n_count;
 }
 
-static int nr_csi_rs_channel_estimation(const NR_DL_FRAME_PARMS *fp,
-                                        const fapi_nr_dl_config_csirs_pdu_rel15_t *csirs_config_pdu,
-                                        const nr_csi_info_t *nr_csi_info,
-                                        const c16_t **csi_rs_generated_signal,
-                                        const c16_t csi_rs_received_signal[][fp->samples_per_slot_wCP],
-                                        const csi_mapping_parms_t *csi_mapping,
-                                        const int CDM_group_size,
-                                        c16_t csi_rs_ls_estimated_channel[][csi_mapping->ports][fp->ofdm_symbol_size],
-                                        c16_t csi_rs_estimated_channel_freq[][csi_mapping->ports][fp->ofdm_symbol_size])
+// Channel of the 1-port tracking CSI-RS (TRS) at each of its subcarriers, then interpolated over the RB
+static void nr_trs_channel_estimation(const NR_DL_FRAME_PARMS *fp,
+                                      const fapi_nr_dl_config_csirs_pdu_rel15_t *csirs_config_pdu,
+                                      const nr_csi_rs_seq_t *csi_rs,
+                                      const c16_t rxdataF[][fp->samples_per_slot_wCP],
+                                      c16_t ls_estimate[][1][fp->ofdm_symbol_size],
+                                      c16_t freq_estimate[][1][fp->ofdm_symbol_size])
 {
-  const int meas_bitmap = csirs_config_pdu->measurement_bitmap;
-  AssertFatal(meas_bitmap != 1, "No need to do CSI-RS channel estimation for only RSRP measurment\n");
-
+  const csi_mapping_parms_t *csi_mapping = csi_rs->map;
+  AssertFatal(csi_mapping->ports == 1 && csi_mapping->kprime == 0 && csi_mapping->lprime == 0,
+              "TRS must be a 1-port CSI-RS without CDM (row 1)\n");
+  const int stop_rb = csirs_config_pdu->start_rb + csirs_config_pdu->nr_of_rbs;
   for (int ant_rx = 0; ant_rx < fp->nb_antennas_rx; ant_rx++) {
-
-    /// LS channel estimation
-
-    const uint16_t stop_rb = csirs_config_pdu->start_rb + csirs_config_pdu->nr_of_rbs;
-    for (uint16_t port_tx = 0; port_tx < csi_mapping->ports; port_tx++) {
-      memset(csi_rs_ls_estimated_channel[ant_rx][port_tx], 0, fp->ofdm_symbol_size * sizeof(c16_t));
+    c16_t *ls = ls_estimate[ant_rx][0];
+    memset(ls, 0, fp->ofdm_symbol_size * sizeof(c16_t));
+    for (int rb = csirs_config_pdu->start_rb; rb < stop_rb; rb++) {
+      for (int cdm_id = 0; cdm_id < csi_mapping->size; cdm_id++) {
+        const int k = rb * NR_NB_SC_PER_RB + csi_mapping->koverline[cdm_id];
+        const int re = csi_mapping->loverline[cdm_id] * fp->ofdm_symbol_size + k;
+        ls[k] = c16MulConjShift(nr_csi_rs_re(csi_rs, nr_csi_rs_qpsk(csi_rs, rb, cdm_id, 0, 0), 0, 0, 0),
+                                rxdataF[ant_rx][re],
+                                AMP_SHIFT);
+      }
     }
 
+    c16_t *freq = freq_estimate[ant_rx][0];
+    memset(freq, 0, fp->ofdm_symbol_size * sizeof(c16_t));
     for (int rb = csirs_config_pdu->start_rb; rb < stop_rb; rb++) {
-      // for freq density 0.5 checks if even or odd RB
-      if (csirs_config_pdu->freq_density <= 1 && csirs_config_pdu->freq_density != (rb % 2)) {
-        continue;
-      }
+      const int k = rb * NR_NB_SC_PER_RB;
+      if (k == 0)
+        multadd_real_vector_complex_scalar(filt24_start, ls[k], &freq[k], 24);
+      else if (rb == stop_rb - 1)
+        multadd_real_vector_complex_scalar(filt24_end, ls[k], &freq[k - 12], 24);
+      else
+        multadd_real_vector_complex_scalar(filt24_middle, ls[k], &freq[k - 12], 24);
+    }
+  }
+}
 
-      for (int cdm_id = 0; cdm_id < csi_mapping->size; cdm_id++) {
-        for (int s = 0; s < CDM_group_size; s++) {
-          uint16_t port_tx = s + csi_mapping->j[cdm_id] * CDM_group_size;
+// round to nearest, ties away from zero, without the libm call of lround
+static inline int32_t nr_csi_round(double x)
+{
+  return (int32_t)(x < 0 ? x - 0.5 : x + 0.5);
+}
 
-          // loop over frequency resource elements within a group
-          for (int kp = 0; kp <= csi_mapping->kprime; kp++) {
-            const uint kinit = rb * NR_NB_SC_PER_RB;
-            const uint k = kinit + csi_mapping->koverline[cdm_id] + kp;
+// R = sum over the measured RBs of H^H H, upper triangle only, for the first `ports` CSI-RS ports. H[ant_rx][port] is
+// the channel of one RB: the REs of the port's CDM group despread with the generated CSI-RS, normalized to the received
+// amplitude of the port per RE, the scale of the noise power. Every RB carries the same CSI-RS REs at the same power, so
+// the normalization is taken from the first measured RB. Returns the number of RBs.
+static int nr_csi_rs_channel_covariance(const NR_DL_FRAME_PARMS *fp,
+                                        const fapi_nr_dl_config_csirs_pdu_rel15_t *cfg,
+                                        const nr_csi_rs_seq_t *csi_rs,
+                                        const c16_t rxdataF[][fp->samples_per_slot_wCP],
+                                        int ports,
+                                        c64_t R[ports][ports])
+{
+  const int nb_rx = fp->nb_antennas_rx;
+  const csi_mapping_parms_t *csi_mapping = csi_rs->map;
+  const int cdm_size = csi_rs->cdm_group_size;
+  memset(R, 0, ports * ports * sizeof(c64_t));
+  int num_rb = 0;
+  int64_t tx_energy[ports];
+  int num_re[ports];
+  memset(tx_energy, 0, sizeof(tx_energy));
+  memset(num_re, 0, sizeof(num_re));
+  double inv_norm[ports];
+  for (int rb = cfg->start_rb; rb < cfg->start_rb + cfg->nr_of_rbs; rb++) {
+    if (cfg->freq_density <= 1 && cfg->freq_density != (rb % 2))
+      continue;
 
-            // loop over time resource elements within a group
-            for (int lp = 0; lp <= csi_mapping->lprime; lp++) {
-              uint symb = lp + csi_mapping->loverline[cdm_id];
-              uint64_t symbol_offset = symb * fp->ofdm_symbol_size;
-              const c16_t *tx_csi_rs_signal = &csi_rs_generated_signal[port_tx][symbol_offset];
-              const c16_t *rx_csi_rs_signal = &csi_rs_received_signal[ant_rx][symbol_offset];
-              c16_t tmp = c16MulConjShift(tx_csi_rs_signal[k], rx_csi_rs_signal[k], nr_csi_info->csi_rs_generated_signal_bits);
-              if (csirs_config_pdu->csi_type != 0) {
-                // This is not just the LS estimation for each (k,l), but also the sum of the different contributions
-                // for the sake of optimizing the memory used.
-                csi_rs_ls_estimated_channel[ant_rx][port_tx][kinit].r += tmp.r;
-                csi_rs_ls_estimated_channel[ant_rx][port_tx][kinit].i += tmp.i;
-              } else {
-                // for tracking we want estimates of all sub carriers having CSI-RS
-                csi_rs_ls_estimated_channel[ant_rx][port_tx][k].r = tmp.r;
-                csi_rs_ls_estimated_channel[ant_rx][port_tx][k].i = tmp.i;
-              }
+    c64_t despread[nb_rx][ports];
+    memset(despread, 0, sizeof(despread));
+    for (int cdm_id = 0; cdm_id < csi_mapping->size; cdm_id++) {
+      for (int kp = 0; kp <= csi_mapping->kprime; kp++) {
+        const int k = rb * NR_NB_SC_PER_RB + csi_mapping->koverline[cdm_id] + kp;
+        for (int lp = 0; lp <= csi_mapping->lprime; lp++) {
+          const int re = (csi_mapping->loverline[cdm_id] + lp) * fp->ofdm_symbol_size + k;
+          const c16_t qpsk = nr_csi_rs_qpsk(csi_rs, rb, cdm_id, kp, lp);
+          for (int s = 0; s < cdm_size; s++) {
+            const int port = s + csi_mapping->j[cdm_id] * cdm_size;
+            if (port >= ports)
+              continue;
+            const c16_t tx = nr_csi_rs_re(csi_rs, qpsk, s, kp, lp);
+            if (num_rb == 0) {
+              tx_energy[port] += squaredMod(tx);
+              num_re[port]++;
             }
+            for (int ant_rx = 0; ant_rx < nb_rx; ant_rx++)
+              despread[ant_rx][port] = c64x16maddConjShift(tx, rxdataF[ant_rx][re], despread[ant_rx][port], 0);
           }
         }
       }
     }
 
-#ifdef NR_CSIRS_DEBUG
-    for (int symb = 0; symb < fp->symbols_per_slot; symb++) {
-      if (!is_csi_rs_in_symbol(*csirs_config_pdu, symb)) {
-        continue;
-      }
-      for (int k = 0; k < fp->ofdm_symbol_size; k++) {
-        LOG_I(NR_PHY, "l,k (%2d,%4d) | ", symb, k);
-        for (uint16_t port_tx = 0; port_tx < csi_mapping->ports; port_tx++) {
-          uint64_t symbol_offset = symb * fp->ofdm_symbol_size;
-          c16_t *tx_csi_rs_signal = (c16_t *)&csi_rs_generated_signal[port_tx][symbol_offset + dataF_offset];
-          c16_t *rx_csi_rs_signal = (c16_t *)&csi_rs_received_signal[ant_rx][symbol_offset];
-          c16_t *csi_rs_ls_estimated_channel16 = csi_rs_ls_estimated_channel[ant_rx][port_tx];
-          printf("port_tx %d --> ant_rx %d, tx (%4d,%4d), rx (%4d,%4d), ls (%4d,%4d) | ",
-                 port_tx + 3000,
-                 ant_rx,
-                 tx_csi_rs_signal[k].r,
-                 tx_csi_rs_signal[k].i,
-                 rx_csi_rs_signal[k].r,
-                 rx_csi_rs_signal[k].i,
-                 csi_rs_ls_estimated_channel16[k].r,
-                 csi_rs_ls_estimated_channel16[k].i);
-        }
-        printf("\n");
-      }
+    // sum conj(x) y over the n REs of a port = n |x| h for y = h x / |x|: divide by n |x| = sqrt(n sum |x|^2)
+    if (num_rb == 0) {
+      for (int p = 0; p < ports; p++)
+        inv_norm[p] = tx_energy[p] ? 1 / sqrt((double)num_re[p] * tx_energy[p]) : 1;
     }
-#endif
-
-    /// Channel interpolation
-
-    for (uint16_t port_tx = 0; port_tx < csi_mapping->ports; port_tx++) {
-      memset(csi_rs_estimated_channel_freq[ant_rx][port_tx], 0, (fp->ofdm_symbol_size) * sizeof(c16_t));
-    }
-
-    for (int rb = csirs_config_pdu->start_rb; rb < stop_rb; rb++) {
-      // for freq density 0.5 checks if even or odd RB
-      if (csirs_config_pdu->freq_density <= 1 && csirs_config_pdu->freq_density != (rb % 2)) {
-        continue;
-      }
-
-      uint16_t k = rb * NR_NB_SC_PER_RB;
-      for (uint16_t port_tx = 0; port_tx < csi_mapping->ports; port_tx++) {
-        c16_t csi_rs_ls_estimated_channel16 = csi_rs_ls_estimated_channel[ant_rx][port_tx][k];
-        c16_t *csi_rs_estimated_channel16 = &csi_rs_estimated_channel_freq[ant_rx][port_tx][k];
-        if (k == 0) { // Start of OFDM symbol case or first occupied subcarrier case
-          multadd_real_vector_complex_scalar(filt24_start, csi_rs_ls_estimated_channel16, csi_rs_estimated_channel16, 24);
-        } else if (rb == (stop_rb - 1)) { // End of OFDM symbol case or Last occupied subcarrier case
-          multadd_real_vector_complex_scalar(filt24_end, csi_rs_ls_estimated_channel16, csi_rs_estimated_channel16 - 12, 24);
-        } else { // Middle case
-          multadd_real_vector_complex_scalar(filt24_middle, csi_rs_ls_estimated_channel16, csi_rs_estimated_channel16 - 12, 24);
+    for (int ant_rx = 0; ant_rx < nb_rx; ant_rx++) {
+      c32_t h[ports];
+      for (int p = 0; p < ports; p++)
+        h[p] = (c32_t){.r = nr_csi_round(despread[ant_rx][p].r * inv_norm[p]),
+                       .i = nr_csi_round(despread[ant_rx][p].i * inv_norm[p])};
+      for (int i = 0; i < ports; i++) {
+        for (int j = i; j < ports; j++) {
+          R[i][j].r += (int64_t)h[i].r * h[j].r + (int64_t)h[i].i * h[j].i;
+          R[i][j].i += (int64_t)h[i].r * h[j].i - (int64_t)h[i].i * h[j].r;
         }
       }
     }
-
-    // we need only ls estimates for tracking CSI. So stop here.
-    if (meas_bitmap == 0)
-      continue;
-
-#ifdef NR_CSIRS_DEBUG
-    for (int k = 0; k < fp->ofdm_symbol_size; k++) {
-      int rb = k / NR_NB_SC_PER_RB;
-      LOG_I(NR_PHY, "(k = %4d) |\t", k);
-      for (uint16_t port_tx = 0; port_tx < csi_mapping->ports; port_tx++) {
-        c16_t *csi_rs_ls_estimated_channel16 = &csi_rs_ls_estimated_channel[ant_rx][port_tx][0];
-        c16_t *csi_rs_estimated_channel16 = &csi_rs_estimated_channel_freq[ant_rx][port_tx][0];
-        printf("Channel port_tx %d --> ant_rx %d : ls (%4d,%4d), int (%4d,%4d) | ",
-               port_tx + 3000,
-               ant_rx,
-               csi_rs_ls_estimated_channel16[k].r,
-               csi_rs_ls_estimated_channel16[k].i,
-               csi_rs_estimated_channel16[k].r,
-               csi_rs_estimated_channel16[k].i);
-      }
-      printf("\n");
-    }
-#endif
+    num_rb++;
   }
-
-  return 0;
+  return num_rb;
 }
 
-// Rank, PMI and codeword SINR: with PMI, Type I single-panel codebook of 2, 4, 8 or 12 ports (TS 38.214 Tables
-// 5.2.2.2.1-1, -5 and -6); without, the ports of TS 38.214 Section 5.2.1.4.2
-static bool nr_csi_rs_ri_pmi_sinr(int nb_antennas_rx,
-                                  int N_ports,
-                                  int osz,
-                                  const c16_t ch_freq[][N_ports][osz],
+// Rank, PMI and codeword SINR: with PMI, Type I single-panel codebook of 2 to 32 ports (TS 38.214 Tables 5.2.2.2.1-1,
+// -5 and -6); without, the ports of TS 38.214 Section 5.2.1.4.2
+static bool nr_csi_rs_ri_pmi_sinr(const NR_DL_FRAME_PARMS *fp,
                                   const fapi_nr_dl_config_csirs_pdu_rel15_t *cfg,
-                                  int num_re_cdm,
+                                  const nr_csi_rs_seq_t *csi_rs,
+                                  const c16_t rxdataF[][fp->samples_per_slot_wCP],
                                   uint32_t noise,
                                   uint8_t *rank_indicator,
                                   nr_csi_pmi_t *pmi,
                                   int32_t *precoded_sinr_dB)
 {
+  const int nb_antennas_rx = fp->nb_antennas_rx;
+  const int N_ports = csi_rs->map->ports;
   const bool with_pmi = (cfg->measurement_bitmap & (1 << 3)) && N_ports > 1;
   if (with_pmi && cfg->codebook_n1 == 0) {
     LOG_W(NR_PHY, "PMI not implemented for %d ports with this codebook\n", N_ports);
@@ -340,26 +311,18 @@ static bool nr_csi_rs_ri_pmi_sinr(int nb_antennas_rx,
   }
   // without PMI, layers are on the first ports only
   const int ports = with_pmi ? N_ports : min(N_ports, NR_CSI_PMI_MAX_RANK);
-  // R = sum H^H H over the measured REs, upper triangle only.
   c64_t R[ports][ports];
-  memset(R, 0, sizeof(R));
-  int num_h_vectors = 0;
-  for (int rb = cfg->start_rb; rb < cfg->start_rb + cfg->nr_of_rbs; rb++) {
-    if (cfg->freq_density <= 1 && cfg->freq_density != (rb % 2))
-      continue;
-    int k = rb * NR_NB_SC_PER_RB;
-    for (int ant_rx = 0; ant_rx < nb_antennas_rx; ant_rx++) {
-      for (int i = 0; i < ports; i++)
-        for (int j = i; j < ports; j++)
-          R[i][j] = c64x16maddConjShift(ch_freq[ant_rx][i][k], ch_freq[ant_rx][j][k], R[i][j], 0);
-    }
-    num_h_vectors++;
-  }
+  const int num_h_vectors = nr_csi_rs_channel_covariance(fp, cfg, csi_rs, rxdataF, ports, R);
   if (num_h_vectors == 0)
     return false;
-  // the LS estimate is summed over the num_re_cdm REs of a CDM group (the OCC removes the other ports) while the noise
-  // is per RE: the covariance per RE is R / num_re_cdm^2
-  const int num_re = num_h_vectors * num_re_cdm * num_re_cdm;
+  // the CSI assumes a PDSCH EPRE of powerControlOffset (-8 to 15 dB) over the CSI-RS EPRE (TS 38.214 Section 5.2.2.3.1)
+  if (cfg->power_control_offset != 8 && cfg->power_control_offset <= 23) {
+    const double pc = pow(10, (cfg->power_control_offset - 8) / 10.0);
+    for (int i = 0; i < ports; i++) {
+      for (int j = i; j < ports; j++)
+        R[i][j] = (c64_t){.r = llround(R[i][j].r * pc), .i = llround(R[i][j].i * pc)};
+    }
+  }
 
   int rank = 1;
   int sinr_dB = 0;
@@ -369,7 +332,7 @@ static bool nr_csi_rs_ri_pmi_sinr(int nb_antennas_rx,
                                           nb_antennas_rx,
                                           cfg->ri_restriction,
                                           &R[0][0],
-                                          num_re,
+                                          num_h_vectors,
                                           noise,
                                           cfg->codebook_subset,
                                           &rank,
@@ -384,7 +347,7 @@ static bool nr_csi_rs_ri_pmi_sinr(int nb_antennas_rx,
   } else {
     // RI not reported: rank 1
     const uint8_t ri_restriction = cfg->measurement_bitmap & (1 << 1) ? cfg->ri_restriction : 1;
-    if (!nr_csi_ri_port_selection(ports, nb_antennas_rx, ri_restriction, &R[0][0], num_re, noise, &rank, &sinr_dB)) {
+    if (!nr_csi_ri_port_selection(ports, nb_antennas_rx, ri_restriction, &R[0][0], num_h_vectors, noise, &rank, &sinr_dB)) {
       LOG_W(NR_PHY, "RI: no rank of %d ports allowed by RI restriction 0x%02x\n", N_ports, ri_restriction);
       return false;
     }
@@ -582,74 +545,66 @@ void nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
                                                             csirs_config_pdu->symb_l0,
                                                             csirs_config_pdu->symb_l1);
   nr_csi_info_t *csi_info = ue->nr_csi_info;
-  nr_generate_csi_rs(frame_parms,
-                     &mapping_parms,
-                     AMP,
-                     proc->nr_slot_rx,
-                     csirs_config_pdu->freq_density,
-                     csirs_config_pdu->start_rb,
-                     csirs_config_pdu->nr_of_rbs,
-                     csirs_config_pdu->symb_l0,
-                     csirs_config_pdu->symb_l1,
-                     csirs_config_pdu->row,
-                     csirs_config_pdu->scramb_id,
-                     csirs_config_pdu->power_control_offset_ss,
-                     csirs_config_pdu->cdm_type,
-                     csi_info->csi_rs_generated_signal,
-                     0);
+  // the transmitted CSI-RS, computed RE by RE where it is used
+  const nr_csi_rs_seq_t csi_rs = nr_csi_rs_sequence(frame_parms,
+                                                    &mapping_parms,
+                                                    AMP,
+                                                    proc->nr_slot_rx,
+                                                    csirs_config_pdu->freq_density,
+                                                    csirs_config_pdu->scramb_id,
+                                                    csirs_config_pdu->power_control_offset_ss,
+                                                    csirs_config_pdu->cdm_type);
 
-  csi_info->csi_rs_generated_signal_bits = log2_approx(AMP);
-
-  /* OFDM symbol size \times sizeof(c16_t) is always multiple of 64. Since the
-  estimates have first RB at start of buffer we don't need padding for 32 or 64
-  byte alignment. */
-  c16_t csi_rs_ls_estimated_channel[frame_parms->nb_antennas_rx][mapping_parms.ports][frame_parms->ofdm_symbol_size];
-  c16_t csi_rs_estimated_channel_freq[frame_parms->nb_antennas_rx][mapping_parms.ports][frame_parms->ofdm_symbol_size];
-
-  int CDM_group_size = get_cdm_group_size(csirs_config_pdu->cdm_type);
-  c16_t csi_rs_received_signal[frame_parms->nb_antennas_rx][frame_parms->samples_per_slot_wCP];
   uint32_t rsrp = 0;
   int rsrp_dBm = 0;
   uint32_t noise_power = 0;
-  nr_get_csi_rs_signal(ue,
-                       proc,
-                       csirs_config_pdu,
-                       csi_info,
-                       &mapping_parms,
-                       CDM_group_size,
-                       csi_rs_received_signal,
-                       &rsrp,
-                       &rsrp_dBm,
-                       &noise_power,
-                       rxdataF);
+  const int noise_samples =
+      nr_get_csi_rs_signal(ue, proc, csirs_config_pdu, &mapping_parms, &rsrp, &rsrp_dBm, &noise_power, rxdataF);
 
-  // if we need to measure only RSRP no need to do channel estimation
-  if (csirs_config_pdu->measurement_bitmap != 1) {
-    const bool use_trs_buff = (csirs_config_pdu->csi_type == 0 && res_idx == 0);
-    nr_csi_rs_channel_estimation(frame_parms,
-                                 csirs_config_pdu,
-                                 csi_info,
-                                 (const c16_t **)csi_info->csi_rs_generated_signal,
-                                 csi_rs_received_signal,
-                                 &mapping_parms,
-                                 CDM_group_size,
-                                 (use_trs_buff) ? trs_estimates : csi_rs_ls_estimated_channel,
-                                 csi_rs_estimated_channel_freq);
+  int trs_cfo = 0;
+  const bool do_trs_est = (csirs_config_pdu->csi_type == 0) && (res_idx == 1);
+  if (csirs_config_pdu->csi_type == 0) {
+    // the first TRS resource stays in trs_estimates, the CFO is estimated at the second
+    c16_t trs_ls_estimate[frame_parms->nb_antennas_rx][1][frame_parms->ofdm_symbol_size];
+    c16_t trs_freq_estimate[frame_parms->nb_antennas_rx][1][frame_parms->ofdm_symbol_size];
+    nr_trs_channel_estimation(frame_parms,
+                              csirs_config_pdu,
+                              &csi_rs,
+                              rxdataF,
+                              res_idx == 0 ? trs_estimates : trs_ls_estimate,
+                              trs_freq_estimate);
+    if (do_trs_est) {
+      start_meas_nr_ue_phy(ue, TRS_PROCESSING);
+      nr_ue_trs_processing(ue,
+                           trs_estimates,
+                           trs_ls_estimate,
+                           trs_freq_estimate,
+                           csirs_config_pdu,
+                           &mapping_parms,
+                           trs_sym0,
+                           csirs_config_pdu->symb_l0,
+                           &trs_cfo,
+                           NULL); // Time offset not estimated because it is corrected using PBCH DMRS
+      stop_meas_nr_ue_phy(ue, TRS_PROCESSING);
+    }
   }
 
-  const uint32_t noise = csi_info->csi_im_meas_computed ? csi_info->interference_plus_noise_power : noise_power;
+  // noise per RE and RX antenna: CSI-IM, else between the CSI-RS REs, else at the SSB (summed over the RX antennas)
+  uint32_t noise = noise_power;
+  if (csi_info->csi_im_meas_computed)
+    noise = csi_info->interference_plus_noise_power;
+  else if (noise_samples == 0)
+    noise = ue->measurements.n0_power_avg / frame_parms->nb_antennas_rx;
   uint8_t rank_indicator = 0;
   nr_csi_pmi_t pmi = {0};
   int32_t precoded_sinr_dB = 0;
   bool sinr_valid = false;
   // bitmap bit 1 RI, bit 3 PMI, bit 4 CQI
   if (csirs_config_pdu->measurement_bitmap & ((1 << 1) | (1 << 3) | (1 << 4))) {
-    sinr_valid = nr_csi_rs_ri_pmi_sinr(frame_parms->nb_antennas_rx,
-                                       mapping_parms.ports,
-                                       frame_parms->ofdm_symbol_size,
-                                       csi_rs_estimated_channel_freq,
+    sinr_valid = nr_csi_rs_ri_pmi_sinr(frame_parms,
                                        csirs_config_pdu,
-                                       (mapping_parms.kprime + 1) * (mapping_parms.lprime + 1),
+                                       &csi_rs,
+                                       rxdataF,
                                        noise > 0 ? noise : 1,
                                        &rank_indicator,
                                        &pmi,
@@ -659,23 +614,6 @@ void nr_ue_csi_rs_procedures(PHY_VARS_NR_UE *ue,
   }
   // CQI 0 (out of range) without a valid rank
   const uint8_t cqi = sinr_valid && (csirs_config_pdu->measurement_bitmap & 16) ? nr_csi_cqi_from_sinr(precoded_sinr_dB) : 0;
-
-  int trs_cfo = 0;
-  const bool do_trs_est = (csirs_config_pdu->csi_type == 0) && (res_idx == 1);
-  if (do_trs_est) {
-    start_meas_nr_ue_phy(ue, TRS_PROCESSING);
-    nr_ue_trs_processing(ue,
-                         trs_estimates,
-                         csi_rs_ls_estimated_channel,
-                         csi_rs_estimated_channel_freq,
-                         csirs_config_pdu,
-                         &mapping_parms,
-                         trs_sym0,
-                         csirs_config_pdu->symb_l0,
-                         &trs_cfo,
-                         NULL); // Time offset not estimated because it is corrected using PBCH DMRS
-    stop_meas_nr_ue_phy(ue, TRS_PROCESSING);
-  }
 
   switch (csirs_config_pdu->measurement_bitmap) {
     case 0:

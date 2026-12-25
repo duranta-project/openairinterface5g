@@ -490,8 +490,8 @@ typedef struct nr_csi_report {
   int N1;
   int N2;
   // codebook subset restriction a_k (TS 38.214 Section 5.2.2.2.1), bit k = a_k: 2 ports k = 4 * (rank - 1) + PMI,
-  // more ports k = N2 * O2 * l + m of beam v_lm; a_k = bit k % 64 of word k / 64, all set beyond 128 bits (16 ports and more)
-  uint64_t codebook_subset[2];
+  // more ports k = N2 * O2 * l + m of beam v_lm; a_k = bit k % 64 of word k / 64, up to N1 O1 N2 O2 = 256 bits
+  uint64_t codebook_subset[4];
 } nr_csi_report_t;
 
 typedef enum {

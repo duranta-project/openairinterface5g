@@ -22,11 +22,11 @@ typedef struct {
 } nr_csi_pmi_t;
 
 /// Number of CSI-RS ports supported by nr_csi_pmi_type1_single_panel()
-#define NR_CSI_PMI_MAX_PORTS 12
+#define NR_CSI_PMI_MAX_PORTS 32
 /// Largest rank supported by nr_csi_pmi_type1_single_panel()
 #define NR_CSI_PMI_MAX_RANK 2
-/// 64-bit words of the codebook subset restriction: up to N1 O1 N2 O2 = 96 bits (12 ports, (N1, N2) = (3, 2))
-#define NR_CSI_SUBSET_WORDS 2
+/// 64-bit words of the codebook subset restriction: up to N1 O1 N2 O2 = 256 bits ((N1, N2) = (4, 4) and (8, 2))
+#define NR_CSI_SUBSET_WORDS 4
 
 /**
  * @brief Rank to report under typeI-SinglePanel-ri-Restriction (TS 38.214 Section 5.2.2.2.1).
@@ -52,7 +52,7 @@ int nr_csi_cqi_from_sinr(int sinr_db);
  * @brief Select the Type I single-panel PMI of one rank, codebookMode 1.
  *
  * With (N1, N2) = (1, 1) the codebook is the 2-port one of TS 38.214 Table 5.2.2.2.1-1, otherwise the one of
- * Tables 5.2.2.2.1-5 (rank 1) and 5.2.2.2.1-6 (rank 2) with (N1, N2) of Table 5.2.2.2.1-2 for 4, 8 and 12 ports,
+ * Tables 5.2.2.2.1-5 (rank 1) and 5.2.2.2.1-6 (rank 2) with any (N1, N2) of Table 5.2.2.2.1-2 (4 to 32 ports),
  * O1 = 4 and O2 = 4 (1 if N2 = 1). Rank 1 maximizes the received power of the precoded channel, rank 2
  * maximizes log det(I + W^H R W / noise).
  *

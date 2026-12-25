@@ -4631,15 +4631,12 @@ static void compute_li_bitlen(const NR_CSI_ReportConfig_t *csi_reportconfig, uin
 }
 
 // a_k of a codebook subset restriction, a_{A_c - 1} first in the BIT STRING (TS 38.331 CodebookConfig), into bit k % 64 of
-// word k / 64; all set if longer than 128 bits (16 ports and more, not searched by the UE PHY)
-static void codebook_subset_from_bit_string(const BIT_STRING_t *bs, uint64_t subset[2])
+// word k / 64; up to 256 bits (n1-n2 of (N1, N2) = (4, 4) and (8, 2))
+static void codebook_subset_from_bit_string(const BIT_STRING_t *bs, uint64_t subset[4])
 {
   const int nbits = bs->size * 8 - bs->bits_unused;
-  if (nbits > 128) {
-    subset[0] = subset[1] = UINT64_MAX;
-    return;
-  }
-  subset[0] = subset[1] = 0;
+  AssertFatal(nbits <= 256, "codebook subset restriction of %d bits\n", nbits);
+  memset(subset, 0, 4 * sizeof(*subset));
   for (int k = 0; k < nbits; k++) {
     const int pos = nbits - 1 - k;
     if ((bs->buf[pos / 8] >> (7 - pos % 8)) & 1)

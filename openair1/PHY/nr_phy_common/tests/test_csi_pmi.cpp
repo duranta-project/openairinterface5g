@@ -115,8 +115,8 @@ class CsiPmi : public ::testing::TestWithParam<Config> {
   }
 };
 
-static const uint64_t all_allowed[NR_CSI_SUBSET_WORDS] = {UINT64_MAX, UINT64_MAX};
-static const uint64_t none_allowed[NR_CSI_SUBSET_WORDS] = {0, 0};
+static const uint64_t all_allowed[NR_CSI_SUBSET_WORDS] = {UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX};
+static const uint64_t none_allowed[NR_CSI_SUBSET_WORDS] = {0};
 
 // A channel matched to a codeword (H = W^H) must select exactly that codeword.
 TEST_P(CsiPmi, Rank1MatchedChannel)
@@ -203,14 +203,17 @@ static bool precoder_allowed(const Codebook &c, const uint64_t *subset, int rank
 }
 
 // Random channels: the selected codeword is the best of an exhaustive search over the reference codebook, restricted
-// to the precoders whose beams are all allowed by the codebook subset restriction.
+// to the precoders whose beams are all allowed by the codebook subset restriction, and the SINR is the one of that
+// codeword.
 static void random_channel_is_exhaustive_optimum(const Codebook &c, bool restrict_subset)
 {
   std::mt19937 rng(1234);
   std::normal_distribution<double> g(0, 1);
   std::uniform_int_distribution<uint64_t> bits;
   const double noise = 100;
-  for (int trial = 0; trial < 50; trial++) {
+  // the exhaustive search grows as the number of precoders times P^2
+  const int trials = c.ports() > 12 ? 8 : 50;
+  for (int trial = 0; trial < trials; trial++) {
     std::vector<std::vector<cd>> H(2, std::vector<cd>(c.ports()));
     for (auto &h : H)
       for (auto &x : h)
@@ -241,16 +244,37 @@ static void random_channel_is_exhaustive_optimum(const Codebook &c, bool restric
       cd g11 = quad(W[0], W[0]) / noise, g22 = quad(W[1], W[1]) / noise, g12 = quad(W[0], W[1]) / noise;
       return ((1.0 + g11) * (1.0 + g22) - g12 * std::conj(g12)).real();
     };
+    // rank 1: precoded SNR; rank 2: the SINR of the capacity of both layers after an MMSE receiver,
+    // SINR_k = 1 / [(I + G)^-1]_kk - 1
+    auto sinr_db = [&](int rank, const nr_csi_pmi_t &p) {
+      auto W = c.W(rank, p);
+      double sinr = quad(W[0], W[0]).real() / noise;
+      if (rank == 2) {
+        const double g11 = quad(W[0], W[0]).real() / noise, g22 = quad(W[1], W[1]).real() / noise;
+        const double det = metric(2, p);
+        sinr = std::sqrt(det / (1 + g22) * det / (1 + g11)) - 1;
+      }
+      return sinr > 1e-3 ? (int)std::lround(10 * std::log10(sinr)) : -30;
+    };
     auto allowed = [&](int rank, const nr_csi_pmi_t &p) { return precoder_allowed(c, subset, rank, p); };
     for (int rank = 1; rank <= 2; rank++) {
-      double best = -1;
+      double best = -1, second = -1;
+      nr_csi_pmi_t best_pmi = {};
       for (int l = 0; l < c.n1 * c.o1; l++)
         for (int m = 0; m < c.n2 * c.o2; m++)
           for (int i13 = 0; i13 < (rank == 1 ? 1 : c.num_i13()); i13++)
             for (int i2 = 0; i2 < (rank == 1 ? 4 : 2); i2++) {
               const nr_csi_pmi_t p = {(uint8_t)l, (uint8_t)m, (uint8_t)i13, (uint8_t)i2};
-              if (allowed(rank, p))
-                best = std::max(best, metric(rank, p));
+              if (!allowed(rank, p))
+                continue;
+              const double x = metric(rank, p);
+              if (x > best) {
+                second = best;
+                best = x;
+                best_pmi = p;
+              } else {
+                second = std::max(second, x);
+              }
             }
       nr_csi_pmi_t got;
       int sinr;
@@ -260,6 +284,11 @@ static void random_channel_is_exhaustive_optimum(const Codebook &c, bool restric
         continue;
       EXPECT_TRUE(allowed(rank, got)) << "trial " << trial << " rank " << rank;
       EXPECT_NEAR(metric(rank, got), best, 1e-9 * best) << "trial " << trial << " rank " << rank;
+      // rank 2 codewords of the same beams can span the same space (equal metric)
+      if (second < best * (1 - 1e-6)) {
+        EXPECT_EQ(memcmp(&got, &best_pmi, sizeof(got)), 0) << "trial " << trial << " rank " << rank;
+      }
+      EXPECT_EQ(sinr, sinr_db(rank, got)) << "trial " << trial << " rank " << rank;
       // index ranges match the X1/X2 bit widths of TS 38.212 Table 6.3.1.1.2-1
       EXPECT_LT(got.i_1_1, c.n1 * c.o1);
       EXPECT_LT(got.i_1_2, c.n2 * c.o2);
@@ -361,23 +390,35 @@ TEST_P(CsiPmi, JointRankLimitedByRxAntennas)
   EXPECT_EQ(rank, 1);
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    Type1SinglePanel,
-    CsiPmi,
-    ::testing::Values(Config{1, 1}, Config{2, 1}, Config{2, 2}, Config{4, 1}, Config{3, 2}, Config{6, 1}),
-    [](const ::testing::TestParamInfo<Config> &info) {
-      return "N1_" + std::to_string(info.param.n1) + "_N2_" + std::to_string(info.param.n2);
-    });
+INSTANTIATE_TEST_SUITE_P(Type1SinglePanel,
+                         CsiPmi,
+                         ::testing::Values(Config{1, 1},
+                                           Config{2, 1},
+                                           Config{2, 2},
+                                           Config{4, 1},
+                                           Config{3, 2},
+                                           Config{6, 1},
+                                           Config{4, 2},
+                                           Config{8, 1},
+                                           Config{4, 3},
+                                           Config{6, 2},
+                                           Config{12, 1},
+                                           Config{4, 4},
+                                           Config{8, 2},
+                                           Config{16, 1}),
+                         [](const ::testing::TestParamInfo<Config> &info) {
+                           return "N1_" + std::to_string(info.param.n1) + "_N2_" + std::to_string(info.param.n2);
+                         });
 
 TEST(CsiPmiInvalid, Unsupported)
 {
-  c64_t R[16 * 16] = {};
+  c64_t R[32 * 32] = {};
   nr_csi_pmi_t p;
   int s;
   EXPECT_FALSE(nr_csi_pmi_type1_single_panel(2, 1, 3, R, 1, 1, all_allowed, &p, &s)); // rank 3
   EXPECT_FALSE(nr_csi_pmi_type1_single_panel(1, 2, 1, R, 1, 1, all_allowed, &p, &s)); // N2 > N1
   EXPECT_FALSE(nr_csi_pmi_type1_single_panel(3, 1, 1, R, 1, 1, all_allowed, &p, &s)); // 6 ports: not in Table 5.2.2.2.1-2
-  EXPECT_FALSE(nr_csi_pmi_type1_single_panel(4, 2, 1, R, 1, 1, all_allowed, &p, &s)); // 16 ports: not supported yet
+  EXPECT_FALSE(nr_csi_pmi_type1_single_panel(8, 4, 1, R, 1, 1, all_allowed, &p, &s)); // 64 ports
 }
 
 // 2 ports: rank 2 allowed by the RI restriction, every rank 2 precoder restricted (bits 4 and 5)
@@ -417,7 +458,7 @@ TEST(CsiRiPmi, AllRestricted)
   EXPECT_FALSE(nr_csi_ri_pmi_all_restricted(2, 1, 1, 0x01, beam0_4));
   EXPECT_TRUE(nr_csi_ri_pmi_all_restricted(2, 1, 1, 0x02, beam0_4)); // rank 2 only, UE up to rank 1
   // (N1, N2) not supported: not reported as restricted
-  EXPECT_FALSE(nr_csi_ri_pmi_all_restricted(4, 2, 2, 0x03, none_allowed));
+  EXPECT_FALSE(nr_csi_ri_pmi_all_restricted(3, 1, 2, 0x03, none_allowed));
 }
 
 // Without PMI: layer k on port k, W = [I_r; 0] / sqrt(r)
