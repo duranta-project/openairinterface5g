@@ -674,8 +674,8 @@ int main(int argc, char **argv)
       printf("-d number of dlsch threads, 0: no dlsch parallelization\n");
       printf("-e MSC index\n");
       printf(
-          "-E <auto|mmse|ml|lbest> multi-layer PDSCH receiver: auto (default), mmse, ml (2-layer QPSK..64QAM), lbest (2-layer up "
-          "to 256QAM)\n");
+          "-E <auto|mmse|ml|lbest> multi-layer PDSCH receiver: auto (default), mmse (L-best at L = 1), ml (full ML), lbest; 3/4 "
+          "layers are deflated to 2\n");
       printf("-J 256QAM 2-layer L-best with the fp32 metric (--pdsch-mimo-hires)\n");
       printf("-f <flag> Enable optional feature flag. Available flags:\n");
 #ifdef CHANNEL_SIM_CUDA

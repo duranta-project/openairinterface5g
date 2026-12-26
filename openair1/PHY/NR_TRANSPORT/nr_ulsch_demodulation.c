@@ -277,7 +277,8 @@ static bool inner_rx(PHY_VARS_gNB *gNB,
   // the 2-layer detector of the L-best family (pusch_mimo_receiver; mmse = L = 1). MU-MIMO UEs with different
   // modulation orders: the L = 1 detector of each layer, unfused (below)
   const bool mixed_qam = nb_layer == 2 && mod_orders[0] != mod_orders[1];
-  const int lbest = nr_mimo_rx_lbest(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, mod_orders[0], nb_rx_ant), gNB->pusch_mimo_hires);
+  const int lbest =
+      nr_mimo_rx_lbest(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, mod_orders[0], nb_rx_ant, nb_layer), gNB->pusch_mimo_hires);
   const uint32_t valid_re = nb_re_pusch;
   // fuses MRC + Gram + detector the same way: in FP16 for 64/256QAM on CPUs running the detector in FP16 (no int16
   // compensation), int16 with OAI_FUSE (not L = 1)
@@ -1121,7 +1122,7 @@ static int pusch_irx_offload(PHY_VARS_gNB *gNB,
   const nr_irx_params_t p = {.nb_layers = nl,
                              .nb_rx = nb_rx,
                              .mod_order = qm,
-                             .detector = nr_irx_detector(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, qm, nb_rx)),
+                             .detector = nr_irx_detector(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, qm, nb_rx, nl)),
                              .output_shift = output_shift,
                              .lambda = nr_2layer_seed_lambda(nvar, output_shift)};
   if (defer)
@@ -1516,8 +1517,10 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
     // MU-MIMO groups received with L = 1 (also UEs with different modulation orders, at the larger order) need
     // -3 instead: nr_ulsim_mu_mimo, 2 UEs x 1 layer, 2 RX, 106 PRB, 20 dB, MCS 9/9 (L = 1 forced), 4/16, 9/20,
     // 16/4, offsets +1 / -1 / -3 / -5: only -3 decodes (raw bit errors 27-32%, 42-66% otherwise).
-    const nr_mimo_rx_t mimo_rx = group_mixed_qam ? NR_MIMO_RX_MMSE
-                                                 : nr_mimo_rx_resolve(gNB->pusch_mimo_rx, rel15_ul_ref->qam_mod_order, num_sp_streams);
+    // the receiver selection of 2 layers whatever their number: more than 2 are not deflated here
+    const nr_mimo_rx_t mimo_rx = group_mixed_qam
+                                     ? NR_MIMO_RX_MMSE
+                                     : nr_mimo_rx_resolve(gNB->pusch_mimo_rx, rel15_ul_ref->qam_mod_order, num_sp_streams, 2);
     const bool mmse = mimo_rx == NR_MIMO_RX_MMSE;
     const int qam = mmse ? group_max_qam : rel15_ul_ref->qam_mod_order;
     const int off = mmse && group_size > 1 ? -3 : nr_ml_llr_maxh_off(qam, mimo_rx == NR_MIMO_RX_LBEST);
@@ -1566,7 +1569,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
       && gNB->irx.supported(irx_nl,
                             nb_rx_ref,
                             rel15_ul_ref->qam_mod_order,
-                            nr_irx_detector(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, rel15_ul_ref->qam_mod_order, nb_rx_ref)))
+                            nr_irx_detector(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, rel15_ul_ref->qam_mod_order, nb_rx_ref, irx_nl)))
       && (irx_ctx = gNB->irx.acquire())) {
     for (int s = rel15_ul_ref->start_symbol_index; s < end_symbol; s++)
       irx_off[s] = ul_valid_re_per_slot[s] && !map_uci[0].d_ack[s] && !map_uci[0].d_csi1[s] && !map_uci[0].d_csi2[s];

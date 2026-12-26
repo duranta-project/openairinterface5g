@@ -124,6 +124,11 @@ linear MMSE at code rate 0.75 / 0.88:
 | 3 layers | 0.5 / 1.1 | 0.3 / 0.85 |
 | 4 layers | 1.4 / 2.6 | 1.0 / 2.2 |
 
+`nr_compute_deflated_llr` runs the stage and the 2-layer detector per target layer, in tiles of 256 REs. It is the UE's
+3/4-layer PDSCH receiver, for all of `--pdsch-mimo-receiver` (`mmse` = L = 1). `auto` takes `ml` for QPSK/16QAM, `lbest`
+for 64QAM and `mmse` for 256QAM. The output shift is the 2-layer one plus `nr_deflation_maxh_off`: the deflation removes
+energy from the target layer, and without the correction the LLRs of its weak layers round to zero.
+
 Determinant against angle selection: 0 to 0.13 dB better for 3 layers (0.18 dB worse at rate 0.88 with one layer 10 dB
 down), up to 0.7 dB better for 4 layers.
 
@@ -198,7 +203,6 @@ and gNB RX (uplink PUSCH: `nr_ulsch_demodulation.c`) — via the shared kernels 
 
 - `OAI_LBEST_PAT` — 64QAM 2-layer candidate pattern (0=3×3 [ML default], 1=6-cand, 2=5-plus).
 - `OAI_LBEST_PAT256` — 256QAM 2-layer candidate set (0=5×5/25, **1=3×3/9 [ML default]**, 2=5-plus, 3=full 16×16 ML).
-- `OAI_LBEST3` (1=hybrid, 2=full-ML ref) and `OAI_LBEST_L3` — 3-layer.
 - `OAI_LBEST_W512`/`_W256`/`_W128` — x86 SIMD-width override for A/B timing (see §7b).
 - `OAI_LBEST_DBG` / `_DBG256` — float-reference comparator, analysis only (§7a).
 
@@ -207,8 +211,8 @@ fixed-point/SIMD: the reduced-search `nr_qam{64,256}_llr_2layer_lbest_q15_simd16
 128/256/512-bit SIMD family, §7b) plus the int16 full-search `nr_qam64_llr_2layer`. The
 `nr_qam{16,64,256}_llr_2layer_lbest` **float** kernels are the reference/validation model. The
 2-layer **16QAM** path (`nr_qam16_llr_2layer`) and all **>2-layer** kernels
-(`nr_qam_llr_3layer_hybrid` / `_ml`) remain scalar `float`, analysis-only — SIMD-izing the 3/4-layer
-hybrid is future work (§9).
+(`nr_qam_llr_3layer_hybrid` / `_ml`) remain scalar `float`, analysis-only; the production 3/4-layer receiver
+is §4a.
 
 ### 7a. LLR scaling and the analysis knobs
 
@@ -336,8 +340,7 @@ Done since the first draft: production fixed-point/SIMD **256QAM** 2-layer kerne
 **gNB RX (PUSCH)**; the `test_llr_2layer` ctest.
 
 Remaining:
-- **>2-layer SIMD**: the 3/4-layer hybrid is still scalar float — SIMD-ize it (deflate → the existing
-  2-layer SIMD kernel). Then the next PR: 4-layer (nested deflation), QPSK/16QAM 3/4-layer coverage.
+- **gNB with >2 layers** (PUSCH, MU-MIMO groups): still MRC and per-layer LLRs; `nr_compute_deflated_llr` applies.
 - **Interferer-slice approximation** (2-layer): the one remaining lever to cut per-candidate cost
   further; backend-agnostic (helps NEON most). Not bit-exact — needs TDL BLER validation before default.
 - **256QAM AVX-512**: only ~1.05× on true-512 (§7c) because compares/blends round-trip through vectors;

@@ -3,7 +3,7 @@
  */
 
 /*!\file nr_mimo_rx.h
- * \brief 2-layer MIMO receiver selection of the gNB (PUSCH) and the UE (PDSCH): all receivers are members of the L-best
+ * \brief Multi-layer MIMO receiver selection of the gNB (PUSCH) and the UE (PDSCH): all receivers are members of the L-best
  * detector family (the seed is the unbiased MMSE estimate; L = 1 keeps the seed alone, i.e. linear MMSE).
  */
 
@@ -19,10 +19,10 @@
 #define NR_LBEST_WINDOW_HIRES 2 ///< NR_LBEST_WINDOW with the fp32 256QAM metric (= NR_LBEST_WINDOW for 64QAM)
 #define NR_LBEST_L1 3 ///< L = 1: the MMSE seed alone with piecewise-linear LLRs (linear MMSE), all modulations
 
-/// 2-layer receiver (gNB pusch_mimo_receiver, UE --pdsch-mimo-receiver). AUTO is 0 so an unconfigured gNB / UE gets
-/// the default.
+/// Multi-layer receiver (gNB pusch_mimo_receiver: 2 layers, UE --pdsch-mimo-receiver: 2 to 4 layers). AUTO is 0 so an unconfigured
+/// gNB / UE gets the default.
 typedef enum {
-  NR_MIMO_RX_AUTO = 0, ///< per allocation: ML for QPSK/16QAM, L = 1 for 64/256QAM with >= 4 Rx, L-best otherwise
+  NR_MIMO_RX_AUTO = 0, ///< per allocation, see nr_mimo_rx_resolve()
   NR_MIMO_RX_LBEST, ///< 3x3 window around the MMSE seed (QPSK/16QAM: exact ML, same kernel)
   NR_MIMO_RX_MMSE, ///< L = 1 (linear MMSE): cheapest for 64/256QAM
   NR_MIMO_RX_ML, ///< exact max-log ML (64/256QAM full grid): most expensive
@@ -30,13 +30,16 @@ typedef enum {
 
 /// Receiver used for one allocation: AUTO resolves on its modulation order and the number of Rx streams. With 4 Rx,
 /// L = 1 matches L-best and ML for 64/256QAM up to MCS 24 (within ~0.4 dB, TDL-A) at a third of the cost; with 2 Rx the
-/// near-ML receivers gain 1-4 dB; for QPSK/16QAM exact ML costs no more than L = 1 and gains up to 1 dB.
-static inline nr_mimo_rx_t nr_mimo_rx_resolve(nr_mimo_rx_t rx, int qm, int nb_rx)
+/// near-ML receivers gain 1-4 dB; for QPSK/16QAM exact ML costs no more than L = 1 and gains up to 1 dB. With 3 and 4
+/// layers (deflated to 2) on 4 Rx, L-best gains 1-3 dB over L = 1 at 64QAM and little at 256QAM.
+static inline nr_mimo_rx_t nr_mimo_rx_resolve(nr_mimo_rx_t rx, int qm, int nb_rx, int nb_layers)
 {
   if (rx != NR_MIMO_RX_AUTO)
     return rx;
   if (qm <= 4)
     return NR_MIMO_RX_ML;
+  if (qm == 6 && nb_layers > 2)
+    return NR_MIMO_RX_LBEST;
   return nb_rx >= 4 ? NR_MIMO_RX_MMSE : NR_MIMO_RX_LBEST;
 }
 

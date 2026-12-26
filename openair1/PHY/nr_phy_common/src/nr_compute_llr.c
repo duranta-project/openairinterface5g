@@ -60,6 +60,24 @@ int nr_ml_llr_maxh_off(int mod_order, int lbest)
   }
 }
 
+// nr_dlsim, 4 Rx, TDL-A (30 and 100 ns, -Q 26 to 44) and TDL-C 30 ns: unscaled, the LLRs of the weak layers round to 0 at
+// QPSK/16QAM, up to 3 dB with 4 layers. 64/256QAM fail altogether one bit below the total offset used here (int16
+// overflow of the compensated symbols), which the window receiver already reaches at 64QAM. The fp32 L = 1 metric does
+// not need the extra bit at 256QAM, the int16 window metric does.
+int nr_deflation_maxh_off(int nl, int mod_order, int lbest)
+{
+  if (nl <= 2)
+    return 0;
+  switch (mod_order) {
+    case 6:
+      return lbest ? 0 : -1;
+    case 8:
+      return lbest ? -1 : 0;
+    default:
+      return 2 - nl;
+  }
+}
+
 // Channel-level part of log2_maxh for the 2-layer receivers, from avgs = the largest per-antenna,
 // per-layer channel energy |h|^2. The usual (log2 avgs) / 2 lets rxdataF_comp, ch_mag and rho grow
 // with the channel amplitude; the 2-layer metrics (ML / L-best search, MMSE Gram inverse) are
@@ -2131,22 +2149,6 @@ static void nr_llr_srai(int16_t *llr, uint32_t n, int shift)
     llr[i] >>= shift;
 }
 
-static void nr_ml_llr_shift(int16_t *llr_layer0, int16_t *llr_layer1, uint32_t nb_re, int shift)
-{
-  const uint32_t n = 2 * nb_re; // QPSK: 2 LLRs per RE
-  uint32_t i = 0;
-  for (; i + 8 <= n; i += 8) {
-    simde__m128i *l0 = (simde__m128i *)&llr_layer0[i];
-    simde__m128i *l1 = (simde__m128i *)&llr_layer1[i];
-    simde_mm_storeu_si128(l0, simde_mm_srai_epi16(simde_mm_loadu_si128(l0), shift));
-    simde_mm_storeu_si128(l1, simde_mm_srai_epi16(simde_mm_loadu_si128(l1), shift));
-  }
-  for (; i < n; i++) {
-    llr_layer0[i] >>= shift;
-    llr_layer1[i] >>= shift;
-  }
-}
-
 // ============================================================================
 // References for the L-best / reduced-search soft-output MIMO detectors below
 // (2-layer kernels and the >2-layer hybrid). These are "partial marginalization"
@@ -3574,28 +3576,25 @@ void nr_qam256_llr_2layer_lbest_f32_simd16(c16_t *stream0_in,
 #endif
 }
 
-void nr_compute_ML_llr(c16_t *rxdataF_comp0,
-                       c16_t *rxdataF_comp1,
-                       c16_t *ch_mag0,
-                       c16_t *ch_mag1,
-                       int16_t *llr_layers0,
-                       int16_t *llr_layers1,
-                       c16_t *rho0,
-                       c16_t *rho1,
-                       uint32_t nb_re,
-                       uint8_t mod_order,
-                       int lbest,
-                       float lambda)
+// max-log ML / L-best LLRs of one layer (comp0) of the 2-layer problem, rho = h_0^H h_1
+static void nr_ml_llr_layer(c16_t *comp0,
+                            c16_t *comp1,
+                            c16_t *ch_mag0,
+                            c16_t *ch_mag1,
+                            int16_t *llr,
+                            c16_t *rho,
+                            uint32_t nb_re,
+                            uint8_t mod_order,
+                            int lbest,
+                            float lambda)
 {
   switch (mod_order) {
     case 2:
-      nr_qpsk_llr_2layer(rxdataF_comp0, rxdataF_comp1, llr_layers0, rho0, nb_re);
-      nr_qpsk_llr_2layer(rxdataF_comp1, rxdataF_comp0, llr_layers1, rho1, nb_re);
-      nr_ml_llr_shift((int16_t *)llr_layers0, (int16_t *)llr_layers1, nb_re, 4);
+      nr_qpsk_llr_2layer(comp0, comp1, llr, rho, nb_re);
+      nr_llr_srai(llr, nb_re * 2, 4);
       break;
     case 4:
-      nr_qam16_llr_2layer(rxdataF_comp0, rxdataF_comp1, ch_mag0, ch_mag1, llr_layers0, rho0, nb_re);
-      nr_qam16_llr_2layer(rxdataF_comp1, rxdataF_comp0, ch_mag1, ch_mag0, llr_layers1, rho1, nb_re);
+      nr_qam16_llr_2layer(comp0, comp1, ch_mag0, ch_mag1, llr, rho, nb_re);
       break;
     case 6:
       // 2-layer 64QAM. lbest (gNB pusch_mimo_receiver = "lbest", or "auto" with 2 Rx) runs the reduced search with the
@@ -3606,19 +3605,16 @@ void nr_compute_ML_llr(c16_t *rxdataF_comp0,
       // -> 96% and 3x3 86% -> 88% throughput at 30 dB), at the same cost for the 3x3 search and ~2x for full ML.
 #if defined(NR_LBEST_F16)
       if (nr_lbest_f16()) {
-        nr_qam64_llr_2layer_lbest_f16(rxdataF_comp0, rxdataF_comp1, ch_mag0, ch_mag1, llr_layers0, rho0, nb_re, lbest ? 1 : 3, lambda);
-        nr_qam64_llr_2layer_lbest_f16(rxdataF_comp1, rxdataF_comp0, ch_mag1, ch_mag0, llr_layers1, rho1, nb_re, lbest ? 1 : 3, lambda);
+        nr_qam64_llr_2layer_lbest_f16(comp0, comp1, ch_mag0, ch_mag1, llr, rho, nb_re, lbest ? 1 : 3, lambda);
       } else
 #endif
       {
-        nr_qam64_llr_2layer_lbest_f32_simd16(rxdataF_comp0, rxdataF_comp1, ch_mag0, ch_mag1, llr_layers0, rho0, nb_re, lbest ? 1 : 3, lambda);
-        nr_qam64_llr_2layer_lbest_f32_simd16(rxdataF_comp1, rxdataF_comp0, ch_mag1, ch_mag0, llr_layers1, rho1, nb_re, lbest ? 1 : 3, lambda);
+        nr_qam64_llr_2layer_lbest_f32_simd16(comp0, comp1, ch_mag0, ch_mag1, llr, rho, nb_re, lbest ? 1 : 3, lambda);
       }
       // 64QAM: the input runs one bit hot (nr_ml_llr_maxh_off(6, .) = -2 / -3, tuned with the former int16
       // search); cool the LLRs back by one bit for the LDPC int8 input (the hot output clips and loses
       // ~0.5 dB at low SNR, MCS 20).
-      nr_llr_srai((int16_t *)llr_layers0, nb_re * 6, 1);
-      nr_llr_srai((int16_t *)llr_layers1, nb_re * 6, 1);
+      nr_llr_srai(llr, nb_re * 6, 1);
       break;
     case 8:
       // 2-layer 256QAM. lbest = reduced search with the 3x3/9-candidate window, which matches the full
@@ -3632,23 +3628,38 @@ void nr_compute_ML_llr(c16_t *rxdataF_comp0,
 #if defined(NR_LBEST_F16)
       if (nr_lbest_f16()) {
         const int pat = lbest ? 1 : 3;
-        nr_qam256_llr_2layer_lbest_f16(rxdataF_comp0, rxdataF_comp1, ch_mag0, ch_mag1, llr_layers0, rho0, nb_re, pat, lambda);
-        nr_qam256_llr_2layer_lbest_f16(rxdataF_comp1, rxdataF_comp0, ch_mag1, ch_mag0, llr_layers1, rho1, nb_re, pat, lambda);
+        nr_qam256_llr_2layer_lbest_f16(comp0, comp1, ch_mag0, ch_mag1, llr, rho, nb_re, pat, lambda);
       } else
 #endif
       if (lbest == 1) {
-        nr_qam256_llr_2layer_lbest_q15_simd16(rxdataF_comp0, rxdataF_comp1, ch_mag0, ch_mag1, llr_layers0, rho0, nb_re, 1, lambda);
-        nr_qam256_llr_2layer_lbest_q15_simd16(rxdataF_comp1, rxdataF_comp0, ch_mag1, ch_mag0, llr_layers1, rho1, nb_re, 1, lambda);
+        nr_qam256_llr_2layer_lbest_q15_simd16(comp0, comp1, ch_mag0, ch_mag1, llr, rho, nb_re, 1, lambda);
       } else {
         const int pat = lbest ? 1 : 3;
-        nr_qam256_llr_2layer_lbest_f32_simd16(rxdataF_comp0, rxdataF_comp1, ch_mag0, ch_mag1, llr_layers0, rho0, nb_re, pat, lambda);
-        nr_qam256_llr_2layer_lbest_f32_simd16(rxdataF_comp1, rxdataF_comp0, ch_mag1, ch_mag0, llr_layers1, rho1, nb_re, pat, lambda);
+        nr_qam256_llr_2layer_lbest_f32_simd16(comp0, comp1, ch_mag0, ch_mag1, llr, rho, nb_re, pat, lambda);
       }
       break;
     default:
       AssertFatal(1 == 0, "nr_compute_ML_llr: invalid mod_order, Qm = %d\n", mod_order);
   }
 }
+
+void nr_compute_ML_llr(c16_t *rxdataF_comp0,
+                       c16_t *rxdataF_comp1,
+                       c16_t *ch_mag0,
+                       c16_t *ch_mag1,
+                       int16_t *llr_layers0,
+                       int16_t *llr_layers1,
+                       c16_t *rho0,
+                       c16_t *rho1,
+                       uint32_t nb_re,
+                       uint8_t mod_order,
+                       int lbest,
+                       float lambda)
+{
+  nr_ml_llr_layer(rxdataF_comp0, rxdataF_comp1, ch_mag0, ch_mag1, llr_layers0, rho0, nb_re, mod_order, lbest, lambda);
+  nr_ml_llr_layer(rxdataF_comp1, rxdataF_comp0, ch_mag1, ch_mag0, llr_layers1, rho1, nb_re, mod_order, lbest, lambda);
+}
+
 // 2-layer linear MMSE, scalar float reference of nr_llr_2layer_mmse_simd (and its tail below one SIMD block):
 // unbiased MMSE estimate + piecewise-linear per-axis Gray-PAM LLRs, 4 g v_b, g = 0.5 * Peff / K.
 void nr_llr_2layer_mmse_ref(const c16_t *z0,
@@ -3719,6 +3730,30 @@ void nr_mimo_deflate(int nl,
 #endif
 }
 
+// L = 1 LLRs of one layer (z0) of the 2-layer problem, rho01 = h_0^H h_1
+static void nr_lbest1_llr_layer(c16_t *z0,
+                                c16_t *z1,
+                                c16_t *g00,
+                                c16_t *g11,
+                                c16_t *rho01,
+                                int16_t *llr,
+                                uint32_t nb_re,
+                                uint8_t mod_order,
+                                float lambda)
+{
+#if defined(NR_LBEST_F16)
+  if (mod_order >= 6 && nr_lbest_f16()) // as the other L-best detectors on these CPUs
+    nr_llr_2layer_lbest1_f16(z0, z1, g00, g11, llr, rho01, nb_re, mod_order, lambda);
+  else
+#endif
+    nr_llr_2layer_mmse(z0, z1, g00, g11, rho01, llr, nb_re, mod_order, lambda);
+  // the output scaling of nr_ml_llr_layer (its QPSK and 64QAM kernels), so that both receivers share the
+  // nr_ml_llr_maxh_off table
+  const int shift = mod_order == 2 ? 4 : (mod_order == 6 ? 1 : 0);
+  if (shift)
+    nr_llr_srai(llr, nb_re * mod_order, shift);
+}
+
 // 2-layer L-best at L = 1 (linear MMSE): the L-best seed (unbiased MMSE estimate) alone, piecewise-linear per-axis
 // LLRs at the max-log scale, for all modulation orders. A layer's LLRs depend on its own constellation only (the other
 // layer is MMSE-suppressed): MU-MIMO UEs with different modulation orders.
@@ -3735,25 +3770,41 @@ void nr_compute_lbest1_llr(c16_t *comp0,
                            uint8_t mod_order1,
                            float lambda)
 {
-#if defined(NR_LBEST_F16)
-  if (mod_order0 >= 6 && nr_lbest_f16()) // as the other L-best detectors on these CPUs
-    nr_llr_2layer_lbest1_f16(comp0, comp1, rho00, rho11, llr_layer0, rho01, nb_re, mod_order0, lambda);
-  else
-#endif
-    nr_llr_2layer_mmse(comp0, comp1, rho00, rho11, rho01, llr_layer0, nb_re, mod_order0, lambda);
-#if defined(NR_LBEST_F16)
-  if (mod_order1 >= 6 && nr_lbest_f16())
-    nr_llr_2layer_lbest1_f16(comp1, comp0, rho11, rho00, llr_layer1, rho10, nb_re, mod_order1, lambda);
-  else
-#endif
-    nr_llr_2layer_mmse(comp1, comp0, rho11, rho00, rho10, llr_layer1, nb_re, mod_order1, lambda);
-  // the output scaling of nr_compute_ML_llr (its QPSK and 64QAM kernels), so that both receivers share the
-  // nr_ml_llr_maxh_off table
-  const int shift0 = mod_order0 == 2 ? 4 : (mod_order0 == 6 ? 1 : 0), shift1 = mod_order1 == 2 ? 4 : (mod_order1 == 6 ? 1 : 0);
-  if (shift0)
-    nr_llr_srai(llr_layer0, nb_re * mod_order0, shift0);
-  if (shift1)
-    nr_llr_srai(llr_layer1, nb_re * mod_order1, shift1);
+  nr_lbest1_llr_layer(comp0, comp1, rho00, rho11, rho01, llr_layer0, nb_re, mod_order0, lambda);
+  nr_lbest1_llr_layer(comp1, comp0, rho11, rho00, rho10, llr_layer1, nb_re, mod_order1, lambda);
+}
+
+void nr_compute_deflated_llr(int nl,
+                             uint32_t length,
+                             const c16_t *const comp[],
+                             const c16_t *const rho[],
+                             const uint8_t mod_orders[],
+                             int lbest,
+                             float lambda,
+                             int16_t *const llr[])
+{
+  enum { TILE = 256 }; // REs: the 2-layer problem stays in L1
+  __attribute__((aligned(64))) c16_t buf[7][TILE];
+  const nr_deflated_2layer_t d = {{buf[0], buf[1]}, {buf[2], buf[3]}, {buf[4], buf[5]}, buf[6]};
+  for (int l = 1; l < nl; l++)
+    AssertFatal(lbest == NR_LBEST_L1 || mod_orders[l] == mod_orders[0], "layers of different modulation orders need L = 1\n");
+  for (int t = 0; t < nl; t++) {
+    const int qm = mod_orders[t];
+    for (uint32_t re = 0; re < length; re += TILE) {
+      const uint32_t n = min(length - re, TILE);
+      const c16_t *z[4], *g[16];
+      for (int l = 0; l < nl; l++)
+        z[l] = comp[l] + re;
+      for (int l = 0; l < nl * nl; l++)
+        g[l] = rho[l] + re;
+      nr_mimo_deflate(nl, t, n, z, g, qm, lambda, &d);
+      int16_t *out = llr[t] + re * qm;
+      if (lbest == NR_LBEST_L1)
+        nr_lbest1_llr_layer(d.z[0], d.z[1], d.g[0], d.g[1], d.rho, out, n, qm, lambda);
+      else
+        nr_ml_llr_layer(d.z[0], d.z[1], d.mag[0], d.mag[1], out, d.rho, n, qm, lbest, lambda);
+    }
+  }
 }
 
 //----------------------------------------------------------------------------------------------

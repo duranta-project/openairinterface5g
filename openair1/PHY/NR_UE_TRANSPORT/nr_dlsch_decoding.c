@@ -39,7 +39,7 @@ void nr_ue_dlsch_init(NR_UE_DLSCH_t *dlsch_list, int num_dlsch, uint8_t max_ldpc
  * around 1 dB at low 16QAM MCS and to put ML below the linear MMSE with 4 RX (dlsim TDL-A / TDL-C). */
 static int dlsch_llr8_shift(const PHY_VARS_NR_UE *ue, int mod_order, int nb_layers)
 {
-  const nr_mimo_rx_t rx = nr_mimo_rx_resolve(ue->pdsch_mimo_rx, mod_order, ue->frame_parms.nb_antennas_rx);
+  const nr_mimo_rx_t rx = nr_mimo_rx_resolve(ue->pdsch_mimo_rx, mod_order, ue->frame_parms.nb_antennas_rx, nb_layers);
   if (nb_layers == 2 && mod_order <= 4 && rx != NR_MIMO_RX_MMSE)
     return mod_order == 4 ? 2 : 1;
   return nr_llr8_shift(mod_order, nb_layers);
