@@ -37,10 +37,11 @@ void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_
 {
   const fapi_nr_ntn_config_t *ntn_config_params = &UE->nrUE_config.ntn_config;
 
-  // Handle terrestrial networks
+  // Preserve the total DL frequency correction when clearing the NTN Doppler shift.
   if (ntn_config_params->cell_specific_k_offset == 0) {
     if (abs_subframe_tx >= 0)
       UE->timing_advance_ntn = 0;
+    UE->freq_offset += UE->dl_Doppler_shift;
     UE->dl_Doppler_shift = 0;
     UE->ul_Doppler_shift = 0;
     return;
