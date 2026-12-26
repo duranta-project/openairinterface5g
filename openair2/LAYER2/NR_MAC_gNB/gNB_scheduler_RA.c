@@ -1680,6 +1680,12 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
           slotP,
           ra->RA_rnti,
           UE->rnti);
+    if (ra->cfra && IS_SA_MODE(get_softmodem_params())) {
+      // No RAR was sent. Allow the UE to retry for up to the configured T304 duration.
+      ra->ra_state = nrRA_gNB_IDLE;
+      ra->evict_timer = cell->radio_config.timer_config.t304 * n_slots_frame / 10;
+      return false;
+    }
     return true;
   }
 
@@ -1879,9 +1885,10 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
       k2,
       ul_bwp->scs);
   if (ra->cfra) {
-    // Allow the RAR window to close and the UE to reach another PRACH occasion for its SSB.
+    // During handover the gNB may miss the first repeated preamble. Allow two attempts.
     const int association_slots = cc->association_period * cc->prach_info.x * n_slots_frame;
-    const int retry_slots = get_response_window(rrc_ra_ResponseWindow) + association_slots + 2 * k2;
+    const int attempts = IS_SA_MODE(get_softmodem_params()) ? 2 : 1;
+    const int retry_slots = attempts * (get_response_window(rrc_ra_ResponseWindow) + association_slots) + 2 * k2;
     ra->evict_timer = max(ra->evict_timer, retry_slots);
   }
 
@@ -1912,7 +1919,7 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
     vrb_map[bwp_info.bwpStart + rb + rbStart] |= msg2_mask;
   }
 
-  // In CFRA: in Msg3 handling, will unconditionally mark succeeded
+  // After a CFRA RAR, wait for uplink data, another preamble or timer expiry.
   ra->ra_state = nrRA_WAIT_Msg3;
   return false;
 }
@@ -2273,17 +2280,17 @@ void nr_schedule_RA(gNB_MAC_INST *mac,
     if (ra->ra_state != nrRA_gNB_IDLE)
       LOG_D(NR_MAC, "UE %04x frame.slot %d.%d RA state: %d\n", UE->rnti, frameP, slotP, ra->ra_state);
 
-    // Check RA Contention Resolution timer
-    if (ra->ra_type == RA_4_STEP && ra->ra_state >= nrRA_WAIT_Msg3) {
+    const bool waiting_for_preamble = ra->cfra && ra->ra_state == nrRA_gNB_IDLE && ra->evict_timer > 0;
+    if (ra->ra_type == RA_4_STEP && (ra->ra_state >= nrRA_WAIT_Msg3 || waiting_for_preamble)) {
       ra->evict_timer--;
-      if (ra->cfra && ra->evict_timer == 0) {
+      if (ra->cfra && !waiting_for_preamble && ra->evict_timer == 0) {
         // nothing received on the RAR grant and no repeated preamble: assume the UE got the RAR
         LOG_W(NR_MAC, "UE %04x: nothing received after CFRA RAR, completing CFRA\n", UE->rnti);
         to_complete[num_complete++] = UE->rnti;
         continue;
       }
       if (ra->evict_timer == 0) {
-        LOG_W(NR_MAC, "(%d.%d) RA Contention Resolution timer expired for UE 0x%04x, RA procedure failed...\n", frameP, slotP, UE->rnti);
+        LOG_W(NR_MAC, "(%d.%d) RA timer expired for UE 0x%04x, RA procedure failed...\n", frameP, slotP, UE->rnti);
         bool requested = false;
         if (UE->CellGroup) // request if we did not reject the UE
           requested = nr_mac_request_release_ue(mac, UE);
