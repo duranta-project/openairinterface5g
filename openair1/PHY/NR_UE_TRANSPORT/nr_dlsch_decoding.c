@@ -34,6 +34,17 @@ void nr_ue_dlsch_init(NR_UE_DLSCH_t *dlsch_list, int num_dlsch, uint8_t max_ldpc
   }
 }
 
+/* Shift of the LLRs into the int8 LDPC decoder input. The 2-layer QPSK / 16QAM LLRs of the ML receiver grow with the input
+ * level and are hotter than the PUSCH ones nr_llr8_shift() is tuned on: unshifted, enough of them can saturate to cost
+ * around 1 dB at low 16QAM MCS and to put ML below the linear MMSE with 4 RX (dlsim TDL-A / TDL-C). */
+static int dlsch_llr8_shift(const PHY_VARS_NR_UE *ue, int mod_order, int nb_layers)
+{
+  const nr_mimo_rx_t rx = nr_mimo_rx_resolve(ue->pdsch_mimo_rx, mod_order, ue->frame_parms.nb_antennas_rx);
+  if (nb_layers == 2 && mod_order <= 4 && rx != NR_MIMO_RX_MMSE)
+    return mod_order == 4 ? 2 : 1;
+  return nr_llr8_shift(mod_order, nb_layers);
+}
+
 void nr_dlsch_unscrambling(int16_t *llr, uint32_t size, uint8_t q, uint32_t Nid, uint32_t n_RNTI)
 {
   nr_codeword_unscrambling(llr, size, q, Nid, n_RNTI);
@@ -84,7 +95,7 @@ void nr_dlsch_decoding(PHY_VARS_NR_UE *phy_vars_ue,
   TB_parameters.Qm = cw_info->qamModOrder;
   TB_parameters.mcs = cw_info->mcs;
   TB_parameters.nb_layers = cw_info->Nl;
-  TB_parameters.llr_shift = nr_llr8_shift(TB_parameters.Qm, TB_parameters.nb_layers);
+  TB_parameters.llr_shift = dlsch_llr8_shift(phy_vars_ue, TB_parameters.Qm, TB_parameters.nb_layers);
   TB_parameters.BG = cw_info->ldpcBaseGraph;
   TB_parameters.A = cw_info->TBS;
   TB_parameters.processedSegments = &harq_process->processedSegments;
