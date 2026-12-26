@@ -14,9 +14,9 @@ static const uint16_t nr_slots_per_subframe[MAX_NUM_SUBCARRIER_SPACING] = {1, 2,
 
 void set_Lmax(NR_DL_FRAME_PARMS *fp) {
   // definition of Lmax according to ts 38.213 section 4.1
-  if (fp->dl_CarrierFreq < 6e9) {
-    if(fp->frame_type && (fp->ssb_type==2))
-      fp->Lmax = (fp->dl_CarrierFreq < 2.4e9)? 4 : 8;
+  if (fp->freq_range == FR1) {
+    if (fp->frame_type == TDD && fp->ssb_type == nr_ssb_type_C)
+      fp->Lmax = fp->dl_CarrierFreq < 1880000000 ? 4 : 8;
     else
       fp->Lmax = (fp->dl_CarrierFreq < 3e9)? 4 : 8;
   } else {

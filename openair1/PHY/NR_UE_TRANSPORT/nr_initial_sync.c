@@ -34,7 +34,9 @@ typedef struct NR_UE_SSB {
 
 static int ssb_sort(const void *a, const void *b)
 {
-  return ((NR_UE_SSB *)b)->metric - ((NR_UE_SSB *)a)->metric;
+  const NR_UE_SSB *x = a;
+  const NR_UE_SSB *y = b;
+  return (x->metric < y->metric) - (x->metric > y->metric);
 }
 
 bool nr_pbch_detection(const UE_nr_rxtx_proc_t *proc,
@@ -124,6 +126,9 @@ bool nr_pbch_detection(const UE_nr_rxtx_proc_t *proc,
                           ssb_index,
                           symbol_offset,
                           result)) {
+      // For Lmax = 4, the PBCH DM-RS sequence also carries the half-frame bit (TS 38.211, 7.4.1.4.1).
+      if (frame_parms->Lmax == 4 && *half_frame_bit != (int)ssb->n_hf)
+        continue;
       LOG_A(PHY, "Initial sync: pbch decoded sucessfully, ssb index %d\n", *ssb_index);
       return true;
     }

@@ -11,6 +11,7 @@
 extern "C" {
 #endif
 
+void set_Lmax(NR_DL_FRAME_PARMS *fp);
 void nr_init_frame_parms(nfapi_nr_config_request_scf_t *config, NR_DL_FRAME_PARMS *frame_parms);
 int nr_get_num_tx_bb(const nfapi_nr_config_request_scf_t *cfg);
 int nr_get_num_rx_bb(const nfapi_nr_config_request_scf_t *cfg);

@@ -570,6 +570,9 @@ static int handle_sync_req_from_mac(PHY_VARS_NR_UE *UE, Actor_t *dl_actors, Acto
         nrue_ru_set_freq(UE, ul_CarrierFreq, dl_CarrierFreq, 0);
         fp->dl_CarrierFreq = dl_CarrierFreq;
         fp->ul_CarrierFreq = ul_CarrierFreq;
+        fp->frame_type = config->cell_config.frame_duplex_type;
+        fp->ssb_type = config->ssb_table.ssb_case;
+        set_Lmax(fp);
         init_symbol_rotation(fp);
       }
 
