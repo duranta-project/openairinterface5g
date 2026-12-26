@@ -165,7 +165,7 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                      int output_shift,
                      uint32_t nvar,
                      uint16_t ptrs_symb_pos,
-                     c16_t cpe,
+                     const c16_t *cpe,
                      c16_t *rxFext_slot,
                      c16_t *chFext_slot,
                      const uint8_t mod_orders[rel15_ul->nrOfLayers])
@@ -515,7 +515,7 @@ typedef struct puschSymbolProc_s {
   int numSymbols;
   uint32_t nvar;
   uint16_t ptrs_symb_pos;
-  c16_t *ptrs_cpe;
+  const c16_t *ptrs_cpe;
   int beam_nb;
   // TODO: Remove assumption of contiguous ports after DAS is properly handled in beamforming
   uint16_t ant_port_start;
@@ -705,7 +705,7 @@ static void nr_pusch_symbol_processing(void *arg)
              rdata->log2_maxh + rdata->layers_attenuation,
              rdata->nvar,
              rdata->ptrs_symb_pos,
-             rdata->ptrs_cpe[symbol],
+             rdata->ptrs_cpe ? &rdata->ptrs_cpe[symbol] : NULL,
              rdata->rxFext_slot_mem,
              rdata->pusch_ch_est_dmrs_interpl_slot_mem,
              mod_orders);
@@ -839,6 +839,32 @@ int nr_get_pusch_llr_size(const nfapi_nr_pusch_pdu_t *p)
   return bits + ack_bits + 4 * 32; // alignment of the data, ACK and two CSI slices
 }
 
+// Use the same DMRS gain on all receive antennas. Check the whole allocation to bound the gain on data too.
+// For weak signals, bring the largest component into [512, 1023] before fixed-point channel estimation.
+static int pusch_rx_scale(const PHY_VARS_gNB *gNB, int slot, const nfapi_nr_pusch_pdu_t *pdu, int ant_port_start)
+{
+  const NR_DL_FRAME_PARMS *fp = &gNB->frame_parms;
+  const int first = (slot % RU_RX_SLOT_DEPTH) * fp->symbols_per_slot + pdu->start_symbol_index;
+  const int start_sc = (pdu->bwp_start + pdu->rb_start) * NR_NB_SC_PER_RB;
+  const int min_peak = 1 << 9;
+  int peak = 0;
+  for (int aa = 0; aa < pdu->param_v4.numSpatialStreamIndices; aa++) {
+    for (int l = 0; l < pdu->nr_of_symbols; l++) {
+      const int offset = (first + l) * fp->ofdm_symbol_size + start_sc;
+      const c16_t *rx = &gNB->common_vars.rxdataF[ant_port_start + aa][offset];
+      for (int k = 0; k < pdu->rb_size * NR_NB_SC_PER_RB; k++)
+        peak = max(peak, max(abs(rx[k].r), abs(rx[k].i)));
+      if (peak >= min_peak)
+        return 1;
+    }
+  }
+
+  int scale = 1;
+  while (peak && peak * scale < min_peak)
+    scale *= 2;
+  return scale;
+}
+
 int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
                          NR_gNB_PUSCH **pusch_vars_group,
                          const nfapi_nr_pusch_pdu_t **rel15_ul_group,
@@ -968,6 +994,10 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   //------------------- Channel estimation -------------------
   //----------------------------------------------------------
   start_meas(&gNB->ulsch_channel_estimation_stats);
+  const bool is_ptrs = rel15_ul_ref->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_PTRS;
+  const bool qpsk_no_ptrs = !is_ptrs && group_max_qam == 2;
+  // Other modulations and additional layers also require consistent scaling of thresholds or layer metrics.
+  const int rx_scale = total_layers == 1 && qpsk_no_ptrs ? pusch_rx_scale(gNB, slot, rel15_ul_ref, ant_port_start) : 1;
   int max_ch = 0;
   uint32_t nvar = 0;
   int end_symbol = rel15_ul_ref->start_symbol_index + rel15_ul_ref->nr_of_symbols;
@@ -995,6 +1025,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
                                       ch_row,
                                       ant_port_start,
                                       bwp_start_subcarrier,
+                                      rx_scale,
                                       &joint_pdu,
                                       &max_ch,
                                       &nvar_tmp,
@@ -1008,7 +1039,6 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   }
 
   // PTRS processing.
-  const bool is_ptrs = rel15_ul_ref->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_PTRS;
   c16_t cpe[NR_SYMBOLS_PER_SLOT];
   for (uint s = 0; s < NR_SYMBOLS_PER_SLOT; s++)
     cpe[s] = (c16_t){.r = INT16_MAX}; // zero phase error.
@@ -1066,6 +1096,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
               frame_parms->N_RB_UL,
               false);
 
+  uint32_t max_noise = 0;
   int start_sc = (rel15_ul_ref->bwp_start + rel15_ul_ref->rb_start) * NR_NB_SC_PER_RB;
   for (int aa_pusch = 0; aa_pusch < num_sp_streams; aa_pusch++) {
     const int aarx = ant_port_start + aa_pusch;
@@ -1084,6 +1115,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
 
     joint_pv->ulsch_noise_power[aa_pusch] +=
         average_u32(&n0_subband_power[aarx][rel15_ul_ref->bwp_start + rel15_ul_ref->rb_start], rel15_ul_ref->rb_size);
+    max_noise = max(max_noise, joint_pv->ulsch_noise_power[aa_pusch]);
 
     LOG_D(NR_PHY,
           "aa %d, bwp_start%d, rb_start %d, rb_size %d: ulsch_power %d, ulsch_noise_power %d\n",
@@ -1201,10 +1233,32 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   else
     log2_maxh = (log2_approx(avgs) >> 1) + 1 + log2_approx(num_sp_streams >> 1);
 
+  // With a noise estimate, keep more bits without multiplying the data. Limit the gain to avoid
+  // overweighting noisy HARQ rounds. Allow eight RMS noise counts after the four-bit QPSK shift.
+  const int noise_limit = 8 << 4;
+  for (int gain = 2; max_noise && gain <= rx_scale && (uint64_t)max_noise * gain * gain <= noise_limit * noise_limit; gain *= 2)
+    log2_maxh--;
+
   if (log2_maxh < 1)
     log2_maxh = 1;
   else if (log2_maxh > 14)
     log2_maxh = 14;
+
+  // The shift above uses one DMRS row. A stronger later row can overflow the 16-bit antenna sum.
+  // Bound each complex product by max(|I|, |Q|) * (|H.re| + |H.im|) before adding the antennas.
+  if (rx_scale > 1 && num_sp_streams > 1) {
+    int peak_h = 0;
+    for (int aa = 0; aa < num_sp_streams; aa++) {
+      for (int row = 0; row < dmrs_symb_idx; row++) {
+        const c16_t *h = ul_ch_estimates[aa] + row * frame_parms->ofdm_symbol_size;
+        for (int k = 0; k < buffer_length; k++)
+          peak_h = max(peak_h, abs(h[k].r) + abs(h[k].i));
+      }
+    }
+    const int max_product = (1023 / rx_scale) * peak_h;
+    while ((max_product >> log2_maxh) >= INT16_MAX / num_sp_streams)
+      log2_maxh++;
+  }
 
   nr_uci_mapping_t map_uci[group_size];
   for (int u = 0; u < group_size; u++) {
@@ -1272,7 +1326,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
       rdata->llr_offset = llr_offset;
       rdata->log2_maxh = log2_maxh;
       rdata->ptrs_symb_pos = ptrs_info.ptrs_symbols;
-      rdata->ptrs_cpe = cpe;
+      rdata->ptrs_cpe = qpsk_no_ptrs ? NULL : cpe;
       rdata->nvar = nvar;
       rdata->ant_port_start = ant_port_start;
       rdata->rxFext_slot_mem = rxFext_slot_mem;

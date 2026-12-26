@@ -39,6 +39,7 @@ typedef struct puschAntennaProc_s {
   int aarx;
   uint16_t ant_port_start;
   int numAntennas;
+  int rx_scale;
   const nfapi_nr_pusch_pdu_t *pusch_pdu;
   int *max_ch;
   c16_t *pilot;
@@ -79,6 +80,7 @@ static void nr_pusch_antenna_processing(void *arg)
   const int slot_offset = (Ns % RU_RX_SLOT_DEPTH) * frame_parms->symbols_per_slot * symbolSize;
   const int delta = get_delta(p, pusch_pdu->dmrs_config_type);
   const int symbol_offset = symbolSize * symbol;
+  const int rx_scale = rdata->rx_scale;
   const int k0 = bwp_start_subcarrier;
   const int nb_rb_pusch = pusch_pdu->rb_size;
   const int aa_start = rdata->ant_port_start;
@@ -87,6 +89,13 @@ static void nr_pusch_antenna_processing(void *arg)
     c16_t ul_ls_est[symbolSize] __attribute__((aligned(32)));
     memset(ul_ls_est, 0, sizeof(c16_t) * symbolSize);
     c16_t *rxdataF = (c16_t *)&rdata->rxdataF[aa_start + antenna][symbol_offset + slot_offset];
+    c16_t scaled[rx_scale > 1 ? symbolSize : 1] __attribute__((aligned(32)));
+    if (rx_scale > 1) {
+      memset(scaled, 0, sizeof(scaled));
+      for (int k = k0; k < k0 + nb_rb_pusch * NR_NB_SC_PER_RB; k++)
+        scaled[k] = c16mulRealShift(rxdataF[k], rx_scale, 0);
+      rxdataF = scaled;
+    }
     c16_t *ul_ch = ul_ch_estimates[nl * num_sp_streams + antenna];
     memset(ul_ch, 0, sizeof(*ul_ch) * symbolSize);
 
@@ -447,6 +456,7 @@ int nr_pusch_channel_estimation(PHY_VARS_gNB *gNB,
                                 c16_t **ul_ch_estimates,
                                 uint16_t ant_port_start,
                                 unsigned short bwp_start_subcarrier,
+                                int rx_scale,
                                 const nfapi_nr_pusch_pdu_t *pusch_pdu,
                                 int *max_ch,
                                 uint32_t *nvar,
@@ -557,8 +567,9 @@ int nr_pusch_channel_estimation(PHY_VARS_gNB *gNB,
     rdata->p = p;
     rdata->symbol = symbol;
     rdata->aarx = job_id * numAntennas;
-    rdata->numAntennas = numAntennas;
+    rdata->numAntennas = min(numAntennas, nb_antennas_rx - rdata->aarx);
     rdata->bwp_start_subcarrier = bwp_start_subcarrier;
+    rdata->rx_scale = rx_scale;
     rdata->pusch_pdu = pusch_pdu;
     rdata->max_ch = &max_ch_arr[rdata->aarx];
     rdata->pilot = pilot;
