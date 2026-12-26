@@ -65,7 +65,7 @@
 
 // #define DEBUG_ULSIM
 
-#define MAX_NUM_UE 2
+#define MAX_NUM_UE 4
 
 /// UE transport block parameters
 typedef struct {
@@ -157,7 +157,7 @@ int main(int argc, char *argv[])
   uint16_t nb_symb_sch = 12;
   int start_symbol = 0;
   uint16_t nb_rb = 50;
-  ue_tb_t tb[MAX_NUM_UE] = {{.mcs = 9}, {.mcs = 9}};
+  ue_tb_t tb[MAX_NUM_UE] = {{.mcs = 9}, {.mcs = 9}, {.mcs = 9}, {.mcs = 9}};
   uint8_t precod_nbr_layers = 1;
   int tx_offset;
   double txlev[MAX_NUM_UE] = {0};
@@ -773,7 +773,7 @@ int main(int argc, char *argv[])
   if (ilbrm)
     tbslbrm = nr_compute_tbslbrm(mcs_table, N_RB_UL, precod_nbr_layers);
 
-  if ((UE[0]->frame_parms.nb_antennas_tx == 4) && (precod_nbr_layers == 4))
+  if (precod_nbr_layers * NUM_UE > 2) // the DMRS ports of layers 3 and 4 are in the second CDM group
     num_dmrs_cdm_grps_no_data = 2;
 
   if (transform_precoding == transformPrecoder_enabled) {

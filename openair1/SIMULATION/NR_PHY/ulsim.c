@@ -528,7 +528,7 @@ int main(int argc, char *argv[])
       printf("-c RNTI\n");
       printf("-C Specify the number of threads for the simulation\n");
       printf("-d Introduce delay in terms of number of samples\n");
-      printf("-D 2-layer PUSCH receiver: auto (default), lbest, mmse, ml\n");
+      printf("-D multi-layer PUSCH receiver: auto (default), lbest, mmse, ml; 3/4 layers are deflated to 2\n");
       printf("-J 256QAM 2-layer L-best with the fp32 metric (pusch_mimo_hires)\n");
       printf("-e To simulate MSG3 configuration\n");
       printf("-E {SRS: [0] Disabled, [1] Enabled} e.g. -E 1\n");
@@ -899,7 +899,7 @@ int main(int argc, char *argv[])
   if (ilbrm)
     tbslbrm = nr_compute_tbslbrm(mcs_table, N_RB_UL, precod_nbr_layers);
 
-  if ((UE->frame_parms.nb_antennas_tx==4)&&(precod_nbr_layers==4))
+  if (precod_nbr_layers > 2) // the DMRS ports of layers 3 and 4 are in the second CDM group
     num_dmrs_cdm_grps_no_data = 2;
 
   if (transform_precoding == transformPrecoder_enabled) {

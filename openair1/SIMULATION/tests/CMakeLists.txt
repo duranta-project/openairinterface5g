@@ -268,6 +268,15 @@ add_physim_test(physim.5g.nr_ulsim.mimo.test6 "MCS 19 106 PRBs MIMO 2 layers, ML
 add_physim_test(physim.5g.nr_ulsim.mimo.test7 "MCS 19 106 PRBs MIMO 2 layers, MMSE receiver" nr_ulsim -P -n300 -m19 -r106 -s22 -W2 -y2 -z2 -D mmse)
 add_physim_test(physim.5g.nr_ulsim.mimo.test8 "MCS 19 106 PRBs MIMO 2 layers, MMSE receiver, 8 RX" nr_ulsim -P -n300 -m19 -r106 -s13 -W2 -y2 -z8 -D mmse)
 add_physim_test(physim.5g.nr_ulsim.mimo.test9 "MCS 27 106 PRBs MIMO 2 layers 4 RX TDL-A, L-best receiver, input 12 dB hotter" nr_ulsim -P -n300 -m27 -R106 -r106 -U 1,1,1,2 -W2 -y2 -z4 -gA -s30 -K 12 -D lbest)
+add_physim_test(physim.5g.nr_ulsim.mimo.test10 "MCS 9 106 PRBs MIMO 3 layers QPSK TDL-A" nr_ulsim -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -m9 -s10 -S10 -gA,l -W3 -y4 -z4)
+add_physim_test(physim.5g.nr_ulsim.mimo.test11 "MCS 16 106 PRBs MIMO 3 layers 16QAM TDL-A" nr_ulsim -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -m16 -s18 -S18 -gA,l -W3 -y4 -z4)
+add_physim_test(physim.5g.nr_ulsim.mimo.test12 "MCS 24 106 PRBs MIMO 3 layers 64QAM TDL-A" nr_ulsim -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -m24 -s26 -S26 -gA,l -W3 -y4 -z4)
+add_physim_test(physim.5g.nr_ulsim.mimo.test13 "MCS 20 106 PRBs MIMO 3 layers 256QAM TDL-A" nr_ulsim -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -q1 -m20 -s30 -S30 -gA,l -W3 -y4 -z4)
+add_physim_test(physim.5g.nr_ulsim.mimo.test14 "MCS 21 106 PRBs MIMO 3 layers 64QAM TDL-A, MMSE receiver" nr_ulsim -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -m21 -s24 -S24 -gA,l -W3 -y4 -z4 -D mmse)
+add_physim_test(physim.5g.nr_ulsim.mimo.test15 "MCS 9 106 PRBs MIMO 4 layers QPSK TDL-A" nr_ulsim -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -m9 -s13 -S13 -gA,l -W4 -y4 -z4)
+add_physim_test(physim.5g.nr_ulsim.mimo.test16 "MCS 12 106 PRBs MIMO 4 layers 16QAM TDL-A" nr_ulsim -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -m12 -s20 -S20 -gA,l -W4 -y4 -z4)
+add_physim_test(physim.5g.nr_ulsim.mimo.test17 "MCS 18 106 PRBs MIMO 4 layers 64QAM TDL-A" nr_ulsim -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -m18 -s32 -S32 -gA,l -W4 -y4 -z4)
+add_physim_test(physim.5g.nr_ulsim.mimo.test18 "MCS 12 106 PRBs MIMO 4 layers 16QAM TDL-A, MMSE receiver" nr_ulsim -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -m12 -s20 -S20 -gA,l -W4 -y4 -z4 -D mmse)
 add_physim_test(physim.5g.nr_ulsim.uci-pusch.test1 "MCS 9 106 PRBs 1 HARQ BIT" nr_ulsim -P -n300 -m9 -r106 -s10 -o 1,0,0)
 add_physim_test(physim.5g.nr_ulsim.uci-pusch.test2 "MCS 16 51 PRBs 3 HARQ BITS" nr_ulsim -P -n300 -m16 -r51 -s15 -o 3,0,0)
 add_physim_test(physim.5g.nr_ulsim.uci-pusch.test3 "MCS 27 106 PRBs 7 CSI BITS" nr_ulsim -P -n300 -m27 -r106 -s25 -o 0,7,0)
@@ -313,6 +322,11 @@ add_physim_test(physim.5g.nr_ulsim_mu_mimo.test5 "UEs 2 MCS 27 PRBs 106 SNR 30 Q
 add_physim_test(physim.5g.nr_ulsim_mu_mimo.test6 "UEs 2 MCS 4, 27 PRBs 106 SNR 30 MMSE RX TDL-A" nr_ulsim_mu_mimo -P -n300 -b14 -I15 -i 0,1 -g A,l -t80 -u 1 -m4,27 -R106 -r106 -U 1,1,1,2 -W1 -y1 -z4 -s30 -S30 -N2)
 add_physim_test(physim.5g.nr_ulsim_mu_mimo.test7 "UEs 2 MCS 27, 9 PRBs 106 SNR 30 MMSE RX TDL-A" nr_ulsim_mu_mimo -P -n300 -b14 -I15 -i 0,1 -g A,l -t80 -u 1 -m27,9 -R106 -r106 -U 1,1,1,2 -W1 -y1 -z4 -s30 -S30 -N2)
 add_physim_test(physim.5g.nr_ulsim_mu_mimo.test8 "UEs 2 MCS 15, 20 PRBs 106 SNR 25 MMSE RX" nr_ulsim_mu_mimo -P -n300 -b14 -I15 -i 0,1 -g B,l -t85 -u 1 -m15,20 -R106 -r106 -U 1,1,1,2 -W1 -y1 -z2 -s25 -S25 -N2)
+add_physim_test(physim.5g.nr_ulsim_mu_mimo.test9 "UEs 3 MCS 9 PRBs 106 SNR 14 TDL-A" nr_ulsim_mu_mimo -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -gA,l -N3 -W1 -y1 -m9,9,9 -s14 -S14 -z4)
+add_physim_test(physim.5g.nr_ulsim_mu_mimo.test10 "UEs 4 MCS 14 PRBs 106 SNR 26 TDL-A" nr_ulsim_mu_mimo -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -gA,l -N4 -W1 -y1 -m14,14,14,14 -s26 -S26 -z4)
+add_physim_test(physim.5g.nr_ulsim_mu_mimo.test11 "UEs 2 2 layers MCS 9 PRBs 106 SNR 14 TDL-A" nr_ulsim_mu_mimo -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -gA,l -N2 -W2 -y2 -m9,9 -s14 -S14 -z4)
+add_physim_test(physim.5g.nr_ulsim_mu_mimo.test12 "UEs 2 2 layers MCS 4, 14 PRBs 106 SNR 26 MMSE RX TDL-A" nr_ulsim_mu_mimo -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -gA,l -N2 -W2 -y2 -m4,14 -s26 -S26 -z4)
+add_physim_test(physim.5g.nr_ulsim_mu_mimo.test13 "UEs 3 MCS 4, 14, 20 PRBs 106 SNR 30 MMSE RX TDL-A" nr_ulsim_mu_mimo -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -gA,l -N3 -W1 -y1 -m4,14,20 -s30 -S30 -z4)
 
 
 ####################################################################################
@@ -585,6 +599,8 @@ if(ENABLE_PHYSIM_TESTS)
     physim.5g.nr_ulsim.misc.test5
     physim.5g.nr_ulsim.sc-fdma.test1
     physim.5g.nr_ulsim.mimo.test2
+    physim.5g.nr_ulsim.mimo.test11
+    physim.5g.nr_ulsim.mimo.test17
     physim.5g.nr_ulschsim.test1
     physim.5g.nr_ulschsim.test2
     physim.5g.nr_ulschsim.test4
