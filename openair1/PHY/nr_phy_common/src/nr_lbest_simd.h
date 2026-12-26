@@ -82,6 +82,18 @@ NR_MMSE2L_SIMD_PROTOTYPES(128)
 NR_MMSE2L_SIMD_PROTOTYPES(256)
 NR_MMSE2L_SIMD_PROTOTYPES(512)
 #undef NR_MMSE2L_SIMD_PROTOTYPES
+#define NR_QAM16_2L_SIMD_PROTOTYPES(W)                          \
+  void nr_qam16_llr_2layer_simd_w##W(const c16_t *z0,           \
+                                     const c16_t *z1,           \
+                                     const c16_t *mag0,         \
+                                     const c16_t *mag1,         \
+                                     int16_t *out,              \
+                                     const c16_t *rho01,        \
+                                     uint32_t length);
+NR_QAM16_2L_SIMD_PROTOTYPES(128)
+NR_QAM16_2L_SIMD_PROTOTYPES(256)
+NR_QAM16_2L_SIMD_PROTOTYPES(512)
+#undef NR_QAM16_2L_SIMD_PROTOTYPES
 NR_LBEST_SIMD_PROTOTYPES(128)
 NR_LBEST_SIMD_PROTOTYPES(256)
 NR_LBEST_SIMD_PROTOTYPES(512)

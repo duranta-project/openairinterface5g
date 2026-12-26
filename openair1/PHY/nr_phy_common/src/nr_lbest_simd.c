@@ -1,7 +1,7 @@
 /*
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  *
- * 2-layer 64QAM and 256QAM L-best SIMD LLR kernels, written once against the width abstraction
+ * 2-layer 64QAM and 256QAM L-best, MMSE and 16QAM ML SIMD LLR kernels, written once against the width abstraction
  * in nr_lbest_simd_width.h. The build compiles this file once per vector width, with NRLB_W
  * set to 128 (SSE / NEON), 256 (AVX2) and 512 (AVX-512 only), into separate objects; each
  * defines the _w<NRLB_W> entries declared in nr_lbest_simd.h. All widths are bit-exact
@@ -1174,5 +1174,236 @@ void NRLB_NAME(nr_llr_2layer_mmse_simd)(const c16_t *z0,
   if (re < length)
     nr_llr_2layer_mmse_ref(&z0[re], &z1[re], &g00[re], &g11[re], &rho01[re], &out[re * mod_order], length - re, mod_order, lambda);
 }
+
+// ============================================================================
+// 2-layer 16QAM exact ML (max-log), int16: for each of the 16 desired symbols the best interfering symbol is found per axis,
+// where its amplitude is 1/sqrt(10) or 3/sqrt(10). psi * a then needs one multiply, and a^2 |h1|^2 is one of two values per
+// RE. All widths are bit-exact, saturations included. Inputs and outputs: nr_qam16_llr_2layer.
+// ============================================================================
+#if NRLB_W == 128 && defined(__aarch64__)
+#define NRLB_MASK16 uint16x8_t
+#define NRLB_LT16(a, b) vcltq_s16(simde__m128i_to_neon_i16(a), simde__m128i_to_neon_i16(b))
+#define NRLB_SEL16(m, a, b) \
+  simde__m128i_from_neon_i16(vbslq_s16(m, simde__m128i_to_neon_i16(a), simde__m128i_to_neon_i16(b)))
+// (x * c) >> 16 for an even c, given as NRLB_EVEN16(c)
+#define NRLB_EVEN16(c) NRLB_MM(set1_epi16)((c) / 2)
+#define NRLB_MULHI_EVEN(x, c) \
+  simde__m128i_from_neon_i16(vqdmulhq_s16(simde__m128i_to_neon_i16(x), simde__m128i_to_neon_i16(c)))
+#else
+#if NRLB_W == 512
+#define NRLB_MASK16 simde__mmask32
+#define NRLB_LT16(a, b) simde_mm512_cmpgt_epi16_mask(b, a)
+#define NRLB_SEL16(m, a, b) simde_mm512_mask_blend_epi16(m, b, a)
+#else
+#define NRLB_MASK16 NRLB_VI
+#define NRLB_LT16(a, b) NRLB_CMPGT16(b, a)
+#define NRLB_SEL16(m, a, b) NRLB_BLENDV(b, a, m)
+#endif
+#define NRLB_EVEN16(c) NRLB_MM(set1_epi16)(c)
+#define NRLB_MULHI_EVEN(x, c) NRLB_MM(mulhi_epi16)(x, c)
+#endif
+#define NRLB_X2(x) NRLB_MM(slli_epi16)(x, 1)
+
+// NRLB_N REs, real and imaginary parts. The REs stay in their 128-bit lanes (lane l: REs 4 l .. 4 l + 3 of the first vector,
+// then of the second one), which nrlbw_store_llr4 undoes.
+static inline void NRLB_NAME(nrlbw_load_lanes)(const c16_t *in, NRLB_VI *re, NRLB_VI *im)
+{
+#if NRLB_W == 128 && defined(__aarch64__)
+  const int16x8x2_t v = vld2q_s16((const int16_t *)in);
+  *re = simde__m128i_from_neon_i16(v.val[0]);
+  *im = simde__m128i_from_neon_i16(v.val[1]);
+#else
+#define NRLB_SPLIT 0, 1, 4, 5, 8, 9, 12, 13, 2, 3, 6, 7, 10, 11, 14, 15
+  static const int8_t split[64] __attribute__((aligned(64))) = {NRLB_SPLIT, NRLB_SPLIT, NRLB_SPLIT, NRLB_SPLIT};
+#undef NRLB_SPLIT
+  const NRLB_VI m = NRLB_LOADU(split);
+  const NRLB_VI a = NRLB_MM(shuffle_epi8)(NRLB_LOADU(in), m);
+  const NRLB_VI b = NRLB_MM(shuffle_epi8)(NRLB_LOADU(in + NRLB_N / 2), m);
+  *re = NRLB_MM(unpacklo_epi64)(a, b);
+  *im = NRLB_MM(unpackhi_epi64)(a, b);
+#endif
+}
+
+// the 4 LLRs of NRLB_N REs, one vector per bit in the RE order of nrlbw_load_lanes
+static inline void NRLB_NAME(nrlbw_store_llr4)(int16_t *out, const NRLB_VI *l)
+{
+#if NRLB_W == 128 && defined(__aarch64__)
+  const int16x8x4_t v = {{simde__m128i_to_neon_i16(l[0]),
+                          simde__m128i_to_neon_i16(l[1]),
+                          simde__m128i_to_neon_i16(l[2]),
+                          simde__m128i_to_neon_i16(l[3])}};
+  vst4q_s16(out, v);
+#else
+  const NRLB_VI a = NRLB_MM(unpacklo_epi16)(l[0], l[1]), b = NRLB_MM(unpackhi_epi16)(l[0], l[1]);
+  const NRLB_VI c = NRLB_MM(unpacklo_epi16)(l[2], l[3]), d = NRLB_MM(unpackhi_epi16)(l[2], l[3]);
+  const NRLB_VI o[4] = {NRLB_MM(unpacklo_epi32)(a, c),
+                        NRLB_MM(unpackhi_epi32)(a, c),
+                        NRLB_MM(unpacklo_epi32)(b, d),
+                        NRLB_MM(unpackhi_epi32)(b, d)};
+  for (int v = 0; v < 4; v += 2) {
+#if NRLB_W == 512
+    const NRLB_VI lo = simde_mm512_permutex2var_epi64(o[v], simde_mm512_setr_epi64(0, 1, 8, 9, 2, 3, 10, 11), o[v + 1]);
+    const NRLB_VI hi = simde_mm512_permutex2var_epi64(o[v], simde_mm512_setr_epi64(4, 5, 12, 13, 6, 7, 14, 15), o[v + 1]);
+#elif NRLB_W == 256
+    const NRLB_VI lo = simde_mm256_permute2x128_si256(o[v], o[v + 1], 0x20);
+    const NRLB_VI hi = simde_mm256_permute2x128_si256(o[v], o[v + 1], 0x31);
+#else
+    const NRLB_VI lo = o[v], hi = o[v + 1];
+#endif
+    NRLB_STOREU(out + v * NRLB_N, lo);
+    NRLB_STOREU(out + (v + 1) * NRLB_N, hi);
+  }
+#endif
+}
+
+// best interfering symbol: sum over the axes of |psi| a - a^2 |h1|^2 (two terms saturated one after the other)
+static inline NRLB_VI NRLB_NAME(nrlbw_qam16_interf)(NRLB_VI psi_r,
+                                                    NRLB_VI psi_i,
+                                                    NRLB_VI mag1,
+                                                    NRLB_VI c1,
+                                                    NRLB_VI c3,
+                                                    NRLB_VI int1,
+                                                    NRLB_VI int3)
+{
+  psi_r = NRLB_MM(abs_epi16)(psi_r);
+  psi_i = NRLB_MM(abs_epi16)(psi_i);
+  const NRLB_MASK16 lr = NRLB_LT16(psi_r, mag1), li = NRLB_LT16(psi_i, mag1);
+  const NRLB_VI pr = NRLB_X2(NRLB_MULHI_EVEN(psi_r, NRLB_SEL16(lr, c1, c3)));
+  const NRLB_VI pi = NRLB_X2(NRLB_MULHI_EVEN(psi_i, NRLB_SEL16(li, c1, c3)));
+  const NRLB_VI sq = NRLB_MM(adds_epi16)(NRLB_SEL16(lr, int1, int3), NRLB_SEL16(li, int1, int3));
+  return NRLB_MM(subs_epi16)(NRLB_MM(adds_epi16)(pr, pi), sq);
+}
+
+static inline void NRLB_NAME(nrlbw_qam16_block)(const c16_t *z0,
+                                                const c16_t *z1,
+                                                const c16_t *mag0_in,
+                                                const c16_t *mag1_in,
+                                                int16_t *out,
+                                                const c16_t *rho01)
+{
+#define ADDS NRLB_MM(adds_epi16)
+#define SUBS NRLB_MM(subs_epi16)
+#define MAX NRLB_MM(max_epi16)
+#define MULHI_X2(a, b) ((((a) * (b)) >> 16) * 2)
+  enum {
+    A1 = 10362, // round(1/sqrt(10)*2^15)
+    A3 = 31086, // round(3/sqrt(10)*2^15)
+    SQRT10_4 = 25905, // round(sqrt(10)/4*2^15)
+    SQ1 = MULHI_X2(MULHI_X2(A1, A1), SQRT10_4), // a^2 sqrt(10)/4
+    SQ3 = MULHI_X2(MULHI_X2(A3, A3), SQRT10_4)
+  };
+#undef MULHI_X2
+  const NRLB_VI c1 = NRLB_EVEN16(A1), c3 = NRLB_EVEN16(A3);
+  const NRLB_VI k1 = NRLB_EVEN16(20724); // round(1/sqrt(10)*2^16)
+
+  NRLB_VI rr, ri, y0r, y0i, y1r, y1i, mag0, mag1, unused;
+  NRLB_NAME(nrlbw_load_lanes)(rho01, &rr, &ri);
+  NRLB_NAME(nrlbw_load_lanes)(z0, &y0r, &y0i);
+  NRLB_NAME(nrlbw_load_lanes)(z1, &y1r, &y1i);
+  NRLB_NAME(nrlbw_load_lanes)(mag0_in, &mag0, &unused);
+  NRLB_NAME(nrlbw_load_lanes)(mag1_in, &mag1, &unused);
+
+  // rho times the desired symbol, amplitudes 1 or 3: rho_rs[4 s + 2 r + i], r: real, i: imaginary, s: relative sign
+  const NRLB_VI rho_p = ADDS(rr, ri), rho_m = SUBS(rr, ri);
+  const NRLB_VI rr1 = NRLB_MULHI_EVEN(rr, k1), ri1 = NRLB_MULHI_EVEN(ri, k1);
+  const NRLB_VI rr3 = NRLB_X2(NRLB_MULHI_EVEN(rr, c3)), ri3 = NRLB_X2(NRLB_MULHI_EVEN(ri, c3));
+  const NRLB_VI rho_rs[8] = {NRLB_MULHI_EVEN(rho_p, k1),
+                             ADDS(rr1, ri3),
+                             ADDS(rr3, ri1),
+                             NRLB_X2(NRLB_MULHI_EVEN(rho_p, c3)),
+                             NRLB_MULHI_EVEN(rho_m, k1),
+                             SUBS(rr1, ri3),
+                             SUBS(rr3, ri1),
+                             NRLB_X2(NRLB_MULHI_EVEN(rho_m, c3))};
+
+  // desired matched-filter output times the symbol
+  const NRLB_VI yr1 = NRLB_MULHI_EVEN(y0r, k1), yi1 = NRLB_MULHI_EVEN(y0i, k1);
+  const NRLB_VI yr3 = NRLB_X2(NRLB_MULHI_EVEN(y0r, c3)), yi3 = NRLB_X2(NRLB_MULHI_EVEN(y0i, c3));
+  const NRLB_VI y0_s[8] = {ADDS(yr1, yi1),
+                           ADDS(yr1, yi3),
+                           ADDS(yr3, yi1),
+                           ADDS(yr3, yi3),
+                           SUBS(yr1, yi1),
+                           SUBS(yr1, yi3),
+                           SUBS(yr3, yi1),
+                           SUBS(yr3, yi3)};
+
+  // |h0|^2 times the energy of the desired symbol (1/10, 1/2, 1/2, 9/10), |h1|^2 a^2 for the two interfering amplitudes
+  const NRLB_VI e10 = NRLB_MULHI_EVEN(mag0, c1);
+  const NRLB_VI e2 = NRLB_X2(NRLB_MM(mulhi_epi16)(mag0, NRLB_MM(set1_epi16)(SQRT10_4)));
+  const NRLB_VI e90 = NRLB_MM(slli_epi16)(NRLB_MM(mulhi_epi16)(mag0, NRLB_MM(set1_epi16)(23315)), 2); // round(9/2/sqrt(10)*2^14)
+  const NRLB_VI int1 = NRLB_X2(NRLB_MULHI_EVEN(mag1, NRLB_EVEN16(SQ1)));
+  const NRLB_VI int3 = NRLB_X2(NRLB_MULHI_EVEN(mag1, NRLB_EVEN16(SQ3)));
+
+  // bit metrics, 4 per quadrant (row); the LLRs need the maxima of the rows and of the columns only
+  NRLB_VI row[4], col[4];
+#define INTERF(R, kr, I, ki) \
+  NRLB_NAME(nrlbw_qam16_interf)(R(rho_rs[kr], y1r), I(rho_rs[ki], y1i), mag1, c1, c3, int1, int3)
+#define ROW(q, R, kr, I, ki, Y, ky)                                                \
+  {                                                                                \
+    const NRLB_VI m0 = SUBS(Y(INTERF(R, kr, I, ki), y0_s[ky]), e10);               \
+    const NRLB_VI m1 = SUBS(Y(INTERF(R, kr + 1, I, ki + 2), y0_s[ky + 1]), e2);    \
+    const NRLB_VI m2 = SUBS(Y(INTERF(R, kr + 2, I, ki + 1), y0_s[ky + 2]), e2);    \
+    const NRLB_VI m3 = SUBS(Y(INTERF(R, kr + 3, I, ki + 3), y0_s[ky + 3]), e90);   \
+    row[q] = MAX(MAX(m0, m1), MAX(m2, m3));                                        \
+    col[0] = q ? MAX(col[0], m0) : m0;                                             \
+    col[1] = q ? MAX(col[1], m1) : m1;                                             \
+    col[2] = q ? MAX(col[2], m2) : m2;                                             \
+    col[3] = q ? MAX(col[3], m3) : m3;                                             \
+  }
+  ROW(0, SUBS, 0, SUBS, 4, ADDS, 0)
+  ROW(1, SUBS, 4, ADDS, 0, ADDS, 4)
+  ROW(2, ADDS, 4, SUBS, 0, SUBS, 4)
+  ROW(3, ADDS, 0, ADDS, 4, SUBS, 0)
+#undef ROW
+#undef INTERF
+
+  // LLR = lambda(c==0) - lambda(c==1)
+  const NRLB_VI llr[4] = {SUBS(MAX(row[0], row[1]), MAX(row[2], row[3])),
+                          SUBS(MAX(row[0], row[2]), MAX(row[1], row[3])),
+                          SUBS(MAX(col[0], col[1]), MAX(col[2], col[3])),
+                          SUBS(MAX(col[0], col[2]), MAX(col[1], col[3]))};
+  NRLB_NAME(nrlbw_store_llr4)(out, llr);
+#undef ADDS
+#undef SUBS
+#undef MAX
+}
+
+void NRLB_NAME(nr_qam16_llr_2layer_simd)(const c16_t *z0,
+                                         const c16_t *z1,
+                                         const c16_t *mag0,
+                                         const c16_t *mag1,
+                                         int16_t *out,
+                                         const c16_t *rho01,
+                                         uint32_t length)
+{
+  uint32_t re = 0;
+  for (; re + NRLB_N <= length; re += NRLB_N)
+    NRLB_NAME(nrlbw_qam16_block)(&z0[re], &z1[re], &mag0[re], &mag1[re], &out[4 * re], &rho01[re]);
+  if (re == length)
+    return;
+  if (length >= NRLB_N) { // last block overlaps the previous one
+    re = length - NRLB_N;
+    NRLB_NAME(nrlbw_qam16_block)(&z0[re], &z1[re], &mag0[re], &mag1[re], &out[4 * re], &rho01[re]);
+    return;
+  }
+  // less than a vector: neither read nor write past length
+  c16_t in[5][NRLB_N] = {0};
+  int16_t tmp[4 * NRLB_N];
+  const size_t sz = length * sizeof(c16_t);
+  memcpy(in[0], z0, sz);
+  memcpy(in[1], z1, sz);
+  memcpy(in[2], mag0, sz);
+  memcpy(in[3], mag1, sz);
+  memcpy(in[4], rho01, sz);
+  NRLB_NAME(nrlbw_qam16_block)(in[0], in[1], in[2], in[3], tmp, in[4]);
+  memcpy(out, tmp, length * 4 * sizeof(int16_t));
+}
+#undef NRLB_MASK16
+#undef NRLB_LT16
+#undef NRLB_SEL16
+#undef NRLB_EVEN16
+#undef NRLB_MULHI_EVEN
+#undef NRLB_X2
 
 #endif

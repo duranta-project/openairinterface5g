@@ -29,6 +29,9 @@ extern "C" {
 void nr_qam64_llr_2layer_lbest(c16_t *, c16_t *, c16_t *, c16_t *, int16_t *, c16_t *, uint32_t, int, float);
 void nr_qam256_llr_2layer_lbest(c16_t *, c16_t *, c16_t *, c16_t *, int16_t *, c16_t *, uint32_t, int, float);
 
+// 16QAM exact ML, fixed point
+void nr_qam16_llr_2layer_simd_w128(const c16_t *, const c16_t *, const c16_t *, const c16_t *, int16_t *, const c16_t *, uint32_t);
+void nr_qam16_llr_2layer_simd_w256(const c16_t *, const c16_t *, const c16_t *, const c16_t *, int16_t *, const c16_t *, uint32_t);
 // Width-specific fixed-point SIMD kernels (last arg = candidate pattern).
 void nr_qam64_llr_2layer_lbest_q15_simd_w128(c16_t *, c16_t *, c16_t *, c16_t *, int16_t *, c16_t *, uint32_t, int, float);
 void nr_qam64_llr_2layer_lbest_q15_simd_w256(c16_t *, c16_t *, c16_t *, c16_t *, int16_t *, c16_t *, uint32_t, int, float);
@@ -52,6 +55,7 @@ void nr_qam256_llr_2layer_lbest_q15_simd_w512(c16_t *, c16_t *, c16_t *, c16_t *
 void nr_qam256_llr_2layer_lbest_f32_simd_w512(c16_t *, c16_t *, c16_t *, c16_t *, int16_t *, c16_t *, uint32_t, int, float);
 void nr_qam64_llr_2layer_lbest_f32_simd_w512(c16_t *, c16_t *, c16_t *, c16_t *, int16_t *, c16_t *, uint32_t, int, float);
 void nr_llr_2layer_mmse_simd_w512(const c16_t *, const c16_t *, const c16_t *, const c16_t *, const c16_t *, int16_t *, uint32_t, int, float);
+void nr_qam16_llr_2layer_simd_w512(const c16_t *, const c16_t *, const c16_t *, const c16_t *, int16_t *, const c16_t *, uint32_t);
 #define NRLB_TEST_HAVE_W512 1
 #endif
 }
@@ -815,6 +819,102 @@ TEST(test_llr_2layer, single_layer_f16_units)
       }
 }
 #endif
+
+// 16QAM exact ML, scalar model of the fixed-point kernels (one RE): 16-bit saturating sums, mulhi products
+namespace {
+int sat16(int x)
+{
+  return std::min(32767, std::max(-32768, x));
+}
+int wrap16(int x)
+{
+  return (int16_t)x;
+}
+int mulhi(int a, int b)
+{
+  return (a * b) >> 16;
+}
+void qam16_ml_ref(c16_t z0, c16_t z1, int mag0, int mag1, c16_t rho, int16_t *llr)
+{
+  const int C1 = 20724, C3 = 31086, A1 = 10362, S = 25905; // 1/sqrt(10) Q16, 3/sqrt(10) Q15, 1/sqrt(10) Q15, sqrt(10)/4 Q15
+  auto x1 = [&](int v) { return mulhi(v, C1); };
+  auto x3 = [&](int v) { return wrap16(2 * mulhi(v, C3)); };
+  // best interfering amplitude of one axis: |psi| a and a^2 |h1|^2
+  auto axis = [&](int psi, int &lin, int &sq) {
+    psi = wrap16(std::abs(psi));
+    const int a = psi < mag1 ? A1 : C3;
+    lin = wrap16(2 * mulhi(psi, a));
+    sq = wrap16(2 * mulhi(wrap16(2 * mulhi(wrap16(2 * mulhi(a, a)), S)), mag1));
+  };
+  const int energy[4] = {mulhi(mag0, A1), wrap16(2 * mulhi(mag0, S)), wrap16(2 * mulhi(mag0, S)), wrap16(4 * mulhi(mag0, 23315))};
+  int best[4][2];
+  for (auto &b : best)
+    b[0] = b[1] = -32768;
+  // re + j im = desired symbol; amplitude 3 if ar (ai), sign - if sr (si)
+  for (int m = 0; m < 16; m++) {
+    const int sr = m >> 3, si = (m >> 2) & 1, ar = (m >> 1) & 1, ai = m & 1;
+    auto amp = [&](int v, int a) { return a ? x3(v) : x1(v); };
+    // u * re + v * im (plus) or u * re - v * im, up to the sign of re; equal amplitudes: the sum is scaled
+    auto comb = [&](int u, int v, int au, int av, bool plus, bool scale_sum) {
+      if (scale_sum && au == av)
+        return amp(sat16(plus ? u + v : u - v), au);
+      return sat16(plus ? amp(u, au) + amp(v, av) : amp(u, au) - amp(v, av));
+    };
+    const bool same = sr == si;
+    // psi_r = Re(rho* x) - y1r, psi_i = Im(..) - y1i, both up to a sign
+    const int tr = comb(rho.r, rho.i, ar, ai, same, true);
+    const int psi_r = sat16(sr ? tr + z1.r : tr - z1.r);
+    const int ti = comb(rho.r, rho.i, ai, ar, !same, true);
+    const int psi_i = sat16(si ? ti + z1.i : ti - z1.i);
+    int lr, li, qr, qi;
+    axis(psi_r, lr, qr);
+    axis(psi_i, li, qi);
+    const int y = comb(z0.r, z0.i, ar, ai, same, false);
+    int met = sat16(sat16(lr + li) - sat16(qr + qi));
+    met = sat16(sat16(sr ? met - y : met + y) - energy[2 * ar + ai]);
+    const int bits[4] = {sr, si, ar, ai};
+    for (int b = 0; b < 4; b++)
+      best[b][bits[b]] = std::max(best[b][bits[b]], met);
+  }
+  for (int b = 0; b < 4; b++)
+    llr[b] = sat16(best[b][0] - best[b][1]);
+}
+} // namespace
+
+// All widths equal the scalar model, for every length up to three vectors, without writing past the end
+TEST(test_llr_2layer, qam16_ml_widths_and_reference)
+{
+  std::mt19937 rng(16);
+  for (int shift = 0; shift < 12; shift++) { // amplitude, full scale at 0
+    for (uint32_t n = 1; n <= 100; n++) {
+      AlignedVector512<c16_t> s0(n), s1(n), mag(n), magi(n), rho(n);
+      auto v = [&]() { return (int16_t)((int16_t)rng() >> shift); };
+      std::vector<int16_t> ref(4 * n);
+      for (uint32_t i = 0; i < n; i++) {
+        s0[i] = {v(), v()};
+        s1[i] = {v(), v()};
+        rho[i] = {v(), v()};
+        const int16_t m0 = v() & 0x7fff, m1 = v() & 0x7fff;
+        mag[i] = {m0, m0};
+        magi[i] = {m1, m1};
+        qam16_ml_ref(s0[i], s1[i], m0, m1, rho[i], &ref[4 * i]);
+      }
+      auto check = [&](const char *what, auto f) {
+        std::vector<int16_t> out(4 * n + 16, 0x5555);
+        f(s0.data(), s1.data(), mag.data(), magi.data(), out.data(), rho.data(), n);
+        ASSERT_EQ(0, memcmp(ref.data(), out.data(), 4 * n * sizeof(int16_t))) << what << " n=" << n << " shift=" << shift;
+        for (int i = 0; i < 16; i++)
+          ASSERT_EQ(0x5555, out[4 * n + i]) << what << " store past the end, n=" << n;
+      };
+      check("native", nr_qam16_llr_2layer);
+      check("w128", nr_qam16_llr_2layer_simd_w128);
+      check("w256", nr_qam16_llr_2layer_simd_w256);
+#ifdef NRLB_TEST_HAVE_W512
+      check("w512", nr_qam16_llr_2layer_simd_w512);
+#endif
+    }
+  }
+}
 
 int main(int argc, char **argv)
 {
