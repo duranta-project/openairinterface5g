@@ -16,6 +16,7 @@
 #include "gtest/gtest.h"
 #include <stdint.h>
 #include <array>
+#include <complex>
 #include <vector>
 #include <cstring>
 #include <cstdlib>
@@ -592,6 +593,46 @@ TEST(test_llr_2layer, lbest_adaptive_window)
 // energy), then the MMSE and ML receivers; every LLR sign must match its transmitted bit (positive LLR: positive axis).
 // Near-singular draws are skipped: there the MMSE is legitimately wrong. A layer far weaker than the one that sets the
 // input level is quantized to a few LSBs, so LLRs within +-2 of zero count as erasures, not errors.
+// 2-layer QPSK against the exhaustive max-log search, on 2 x 2 Rayleigh channels where the interferer decides many bits
+TEST(test_llr_2layer, qpsk_exact_max_log)
+{
+  const uint32_t n = 20000;
+  std::mt19937 rng(0x9B5Cu);
+  std::normal_distribution<double> g(0, M_SQRT1_2);
+  AlignedVector512<c16_t> z0(n + 64), z1(n + 64), rho(n + 64);
+  AlignedVector512<int16_t> llr(2 * (n + 64));
+  auto q = [](std::complex<double> x) { return (c16_t){(int16_t)lrint(1000 * x.real()), (int16_t)lrint(1000 * x.imag())}; };
+  auto qpsk = [](int b) { return std::complex<double>(b & 1 ? -M_SQRT1_2 : M_SQRT1_2, b & 2 ? -M_SQRT1_2 : M_SQRT1_2); };
+  for (uint32_t i = 0; i < n; i++) {
+    std::complex<double> a = 0, b = 0, c = 0;
+    const std::complex<double> x0 = qpsk(rng()), x1 = qpsk(rng());
+    for (int r = 0; r < 2; r++) {
+      const std::complex<double> h0(g(rng), g(rng)), h1(g(rng), g(rng)), w(0.2 * g(rng), 0.2 * g(rng));
+      const std::complex<double> y = h0 * x0 + h1 * x1 + w;
+      a += conj(h0) * y;
+      b += conj(h1) * y;
+      c += conj(h0) * h1;
+    }
+    z0[i] = q(a);
+    z1[i] = q(b);
+    rho[i] = q(c);
+  }
+  nr_qpsk_llr_2layer(z0.data(), z1.data(), llr.data(), rho.data(), n);
+  for (uint32_t i = 0; i < n; i++) {
+    double m[2][2] = {{-1e9, -1e9}, {-1e9, -1e9}}; // [I / Q bit][value]
+    const std::complex<double> y0(z0[i].r, z0[i].i), y1(z1[i].r, z1[i].i), c(rho[i].r, rho[i].i);
+    for (int s0 = 0; s0 < 4; s0++)
+      for (int s1 = 0; s1 < 4; s1++) {
+        const std::complex<double> x0 = qpsk(s0), x1 = qpsk(s1);
+        const double metric = (conj(x0) * y0 + conj(x1) * y1 - conj(x0) * c * x1).real();
+        for (int k = 0; k < 2; k++)
+          m[k][s0 >> k & 1] = std::max(m[k][s0 >> k & 1], metric);
+      }
+    for (int k = 0; k < 2; k++) // the kernel's metric scale is 1/sqrt(2)
+      ASSERT_NEAR(llr[2 * i + k], M_SQRT1_2 * (m[k][0] - m[k][1]), 8) << "RE " << i << " bit " << k;
+  }
+}
+
 TEST(test_llr_2layer, flat_2x2_qpsk_signs)
 {
   const uint32_t n = 256;

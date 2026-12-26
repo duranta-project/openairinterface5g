@@ -400,7 +400,7 @@ __device__ __forceinline__ int32_t abs16(int32_t x)
 __device__ __forceinline__ void qpsk_2layer_re(c16_t z0, c16_t z1, c16_t rho, int16_t llr[2])
 {
   const int32_t K = 23170; // round(2^16 / (2 sqrt(2)))
-  const int32_t y0r_o2 = slli16(mulhi16(z0.r, K), 1), y0i_o2 = slli16(mulhi16(z0.i, K), 1);
+  const int32_t y0r_o2 = z0.r >> 1, y0i_o2 = z0.i >> 1;
   const int32_t y1r_o2 = z1.r >> 1, y1i_o2 = z1.i >> 1;
   const int32_t rho_p = mulhi16(adds16(rho.r, rho.i), K), rho_m = mulhi16(subs16(rho.r, rho.i), K);
   const int32_t psi_rpm = abs16(subs16(rho_p, y1r_o2)), psi_imm = abs16(subs16(rho_m, y1i_o2));

@@ -182,7 +182,7 @@ __kernel void nr_inner_rx_1layer(__global const nrh_sym1_t *sym,
 static inline void qpsk_2layer_re(short2 z0, short2 z1, short2 rho, short llr[2])
 {
   const int K = 23170; // round(2^16 / (2 sqrt(2)))
-  const short y0r_o2 = slli16(mulhi16(z0.x, K), 1), y0i_o2 = slli16(mulhi16(z0.y, K), 1);
+  const short y0r_o2 = z0.x >> 1, y0i_o2 = z0.y >> 1;
   const short y1r_o2 = z1.x >> 1, y1i_o2 = z1.y >> 1;
   const short rho_p = mulhi16(adds16(rho.x, rho.y), K), rho_m = mulhi16(subs16(rho.x, rho.y), K);
   const short psi_rpm = abs16(subs16(rho_p, y1r_o2)), psi_imm = abs16(subs16(rho_m, y1i_o2));

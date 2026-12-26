@@ -132,10 +132,8 @@ void nr_qpsk_llr_2layer(c16_t *stream0_in, c16_t *stream1_in, int16_t *stream0_o
     /// Compute real and imaginary parts of MF output for stream 0 (desired stream)
     simde__m128i y0r, y0i;
     oai_mm_separate_real_imag_parts(&y0r, &y0i, stream0_128i_in[i], stream0_128i_in[i + 1]);
-    simde__m128i y0r_over2 = simde_mm_mulhi_epi16(y0r, ONE_OVER_2_SQRT_2);
-    y0r_over2 = simde_mm_slli_epi16(y0r_over2, 1); // y0r_over2 = Re(y0) / sqrt(2)
-    simde__m128i y0i_over2 = simde_mm_mulhi_epi16(y0i, ONE_OVER_2_SQRT_2);
-    y0i_over2 = simde_mm_slli_epi16(y0i_over2, 1); // y0i_over2 = Im(y0) / sqrt(2)
+    simde__m128i y0r_over2 = simde_mm_srai_epi16(y0r, 1); // y0r_over2 = Re(y0) / 2
+    simde__m128i y0i_over2 = simde_mm_srai_epi16(y0i, 1); // y0i_over2 = Im(y0) / 2
 
     /// Compute real and imaginary parts of MF output for stream 1 (interference stream)
     simde__m128i y1r_over2, y1i_over2;
@@ -198,52 +196,52 @@ void nr_qpsk_llr_2layer(c16_t *stream0_in, c16_t *stream1_in, int16_t *stream0_o
 
     /// Compute bit metrics (lambda)
 
-    // lambda = max { |psi_r - y1r| * |x2R| + |psi_i - y1i| * |x2I| + y0r * xR + y0i * xI}
+    // lambda = max { |psi_r - y1r| * |x2R| + |psi_i - y1i| * |x2I| + y0r * xR + y0i * xI}, all terms scaled by 1/sqrt(2)
 
     // xR = 1/sqrt(2) and xI = 1/sqrt(2)
-    // For numerator: bit_met_num_re_p = abs_psi_rpm + abs_psi_imm + y0r/sqrt(2) + y0i/sqrt(2)
+    // For numerator: bit_met_num_re_p = abs_psi_rpm + abs_psi_imm + y0r/2 + y0i/2
     simde__m128i bit_met_num_re_p = simde_mm_adds_epi16(abs_psi_rpm, abs_psi_imm);
     bit_met_num_re_p = simde_mm_adds_epi16(bit_met_num_re_p, y0r_over2);
     bit_met_num_re_p = simde_mm_adds_epi16(bit_met_num_re_p, y0i_over2);
 
     // xR = 1/sqrt(2) and xI = -1/sqrt(2)
-    // For numerator: bit_met_num_re_m = abs_psi_rmm + abs_psi_ipp + y0r/sqrt(2) - y0i/sqrt(2)
+    // For numerator: bit_met_num_re_m = abs_psi_rmm + abs_psi_ipp + y0r/2 - y0i/2
     simde__m128i bit_met_num_re_m = simde_mm_adds_epi16(abs_psi_rmm, abs_psi_ipp);
     bit_met_num_re_m = simde_mm_adds_epi16(bit_met_num_re_m, y0r_over2);
     bit_met_num_re_m = simde_mm_subs_epi16(bit_met_num_re_m, y0i_over2);
 
     // xR = -1/sqrt(2) and xI = 1/sqrt(2)
-    // For denominator: bit_met_den_re_p = abs_psi_rmp + abs_psi_ipm - y0r/sqrt(2) + y0i/sqrt(2)
+    // For denominator: bit_met_den_re_p = abs_psi_rmp + abs_psi_ipm - y0r/2 + y0i/2
     simde__m128i bit_met_den_re_p = simde_mm_adds_epi16(abs_psi_rmp, abs_psi_ipm);
     bit_met_den_re_p = simde_mm_subs_epi16(bit_met_den_re_p, y0r_over2);
     bit_met_den_re_p = simde_mm_adds_epi16(bit_met_den_re_p, y0i_over2);
 
     // xR = -1/sqrt(2) and xI = -1/sqrt(2)
-    // For denominator: bit_met_den_re_m = abs_psi_rpp + abs_psi_imp - y0r/sqrt(2) - y0i/sqrt(2)
+    // For denominator: bit_met_den_re_m = abs_psi_rpp + abs_psi_imp - y0r/2 - y0i/2
     simde__m128i bit_met_den_re_m = simde_mm_adds_epi16(abs_psi_rpp, abs_psi_imp);
     bit_met_den_re_m = simde_mm_subs_epi16(bit_met_den_re_m, y0r_over2);
     bit_met_den_re_m = simde_mm_subs_epi16(bit_met_den_re_m, y0i_over2);
 
     // xR = 1/sqrt(2) and xI = 1/sqrt(2)
-    // For numerator: bit_met_num_im_p = abs_psi_rpm + abs_psi_imm + y0r/sqrt(2) + y0i/sqrt(2)
+    // For numerator: bit_met_num_im_p = abs_psi_rpm + abs_psi_imm + y0r/2 + y0i/2
     simde__m128i bit_met_num_im_p = simde_mm_adds_epi16(abs_psi_rpm, abs_psi_imm);
     bit_met_num_im_p = simde_mm_adds_epi16(bit_met_num_im_p, y0r_over2);
     bit_met_num_im_p = simde_mm_adds_epi16(bit_met_num_im_p, y0i_over2);
 
     // xR = -1/sqrt(2) and xI = 1/sqrt(2)
-    // For numerator: bit_met_num_im_m = abs_psi_rmp + abs_psi_ipm - y0r/sqrt(2) + y0i/sqrt(2)
+    // For numerator: bit_met_num_im_m = abs_psi_rmp + abs_psi_ipm - y0r/2 + y0i/2
     simde__m128i bit_met_num_im_m = simde_mm_adds_epi16(abs_psi_rmp, abs_psi_ipm);
     bit_met_num_im_m = simde_mm_subs_epi16(bit_met_num_im_m, y0r_over2);
     bit_met_num_im_m = simde_mm_adds_epi16(bit_met_num_im_m, y0i_over2);
 
     // xR = 1/sqrt(2) and xI = -1/sqrt(2)
-    // For denominator: bit_met_den_im_p = abs_psi_rmm + abs_psi_ipp + y0r/sqrt(2) - y0i/sqrt(2)
+    // For denominator: bit_met_den_im_p = abs_psi_rmm + abs_psi_ipp + y0r/2 - y0i/2
     simde__m128i bit_met_den_im_p = simde_mm_adds_epi16(abs_psi_rmm, abs_psi_ipp);
     bit_met_den_im_p = simde_mm_adds_epi16(bit_met_den_im_p, y0r_over2);
     bit_met_den_im_p = simde_mm_subs_epi16(bit_met_den_im_p, y0i_over2);
 
     // xR = -1/sqrt(2) and xI = -1/sqrt(2)
-    // For denominator: bit_met_den_im_m = abs_psi_rpp + abs_psi_imp - y0r/sqrt(2)- y0i/sqrt(2)
+    // For denominator: bit_met_den_im_m = abs_psi_rpp + abs_psi_imp - y0r/2- y0i/2
     simde__m128i bit_met_den_im_m = simde_mm_adds_epi16(abs_psi_rpp, abs_psi_imp);
     bit_met_den_im_m = simde_mm_subs_epi16(bit_met_den_im_m, y0r_over2);
     bit_met_den_im_m = simde_mm_subs_epi16(bit_met_den_im_m, y0i_over2);
@@ -284,10 +282,8 @@ void nr_qpsk_llr_2layer(c16_t *stream0_in, c16_t *stream1_in, int16_t *stream0_o
     /// Compute real and imaginary parts of MF output for stream 0 (desired stream)
     simde__m256i y0r, y0i;
     oai_mm256_separate_real_imag_parts(&y0r, &y0i, stream0_256i_in[i], stream0_256i_in[i + 1]);
-    simde__m256i y0r_over2 = simde_mm256_mulhi_epi16(y0r, ONE_OVER_2_SQRT_2);
-    y0r_over2 = simde_mm256_slli_epi16(y0r_over2, 1); // y0r_over2 = Re(y0) / sqrt(2)
-    simde__m256i y0i_over2 = simde_mm256_mulhi_epi16(y0i, ONE_OVER_2_SQRT_2);
-    y0i_over2 = simde_mm256_slli_epi16(y0i_over2, 1); // y0i_over2 = Im(y0) / sqrt(2)
+    simde__m256i y0r_over2 = simde_mm256_srai_epi16(y0r, 1); // y0r_over2 = Re(y0) / 2
+    simde__m256i y0i_over2 = simde_mm256_srai_epi16(y0i, 1); // y0i_over2 = Im(y0) / 2
 
     /// Compute real and imaginary parts of MF output for stream 1 (interference stream)
     simde__m256i y1r_over2, y1i_over2;
@@ -350,52 +346,52 @@ void nr_qpsk_llr_2layer(c16_t *stream0_in, c16_t *stream1_in, int16_t *stream0_o
 
     /// Compute bit metrics (lambda)
 
-    // lambda = max { |psi_r - y1r| * |x2R| + |psi_i - y1i| * |x2I| + y0r * xR + y0i * xI}
+    // lambda = max { |psi_r - y1r| * |x2R| + |psi_i - y1i| * |x2I| + y0r * xR + y0i * xI}, all terms scaled by 1/sqrt(2)
 
     // xR = 1/sqrt(2) and xI = 1/sqrt(2)
-    // For numerator: bit_met_num_re_p = abs_psi_rpm + abs_psi_imm + y0r/sqrt(2) + y0i/sqrt(2)
+    // For numerator: bit_met_num_re_p = abs_psi_rpm + abs_psi_imm + y0r/2 + y0i/2
     simde__m256i bit_met_num_re_p = simde_mm256_adds_epi16(abs_psi_rpm, abs_psi_imm);
     bit_met_num_re_p = simde_mm256_adds_epi16(bit_met_num_re_p, y0r_over2);
     bit_met_num_re_p = simde_mm256_adds_epi16(bit_met_num_re_p, y0i_over2);
 
     // xR = 1/sqrt(2) and xI = -1/sqrt(2)
-    // For numerator: bit_met_num_re_m = abs_psi_rmm + abs_psi_ipp + y0r/sqrt(2) - y0i/sqrt(2)
+    // For numerator: bit_met_num_re_m = abs_psi_rmm + abs_psi_ipp + y0r/2 - y0i/2
     simde__m256i bit_met_num_re_m = simde_mm256_adds_epi16(abs_psi_rmm, abs_psi_ipp);
     bit_met_num_re_m = simde_mm256_adds_epi16(bit_met_num_re_m, y0r_over2);
     bit_met_num_re_m = simde_mm256_subs_epi16(bit_met_num_re_m, y0i_over2);
 
     // xR = -1/sqrt(2) and xI = 1/sqrt(2)
-    // For denominator: bit_met_den_re_p = abs_psi_rmp + abs_psi_ipm - y0r/sqrt(2) + y0i/sqrt(2)
+    // For denominator: bit_met_den_re_p = abs_psi_rmp + abs_psi_ipm - y0r/2 + y0i/2
     simde__m256i bit_met_den_re_p = simde_mm256_adds_epi16(abs_psi_rmp, abs_psi_ipm);
     bit_met_den_re_p = simde_mm256_subs_epi16(bit_met_den_re_p, y0r_over2);
     bit_met_den_re_p = simde_mm256_adds_epi16(bit_met_den_re_p, y0i_over2);
 
     // xR = -1/sqrt(2) and xI = -1/sqrt(2)
-    // For denominator: bit_met_den_re_m = abs_psi_rpp + abs_psi_imp - y0r/sqrt(2) - y0i/sqrt(2)
+    // For denominator: bit_met_den_re_m = abs_psi_rpp + abs_psi_imp - y0r/2 - y0i/2
     simde__m256i bit_met_den_re_m = simde_mm256_adds_epi16(abs_psi_rpp, abs_psi_imp);
     bit_met_den_re_m = simde_mm256_subs_epi16(bit_met_den_re_m, y0r_over2);
     bit_met_den_re_m = simde_mm256_subs_epi16(bit_met_den_re_m, y0i_over2);
 
     // xR = 1/sqrt(2) and xI = 1/sqrt(2)
-    // For numerator: bit_met_num_im_p = abs_psi_rpm + abs_psi_imm + y0r/sqrt(2) + y0i/sqrt(2)
+    // For numerator: bit_met_num_im_p = abs_psi_rpm + abs_psi_imm + y0r/2 + y0i/2
     simde__m256i bit_met_num_im_p = simde_mm256_adds_epi16(abs_psi_rpm, abs_psi_imm);
     bit_met_num_im_p = simde_mm256_adds_epi16(bit_met_num_im_p, y0r_over2);
     bit_met_num_im_p = simde_mm256_adds_epi16(bit_met_num_im_p, y0i_over2);
 
     // xR = -1/sqrt(2) and xI = 1/sqrt(2)
-    // For numerator: bit_met_num_im_m = abs_psi_rmp + abs_psi_ipm - y0r/sqrt(2) + y0i/sqrt(2)
+    // For numerator: bit_met_num_im_m = abs_psi_rmp + abs_psi_ipm - y0r/2 + y0i/2
     simde__m256i bit_met_num_im_m = simde_mm256_adds_epi16(abs_psi_rmp, abs_psi_ipm);
     bit_met_num_im_m = simde_mm256_subs_epi16(bit_met_num_im_m, y0r_over2);
     bit_met_num_im_m = simde_mm256_adds_epi16(bit_met_num_im_m, y0i_over2);
 
     // xR = 1/sqrt(2) and xI = -1/sqrt(2)
-    // For denominator: bit_met_den_im_p = abs_psi_rmm + abs_psi_ipp + y0r/sqrt(2) - y0i/sqrt(2)
+    // For denominator: bit_met_den_im_p = abs_psi_rmm + abs_psi_ipp + y0r/2 - y0i/2
     simde__m256i bit_met_den_im_p = simde_mm256_adds_epi16(abs_psi_rmm, abs_psi_ipp);
     bit_met_den_im_p = simde_mm256_adds_epi16(bit_met_den_im_p, y0r_over2);
     bit_met_den_im_p = simde_mm256_subs_epi16(bit_met_den_im_p, y0i_over2);
 
     // xR = -1/sqrt(2) and xI = -1/sqrt(2)
-    // For denominator: bit_met_den_im_m = abs_psi_rpp + abs_psi_imp - y0r/sqrt(2)- y0i/sqrt(2)
+    // For denominator: bit_met_den_im_m = abs_psi_rpp + abs_psi_imp - y0r/2- y0i/2
     simde__m256i bit_met_den_im_m = simde_mm256_adds_epi16(abs_psi_rpp, abs_psi_imp);
     bit_met_den_im_m = simde_mm256_subs_epi16(bit_met_den_im_m, y0r_over2);
     bit_met_den_im_m = simde_mm256_subs_epi16(bit_met_den_im_m, y0i_over2);
