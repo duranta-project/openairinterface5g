@@ -274,9 +274,11 @@ static bool inner_rx(PHY_VARS_gNB *gNB,
     fuse_env = e ? atoi(e) : 0;
   }
   const bool fuse_1layer = fuse_env && (nb_layer == 1) && (rel15_ul->transform_precoding != transformPrecoder_enabled);
-  // the 2-layer detector of the L-best family (pusch_mimo_receiver; mmse = L = 1). MU-MIMO UEs with different
-  // modulation orders: the L = 1 detector of each layer, unfused (below)
-  const bool mixed_qam = nb_layer == 2 && mod_orders[0] != mod_orders[1];
+  // the detector of the L-best family (pusch_mimo_receiver; mmse = L = 1), 3 and 4 layers being deflated to 2. MU-MIMO
+  // UEs with different modulation orders: the L = 1 detector of each layer, unfused (below)
+  bool mixed_qam = false;
+  for (int l = 1; l < nb_layer; l++)
+    mixed_qam |= mod_orders[l] != mod_orders[0];
   const int lbest =
       nr_mimo_rx_lbest(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, mod_orders[0], nb_rx_ant, nb_layer), gNB->pusch_mimo_hires);
   const uint32_t valid_re = nb_re_pusch;
@@ -354,7 +356,8 @@ static bool inner_rx(PHY_VARS_gNB *gNB,
                 llr_cw);
     return llr_cw != NULL;
   }
-  if (mixed_qam)
+  const float lambda = nr_2layer_seed_lambda(nvar, output_shift);
+  if (nb_layer == 2) {
     nr_compute_lbest1_llr(&rxdataF_comp[0][symbol * buffer_length],
                           &rxdataF_comp[1][symbol * buffer_length],
                           rho[0][0],
@@ -366,17 +369,15 @@ static bool inner_rx(PHY_VARS_gNB *gNB,
                           valid_re,
                           mod_orders[0],
                           mod_orders[1],
-                          nr_2layer_seed_lambda(nvar, output_shift));
-  else
-    for (int aatx = 0; aatx < nb_layer; aatx++) // >2 layers: per-layer LLR on the MRC'd stream
-      nr_compute_llr(&rxdataF_comp[aatx][symbol * buffer_length],
-                     rxF_ch_maga[aatx],
-                     rxF_ch_magb[aatx],
-                     rxF_ch_magc[aatx],
-                     llr[aatx],
-                     valid_re,
-                     symbol,
-                     mod_orders[aatx]);
+                          lambda);
+  } else {
+    const c16_t *comp[nb_layer], *gram[nb_layer * nb_layer];
+    for (int l = 0; l < nb_layer; l++)
+      comp[l] = &rxdataF_comp[l][symbol * buffer_length];
+    for (int l = 0; l < nb_layer * nb_layer; l++)
+      gram[l] = rho[l / nb_layer][l % nb_layer];
+    nr_compute_deflated_llr(nb_layer, valid_re, comp, gram, mod_orders, mixed_qam ? NR_LBEST_L1 : lbest, lambda, llr);
+  }
   return false;
 }
 
@@ -1507,23 +1508,24 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
       avgs = cmax(avgs, avg[nl][aarx]);
 
   int16_t log2_maxh;
-  // 2-layer: the receivers' metrics are quadratic in rxdataF_comp/ch_mag/rho, so the input level is
+  // Multi-layer: the receivers' metrics are quadratic in rxdataF_comp/ch_mag/rho, so the input level is
   // capped (nr_2layer_log2_maxh) instead of tracking the channel amplitude without bound.
-  if (total_layers == 2) {
+  if (total_layers >= 2) {
     // All 2-layer receivers (ML, L-best and the MMSE = L-best at L = 1) share the LLR scale and this offset table:
     // mod-order-dependent LLR hotness (a uniform -2 tuned for 256QAM over-heats the lower orders and loses the ML
     // gain) plus the antenna-gain term. The MMSE takes the full-ML entry: the one-bit-hotter L-best 64QAM value
     // over-drives its LLRs (2x2 AWGN, MCS 22); it keeps the input cap at every order. Same table as the UE.
-    // MU-MIMO groups received with L = 1 (also UEs with different modulation orders, at the larger order) need
+    // 2-layer MU-MIMO groups received with L = 1 (also UEs with different modulation orders, at the larger order) need
     // -3 instead: nr_ulsim_mu_mimo, 2 UEs x 1 layer, 2 RX, 106 PRB, 20 dB, MCS 9/9 (L = 1 forced), 4/16, 9/20,
     // 16/4, offsets +1 / -1 / -3 / -5: only -3 decodes (raw bit errors 27-32%, 42-66% otherwise).
-    // the receiver selection of 2 layers whatever their number: more than 2 are not deflated here
-    const nr_mimo_rx_t mimo_rx = group_mixed_qam
-                                     ? NR_MIMO_RX_MMSE
-                                     : nr_mimo_rx_resolve(gNB->pusch_mimo_rx, rel15_ul_ref->qam_mod_order, num_sp_streams, 2);
+    const nr_mimo_rx_t mimo_rx =
+        group_mixed_qam ? NR_MIMO_RX_MMSE
+                        : nr_mimo_rx_resolve(gNB->pusch_mimo_rx, rel15_ul_ref->qam_mod_order, num_sp_streams, total_layers);
     const bool mmse = mimo_rx == NR_MIMO_RX_MMSE;
     const int qam = mmse ? group_max_qam : rel15_ul_ref->qam_mod_order;
-    const int off = mmse && group_size > 1 ? -3 : nr_ml_llr_maxh_off(qam, mimo_rx == NR_MIMO_RX_LBEST);
+    const int off = mmse && group_size > 1 && total_layers == 2
+                        ? -3
+                        : nr_ml_llr_maxh_off(qam, mimo_rx == NR_MIMO_RX_LBEST) + nr_deflation_maxh_off(total_layers, qam, mimo_rx);
     log2_maxh = nr_2layer_log2_maxh(avgs, qam, mmse) + off + log2_approx(num_sp_streams >> 1);
   }
   else

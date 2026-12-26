@@ -124,8 +124,9 @@ linear MMSE at code rate 0.75 / 0.88:
 | 3 layers | 0.5 / 1.1 | 0.3 / 0.85 |
 | 4 layers | 1.4 / 2.6 | 1.0 / 2.2 |
 
-`nr_compute_deflated_llr` runs the stage and the 2-layer detector per target layer, in tiles of 256 REs. It is the UE's
-3/4-layer PDSCH receiver, for all of `--pdsch-mimo-receiver` (`mmse` = L = 1). `auto` takes `ml` for QPSK/16QAM, `lbest`
+`nr_compute_deflated_llr` runs the stage and the 2-layer detector per target layer, in tiles of 256 REs. It is the
+3/4-layer receiver of the UE (PDSCH) and of the gNB (PUSCH and MU-MIMO groups), for all the receiver settings (`mmse` =
+L = 1); groups of UEs with different modulation orders are received with L = 1. `auto` takes `ml` for QPSK/16QAM, `lbest`
 for 64QAM and `mmse` for 256QAM. The output shift is the 2-layer one plus `nr_deflation_maxh_off`: the deflation removes
 energy from the target layer, and without the correction the LLRs of its weak layers round to zero.
 
@@ -340,7 +341,6 @@ Done since the first draft: production fixed-point/SIMD **256QAM** 2-layer kerne
 **gNB RX (PUSCH)**; the `test_llr_2layer` ctest.
 
 Remaining:
-- **gNB with >2 layers** (PUSCH, MU-MIMO groups): still MRC and per-layer LLRs; `nr_compute_deflated_llr` applies.
 - **Interferer-slice approximation** (2-layer): the one remaining lever to cut per-candidate cost
   further; backend-agnostic (helps NEON most). Not bit-exact — needs TDL BLER validation before default.
 - **256QAM AVX-512**: only ~1.05× on true-512 (§7c) because compares/blends round-trip through vectors;

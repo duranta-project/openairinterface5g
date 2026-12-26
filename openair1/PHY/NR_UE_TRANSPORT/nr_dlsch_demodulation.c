@@ -279,7 +279,7 @@ static int32_t pdsch_log2_maxh(const UE_nr_rxtx_proc_t *proc,
   else
     log2_maxh = nr_2layer_log2_maxh(avgs, dlsch->cw_info.qamModOrder, mimo_rx == NR_MIMO_RX_MMSE)
                 + nr_ml_llr_maxh_off(dlsch->cw_info.qamModOrder, window)
-                + nr_deflation_maxh_off(nl, dlsch->cw_info.qamModOrder, window) + log2_approx(nbRx >> 1);
+                + nr_deflation_maxh_off(nl, dlsch->cw_info.qamModOrder, mimo_rx) + log2_approx(nbRx >> 1);
   LOG_D(PHY, "[DLSCH] AbsSubframe %d.%d log2_maxh = %d (%d)\n", proc->frame_rx % 1024, proc->nr_slot_rx, log2_maxh, avgs);
 #if T_TRACER
   T(T_UE_PHY_PDSCH_ENERGY,

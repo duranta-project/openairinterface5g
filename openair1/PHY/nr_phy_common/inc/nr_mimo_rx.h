@@ -19,8 +19,8 @@
 #define NR_LBEST_WINDOW_HIRES 2 ///< NR_LBEST_WINDOW with the fp32 256QAM metric (= NR_LBEST_WINDOW for 64QAM)
 #define NR_LBEST_L1 3 ///< L = 1: the MMSE seed alone with piecewise-linear LLRs (linear MMSE), all modulations
 
-/// Multi-layer receiver (gNB pusch_mimo_receiver: 2 layers, UE --pdsch-mimo-receiver: 2 to 4 layers). AUTO is 0 so an unconfigured
-/// gNB / UE gets the default.
+/// Receiver for 2 to 4 layers (gNB pusch_mimo_receiver, UE --pdsch-mimo-receiver). AUTO is 0 so an unconfigured gNB / UE gets
+/// the default.
 typedef enum {
   NR_MIMO_RX_AUTO = 0, ///< per allocation, see nr_mimo_rx_resolve()
   NR_MIMO_RX_LBEST, ///< 3x3 window around the MMSE seed (QPSK/16QAM: exact ML, same kernel)

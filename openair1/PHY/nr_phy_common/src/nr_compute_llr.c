@@ -60,21 +60,21 @@ int nr_ml_llr_maxh_off(int mod_order, int lbest)
   }
 }
 
-// nr_dlsim, 4 Rx, TDL-A (30 and 100 ns, -Q 26 to 44) and TDL-C 30 ns: unscaled, the LLRs of the weak layers round to 0 at
-// QPSK/16QAM, up to 3 dB with 4 layers. 64/256QAM fail altogether one bit below the total offset used here (int16
-// overflow of the compensated symbols), which the window receiver already reaches at 64QAM. The fp32 L = 1 metric does
-// not need the extra bit at 256QAM, the int16 window metric does.
-int nr_deflation_maxh_off(int nl, int mod_order, int lbest)
+// nr_dlsim and nr_ulsim, 4 Rx, TDL-A (30 and 100 ns, -Q 26 to 44) and TDL-C 30 ns: unscaled, the LLRs of the weak layers
+// round to 0 at QPSK/16QAM, up to 3 dB with 4 layers; L = 1 decodes better one bit below ML. 64/256QAM fail altogether
+// one bit below the total offset used here (int16 overflow of the compensated symbols), which the window receiver already
+// reaches at 64QAM. The fp32 L = 1 metric does not need the extra bit at 256QAM, the int16 window metric does.
+int nr_deflation_maxh_off(int nl, int mod_order, nr_mimo_rx_t rx)
 {
   if (nl <= 2)
     return 0;
   switch (mod_order) {
     case 6:
-      return lbest ? 0 : -1;
+      return rx == NR_MIMO_RX_LBEST ? 0 : -1;
     case 8:
-      return lbest ? -1 : 0;
+      return rx == NR_MIMO_RX_LBEST ? -1 : 0;
     default:
-      return 2 - nl;
+      return 2 - nl - (rx == NR_MIMO_RX_MMSE);
   }
 }
 

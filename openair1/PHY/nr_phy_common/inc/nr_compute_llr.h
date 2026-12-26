@@ -33,7 +33,7 @@ int nr_llr8_shift(int mod_order, int nb_layers);
 int nr_ml_llr_maxh_off(int mod_order, int lbest);
 /// Further log2_maxh offset for 3 and 4 layers (nr_compute_deflated_llr), <= 0: the deflation leaves less energy to the
 /// target layer than the 2-layer receivers have. 0 for nl <= 2.
-int nr_deflation_maxh_off(int nl, int mod_order, int lbest);
+int nr_deflation_maxh_off(int nl, int mod_order, nr_mimo_rx_t rx);
 
 /// L-best / MMSE seed regularization (noise variance in the compensated Pp/rho units) for log2_maxh = shift
 float nr_2layer_seed_lambda(uint32_t nvar, int shift);
