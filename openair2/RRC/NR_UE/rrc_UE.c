@@ -2171,20 +2171,33 @@ static NR_BCCH_BCH_Message_t *nr_rrc_decode_mib(const uint8_t *buf, size_t len)
   return NULL;
 }
 
-/*brief decode BCCH-BCH (MIB) message*/
-static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
-                                                 const uint8_t gNB_index,
-                                                 const uint32_t phycellid,
-                                                 const long ssb_arfcn,
-                                                 uint8_t *const bufferP,
-                                                 const uint8_t buffer_len)
+int nr_rrc_mib_sfn_msb(const uint8_t *buf, size_t len, bool *barred)
 {
-  NR_BCCH_BCH_Message_t *bcch_message = nr_rrc_decode_mib(bufferP, buffer_len);
+  NR_BCCH_BCH_Message_t *msg = nr_rrc_decode_mib(buf, len);
+  if (!msg) {
+    LOG_D(NR_RRC, "Continuing cell search because BCCH-BCH contains no valid MIB\n");
+    return -1;
+  }
+
+  const NR_MIB_t *mib = msg->message.choice.mib;
+  if (barred)
+    *barred = mib->cellBarred == NR_MIB__cellBarred_barred;
+  const int msb = mib->systemFrameNumber.buf[0] >> mib->systemFrameNumber.bits_unused;
+  ASN_STRUCT_FREE(asn_DEF_NR_BCCH_BCH_Message, msg);
+  return msb;
+}
+
+/*brief decode BCCH-BCH (MIB) message*/
+static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc, const NRRrcMacBcchDataInd *bcch)
+{
+  NR_BCCH_BCH_Message_t *bcch_message = nr_rrc_decode_mib(bcch->sdu, bcch->sdu_size);
   if (!bcch_message) {
     RRCLOG_E("Received BCCH-BCH message does not contain a valid MIB\n");
     return;
   }
 
+  const uint32_t phycellid = bcch->phycellid;
+  const long ssb_arfcn = bcch->ssb_arfcn;
   rrc_cell_info_t *info = &rrc->cell_info;
   // MIB received on the target cell. Now process target ntncfg once new timing is received.
   if (phycellid == info->phyCellID && rrc->target_ntncfg) {
@@ -2201,7 +2214,7 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
   if (LOG_DEBUGFLAG(DEBUG_ASN1))
     xer_fprint(stdout, &asn_DEF_NR_BCCH_BCH_Message, (void *)bcch_message);
 
-  NR_UE_RRC_SI_INFO *SI_info = &rrc->perNB[gNB_index].SInfo;
+  NR_UE_RRC_SI_INFO *SI_info = &rrc->perNB[bcch->gnb_index].SInfo;
   // Actions following cell selection while T311 is running
   NR_UE_Timers_Constants_t *timers = &rrc->timers_and_constants;
   if (nr_timer_is_active(&timers->T311)) {
@@ -2232,6 +2245,7 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
   nr_mac_rrc_config_mib_t *config_mib = &rrc_msg.payload.config_mib;
   config_mib->bcch = bcch_message;
   config_mib->access_barred = barred;
+  config_mib->initial_sync = bcch->initial_sync;
   nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
   if (get_sib) {
     SI_info->sib_pending = true;
@@ -3557,7 +3571,7 @@ void *rrc_nrue(void *notUsed)
     RRCLOG_D("Received %s: gNB %d\n", ITTI_MSG_NAME(msg_p), NR_RRC_MAC_BCCH_DATA_IND(msg_p).gnb_index);
     NRRrcMacBcchDataInd *bcch = &NR_RRC_MAC_BCCH_DATA_IND(msg_p);
     if (bcch->is_bch)
-      nr_rrc_ue_decode_NR_BCCH_BCH_Message(rrc, bcch->gnb_index, bcch->phycellid, bcch->ssb_arfcn, bcch->sdu, bcch->sdu_size);
+      nr_rrc_ue_decode_NR_BCCH_BCH_Message(rrc, bcch);
     else
       nr_rrc_ue_decode_NR_BCCH_DL_SCH_Message(rrc, bcch->gnb_index, bcch->sdu, bcch->sdu_size, bcch->hfn, bcch->frame, bcch->slot);
     break;

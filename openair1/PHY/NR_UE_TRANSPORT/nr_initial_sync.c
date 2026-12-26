@@ -388,7 +388,8 @@ nr_initial_sync_t nr_initial_sync(UE_nr_rxtx_proc_t *proc,
                                   int input_sz,
                                   c16_t **input,
                                   nr_gscn_info_t gscnInfo[MAX_GSCN_BAND],
-                                  int numGscn)
+                                  int numGscn,
+                                  int (*mib_sfn_msb)(const uint8_t *, size_t, bool *))
 {
   NR_DL_FRAME_PARMS *fp = &ue->frame_parms;
 
@@ -432,6 +433,11 @@ nr_initial_sync_t nr_initial_sync(UE_nr_rxtx_proc_t *proc,
   join_task_ans(&ans);
   for (int i = 0; i < numGscn; i++) {
     nr_ue_ssb_scan_t *ssbInfo = &ssb_info[i];
+    // Ask RRC before adopting any cell parameters. A PHY-only simulation has no RRC.
+    if (!res && ssbInfo->syncRes.cell_detected && mib_sfn_msb) {
+      const fapiPbch_t *pbch = &ssbInfo->pbchResult;
+      ssbInfo->syncRes.cell_detected = mib_sfn_msb(pbch->decoded_output, sizeof(pbch->decoded_output), NULL) >= 0;
+    }
     if (ssbInfo->syncRes.cell_detected) {
       LOG_I(NR_PHY,
             "UE: %d Cell Detected with GSCN: %d, SSB SC offset: %d, SSB Ref: %lf, PSS Corr peak: %d dB, PSS Corr Average: %d\n",
@@ -476,6 +482,7 @@ nr_initial_sync_t nr_initial_sync(UE_nr_rxtx_proc_t *proc,
         .frame = proc->frame_rx,
         .slot = proc->nr_slot_rx,
         .rx_ind = &rx_ind,
+        .initial_sync = true,
     };
     ue->if_inst->dl_indication(&dl_indication);
   }

@@ -452,6 +452,7 @@ typedef struct {
 typedef struct {
   NR_BCCH_BCH_Message_t *bcch;
   bool access_barred;
+  bool initial_sync;
 } nr_mac_rrc_config_mib_t;
 typedef struct {
   NR_SIB1_t *sib1;

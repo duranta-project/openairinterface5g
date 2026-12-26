@@ -197,7 +197,8 @@ nr_initial_sync_t nr_initial_sync(UE_nr_rxtx_proc_t *proc,
                                   int input_sz,
                                   c16_t **input,
                                   nr_gscn_info_t gscnInfo[MAX_GSCN_BAND],
-                                  int numGscn);
+                                  int numGscn,
+                                  int (*mib_sfn_msb)(const uint8_t *, size_t, bool *));
 
 /*!
   \brief Common SSB search function shared by initial sync and neighbor cell search

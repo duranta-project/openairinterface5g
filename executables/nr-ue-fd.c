@@ -48,6 +48,7 @@
 
 /* Non-static functions from nr-ue.c. */
 extern void UE_dl_processing(void *arg);
+extern int nr_ue_wait_for_mib(PHY_VARS_NR_UE *UE);
 extern void nr_ue_dequeue_rrc_to_mac_msgs(PHY_VARS_NR_UE *UE);
 extern int UE_dl_preprocessing(PHY_VARS_NR_UE *UE,
                                const UE_nr_rxtx_proc_t *proc,
@@ -259,22 +260,13 @@ static void fd_apply_cell(PHY_VARS_NR_UE *UE, const ue_low_phy_cell_t *cell, uin
   fd_set_mib_sfn(&pbch, sfn);
   UE_nr_rxtx_proc_t proc = {0};
   fapi_nr_rx_indication_t rx_ind = {0};
-  nr_downlink_indication_t dl_indication = {.module_id = UE->Mod_id, .cc_id = UE->CC_id, .rx_ind = &rx_ind};
+  nr_downlink_indication_t dl_indication = {.module_id = UE->Mod_id, .cc_id = UE->CC_id, .rx_ind = &rx_ind, .initial_sync = true};
   nr_fill_rx_indication(&rx_ind, FAPI_NR_RX_PDU_TYPE_SSB, UE, 0, 0, NULL, &proc, &pbch);
   if (UE->if_inst && UE->if_inst->dl_indication)
     UE->if_inst->dl_indication(&dl_indication);
 
-  NR_UE_MAC_INST_t *mac = get_mac_inst(UE->Mod_id);
-  notifiedFIFO_elt_t *elt = pullNotifiedFIFO(&mac->input_nf);
-  AssertFatal(elt, "[fd-ue] FIFO error waiting for the MIB (UE %d)\n", UE->Mod_id);
-  process_msg_rcc_to_mac(NotifiedFifoData(elt), UE->Mod_id);
-  delNotifiedFIFO_elt(elt);
-  AssertFatal(mac->mib_frame == sfn,
-              "[fd-ue] UE %d: MAC decoded SFN %d from a MIB carrying SFN %d\n",
-              UE->Mod_id,
-              mac->mib_frame,
-              sfn);
-  LOG_A(NR_PHY, "[fd-ue] UE %d synchronized: PCI %u, SFN %d\n", UE->Mod_id, cell->pci, mac->mib_frame);
+  nr_ue_wait_for_mib(UE);
+  LOG_A(NR_PHY, "[fd-ue] UE %d synchronized: PCI %u, SFN %d\n", UE->Mod_id, cell->pci, sfn);
 }
 
 static void *UE_fd_thread(void *arg)
@@ -496,7 +488,7 @@ static void fd_start_lowphy(const PHY_VARS_NR_UE *UE, int num_ues)
   fd_device = ue_low_phy_device_create(&cfg);
   // As a monolithic initial sync: the band's GSCNs with --ue-scan-carrier, else the configured SSB.
   const int scan_band = get_nrUE_params()->UE_scan_carrier ? nrue_get_band(UE) : 0;
-  ue_low_phy_device_enable_cell_search(fd_device, scan_band, UE->frame_parms.ssb_start_subcarrier);
+  ue_low_phy_device_enable_cell_search(fd_device, scan_band, UE->frame_parms.ssb_start_subcarrier, nr_rrc_mib_sfn_msb);
   AssertFatal(ue_low_phy_device_start(fd_device) == 0, "[fd-ue] failed to start the UE Low-PHY\n");
 }
 

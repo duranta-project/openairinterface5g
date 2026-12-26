@@ -40,8 +40,9 @@ void nr_mac_rrc_data_ind_ue(const module_id_t module_id,
                             const uint32_t cellid,
                             const long arfcn,
                             const channel_t channel,
-                            const uint8_t* pduP,
-                            const sdu_size_t pdu_len)
+                            const uint8_t *pduP,
+                            const sdu_size_t pdu_len,
+                            bool initial_sync)
 {
   sdu_size_t sdu_size = 0;
   MessageDef *message_p;
@@ -79,6 +80,7 @@ void nr_mac_rrc_data_ind_ue(const module_id_t module_id,
       NR_RRC_MAC_BCCH_DATA_IND (message_p).phycellid = cellid;
       NR_RRC_MAC_BCCH_DATA_IND (message_p).ssb_arfcn = arfcn;
       NR_RRC_MAC_BCCH_DATA_IND (message_p).is_bch = (channel == NR_BCCH_BCH);
+      NR_RRC_MAC_BCCH_DATA_IND(message_p).initial_sync = initial_sync;
       itti_send_msg_to_task(TASK_RRC_NRUE, GNB_MODULE_ID_TO_INSTANCE(module_id), message_p);
       break;
     case NR_SBCCH_SL_BCH:
