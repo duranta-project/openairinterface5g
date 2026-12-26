@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include "platform_types.h"
+#include "nr_mimo_deflation.h"
 
 // FP16 2-layer receivers (nr_lbest_f16.c, built when NR_LBEST_F16 is defined: ARMv8.2 FP16 or AVX512-FP16),
 // selected at run time by nr_lbest_f16_enabled().
@@ -48,6 +49,18 @@ void nr_inner_rx_1layer_f16(uint32_t length,
                             int output_shift,
                             int16_t *llr,
                             const int16_t *scramble);
+/// nr_mimo_deflate in FP16, nl = 3 or 4: slightly higher BLER than fp32 with 4 layers
+void nr_mimo_deflate_f16(int nl,
+                         int nb_rx,
+                         uint32_t length,
+                         uint32_t buffer_length,
+                         const c16_t *rx,
+                         const c16_t *ch,
+                         c16_t cpe,
+                         int output_shift,
+                         const uint8_t mod_orders[],
+                         float lambda,
+                         const nr_deflated_2layer_t out[]);
 /// REs per vector of the FP16 kernels (the minimum length of nr_inner_rx_2layer_f16)
 int nr_lbest_f16_lanes(void);
 

@@ -60,22 +60,14 @@ int nr_ml_llr_maxh_off(int mod_order, int lbest)
   }
 }
 
-// nr_dlsim and nr_ulsim, 4 Rx, TDL-A (30 and 100 ns, -Q 26 to 44) and TDL-C 30 ns: unscaled, the LLRs of the weak layers
-// round to 0 at QPSK/16QAM, up to 3 dB with 4 layers; L = 1 decodes better one bit below ML. 64/256QAM fail altogether
-// one bit below the total offset used here (int16 overflow of the compensated symbols), which the window receiver already
-// reaches at 64QAM. The fp32 L = 1 metric does not need the extra bit at 256QAM, the int16 window metric does.
-int nr_deflation_maxh_off(int nl, int mod_order, nr_mimo_rx_t rx)
+// nr_dlsim and nr_ulsim, 4 Rx, TDL-A 30 ns, 3 and 4 layers, all detectors: within the error spread of the best offset.
+// Unscaled, the LLRs of the weak layers round to 0 at QPSK/16QAM; 64/256QAM lose the strong ones to int16 overflow one or
+// two bits below.
+int nr_deflation_maxh_off(int nl, int mod_order)
 {
   if (nl <= 2)
     return 0;
-  switch (mod_order) {
-    case 6:
-      return rx == NR_MIMO_RX_LBEST ? 0 : -1;
-    case 8:
-      return rx == NR_MIMO_RX_LBEST ? -1 : 0;
-    default:
-      return 2 - nl - (rx == NR_MIMO_RX_MMSE);
-  }
+  return mod_order < 6 ? -2 : -1;
 }
 
 // Channel-level part of log2_maxh for the 2-layer receivers, from avgs = the largest per-antenna,
@@ -3715,18 +3707,29 @@ static void nr_llr_2layer_mmse(const c16_t *z0,
 }
 
 void nr_mimo_deflate(int nl,
-                     int target,
+                     int nb_rx,
                      uint32_t length,
-                     const c16_t *const z[],
-                     const c16_t *const rho[],
-                     int mod_order,
+                     uint32_t buffer_length,
+                     const c16_t *rx,
+                     const c16_t *ch,
+                     c16_t cpe,
+                     int output_shift,
+                     const uint8_t mod_orders[],
                      float lambda,
-                     const nr_deflated_2layer_t *out)
+                     const nr_deflated_2layer_t out[])
 {
+#if defined(NR_LBEST_F16)
+  if (nr_lbest_f16() && (nl == 3 || nl == 4)) {
+    nr_mimo_deflate_f16(nl, nb_rx, length, buffer_length, rx, ch, cpe, output_shift, mod_orders, lambda, out);
+    return;
+  }
+#endif
 #if defined(SIMDE_ARM_NEON_A64V8_NATIVE) || defined(__aarch64__)
-  nr_mimo_deflate_w128(nl, target, length, z, rho, mod_order, lambda, out);
+  nr_mimo_deflate_w128(nl, nb_rx, length, buffer_length, rx, ch, cpe, output_shift, mod_orders, lambda, out);
+#elif defined(__AVX512BW__) && defined(__AVX512VL__) && defined(__AVX512F__)
+  nr_mimo_deflate_w512(nl, nb_rx, length, buffer_length, rx, ch, cpe, output_shift, mod_orders, lambda, out);
 #else
-  nr_mimo_deflate_w256(nl, target, length, z, rho, mod_order, lambda, out);
+  nr_mimo_deflate_w256(nl, nb_rx, length, buffer_length, rx, ch, cpe, output_shift, mod_orders, lambda, out);
 #endif
 }
 
@@ -3775,34 +3778,36 @@ void nr_compute_lbest1_llr(c16_t *comp0,
 }
 
 void nr_compute_deflated_llr(int nl,
+                             int nb_rx,
                              uint32_t length,
-                             const c16_t *const comp[],
-                             const c16_t *const rho[],
+                             uint32_t buffer_length,
+                             const c16_t *rx,
+                             const c16_t *ch,
+                             c16_t cpe,
+                             int output_shift,
                              const uint8_t mod_orders[],
                              int lbest,
                              float lambda,
                              int16_t *const llr[])
 {
-  enum { TILE = 256 }; // REs: the 2-layer problem stays in L1
-  __attribute__((aligned(64))) c16_t buf[7][TILE];
-  const nr_deflated_2layer_t d = {{buf[0], buf[1]}, {buf[2], buf[3]}, {buf[4], buf[5]}, buf[6]};
-  for (int l = 1; l < nl; l++)
+  enum { TILE = 4 * NR_DEFLATION_MAX_VEC }; // REs: the 2-layer problems of all the layers stay in L1
+  __attribute__((aligned(64))) c16_t buf[4][7][TILE];
+  nr_deflated_2layer_t d[4];
+  for (int l = 0; l < nl; l++) {
     AssertFatal(lbest == NR_LBEST_L1 || mod_orders[l] == mod_orders[0], "layers of different modulation orders need L = 1\n");
-  for (int t = 0; t < nl; t++) {
-    const int qm = mod_orders[t];
-    for (uint32_t re = 0; re < length; re += TILE) {
-      const uint32_t n = min(length - re, TILE);
-      const c16_t *z[4], *g[16];
-      for (int l = 0; l < nl; l++)
-        z[l] = comp[l] + re;
-      for (int l = 0; l < nl * nl; l++)
-        g[l] = rho[l] + re;
-      nr_mimo_deflate(nl, t, n, z, g, qm, lambda, &d);
+    c16_t(*b)[TILE] = buf[l];
+    d[l] = (nr_deflated_2layer_t){{b[0], b[1]}, {b[2], b[3]}, {b[4], b[5]}, b[6]};
+  }
+  for (uint32_t re = 0; re < length; re += TILE) {
+    const uint32_t n = min(length - re, TILE);
+    nr_mimo_deflate(nl, nb_rx, n, buffer_length, rx + re, ch + re, cpe, output_shift, mod_orders, lambda, d);
+    for (int t = 0; t < nl; t++) {
+      const int qm = mod_orders[t];
       int16_t *out = llr[t] + re * qm;
       if (lbest == NR_LBEST_L1)
-        nr_lbest1_llr_layer(d.z[0], d.z[1], d.g[0], d.g[1], d.rho, out, n, qm, lambda);
+        nr_lbest1_llr_layer(d[t].z[0], d[t].z[1], d[t].g[0], d[t].g[1], d[t].rho, out, n, qm, lambda);
       else
-        nr_ml_llr_layer(d.z[0], d.z[1], d.mag[0], d.mag[1], out, d.rho, n, qm, lbest, lambda);
+        nr_ml_llr_layer(d[t].z[0], d[t].z[1], d[t].mag[0], d[t].mag[1], out, d[t].rho, n, qm, lbest, lambda);
     }
   }
 }

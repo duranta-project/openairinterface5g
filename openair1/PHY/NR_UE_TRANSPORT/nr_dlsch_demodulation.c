@@ -278,8 +278,8 @@ static int32_t pdsch_log2_maxh(const UE_nr_rxtx_proc_t *proc,
     log2_maxh = (log2_approx(avgs) >> 1) + 1 + log2_approx(nbRx >> 1);
   else
     log2_maxh = nr_2layer_log2_maxh(avgs, dlsch->cw_info.qamModOrder, mimo_rx == NR_MIMO_RX_MMSE)
-                + nr_ml_llr_maxh_off(dlsch->cw_info.qamModOrder, window)
-                + nr_deflation_maxh_off(nl, dlsch->cw_info.qamModOrder, mimo_rx) + log2_approx(nbRx >> 1);
+                + nr_ml_llr_maxh_off(dlsch->cw_info.qamModOrder, window) + nr_deflation_maxh_off(nl, dlsch->cw_info.qamModOrder)
+                + log2_approx(nbRx >> 1);
   LOG_D(PHY, "[DLSCH] AbsSubframe %d.%d log2_maxh = %d (%d)\n", proc->frame_rx % 1024, proc->nr_slot_rx, log2_maxh, avgs);
 #if T_TRACER
   T(T_UE_PHY_PDSCH_ENERGY,
@@ -356,8 +356,8 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
 
   uint8_t pilots = (dlsch_config->dlDmrsSymbPos >> symbol) & 1;
 
-  // rho = full nl x nl Gram (H^H H): every multi-layer receiver reads it. Single-layer (MRC) needs no rho.
-  const bool need_rho = (nl >= 2);
+  // rho = full nl x nl Gram (H^H H), read by the 2-layer receivers
+  const bool need_rho = (nl == 2);
 
   int nb_rb_pdsch = freq_alloc->num_rbs;
   const uint32_t csi_res_bitmap = pdsch_csi_bitmap(dlsch_config, symbol);
@@ -463,7 +463,13 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
   uint8_t qam_orders[nl];
   for (int qam_idx = 0; qam_idx < nl; qam_idx++)
     qam_orders[qam_idx] = dlsch->cw_info.qamModOrder;
-  if (!fuse_1layer && !fuse_2layer_ml)
+  // 3 and 4 layers: the deflation starts from the extracted symbols, only the scope and the T tracer read the compensated
+  // ones (the dlsim rxF_comp dump is stale)
+  bool need_comp = nl <= 2 || scope_req->copy_rxdataF_comp_to_scope;
+#if T_TRACER
+  need_comp |= T_ACTIVE(T_UE_PHY_PDSCH_IQ) != 0;
+#endif
+  if (!fuse_1layer && !fuse_2layer_ml && need_comp)
     nr_channel_compensation(rx_size_symbol,
                             pdsch_buf_size_max,
                             nbRx,
@@ -553,15 +559,21 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
     // 3 and 4 layers: LLR into per-layer buffers (the kernels write whole groups of 16 REs), then demapped into llr
     __attribute__((aligned(32))) int16_t sym_llr[nl][ceil_mod(nb_re_pdsch, 16) * qamModOrder];
     int16_t *p_symllr[nl];
-    const c16_t *comp[nl], *rho[nl * nl];
-    for (int l = 0; l < nl; l++) {
+    for (int l = 0; l < nl; l++)
       p_symllr[l] = sym_llr[l];
-      comp[l] = rxdataF_comp[l];
-    }
-    for (int l = 0; l < nl * nl; l++)
-      rho[l] = rho_dl[l];
     start_meas_nr_ue_phy(ue, DLSCH_LLR_STATS);
-    nr_compute_deflated_llr(nl, nb_re_pdsch, comp, rho, qam_orders, lbest, nr_2layer_seed_lambda(nvar, *log2_maxh), p_symllr);
+    nr_compute_deflated_llr(nl,
+                            nbRx,
+                            nb_re_pdsch,
+                            rx_size_symbol,
+                            rxdataF_ext[0],
+                            chFext[0][0],
+                            ptrs_phase,
+                            *log2_maxh,
+                            qam_orders,
+                            lbest,
+                            nr_2layer_seed_lambda(nvar, *log2_maxh),
+                            p_symllr);
     stop_meas_nr_ue_phy(ue, DLSCH_LLR_STATS);
 
     start_meas_nr_ue_phy(ue, DLSCH_LAYER_DEMAPPING);

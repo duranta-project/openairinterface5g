@@ -99,9 +99,18 @@ NR_LBEST_SIMD_PROTOTYPES(128)
 NR_LBEST_SIMD_PROTOTYPES(256)
 NR_LBEST_SIMD_PROTOTYPES(512)
 #undef NR_LBEST_SIMD_PROTOTYPES
-#define NR_DEFLATE_SIMD_PROTOTYPES(W)                                                                            \
-  void nr_mimo_deflate_w##W(int nl, int target, uint32_t length, const c16_t *const z[], const c16_t *const rho[], \
-                            int mod_order, float lambda, const nr_deflated_2layer_t *out);
+#define NR_DEFLATE_SIMD_PROTOTYPES(W)                   \
+  void nr_mimo_deflate_w##W(int nl,                     \
+                            int nb_rx,                  \
+                            uint32_t length,            \
+                            uint32_t buffer_length,     \
+                            const c16_t *rx,            \
+                            const c16_t *ch,            \
+                            c16_t cpe,                  \
+                            int output_shift,           \
+                            const uint8_t mod_orders[], \
+                            float lambda,               \
+                            const nr_deflated_2layer_t out[]);
 NR_DEFLATE_SIMD_PROTOTYPES(128)
 NR_DEFLATE_SIMD_PROTOTYPES(256)
 NR_DEFLATE_SIMD_PROTOTYPES(512)

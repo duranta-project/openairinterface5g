@@ -38,14 +38,20 @@ cd cx(c16_t x)
   return {(double)x.r, (double)x.i};
 }
 
-// Matched-filter outputs and Gram matrix of random nl x 4 Rayleigh channels in the int16 units of nr_channel_compensation
+const int NR = 4, SHIFT = 9;
+const c16_t NO_CPE = {INT16_MAX, 0};
+
+// Random nl x 4 Rayleigh channels and received symbols, their exact matched-filter outputs and Gram matrix in the units of
+// output shift SHIFT, and these in int16
 struct Mimo {
   int nl, qm;
-  uint32_t n;
+  uint32_t n, bl;
   float lambda;
+  Buf rx, ch; // [NR][bl], [nl][NR][bl]
+  std::vector<std::vector<cd>> zd, gd;
   std::vector<Buf> z, rho, mag;
-  std::vector<const c16_t *> zp, rp;
   std::vector<std::vector<uint8_t>> bits; // per layer, qm per RE
+  std::vector<uint8_t> qms;
 };
 
 // NR Gray mapping (TS 38.211 5.1) of one axis: bits b[0..nb-1] -> odd level
@@ -59,12 +65,18 @@ int pam_level(const uint8_t *b, int nb)
 
 Mimo make_mimo(int nl, int qm, uint32_t n, double snr_db, double energy, unsigned seed)
 {
-  const int nr = 4, nb = qm / 2;
+  const int nr = NR, nb = qm / 2;
+  const double amp = std::sqrt(energy * (1 << SHIFT)); // of the channel coefficients
   const double norm[] = {0, 2, 10, 42, 170};
   const double nvar = nl * std::pow(10, -snr_db / 10);
   std::mt19937 rng(seed);
   std::normal_distribution<double> g(0, std::sqrt(0.5));
-  Mimo m = {nl, qm, n, (float)(nvar * energy)};
+  Mimo m = {nl, qm, n, ((n + 15) & ~15u) + 16, (float)(nvar * energy)};
+  m.qms.assign(nl, qm);
+  m.rx = Buf(nr * m.bl);
+  m.ch = Buf(nl * nr * m.bl);
+  m.zd.assign(nl, std::vector<cd>(n));
+  m.gd.assign(nl * nl, std::vector<cd>(n));
   m.z = std::vector<Buf>(nl, Buf(n + PAD));
   m.mag = std::vector<Buf>(nl, Buf(n + PAD));
   m.rho = std::vector<Buf>(nl * nl, Buf(n + PAD));
@@ -84,48 +96,65 @@ Mimo make_mimo(int nl, int qm, uint32_t n, double snr_db, double energy, unsigne
         y[r] += h[r][l] * x;
       }
     }
+    for (int r = 0; r < nr; r++) {
+      m.rx[r * m.bl + re] = quant(y[r] * amp);
+      y[r] = cx(m.rx[r * m.bl + re]);
+      for (int l = 0; l < nl; l++) {
+        m.ch[(l * nr + r) * m.bl + re] = quant(h[r][l] * amp);
+        h[r][l] = cx(m.ch[(l * nr + r) * m.bl + re]);
+      }
+    }
     for (int i = 0; i < nl; i++) {
       cd z = 0;
       for (int r = 0; r < nr; r++)
         z += std::conj(h[r][i]) * y[r];
-      m.z[i][re] = quant(z * energy);
+      m.zd[i][re] = z / (double)(1 << SHIFT);
+      m.z[i][re] = quant(m.zd[i][re]);
       for (int j = 0; j < nl; j++) {
         cd c = 0;
         for (int r = 0; r < nr; r++)
           c += std::conj(h[r][i]) * h[r][j];
-        m.rho[i * nl + j][re] = quant(c * energy);
+        m.gd[i * nl + j][re] = c / (double)(1 << SHIFT);
+        m.rho[i * nl + j][re] = quant(m.gd[i * nl + j][re]);
       }
       const int16_t a = (int16_t)((m.rho[i * nl + i][re].r * n1 + (1 << 14)) >> 15);
       m.mag[i][re] = {a, a};
     }
   }
-  for (auto &b : m.z)
-    m.zp.push_back(b.data());
-  for (auto &b : m.rho)
-    m.rp.push_back(b.data());
   return m;
 }
 
+// 2-layer problems of all the target layers
 struct Deflated {
-  std::array<Buf, 7> b;
-  nr_deflated_2layer_t o;
-  explicit Deflated(uint32_t n)
+  std::vector<std::array<Buf, 7>> b;
+  std::vector<nr_deflated_2layer_t> o;
+  Deflated(int nl, uint32_t n) : b(nl)
   {
-    for (auto &x : b) {
-      x.resize(n + PAD);
-      std::fill(x.begin(), x.end(), c16_t{0x5a5a, 0x5a5a});
+    for (auto &t : b) {
+      for (auto &x : t) {
+        x.resize(n + PAD);
+        std::fill(x.begin(), x.end(), c16_t{0x5a5a, 0x5a5a});
+      }
+      o.push_back({{t[0].data(), t[1].data()}, {t[2].data(), t[3].data()}, {t[4].data(), t[5].data()}, t[6].data()});
     }
-    o = {{b[0].data(), b[1].data()}, {b[2].data(), b[3].data()}, {b[4].data(), b[5].data()}, b[6].data()};
   }
 };
 
 using deflate_fn = decltype(&nr_mimo_deflate);
 
-bool same(const Deflated &a, const Deflated &b)
+Deflated deflate(deflate_fn f, const Mimo &m, c16_t cpe = NO_CPE)
 {
-  for (size_t k = 0; k < a.b.size(); k++)
-    if (memcmp(a.b[k].data(), b.b[k].data(), a.b[k].size() * sizeof(c16_t)))
-      return false;
+  Deflated d(m.nl, m.n);
+  f(m.nl, NR, m.n, m.bl, m.rx.data(), m.ch.data(), cpe, SHIFT, m.qms.data(), m.lambda, d.o.data());
+  return d;
+}
+
+bool same(const Deflated &a, const Deflated &b, uint32_t n)
+{
+  for (size_t t = 0; t < a.b.size(); t++)
+    for (size_t k = 0; k < a.b[t].size(); k++)
+      if (memcmp(a.b[t][k].data(), b.b[t][k].data(), n * sizeof(c16_t)))
+        return false;
   return true;
 }
 
@@ -134,7 +163,7 @@ double lambda_eff(const Mimo &m, uint32_t re)
 {
   double s = 0;
   for (int l = 0; l < m.nl; l++)
-    s += m.rho[l * m.nl + l][re].r;
+    s += m.gd[l * m.nl + l][re].real();
   return m.lambda + NR_2LAYER_CSI_EPS * s / m.nl;
 }
 
@@ -160,11 +189,9 @@ void eliminate(int nl, cd z[4], cd g[4][4], int c, double lam)
 void load_re(const Mimo &m, uint32_t re, cd z[4], cd g[4][4])
 {
   for (int i = 0; i < m.nl; i++) {
-    z[i] = cx(m.z[i][re]);
+    z[i] = m.zd[i][re];
     for (int j = 0; j < m.nl; j++)
-      g[i][j] = i == j  ? cd(m.rho[i * m.nl + i][re].r)
-                : i < j ? cx(m.rho[i * m.nl + j][re])
-                        : std::conj(cx(m.rho[j * m.nl + i][re]));
+      g[i][j] = m.gd[i * m.nl + j][re];
   }
 }
 
@@ -178,39 +205,60 @@ long bit_errors(const int16_t *llr, const std::vector<uint8_t> &bits)
 
 TEST(mimo_deflation, widths_and_lengths)
 {
-  std::vector<deflate_fn> wide = {nr_mimo_deflate, nr_mimo_deflate_w256};
+  std::vector<deflate_fn> wide = {nr_mimo_deflate_w256};
 #if defined(__AVX512BW__) && defined(__AVX512VL__) && defined(__AVX512F__)
   wide.push_back(nr_mimo_deflate_w512);
 #endif
+  if (!nr_lbest_f16_enabled())
+    wide.push_back(nr_mimo_deflate);
   for (int nl = 3; nl <= 4; nl++)
     for (int qm = 2; qm <= 8; qm += 2)
       for (uint32_t n : {1u, 5u, 12u, 31u, 1200u}) {
         const Mimo m = make_mimo(nl, qm, n, 15, 1000, 10 * nl + qm);
-        for (int t = 0; t < nl; t++) {
-          Deflated a(n);
-          nr_mimo_deflate_w128(nl, t, n, m.zp.data(), m.rp.data(), qm, m.lambda, &a.o);
-          for (auto &b : a.b) // nothing written past the end
-            for (uint32_t i = n; i < n + PAD; i++)
+        const Deflated a = deflate(nr_mimo_deflate_w128, m), p = deflate(nr_mimo_deflate, m);
+        for (auto &t : p.b) // whole vectors at most
+          for (auto &b : t)
+            for (uint32_t i = (n + NR_DEFLATION_MAX_VEC - 1) / NR_DEFLATION_MAX_VEC * NR_DEFLATION_MAX_VEC; i < n + PAD; i++)
               ASSERT_TRUE(b[i].r == 0x5a5a && b[i].i == 0x5a5a);
-          for (auto f : wide) {
-            Deflated b(n);
-            f(nl, t, n, m.zp.data(), m.rp.data(), qm, m.lambda, &b.o);
-            EXPECT_TRUE(same(a, b)) << "nl " << nl << " Qm " << qm << " n " << n << " target " << t;
-          }
-        }
+        for (auto f : wide)
+          EXPECT_TRUE(same(a, deflate(f, m), n)) << "nl " << nl << " Qm " << qm << " n " << n;
       }
 }
 
-// every output within the rounding of a double-precision elimination of the set of least regularized determinant
+// the common phase error rotates the matched filters
+TEST(mimo_deflation, phase_error)
+{
+  const double phi = 0.3;
+  const uint32_t n = 1200;
+  for (int nl = 3; nl <= 4; nl++) {
+    Mimo m = make_mimo(nl, 6, n, 20, 1000, 50 + nl);
+    const Deflated a = deflate(nr_mimo_deflate, m);
+    const Deflated b =
+        deflate(nr_mimo_deflate, m, {(int16_t)std::lrint(32767 * std::cos(phi)), (int16_t)std::lrint(32767 * std::sin(phi))});
+    double err = 0, ref = 0;
+    for (int t = 0; t < nl; t++)
+      for (uint32_t re = 0; re < n; re++)
+        for (int k = 0; k < 2; k++) {
+          const cd e = cx(a.b[t][k][re]) * std::polar(1.0, -phi);
+          err += std::norm(cx(b.b[t][k][re]) - e);
+          ref += std::norm(e);
+        }
+    EXPECT_LT(err, 1e-5 * ref) << "nl " << nl;
+  }
+}
+
+// every output within the rounding of a double-precision elimination of the set of least regularized determinant; in FP16
+// within its precision (11 bits of the largest Gram entry, amplified by the elimination), but for nearly singular REs
 TEST(mimo_deflation, reference)
 {
   const uint32_t n = 6000;
   for (int nl = 3; nl <= 4; nl++)
     for (double snr : {5.0, 20.0, 40.0}) {
       const Mimo m = make_mimo(nl, 6, n, snr, 1000, 100 + nl);
+      const bool f16 = nr_lbest_f16_enabled();
+      const Deflated d = deflate(nr_mimo_deflate, m);
       for (int t = 0; t < nl; t++) {
-        Deflated a(n);
-        nr_mimo_deflate(nl, t, n, m.zp.data(), m.rp.data(), 6, m.lambda, &a.o);
+        const auto &a = d.b[t];
         long bad = 0;
         for (uint32_t re = 0; re < n; re++) {
           const double lam = lambda_eff(m, re);
@@ -231,22 +279,26 @@ TEST(mimo_deflation, reference)
           }
           bool ok = false;
           for (int d = 0; d < nl && !ok; d++) {
-            if (d == t || det[d] > best * (1 + 1e-3))
+            if (d == t || det[d] > best * (1 + (f16 ? 3e-2 : 1e-3)))
               continue;
             cd z[4], g[4][4];
             load_re(m, re, z, g);
             for (int c = 0; c < nl; c++)
               if (c != t && c != d)
                 eliminate(nl, z, g, c, lam);
-            auto near = [](c16_t x, cd y) { return std::abs(x.r - y.real()) < 0.6 && std::abs(x.i - y.imag()) < 0.6; };
+            double pmax = 0; // FP16: a few units in the last place of the largest Gram entry
+            for (int l = 0; l < nl; l++)
+              pmax = std::max(pmax, m.gd[l * nl + l][re].real());
+            const double tol = f16 ? 0.6 + pmax / 256 : 0.6;
+            auto near = [&](c16_t x, cd y) { return std::abs(x.r - y.real()) < tol && std::abs(x.i - y.imag()) < tol; };
             const double pt = std::max(0.0, g[t][t].real()), pd = std::max(0.0, g[d][d].real());
-            ok = near(a.b[0][re], z[t]) && near(a.b[1][re], z[d]) && near(a.b[2][re], cd(pt, pt)) && near(a.b[3][re], cd(pd, pd))
-                 && near(a.b[6][re], g[t][d]) && std::abs(a.b[4][re].r - pt * QAM64_n1 / 32768) < 1.1
-                 && std::abs(a.b[5][re].i - pd * QAM64_n1 / 32768) < 1.1;
+            ok = near(a[0][re], z[t]) && near(a[1][re], z[d]) && near(a[2][re], cd(pt, pt)) && near(a[3][re], cd(pd, pd))
+                 && near(a[6][re], g[t][d]) && std::abs(a[4][re].r - pt * QAM64_n1 / 32768) < tol + 0.5
+                 && std::abs(a[5][re].i - pd * QAM64_n1 / 32768) < tol + 0.5;
           }
           bad += !ok;
         }
-        EXPECT_EQ(bad, 0) << "nl " << nl << " SNR " << snr << " target " << t;
+        EXPECT_LE(bad, f16 ? n / 50 : 0) << "nl " << nl << " SNR " << snr << " target " << t;
       }
     }
 }
@@ -258,11 +310,11 @@ TEST(mimo_deflation, l1_is_mmse)
   for (int nl = 3; nl <= 4; nl++)
     for (double snr : {5.0, 15.0, 30.0}) {
       const Mimo m = make_mimo(nl, 2, n, snr, 1000, 200 + nl);
+      const Deflated d = deflate(nr_mimo_deflate, m);
       for (int t = 0; t < nl; t++) {
-        Deflated a(n);
+        const nr_deflated_2layer_t &o = d.o[t];
         std::vector<int16_t> l0((n + PAD) * 2);
-        nr_mimo_deflate(nl, t, n, m.zp.data(), m.rp.data(), 2, m.lambda, &a.o);
-        nr_llr_2layer_mmse_ref(a.o.z[0], a.o.z[1], a.o.g[0], a.o.g[1], a.o.rho, l0.data(), n, 2, m.lambda);
+        nr_llr_2layer_mmse_ref(o.z[0], o.z[1], o.g[0], o.g[1], o.rho, l0.data(), n, 2, m.lambda);
         double err = 0, ref = 0;
         for (uint32_t re = 0; re < n; re++) {
           cd z[4], g[4][4];
@@ -289,11 +341,10 @@ TEST(mimo_deflation, receivers)
     for (int qm = 2; qm <= 6; qm += 2) {
       const Mimo m = make_mimo(nl, qm, n, snr[nl - 3][qm / 2 - 1], 1000, 300 + 10 * nl + qm);
       long e1 = 0, eml = 0, ewin = 0, eref = 0;
+      const Deflated d = deflate(nr_mimo_deflate, m);
       for (int t = 0; t < nl; t++) {
-        Deflated a(n);
-        const nr_deflated_2layer_t &o = a.o;
+        const nr_deflated_2layer_t &o = d.o[t];
         std::vector<int16_t> l0((n + PAD) * qm), l1((n + PAD) * qm);
-        nr_mimo_deflate(nl, t, n, m.zp.data(), m.rp.data(), qm, m.lambda, &o);
         Buf rho10(n + PAD);
         for (uint32_t re = 0; re < n; re++)
           rho10[re] = {o.rho[re].r, (int16_t)-o.rho[re].i};

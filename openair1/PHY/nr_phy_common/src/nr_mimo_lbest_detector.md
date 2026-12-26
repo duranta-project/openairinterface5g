@@ -106,8 +106,12 @@ problem — never needs an explicit matrix inverse.
 
 ### 4a. Production deflation stage (`nr_mimo_deflate`)
 
-`nr_mimo_deflation.c` reduces the 3/4-layer problem to one int16 2-layer problem per target layer, the input of the
-2-layer kernels. It differs from the reference above in two ways:
+`nr_mimo_deflation.c` goes from the extracted symbols and channel estimates to one int16 2-layer problem per target layer,
+the input of the 2-layer kernels: matched filter, Gram matrix and projection in one pass, in fp32 or in FP16 on the CPUs
+that have it (`nr_lbest_f16.c`; both instantiate `nr_mimo_deflation_core.h`). Only the result is rounded to int16: the
+projection cancels most of the matched-filter energy on correlated channels, so the rounding of the int16
+`nr_channel_compensation` in front of it gives a BLER floor with 4 layers. FP16 scales each RE by its own power of two and
+is slightly behind fp32 with 4 layers. The stage differs from the reference above in two ways:
 
 - **Regularized projection**: `1/(ρ_cc + λ)` instead of `1/ρ_cc`. The projected layers are Gaussian interference instead
   of unconstrained unknowns, so the deflated problem keeps the noise level and the LLR units, and at L = 1 the 2-layer
@@ -124,11 +128,12 @@ linear MMSE at code rate 0.75 / 0.88:
 | 3 layers | 0.5 / 1.1 | 0.3 / 0.85 |
 | 4 layers | 1.4 / 2.6 | 1.0 / 2.2 |
 
-`nr_compute_deflated_llr` runs the stage and the 2-layer detector per target layer, in tiles of 256 REs. It is the
+`nr_compute_deflated_llr` runs the stage and the 2-layer detector per target layer, in tiles of 128 REs. It is the
 3/4-layer receiver of the UE (PDSCH) and of the gNB (PUSCH and MU-MIMO groups), for all the receiver settings (`mmse` =
 L = 1); groups of UEs with different modulation orders are received with L = 1. `auto` takes `ml` for QPSK/16QAM, `lbest`
 for 64QAM and `mmse` for 256QAM. The output shift is the 2-layer one plus `nr_deflation_maxh_off`: the deflation removes
-energy from the target layer, and without the correction the LLRs of its weak layers round to zero.
+energy from the target layer, and without the correction the LLRs of its weak layers round to zero. The channel
+compensation is skipped above 2 layers, unless the scope displays its output.
 
 Determinant against angle selection: 0 to 0.13 dB better for 3 layers (0.18 dB worse at rate 0.88 with one layer 10 dB
 down), up to 0.7 dB better for 4 layers.

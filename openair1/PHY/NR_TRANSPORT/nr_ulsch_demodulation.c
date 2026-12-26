@@ -286,7 +286,9 @@ static bool inner_rx(PHY_VARS_gNB *gNB,
   // compensation), int16 with OAI_FUSE (not L = 1)
   const bool fuse_2layer = (nb_layer == 2) && !mixed_qam && nr_inner_rx_2layer_fused(fuse_env, mod_orders[0], valid_re, lbest);
 
-  if (!fuse_1layer && !fuse_2layer) {
+  // 3 and 4 layers: the deflation starts from the extracted symbols, only the scope reads the compensated ones
+  // (the ulsim rxsigF0_comp dump is stale)
+  if (!fuse_1layer && !fuse_2layer && (nb_layer <= 2 || gNB->scopeData)) {
     memset(rho, 0, sizeof(rho));
     for (int i = 0; i < nb_layer; i++)
       memset(&rxdataF_comp[i][symbol * buffer_length], 0, sizeof(int32_t) * buffer_length);
@@ -371,12 +373,18 @@ static bool inner_rx(PHY_VARS_gNB *gNB,
                           mod_orders[1],
                           lambda);
   } else {
-    const c16_t *comp[nb_layer], *gram[nb_layer * nb_layer];
-    for (int l = 0; l < nb_layer; l++)
-      comp[l] = &rxdataF_comp[l][symbol * buffer_length];
-    for (int l = 0; l < nb_layer * nb_layer; l++)
-      gram[l] = rho[l / nb_layer][l % nb_layer];
-    nr_compute_deflated_llr(nb_layer, valid_re, comp, gram, mod_orders, mixed_qam ? NR_LBEST_L1 : lbest, lambda, llr);
+    nr_compute_deflated_llr(nb_layer,
+                            nb_rx_ant,
+                            valid_re,
+                            buffer_length,
+                            rxFext[0],
+                            chFext[0][0],
+                            cpe,
+                            output_shift,
+                            mod_orders,
+                            mixed_qam ? NR_LBEST_L1 : lbest,
+                            lambda,
+                            llr);
   }
   return false;
 }
@@ -1525,7 +1533,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
     const int qam = mmse ? group_max_qam : rel15_ul_ref->qam_mod_order;
     const int off = mmse && group_size > 1 && total_layers == 2
                         ? -3
-                        : nr_ml_llr_maxh_off(qam, mimo_rx == NR_MIMO_RX_LBEST) + nr_deflation_maxh_off(total_layers, qam, mimo_rx);
+                        : nr_ml_llr_maxh_off(qam, mimo_rx == NR_MIMO_RX_LBEST) + nr_deflation_maxh_off(total_layers, qam);
     log2_maxh = nr_2layer_log2_maxh(avgs, qam, mmse) + off + log2_approx(num_sp_streams >> 1);
   }
   else

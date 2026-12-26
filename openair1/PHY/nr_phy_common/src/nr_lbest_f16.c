@@ -78,6 +78,10 @@ static inline void hi_load_c16(const c16_t *p, hi *re, hi *im) // NRH_N complex,
   *re = v.val[0];
   *im = v.val[1];
 }
+static inline void hi_store_c16(c16_t *p, hi re, hi im)
+{
+  vst2q_s16(&p->r, (int16x8x2_t){{re, im}});
+}
 static inline simde__m128i hi_simde(hi a) { return simde__m128i_from_neon_i16(a); }
 // per-RE fp32 scales 2^k (low / high lanes)
 typedef struct {
@@ -151,6 +155,12 @@ static inline void hi_load_c16(const c16_t *p, hi *re, hi *im)
   const hi a = _mm512_loadu_si512(p), b = _mm512_loadu_si512(p + 16);
   *re = hi_even(a, b);
   *im = hi_odd(a, b);
+}
+static inline void hi_store_c16(c16_t *p, hi re, hi im)
+{
+  const hi lo = _mm512_unpacklo_epi16(re, im), up = _mm512_unpackhi_epi16(re, im); // per 128-bit lane
+  _mm512_storeu_si512(p, _mm512_permutex2var_epi64(lo, _mm512_set_epi64(11, 10, 3, 2, 9, 8, 1, 0), up));
+  _mm512_storeu_si512(p + 16, _mm512_permutex2var_epi64(lo, _mm512_set_epi64(15, 14, 7, 6, 13, 12, 5, 4), up));
 }
 static inline simde__m512i hi_simde(hi a) { return a; }
 typedef struct {
@@ -619,4 +629,157 @@ void nr_inner_rx_1layer_f16(uint32_t length,
   static void (*const f[5])(uint32_t, uint32_t, int, const c16_t *, const c16_t *, c16_t, int, int16_t *, const int16_t *) =
       {NULL, nrh_1layer_1, nrh_1layer_2, nrh_1layer_3, nrh_1layer_4};
   f[mod_order / 2](length, buffer_length, nb_rx_ant, rxFext, chFext, cpe, output_shift, llr, scramble);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// deflation of 3 and 4 layers to 2 (nr_mimo_deflate)
+// ---------------------------------------------------------------------------------------------------------------------
+#define DV hv
+#define DM hm
+#define DV_SET1(x) hv_set1(x)
+#define DV_ADD(a, b) hv_add(a, b)
+#define DV_SUB(a, b) hv_sub(a, b)
+#define DV_MUL(a, b) hv_mul(a, b)
+#define DV_DIV(a, b) hv_div(a, b)
+#define DV_MAX(a, b) hv_max(a, b)
+#define DV_MIN(a, b) hv_min(a, b)
+#define DV_LT(a, b) hv_lt(a, b)
+#define DV_SEL(m, a, b) hv_sel(m, a, b)
+#define DM_ANDNOT(a, b) hm_andnot(a, b)
+#define DV_PIVOT_MIN 1e-4f
+#include "nr_mimo_deflation_core.h"
+
+static inline hi nrh_round16(hv x) // 32752: the largest FP16 value in the int16 range
+{
+  return hv_trunc16(hv_rndn(nrh_clamp(x, hv_set1(32752.0f))));
+}
+
+static inline __attribute__((always_inline)) void nrh_store_target(int nl,
+                                                                   int t,
+                                                                   const dmimo_t *m,
+                                                                   hv lame,
+                                                                   const hsc *back,
+                                                                   const int16_t n1[4],
+                                                                   const nr_deflated_2layer_t out[],
+                                                                   uint32_t re)
+{
+#define BACK(x) hv_mul(hv_mul(x, back->a), back->b)
+  const dpair_t s = ddeflate(nl, t, m, lame);
+  const nr_deflated_2layer_t *o = &out[t];
+  const hv pt = BACK(s.pt), pd = BACK(s.pd), n = hv_set1(n1[t] / 32768.0f);
+  const hi gt = nrh_round16(pt), gd = nrh_round16(pd), mt = nrh_round16(hv_mul(pt, n)), md = nrh_round16(hv_mul(pd, n));
+  hi_store_c16(&o->z[0][re], nrh_round16(BACK(s.zt.r)), nrh_round16(BACK(s.zt.i)));
+  hi_store_c16(&o->z[1][re], nrh_round16(BACK(s.zd.r)), nrh_round16(BACK(s.zd.i)));
+  hi_store_c16(&o->rho[re], nrh_round16(BACK(s.rtd.r)), nrh_round16(BACK(s.rtd.i)));
+  hi_store_c16(&o->g[0][re], gt, gt);
+  hi_store_c16(&o->g[1][re], gd, gd);
+  hi_store_c16(&o->mag[0][re], mt, mt);
+  hi_store_c16(&o->mag[1][re], md, md);
+#undef BACK
+}
+
+// The matched filter and the Gram matrix of each RE are scaled by its own power of two (inputs in (-2, 2]), which keeps
+// them and the determinants of the layer selection in the FP16 range
+static inline __attribute__((always_inline)) void nrh_deflate_block(int nl,
+                                                                    int nb_rx,
+                                                                    uint32_t bl,
+                                                                    uint32_t re,
+                                                                    const c16_t *rx,
+                                                                    const c16_t *ch,
+                                                                    const c16_t *cpe,
+                                                                    int shift,
+                                                                    float lambda,
+                                                                    const int16_t n1[4],
+                                                                    const nr_deflated_2layer_t out[],
+                                                                    uint32_t re_out)
+{
+  hi in[(1 + nl) * nb_rx][2]; // rx [nb_rx], then ch [nl][nb_rx]
+  hi mx = hi_set1(1), mn = hi_set1(-1);
+  for (int a = 0; a < (1 + nl) * nb_rx; a++) {
+    hi_load_c16(a < nb_rx ? &rx[a * bl + re] : &ch[(a - nb_rx) * bl + re], &in[a][0], &in[a][1]);
+    mx = hi_max(mx, hi_max(in[a][0], in[a][1]));
+    mn = hi_min(mn, hi_min(in[a][0], in[a][1]));
+  }
+  const hi amax = hi_max(mx, hi_sub(hi_set1(-1), mn));
+  const hi e = hi_sub(hv_expo(hv_cvt(amax)), hi_set1(15)); // floor(log2)
+  const hv S = hv_pow2(hi_sub(hi_set1(0), e));
+
+  dmimo_t m;
+  const hv zero = hv_set1(0.0f);
+  for (int l = 0; l < nl; l++) {
+    m.z[l] = (dcv_t){zero, zero};
+    m.p[l] = zero;
+    for (int k = l + 1; k < nl; k++)
+      m.g[l][k] = (dcv_t){zero, zero};
+  }
+  for (int a = 0; a < nb_rx; a++) {
+    const dcv_t y = {hv_mul(hv_cvt(in[a][0]), S), hv_mul(hv_cvt(in[a][1]), S)};
+    dcv_t h[4];
+    for (int l = 0; l < nl; l++) {
+      const hi *c = in[(1 + l) * nb_rx + a];
+      h[l] = (dcv_t){hv_mul(hv_cvt(c[0]), S), hv_mul(hv_cvt(c[1]), S)};
+    }
+    for (int l = 0; l < nl; l++) {
+      m.z[l].r = hv_fma(hv_fma(m.z[l].r, h[l].r, y.r), h[l].i, y.i);
+      m.z[l].i = hv_fms(hv_fma(m.z[l].i, h[l].r, y.i), h[l].i, y.r);
+      m.p[l] = hv_fma(hv_fma(m.p[l], h[l].r, h[l].r), h[l].i, h[l].i);
+      for (int k = l + 1; k < nl; k++) {
+        m.g[l][k].r = hv_fma(hv_fma(m.g[l][k].r, h[l].r, h[k].r), h[l].i, h[k].i);
+        m.g[l][k].i = hv_fms(hv_fma(m.g[l][k].i, h[l].r, h[k].i), h[l].i, h[k].r);
+      }
+    }
+  }
+  if (cpe) { // conj(h cpe) y
+    const hv cr = hv_set1(cpe->r / 32768.0f), ci = hv_set1(cpe->i / 32768.0f);
+    for (int l = 0; l < nl; l++) {
+      const dcv_t z = m.z[l];
+      m.z[l] = (dcv_t){hv_fma(hv_mul(z.r, cr), z.i, ci), hv_fms(hv_mul(z.i, cr), z.r, ci)};
+    }
+  }
+
+  const hi k = hi_sub(hi_shl1(e), hi_set1(shift)); // back to the units of output_shift
+  const hsc back = nrh_llr_scale(hi_sub(hi_set1(0), k));
+  const hs up = hs_pow2(hi_sub(hi_set1(0), k));
+  hv sum = hv_add(hv_add(m.p[0], m.p[1]), m.p[2]);
+  if (nl == 4)
+    sum = hv_add(sum, m.p[3]);
+  const hv lame = hv_fma(hv_lam(lambda, &up), sum, hv_set1(NR_2LAYER_CSI_EPS / nl));
+  nrh_store_target(nl, 0, &m, lame, &back, n1, out, re_out);
+  nrh_store_target(nl, 1, &m, lame, &back, n1, out, re_out);
+  nrh_store_target(nl, 2, &m, lame, &back, n1, out, re_out);
+  if (nl == 4)
+    nrh_store_target(nl, 3, &m, lame, &back, n1, out, re_out);
+}
+
+void nr_mimo_deflate_f16(int nl,
+                         int nb_rx,
+                         uint32_t length,
+                         uint32_t buffer_length,
+                         const c16_t *rx,
+                         const c16_t *ch,
+                         c16_t cpe,
+                         int output_shift,
+                         const uint8_t mod_orders[],
+                         float lambda,
+                         const nr_deflated_2layer_t out[])
+{
+  int16_t n1[4] = {0};
+  for (int l = 0; l < nl; l++)
+    n1[l] = nr_deflation_mag(mod_orders[l]);
+  const c16_t *rotation = cpe.r == INT16_MAX && cpe.i == 0 ? NULL : &cpe;
+  uint32_t re = 0;
+  if (nl == 3)
+    for (; re + NRH_N <= length; re += NRH_N)
+      nrh_deflate_block(3, nb_rx, buffer_length, re, rx, ch, rotation, output_shift, lambda, n1, out, re);
+  else
+    for (; re + NRH_N <= length; re += NRH_N)
+      nrh_deflate_block(4, nb_rx, buffer_length, re, rx, ch, rotation, output_shift, lambda, n1, out, re);
+  if (re < length) {
+    c16_t in[(1 + nl) * nb_rx][NRH_N];
+    nr_deflation_tail(nl, nb_rx, length - re, buffer_length, &rx[re], &ch[re], NRH_N, in[0]);
+    if (nl == 3)
+      nrh_deflate_block(3, nb_rx, NRH_N, 0, in[0], in[nb_rx], rotation, output_shift, lambda, n1, out, re);
+    else
+      nrh_deflate_block(4, nb_rx, NRH_N, 0, in[0], in[nb_rx], rotation, output_shift, lambda, n1, out, re);
+  }
 }
