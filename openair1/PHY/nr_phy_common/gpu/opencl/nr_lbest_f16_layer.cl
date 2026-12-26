@@ -38,6 +38,9 @@ static inline hv hv_mul(hv a, hv b) { return a * b; }
 // fp32 ulp off) rounded to FP16 is right unless the exact quotient is that close to a midpoint between two FP16 values;
 // the exact sign of a - m b at the midpoints m to both neighbours (m: 12 significant bits, m b exact in fp32) decides,
 // ties to even
+#ifdef NRH_CL_FASTDIV // not always correctly rounded, no emulated fma()
+static inline hv hv_div(hv a, hv b) { return convert_half((float)a / (float)b); }
+#else
 static inline hv hv_div(hv a, hv b)
 {
   const float A = fabs((float)a), B = fabs((float)b), q = A / B;
@@ -54,6 +57,7 @@ static inline hv hv_div(hv a, hv b)
   }
   return as_half((short)(h | sign));
 }
+#endif
 #ifdef NRH_CL_MAD
 static inline hv hv_fma(hv a, hv b, hv c) { return mad(b, c, a); } // a + b c
 static inline hv hv_fms(hv a, hv b, hv c) { return mad(-b, c, a); } // a - b c

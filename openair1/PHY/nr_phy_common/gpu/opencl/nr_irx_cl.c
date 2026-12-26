@@ -45,8 +45,8 @@ typedef struct {
 enum { A_SYM = 0, A_RX, A_CH, A_MAP, A_SCR, A_OUT, A_NB_RX, A_LAMBDA, A_SHIFT, A_WIDE, A_NWIDE };
 
 // programs: per modulation (nb 3, 4), the full grid (ML) and the two passes of L-best
-enum { K_ML = 0, K_P1, K_P2, K_N };
-static const char *kname[K_N] = {"nr_inner_rx_2layer_f16", "nr_inner_rx_2layer_f16_p1", "nr_inner_rx_2layer_f16_p2"};
+enum { K_ML = 0, K_P1, K_P2, K_L1, K_N };
+static const char *kname[K_N] = {"nr_inner_rx_2layer_f16", "nr_inner_rx_2layer_f16_p1", "nr_inner_rx_2layer_f16_p2", "nr_inner_rx_2layer_f16"};
 
 struct nr_irx_ctx {
   cl_command_queue q;
@@ -96,21 +96,23 @@ static struct {
 // 16x16 grid spill its registers: up to 50-400x slower), the 64QAM ones per RE and rolled.
 static void cl_options(int nb, int kind, char *opt, size_t sz, int *split)
 {
+  const int detector = kind == K_ML ? 1 : kind == K_L1 ? 2 : 0;
   const bool adreno = strstr(g.vendor, "QUALCOMM") != NULL;
-  const bool unroll = adreno ? nb == 4 : nb == 4 && kind == K_P1;
-  *split = adreno && nb == 4;
+  const bool unroll = kind == K_L1 ? false : adreno ? nb == 4 : nb == 4 && kind == K_P1;
+  *split = adreno && nb == 4 && kind != K_L1;
   snprintf(opt,
            sz,
-           "-cl-std=CL3.0 -DNRH_NB=%d -DNRH_FULL=%d%s%s%s",
+           "-cl-std=CL3.0 -DNRH_NB=%d -DNRH_DET=%d%s%s%s%s",
            nb,
-           kind == K_ML,
+           detector,
            adreno ? " -DNRH_CL_MAD" : "",
            unroll ? " -DNRH_CL_UNROLL" : "",
-           *split ? " -DNRH_CL_LAYER_SPLIT" : "");
-  const char *x = getenv("NR_IRX_CL_OPTS"); // replaces the GPU defaults (but NRH_NB / NRH_FULL)
+           *split ? " -DNRH_CL_LAYER_SPLIT" : "",
+           adreno && kind == K_L1 ? " -DNRH_CL_FASTDIV" : "");
+  const char *x = getenv("NR_IRX_CL_OPTS"); // replaces the GPU defaults (but NRH_NB / NRH_DET)
   if (x) {
-    snprintf(opt, sz, "-cl-std=CL3.0 -DNRH_NB=%d -DNRH_FULL=%d %s", nb, kind == K_ML, x);
-    *split = strstr(x, "NRH_CL_LAYER_SPLIT") != NULL;
+    snprintf(opt, sz, "-cl-std=CL3.0 -DNRH_NB=%d -DNRH_DET=%d %s", nb, detector, x);
+    *split = kind != K_L1 && strstr(x, "NRH_CL_LAYER_SPLIT") != NULL;
   }
   if (strstr(opt, "NRH_CL_MAD"))
     g.exact = false;
@@ -469,7 +471,7 @@ int nr_irx_init(uint32_t max_re_per_symbol, int max_nb_rx, int nb_ctx)
   }
   clock_gettime(CLOCK_MONOTONIC, &t1);
   fprintf(stderr,
-          "[inner_rx_cl] %s (%s): single layer, 2-layer L-best and ML, %s; programs ready in %.1f s (%d from %s, %d built)\n",
+          "[inner_rx_cl] %s (%s): single layer, 2-layer MMSE, L-best and ML, %s; programs ready in %.1f s (%d from %s, %d built)\n",
           g.name,
           g.vendor,
           g.coherent ? "RX and LLRs in place in alloc_host memory" : "RX and LLRs through the staging",
@@ -528,9 +530,9 @@ bool nr_irx_supported(int nb_layers, int nb_rx, int mod_order, int detector)
     return false;
   if (nb_layers == 1) // the detector is not used
     return mod_order == 2 || mod_order == 4 || mod_order == 6 || mod_order == 8;
-  // 2 layers: QPSK / 16QAM exact ML (also for L-best, as nr_compute_ML_llr), 64 / 256QAM L-best or ML; MMSE on the CPU
+  // 2 layers: QPSK / 16QAM exact ML (also for L-best, as nr_compute_ML_llr), their MMSE on the CPU; 64 / 256QAM all three
   return nb_layers == 2 && (mod_order == 2 || mod_order == 4 || mod_order == 6 || mod_order == 8)
-         && (detector == NR_IRX_DET_LBEST || detector == NR_IRX_DET_ML);
+         && (detector == NR_IRX_DET_LBEST || detector == NR_IRX_DET_ML || (detector == NR_IRX_DET_MMSE && mod_order >= 6));
 }
 
 void nr_irx_release(nr_irx_ctx_t *ctx);
@@ -651,7 +653,7 @@ int nr_irx_run(nr_irx_ctx_t *ctx, const nr_irx_sym_t *sym, int nsym, const nr_ir
   }
   const int two_pass = !integer && p->detector == NR_IRX_DET_LBEST;
   for (int pass = 0; pass < !integer + two_pass; pass++) {
-    const int kind = pass ? K_P2 : two_pass ? K_P1 : K_ML;
+    const int kind = pass ? K_P2 : two_pass ? K_P1 : p->detector == NR_IRX_DET_MMSE ? K_L1 : K_ML;
     cl_kernel k = ctx->k[nb][kind];
     ret |= clSetKernelArg(k, A_SYM, sizeof(cl_mem), &ctx->sym);
     ret |= clSetKernelArg(k, A_RX, sizeof(cl_mem), &rxb);

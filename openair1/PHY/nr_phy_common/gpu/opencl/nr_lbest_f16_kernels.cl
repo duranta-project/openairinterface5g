@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  *
  * FP16 fused 2-layer inner RX (nr_inner_rx_2layer_f16) in OpenCL, for the inner-RX module nr_irx_cl.c: the source
- * built after nr_lbest_f16_layer.cl and nr_lbest_f16_core.h with -DNRH_NB=3|4 (64 / 256QAM) and -DNRH_FULL=0|1
+ * built after nr_lbest_f16_layer.cl and nr_lbest_f16_core.h with -DNRH_NB=3|4 (64 / 256QAM) and -DNRH_DET=0|1|2
  * (L-best / full ML), the constant loop bounds of the CPU specializations.
  */
 
@@ -161,7 +161,48 @@ static inline void nrh_irx_store(hi res[8], const nrh_sym_t *d, uint re, int t, 
 #define NRH_T1 2
 #endif
 
-// Single pass: the 3x3 window with the full grid on its wide REs (NRH_FULL 0) or the full grid (NRH_FULL 1)
+// one layer of the linear MMSE (the LLRs of nrh_seed + nrh_layer_l1) without per-bit arrays: I and Q of a bit in a
+// vector, the descrambling bits of the layer taken at once
+static inline short2 nrh_mmse_bit(half2 l, const hsc *inv, uint w)
+{
+  const short2 v = convert_short2_rtz(clamp(l * inv->a * inv->b, (half2)-32752.0f, (half2)32752.0f)) >> (short2)(NRH_NB == 3);
+  const short2 m = -(short2)(w & 1, (w >> 1) & 1);
+  return (v ^ m) - m;
+}
+
+static inline void nrh_mmse_layer(hv ztr, hv zti, hv zor, hv zoi, hv Pt, hv Po, hv rr, hv ri, hv lam, const hsc *inv,
+                                  const nrh_sym_t *d, uint o, __global short *out, __global const uint *scr)
+{
+  const float K = NRH_NB == 3 ? 42.0f : 170.0f, sqK = NRH_NB == 3 ? 6.48074069840786f : 13.038404810405298f;
+  const hv FLOOR = hv_set1(1.0f / 256.0f);
+  const hv lame = hv_fma(lam, hv_set1(0.5f * NR_2LAYER_CSI_EPS), hv_add(Pt, Po));
+  const hv P1s = hv_add(Po, lame);
+  const hv det = hv_max(hv_sub(hv_mul(Pt, P1s), hv_fma(hv_mul(rr, rr), ri, ri)), FLOOR);
+  const hv idet = hv_div(hv_set1(sqK), det);
+  const half2 v0 = (half2)(hv_mul(hv_sub(hv_mul(P1s, ztr), hv_fms(hv_mul(rr, zor), ri, zoi)), idet),
+                           hv_mul(hv_sub(hv_mul(P1s, zti), hv_fma(hv_mul(rr, zoi), ri, zor)), idet));
+  const half g4 = hv_mul(hv_set1(2.0f / K), hv_div(det, hv_max(P1s, FLOOR)));
+  uint w = 0;
+  if (d->scr != NRH_NO_SCR) {
+    const uint b = d->scr + o, sh = b & 31;
+    w = scr[b >> 5] >> sh;
+    if (sh + 2 * NRH_NB > 32)
+      w |= scr[(b >> 5) + 1] << (32 - sh);
+  }
+  const half2 v1 = (half2)(1 << (NRH_NB - 1)) - fabs(v0);
+  const half2 v2 = (half2)(1 << (NRH_NB - 2)) - fabs(v1);
+  __global short *p = out + d->out + o;
+  vstore4((short4)(nrh_mmse_bit(g4 * v0, inv, w), nrh_mmse_bit(g4 * v1, inv, w >> 2)), 0, p);
+#if NRH_NB == 3
+  vstore2(nrh_mmse_bit(g4 * v2, inv, w >> 4), 0, p + 4);
+#else
+  const half2 v3 = (half2)(1 << (NRH_NB - 3)) - fabs(v2);
+  vstore4((short4)(nrh_mmse_bit(g4 * v2, inv, w >> 4), nrh_mmse_bit(g4 * v3, inv, w >> 6)), 0, p + 4);
+#endif
+}
+
+// Single pass: the 3x3 window with the full grid on its wide REs (NRH_DET 0), the full grid (NRH_DET 1)
+// or the linear MMSE (NRH_DET 2, both layers per work-item)
 __kernel void nr_inner_rx_2layer_f16(__global const nrh_sym_t *sym,
                                      __global const short2 *rx,
                                      __global const short2 *ch,
@@ -180,6 +221,11 @@ __kernel void nr_inner_rx_2layer_f16(__global const nrh_sym_t *sym,
   hv f[8], lam;
   hsc inv;
   nrh_irx_prolog(rx, ch, map, dg, &d, nb_rx, re, lambda, output_shift, f, &inv, &lam);
+#if NRH_DET == 2
+  const uint o = re * 4 * NRH_NB;
+  nrh_mmse_layer(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], lam, &inv, &d, o, out, scr);
+  nrh_mmse_layer(f[2], f[3], f[0], f[1], f[5], f[4], f[6], hv_neg(f[7]), lam, &inv, &d, o + 2 * NRH_NB, out, scr);
+#else
 #ifndef NRH_CL_LAYER_SPLIT
 #pragma unroll
 #endif
@@ -187,12 +233,13 @@ __kernel void nr_inner_rx_2layer_f16(__global const nrh_sym_t *sym,
     nrh_seed_t s;
     nrh_irx_seed(f, t, lam, &s);
     hi res[8];
-    if (NRH_FULL)
+    if (NRH_DET)
       nrh_layer_full(&s, NRH_NB, &inv, res);
     else
       nrh_layer_window(&s, NRH_NB, &inv, 0, res);
     nrh_irx_store(res, &d, re, t, out, scr);
   }
+#endif
 }
 
 // Two-pass L-best, pass 1: the 3x3 window of every RE and layer, without the full-grid code; the wide ones (nrh_wide)

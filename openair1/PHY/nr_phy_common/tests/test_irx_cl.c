@@ -366,9 +366,10 @@ int main(void)
   int fails = 0;
   for (int mode = 0; mode < nmode; mode++)
     for (int qm = 6; qm <= 8; qm += 2)
-      for (int det = NR_IRX_DET_LBEST; det <= NR_IRX_DET_ML; det += 2)
+      for (int id = 0; id < 3; id++)
         for (int nb_rx = 2; nb_rx <= 4; nb_rx += 2)
           for (double amp = 400; amp <= 1200; amp += 800) {
+            const int det = (const int[]){NR_IRX_DET_MMSE, NR_IRX_DET_LBEST, NR_IRX_DET_ML}[id];
             const int shift = nb_rx == 2 ? 8 : 9, M = 1 << (qm / 2);
             const double sk = qm == 6 ? 6.48 : 13.04;
             const float lambda = 1.0f;
@@ -466,7 +467,7 @@ int main(void)
                                      chx,
                                      s->cpe,
                                      qm,
-                                     det == NR_IRX_DET_LBEST,
+                                     det == NR_IRX_DET_MMSE ? NR_LBEST_L1 : det == NR_IRX_DET_LBEST ? NR_LBEST_WINDOW : NR_LBEST_ML,
                                      lambda,
                                      shift,
                                      NULL,
@@ -519,7 +520,7 @@ int main(void)
                 "%.0f us (CPU %.0f us), cpu 1 thread %.0f us\n",
                 mode ? "in place" : "staging ",
                 qm,
-                det == NR_IRX_DET_LBEST ? "lbest" : "ml",
+                det == NR_IRX_DET_MMSE ? "mmse" : det == NR_IRX_DET_LBEST ? "lbest" : "ml",
                 nb_rx,
                 amp,
                 diff,
