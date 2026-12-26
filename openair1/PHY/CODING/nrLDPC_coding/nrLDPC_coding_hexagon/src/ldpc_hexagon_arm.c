@@ -226,6 +226,28 @@ static int dev_meta_fd(int i)
 // ---------------------------------------------------------------------------
 // LDPCinit — open FastRPC session to cDSP and pre-allocate ION buffers.
 // ---------------------------------------------------------------------------
+/* The first batch starts the worker pool and touches the working sets, and takes over 5 ms once in 30 starts: do it here, with
+ * a long timeout, instead of losing the first transport block. The all-zero codeword must decode, which also checks the DSPs. */
+static void warm_up(void)
+{
+  if (!g_batch_mapped || !g_queue)
+    return;
+  const int C = 32, Z = 384, K = 22 * Z;
+  memset(g_batch_llr, 0, (size_t)C * LDPC_HEX_BATCH_LLR_STR);
+  for (int r = 0; r < C; r++)
+    memset(g_batch_llr + (size_t)r * LDPC_HEX_BATCH_LLR_STR + 2 * Z, 16, 66 * Z);
+  const ldpc_hex_batch_t b = {.BG = 1, .R = 13, .R2 = 13, .numMaxIter = 8, .Z = Z, .C = C, .first_rE2 = C, .Kprime = K, .K = K, .crc_type = 1};
+  uint8_t iters[LDPC_HEX_BATCH_CB];
+  g_wait_timeout_us = 200000;
+  const int rc = ldpc_hex_batch_run(&b, iters);
+  g_wait_timeout_us = 0; /* the configured value, from the next batch on */
+  int bad = 0;
+  for (int r = 0; rc == 0 && r < C; r++)
+    bad += iters[r] >= b.numMaxIter;
+  if (rc || bad)
+    fprintf(stderr, "ldpc_hexagon: WARM-UP FAILED, rc %d, %d of %d code blocks\n", rc, bad, C);
+}
+
 static int32_t LDPCinit_body(void)
 {
   // ldpctest calls LDPCinit() before every codeword to reset the decoder.
@@ -437,6 +459,7 @@ static int32_t LDPCinit_body(void)
     }
   }
 
+  warm_up();
   return 0;
 
 fail_queue:
@@ -1274,18 +1297,8 @@ int ldpc_hex_batch_bufs(int8_t **llr, uint32_t *llr_stride, uint8_t **out, uint3
   return 0;
 }
 
-int ldpc_hex_batch_run(const ldpc_hex_batch_t *b, uint8_t *iters)
+bool ldpc_hex_batch_idle(void)
 {
-  if (!g_batch_mapped || !g_queue || !b || !iters)
-    return -1;
-  if (b->C == 0 || b->C > LDPC_HEX_BATCH_CB)
-    return -1;
-
-  if (!g_wait_timeout_us) {
-    const char *e = getenv("OAI_LDPC_TIMEOUT_US");
-    g_wait_timeout_us = (e && atoi(e) > 0) ? (uint32_t)atoi(e) : 5000u;
-    fprintf(stderr, "ldpc_hexagon: batch wait bounded at %u us\n", g_wait_timeout_us);
-  }
   /* Collect responses still owed by batches we gave up on (see g_dev_owed). */
   for (int d = 0; d < g_ndev; d++) {
     while (g_dev_owed[d]) {
@@ -1301,9 +1314,26 @@ int ldpc_hex_batch_run(const ldpc_hex_batch_t *b, uint8_t *iters)
     }
     if (g_dev_owed[d]) {
       g_batch_skipped_owed++;
-      return -1;
+      return false;
     }
   }
+  return true;
+}
+
+int ldpc_hex_batch_run(const ldpc_hex_batch_t *b, uint8_t *iters)
+{
+  if (!g_batch_mapped || !g_queue || !b || !iters)
+    return -1;
+  if (b->C == 0 || b->C > LDPC_HEX_BATCH_CB)
+    return -1;
+
+  if (!g_wait_timeout_us) {
+    const char *e = getenv("OAI_LDPC_TIMEOUT_US");
+    g_wait_timeout_us = (e && atoi(e) > 0) ? (uint32_t)atoi(e) : 5000u;
+    fprintf(stderr, "ldpc_hexagon: batch wait bounded at %u us\n", g_wait_timeout_us);
+  }
+  if (!ldpc_hex_batch_idle())
+    return -1;
 
   /* The DSP writes C entries; clear only those, not all 144. */
   for (int d = 0; d < g_ndev; d++)
