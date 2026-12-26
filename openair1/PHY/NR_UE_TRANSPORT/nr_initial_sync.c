@@ -34,7 +34,9 @@ typedef struct NR_UE_SSB {
 
 static int ssb_sort(const void *a, const void *b)
 {
-  return ((NR_UE_SSB *)b)->metric - ((NR_UE_SSB *)a)->metric;
+  const NR_UE_SSB *x = a;
+  const NR_UE_SSB *y = b;
+  return (x->metric < y->metric) - (x->metric > y->metric);
 }
 
 bool nr_pbch_detection(const UE_nr_rxtx_proc_t *proc,
