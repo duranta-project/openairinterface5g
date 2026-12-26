@@ -104,6 +104,29 @@ This is `nr_qam_llr_3layer_hybrid`; `nr_qam_llr_3layer_ml` is the exact referenc
 layers one at a time (each a scalar `1/ρ_cc` on the running-deflated Gram) down to a 2-layer
 problem — never needs an explicit matrix inverse.
 
+### 4a. Production deflation stage (`nr_mimo_deflate`)
+
+`nr_mimo_deflation.c` reduces the 3/4-layer problem to one int16 2-layer problem per target layer, the input of the
+2-layer kernels. It differs from the reference above in two ways:
+
+- **Regularized projection**: `1/(ρ_cc + λ)` instead of `1/ρ_cc`. The projected layers are Gaussian interference instead
+  of unconstrained unknowns, so the deflated problem keeps the noise level and the LLR units, and at L = 1 the 2-layer
+  kernel returns the N-layer linear MMSE. The ZF projection loses up to 1.4 dB at low code rate, below linear MMSE.
+- **Selection by determinant**: the projected set S is the one with the least `det(ρ_SS + λI)` (N=3: the weakest
+  interferer). By the Schur determinant identity it leaves the `(t, d)` pair with the largest determinant, where the angle
+  criterion only looks at the energy left to the target. The determinants do not depend on the target layer.
+
+Mutual information of the LLRs, 4 Rx, uncorrelated Rayleigh, exhaustive 2-layer search, floating point; gain in dB over
+linear MMSE at code rate 0.75 / 0.88:
+
+| | 16QAM | 64QAM |
+|---|---|---|
+| 3 layers | 0.5 / 1.1 | 0.3 / 0.85 |
+| 4 layers | 1.4 / 2.6 | 1.0 / 2.2 |
+
+Determinant against angle selection: 0 to 0.13 dB better for 3 layers (0.18 dB worse at rate 0.88 with one layer 10 dB
+down), up to 0.7 dB better for 4 layers.
+
 ## 5. Complexity (per target layer, per RE; M = points/layer)
 
 | scheme | cost | note |

@@ -3703,6 +3703,22 @@ static void nr_llr_2layer_mmse(const c16_t *z0,
 #endif
 }
 
+void nr_mimo_deflate(int nl,
+                     int target,
+                     uint32_t length,
+                     const c16_t *const z[],
+                     const c16_t *const rho[],
+                     int mod_order,
+                     float lambda,
+                     const nr_deflated_2layer_t *out)
+{
+#if defined(SIMDE_ARM_NEON_A64V8_NATIVE) || defined(__aarch64__)
+  nr_mimo_deflate_w128(nl, target, length, z, rho, mod_order, lambda, out);
+#else
+  nr_mimo_deflate_w256(nl, target, length, z, rho, mod_order, lambda, out);
+#endif
+}
+
 // 2-layer L-best at L = 1 (linear MMSE): the L-best seed (unbiased MMSE estimate) alone, piecewise-linear per-axis
 // LLRs at the max-log scale, for all modulation orders. A layer's LLRs depend on its own constellation only (the other
 // layer is MMSE-suppressed): MU-MIMO UEs with different modulation orders.

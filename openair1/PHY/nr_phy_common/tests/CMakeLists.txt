@@ -31,6 +31,12 @@ add_dependencies(tests test_llr_2layer)
 add_test(NAME test_llr_2layer
   COMMAND ./test_llr_2layer)
 
+# 3/4-layer deflation in front of the 2-layer kernels
+add_executable(test_mimo_deflation test_mimo_deflation.cpp)
+target_link_libraries(test_mimo_deflation PRIVATE PHY_NR nr_phy_common GTest::gtest minimal_lib)
+add_dependencies(tests test_mimo_deflation)
+add_test(NAME test_mimo_deflation COMMAND ./test_mimo_deflation)
+
 add_executable(bench_rx2l bench_rx2l.cpp)
 target_link_libraries(bench_rx2l PRIVATE PHY_NR nr_phy_common minimal_lib)
 add_dependencies(tests bench_rx2l)

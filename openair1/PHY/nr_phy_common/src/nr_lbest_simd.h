@@ -11,6 +11,7 @@
 
 #include <stdint.h>
 #include "PHY/TOOLS/tools_defs.h"
+#include "nr_mimo_deflation.h"
 
 // ---- 64QAM (PAM-8), scalar Q15 reference kernel ----
 #define NR_LBEST_Q_SQRT42_Q12 26545 // round(sqrt(42)        * 2^12)
@@ -98,5 +99,12 @@ NR_LBEST_SIMD_PROTOTYPES(128)
 NR_LBEST_SIMD_PROTOTYPES(256)
 NR_LBEST_SIMD_PROTOTYPES(512)
 #undef NR_LBEST_SIMD_PROTOTYPES
+#define NR_DEFLATE_SIMD_PROTOTYPES(W)                                                                            \
+  void nr_mimo_deflate_w##W(int nl, int target, uint32_t length, const c16_t *const z[], const c16_t *const rho[], \
+                            int mod_order, float lambda, const nr_deflated_2layer_t *out);
+NR_DEFLATE_SIMD_PROTOTYPES(128)
+NR_DEFLATE_SIMD_PROTOTYPES(256)
+NR_DEFLATE_SIMD_PROTOTYPES(512)
+#undef NR_DEFLATE_SIMD_PROTOTYPES
 
 #endif

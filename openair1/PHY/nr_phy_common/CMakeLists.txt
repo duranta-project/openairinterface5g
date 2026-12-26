@@ -5,10 +5,10 @@ set(NR_PHY_COMMON_SRC src/nr_phy_common.c
                       src/nr_compute_llr.c
                       src/nr_layer_demapping.c)
 
-# 2-layer L-best SIMD kernels: one source, compiled once per vector width into its own object
-# (nr_lbest_simd.c, NRLB_W = 128/256/512); nr_compute_llr.c dispatches to the native width.
+# 2-layer L-best SIMD kernels and the 3/4-layer deflation in front of them: one source each, compiled once per vector
+# width into its own object (NRLB_W = 128/256/512); nr_compute_llr.c dispatches to the native width.
 foreach(w 128 256 512)
-  add_library(nr_lbest_simd_w${w} OBJECT src/nr_lbest_simd.c)
+  add_library(nr_lbest_simd_w${w} OBJECT src/nr_lbest_simd.c src/nr_mimo_deflation.c)
   target_compile_definitions(nr_lbest_simd_w${w} PRIVATE NRLB_W=${w})
   target_link_libraries(nr_lbest_simd_w${w} PRIVATE UTIL PHY_COMMON)
   target_include_directories(nr_lbest_simd_w${w} PRIVATE inc/)
