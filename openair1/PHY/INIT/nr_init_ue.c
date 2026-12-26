@@ -304,11 +304,6 @@ void free_nr_ue_ul_harq(NR_UL_UE_HARQ_t harq_list[NR_MAX_HARQ_PROCESSES], int nu
 void free_nr_ue_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors)
 {
   for (int i = 0; i < num_actors; i++) {
-    free_and_zero(buffers[i].rxdataF_comp);
-    free_and_zero(buffers[i].dl_ch_mag);
-    free_and_zero(buffers[i].dl_ch_magb);
-    free_and_zero(buffers[i].dl_ch_magr);
-    free_and_zero(buffers[i].rho_dl);
     free_and_zero(buffers[i].pdsch_dl_ch_estimates);
     for (int c = 0; c < 2; c++) {
 #ifdef LDPC_CUDA
@@ -443,25 +438,12 @@ void nr_init_pdsch_buffers(pdsch_scratch_t *buffers, int num_actors, const NR_DL
    * set and easing L2 cache pressure. */
   const int max_layers = min(fp->nb_antennas_rx, NR_MAX_NB_LAYERS);
   const uint32_t llr_buf_max = nr_max_coded_bits(fp->N_RB_DL, NR_SYMBOLS_PER_SLOT, max_layers);
-  /* Buffers are now 1-symbol-wide: channel compensation writes into them and
-   * LLR+demapping consumes them within the same nr_rx_pdsch() call, so there
-   * is no need to keep slot-wide storage. */
-  const size_t comp_elems = (size_t)max_layers * pdsch_buf_size_max;
   const size_t ch_est_elems = (size_t)fp->nb_antennas_rx * max_layers * pdsch_est_size;
-
-  /* rho_dl (the nl x nl Gram H^H H) feeds the ML LLR kernels and the Gram-based linear MMSE, so it
-   * is needed for any multi-layer reception; skip it only when a single layer is possible. */
-  const size_t rho_elems = max_layers > 1 ? (size_t)max_layers * max_layers * pdsch_buf_size_max : 0;
 
   for (int i = 0; i < num_actors; i++) {
     buffers[i].pdsch_buf_size_max           = pdsch_buf_size_max;
     buffers[i].pdsch_est_size        = pdsch_est_size;
     buffers[i].llr_buf_max           = llr_buf_max;
-    buffers[i].rxdataF_comp          = malloc16_clear(comp_elems   * sizeof(c16_t));
-    buffers[i].dl_ch_mag             = malloc16_clear(comp_elems   * sizeof(c16_t));
-    buffers[i].dl_ch_magb            = malloc16_clear(comp_elems   * sizeof(c16_t));
-    buffers[i].dl_ch_magr            = malloc16_clear(comp_elems   * sizeof(c16_t));
-    buffers[i].rho_dl                = rho_elems ? malloc16_clear(rho_elems * sizeof(c16_t)) : NULL;
     buffers[i].pdsch_dl_ch_estimates = malloc16_clear(ch_est_elems * sizeof(int32_t));
     /* Per TS 38.211 Table 7.3.1.3-1, 1 codeword is used for 1-4 layers.
      * NR_MAX_NB_LAYERS == 4, so llr[1] is never needed. */

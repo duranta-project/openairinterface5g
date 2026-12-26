@@ -254,7 +254,6 @@ void nr_sl_rf_card_config_freq(PHY_VARS_NR_UE *ue,
     @param log2_maxhrx_size_symbol
     @param rx_size_symbol
     @param nbRx
-    @param rxdataF_comp
     @param ptrs_phase_per_slot
     @param ptrs_re_per_slot
 */
@@ -275,15 +274,10 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
                      uint32_t pdsch_buf_size_max,
                      int nbRx,
                      int max_layers,
-                     c16_t rxdataF_comp[][pdsch_buf_size_max],
-                     c16_t dl_ch_mag[][pdsch_buf_size_max],
-                     c16_t dl_ch_magb[][pdsch_buf_size_max],
-                     c16_t dl_ch_magr[][pdsch_buf_size_max],
                      c16_t ptrs_phase,
                      uint ptrs_re_per_symbol,
                      uint32_t nvar,
                      pdsch_scope_req_t *scope_req,
-                     c16_t rho_dl[][pdsch_buf_size_max],
                      uint16_t ptrs_symb_pos,
                      const int16_t *scramble);
 

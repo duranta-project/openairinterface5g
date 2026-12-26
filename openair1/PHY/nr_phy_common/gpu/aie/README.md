@@ -270,7 +270,7 @@ By default there is no arena and the host gathers every symbol. That is faster a
 
 - **Data layout:** vectors of 32 REs with real and imaginary parts in separate vectors. The int16 semantics reproduce the CPU's SSE/AVX2 code: wrapping 32-bit accumulators, floor shifts, saturating packs, `mulhrs` rounding.
 - **1 layer:** MRC over the antennas with the CPE rotation, channel magnitudes, the LLRs of `nr_compute_llr` per modulation, then descrambling. The antenna count is a template parameter (`blocks<NB, NA>`).
-- **2 layers:** the compensation of `nr_channel_compensation`, the exact max-log ML of `nr_qpsk_llr_2layer` / `nr_qam16_llr_2layer`, layer demap and descrambling. The antenna count is a run-time value, to fit program memory.
+- **2 layers:** the compensation of `nr_inner_rx`, the exact max-log ML of `nr_qpsk_llr_2layer` / `nr_qam16_llr_2layer`, layer demap and descrambling. The antenna count is a run-time value, to fit program memory.
 - **2-layer 16QAM:** the CPU's metric saturates intermediate int16 sums. AIE2P has no saturating int16 vector add outside the accumulator path, and that path crashes the Peano register allocator. The kernel instead shifts each 32-RE block's inputs right by `s` (`qam16_shift`, from a bound on the input maxima), computes the metrics with plain adds, then shifts the LLRs back with saturation. The LLR magnitudes differ from the CPU's, but sign decisions agree and BLER is identical. This was checked on AWGN MCS 5/10, TDL-A MCS 5/10 with 4 Rx and TDL-A MCS 10 with 2 Rx.
 
 ### 6.6 Designs, contexts, keep-alive

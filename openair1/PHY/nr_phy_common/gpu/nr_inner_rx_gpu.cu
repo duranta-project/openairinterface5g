@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  */
 
-// Slot-batched GPU 2-layer inner RX (nr_detector_gpu.h): the integer front end of nr_channel_compensation, the
+// Slot-batched GPU 2-layer inner RX (nr_detector_gpu.h): the integer front end of nr_inner_rx, the
 // detectors of nr_detector_gpu_dev.cuh, the LLR output shifts, layer demap and descrambling, one thread per RE and
 // symbol (blockIdx.y). The integer helpers follow the SSE/AVX helpers of sse_intrin.h lane by lane (wrapping madd,
 // arithmetic shift, saturating pack), so the front end is bit-exact with the CPU. Every int16 wrap-around is
@@ -13,7 +13,7 @@
 #include "nr_detector_gpu_dev.cuh"
 #include "nr_detector_gpu_ws.h"
 
-// QAM16_n1, QAM64_n1/n2, QAM256_n1/n2/n3 of PHY/impl_defs_top.h (magnitude scaling of nr_channel_compensation)
+// QAM16_n1, QAM64_n1/n2, QAM256_n1/n2/n3 of PHY/impl_defs_top.h (magnitude scaling of nr_inner_rx)
 #define NRG_QAM16_N1 20724
 #define NRG_QAM64_N1 20225
 #define NRG_QAM64_N2 10112
@@ -70,7 +70,7 @@ struct Fe {
   int16_t mag[2];
 };
 
-// MRC over the Rx antennas in nr_channel_compensation's order: matched filter with the CPE-rotated channel (wrapping
+// MRC over the Rx antennas in nr_inner_rx's order: matched filter with the CPE-rotated channel (wrapping
 // sum), magnitude |h|^2 >> s scaled by the QAM amplitude (wrapping sum), Gram terms from the raw channel (saturating)
 template <bool MAG, bool DIAG>
 // rxF [nb_rx][stride], or rx_ant[aarx] (rxdataF) at re_map[i] when rx_ant; chF [2][nb_rx][ch_stride] at re_map[i]
@@ -256,7 +256,7 @@ __global__ void k_inner_rx_wide(const nr_gpu_rx_sym_t *b, int nb_rx, int shift, 
         store_cw(s, i, t, 2 * NB, p, llr[p], out_shift(NB));
 }
 
-// Single layer: MRC of nr_channel_compensation (nb_layers = 1) with the magnitudes |h|^2 >> s of the NB - 1 QAM
+// Single layer: MRC of nr_mrc_1layer with the magnitudes |h|^2 >> s of the NB - 1 QAM
 // thresholds (a, b, c), wrapping sums over the Rx antennas
 template <int NB>
 __device__ __forceinline__ void front_end_1layer(const nr_gpu_rx_sym_t &s, uint32_t i, int nb_rx, int sh, c16_t &comp, int16_t mag[3])

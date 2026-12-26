@@ -211,15 +211,13 @@ static void pusch_extract_symbol(PHY_VARS_gNB *gNB,
   }
 }
 
-// Returns true iff it wrote the final layer-demapped + descrambled codeword LLRs straight into
-// llr_cw (shared nr_inner_rx detectors); the caller then skips its demap + unscramble/demux pass.
-// llr_cw is this symbol's slice of the UE's ulsch_llrs (or NULL to keep the per-layer path via
-// llr[]); scramble is the matching descrambling-sequence slice.
-static bool inner_rx(PHY_VARS_gNB *gNB,
+// LLRs of one symbol. llr_cw: the symbol's slice of the UE's ulsch_llrs for the demapped LLRs, descrambled with scramble,
+// or NULL to get them per layer in llr[]. scope_iq: matched filter of the first layer for the scope, or NULL.
+static void inner_rx(PHY_VARS_gNB *gNB,
                      int slot,
                      NR_DL_FRAME_PARMS *frame_parms,
                      c16_t **ul_ch_estimates,
-                     c16_t **rxdataF_comp,
+                     c16_t *scope_iq,
                      int nb_re_pusch,
                      int16_t log2_maxh,
                      const nfapi_nr_pusch_pdu_t *rel15_ul,
@@ -258,135 +256,47 @@ static bool inner_rx(PHY_VARS_gNB *gNB,
                        &chFext[0][0][0],
                        rxFext_slot,
                        chFext_slot);
-  c16_t rho[nb_layer][nb_layer][buffer_length] __attribute__((aligned(64)));
-  c16_t rxF_ch_maga[nb_layer][buffer_length] __attribute__((aligned(64)));
-  c16_t rxF_ch_magb[nb_layer][buffer_length] __attribute__((aligned(64)));
-  c16_t rxF_ch_magc[nb_layer][buffer_length] __attribute__((aligned(64)));
+  const int qam = mod_orders[0];
 
-  // Fused single-layer inner RX (OAI_FUSE): skip the standalone MRC compensation; nr_inner_rx_1layer
-  // in the LLR stage below does MRC+LLR tiled in L1 (no rxComp/mag round-trip, PTRS CPE applied
-  // inline). Same shared kernel as the UE. CP-OFDM only: transform precoding's freq-eq/idft sits
-  // between compensation and LLR. The fused path never writes rxdataF_comp, so the scope's PUSCH IQ
-  // view (and ulsim's rxsigF0_comp dump) is stale under OAI_FUSE.
-  static int fuse_env = -1;
-  if (fuse_env < 0) {
-    const char *e = getenv("OAI_FUSE");
-    fuse_env = e ? atoi(e) : 0;
+  if (nb_layer == 1 && rel15_ul->transform_precoding == transformPrecoder_enabled && qam <= 6) {
+    // DFT-s-OFDM: the LLRs are those of the symbols after the IDFT over the allocation
+    c16_t comp[buffer_length] __attribute__((aligned(64)));
+    c16_t maga[buffer_length] __attribute__((aligned(64)));
+    c16_t magb[buffer_length] __attribute__((aligned(64)));
+    nr_mrc_1layer(buffer_length, nb_rx_ant, rxFext, chFext[0], cpe, qam, output_shift, comp, maga, magb, NULL);
+    if (qam > 2)
+      nr_freq_equalization(frame_parms, comp, maga, magb, symbol, nb_re_pusch, qam);
+    nr_idft((int32_t *)comp, nb_re_pusch);
+    nr_compute_llr(comp, maga, magb, NULL, llr[0], nb_re_pusch, symbol, qam);
+    if (scope_iq)
+      memcpy(scope_iq, comp, nb_re_pusch * sizeof(*comp));
+    return;
   }
-  const bool fuse_1layer = fuse_env && (nb_layer == 1) && (rel15_ul->transform_precoding != transformPrecoder_enabled);
-  // the detector of the L-best family (pusch_mimo_receiver; mmse = L = 1), 3 and 4 layers being deflated to 2. MU-MIMO
-  // UEs with different modulation orders: the L = 1 detector of each layer, unfused (below)
+
+  // the detector of the L-best family (pusch_mimo_receiver; mmse = L = 1). MU-MIMO UEs with different modulation orders:
+  // L = 1, where the LLRs of a layer depend on its own constellation only
   bool mixed_qam = false;
   for (int l = 1; l < nb_layer; l++)
-    mixed_qam |= mod_orders[l] != mod_orders[0];
-  const int lbest =
-      nr_mimo_rx_lbest(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, mod_orders[0], nb_rx_ant, nb_layer), gNB->pusch_mimo_hires);
-  const uint32_t valid_re = nb_re_pusch;
-  // fuses MRC + Gram + detector the same way: in FP16 for 64/256QAM on CPUs running the detector in FP16 (no int16
-  // compensation), int16 with OAI_FUSE (not L = 1)
-  const bool fuse_2layer = (nb_layer == 2) && !mixed_qam && nr_inner_rx_2layer_fused(fuse_env, mod_orders[0], valid_re, lbest);
-
-  // 3 and 4 layers: the deflation starts from the extracted symbols, only the scope reads the compensated ones
-  // (the ulsim rxsigF0_comp dump is stale)
-  if (!fuse_1layer && !fuse_2layer && (nb_layer <= 2 || gNB->scopeData)) {
-    memset(rho, 0, sizeof(rho));
-    for (int i = 0; i < nb_layer; i++)
-      memset(&rxdataF_comp[i][symbol * buffer_length], 0, sizeof(int32_t) * buffer_length);
-
-    nr_channel_compensation(buffer_length,
-                            buffer_length,
-                            nb_rx_ant,
-                            nb_layer,
-                            rxFext,
-                            chFext,
-                            rxF_ch_maga,
-                            rxF_ch_magb,
-                            rxF_ch_magc,
-                            rxdataF_comp,
-                            (nb_layer > 1) ? rho : NULL,
-                            cpe,
-                            mod_orders,
-                            symbol,
-                            output_shift);
-  }
-
-  if (nb_layer == 1 && rel15_ul->transform_precoding == transformPrecoder_enabled && rel15_ul->qam_mod_order <= 6) {
-    if (rel15_ul->qam_mod_order > 2)
-      nr_freq_equalization(frame_parms,
-                           &rxdataF_comp[0][symbol * buffer_length],
-                           rxF_ch_maga[0],
-                           rxF_ch_magb[0],
-                           symbol,
-                           nb_re_pusch,
-                           rel15_ul->qam_mod_order);
-    nr_idft((int32_t *)&rxdataF_comp[0][symbol * buffer_length], nb_re_pusch);
-  }
-  /* PTRS processing and start_meas(ulsch_llr) now happen earlier, per upstream's ptrs refactor */
-  const int mod = mod_orders[0];
-  if (nb_layer == 1 || (nb_layer == 2 && !mixed_qam)) {
-    // Single layer, or the 2-layer L-best family: the detector set shared with the UE. With llr_cw it writes the
-    // layer-demapped, descrambled codeword directly.
-    c16_t *rxComp[nb_layer], *mag_a[nb_layer], *mag_b[nb_layer], *mag_c[nb_layer];
-    for (int l = 0; l < nb_layer; l++) {
-      rxComp[l] = &rxdataF_comp[l][symbol * buffer_length];
-      mag_a[l] = rxF_ch_maga[l];
-      mag_b[l] = rxF_ch_magb[l];
-      mag_c[l] = rxF_ch_magc[l];
-    }
-    nr_inner_rx(valid_re,
-                buffer_length,
-                nb_rx_ant,
-                nb_layer,
-                mod,
-                rxFext,
-                chFext,
-                cpe,
-                rxComp,
-                mag_a,
-                mag_b,
-                mag_c,
-                nb_layer == 2 ? rho[0][0] : NULL,
-                nb_layer == 2 ? rho[0][1] : NULL,
-                nb_layer == 2 ? rho[1][0] : NULL,
-                nb_layer == 2 ? rho[1][1] : NULL,
-                output_shift,
-                fuse_1layer || fuse_2layer,
-                lbest,
-                nb_layer == 2 ? nr_2layer_seed_lambda(nvar, output_shift) : 0,
-                llr,
-                scramble,
-                llr_cw);
-    return llr_cw != NULL;
-  }
-  const float lambda = nr_2layer_seed_lambda(nvar, output_shift);
-  if (nb_layer == 2) {
-    nr_compute_lbest1_llr(&rxdataF_comp[0][symbol * buffer_length],
-                          &rxdataF_comp[1][symbol * buffer_length],
-                          rho[0][0],
-                          rho[0][1],
-                          rho[1][0],
-                          rho[1][1],
-                          llr[0],
-                          llr[1],
-                          valid_re,
-                          mod_orders[0],
-                          mod_orders[1],
-                          lambda);
-  } else {
-    nr_compute_deflated_llr(nb_layer,
-                            nb_rx_ant,
-                            valid_re,
-                            buffer_length,
-                            rxFext[0],
-                            chFext[0][0],
-                            cpe,
-                            output_shift,
-                            mod_orders,
-                            mixed_qam ? NR_LBEST_L1 : lbest,
-                            lambda,
-                            llr);
-  }
-  return false;
+    mixed_qam |= mod_orders[l] != qam;
+  const int lbest = mixed_qam
+                        ? NR_LBEST_L1
+                        : nr_mimo_rx_lbest(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, qam, nb_rx_ant, nb_layer), gNB->pusch_mimo_hires);
+  nr_inner_rx(nb_re_pusch,
+              buffer_length,
+              nb_rx_ant,
+              nb_layer,
+              mod_orders,
+              rxFext,
+              chFext,
+              cpe,
+              output_shift,
+              lbest,
+              nb_layer > 1 ? nr_2layer_seed_lambda(nvar, output_shift) : 0,
+              llr,
+              scramble,
+              llr_cw);
+  if (scope_iq)
+    nr_mrc_1layer(buffer_length, nb_rx_ant, rxFext, chFext[0], cpe, 2, output_shift, scope_iq, NULL, NULL, NULL);
 }
 
 typedef struct {
@@ -592,7 +502,7 @@ typedef struct puschSymbolProc_s {
   const nfapi_nr_pusch_pdu_t *rel15_ul;
   // processing context of the group, local to nr_rx_pusch_group_tp()
   c16_t **ul_ch_estimates;
-  c16_t **rxdataF_comp;
+  c16_t *scope_iq; ///< matched filter of the first layer, [symbol][buffer_length], for the scope; or NULL
   const int16_t *ul_valid_re_per_slot;
   const int (*llr_offset)[NR_SYMBOLS_PER_SLOT]; // per UE of the group
   int16_t log2_maxh;
@@ -778,12 +688,11 @@ static void nr_pusch_symbol_processing(void *arg)
     for (int l = 0; l < rel15_ul->nrOfLayers; l++)
       llrss[l] = llrs[l];
 
-    // Fold layer demap + descramble into the fused kernels' store when the symbol needs no UCI
-    // demultiplexing and carries a single UE: then this symbol's LLRs go straight into the UE's
-    // ulsch_llrs at the same offset/sequence the unscramble pass below would use. inner_rx returns
-    // whether it did (only its fused paths do); otherwise the per-layer path + post-pass run.
+    // CP-OFDM symbols of a single UE without UCI to demultiplex: the receiver writes the demapped and descrambled LLRs
+    // straight into the UE's ulsch_llrs. Otherwise they come per layer, for the pass below.
     const nr_uci_mapping_t *map0 = &rdata->map_uci[0];
-    const bool fold = rdata->group_size == 1 && map0->d_ack[symbol] == 0 && map0->d_csi1[symbol] == 0 && map0->d_csi2[symbol] == 0;
+    const bool fold = rdata->group_size == 1 && rel15_ul->transform_precoding != transformPrecoder_enabled
+                      && map0->d_ack[symbol] == 0 && map0->d_csi1[symbol] == 0 && map0->d_csi2[symbol] == 0;
     // the symbol's scrambling sequence, +1 or -1 per LLR (one spare word: the kernels read whole vectors)
     const int nl0 = rdata->rel15_ul_group[0]->nrOfLayers;
     const int first_bit = fold ? rdata->llr_offset[0][symbol] * nl0 : 0;
@@ -797,11 +706,11 @@ static void nr_pusch_symbol_processing(void *arg)
       scramble = s_seq_words + first_bit % 32;
     }
 
-    const bool cw_written = inner_rx(gNB,
+    inner_rx(gNB,
              slot,
              frame_parms,
              rdata->ul_ch_estimates,
-             rdata->rxdataF_comp,
+             rdata->scope_iq ? rdata->scope_iq + symbol * buffer_length : NULL,
              nb_re_pusch,
              rdata->log2_maxh,
              rel15_ul,
@@ -818,8 +727,8 @@ static void nr_pusch_symbol_processing(void *arg)
              mod_orders,
              llr_cw,
              scramble);
-    if (cw_written)
-      continue; // layer demap + descramble already folded into the store
+    if (llr_cw)
+      continue;
 
     for (int u = 0; u < rdata->group_size; u++) {
       // layer de-mapping
@@ -1254,9 +1163,9 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   const uint32_t dmrs_symb_pos = rel15_ul_ref->ul_dmrs_symb_pos;
   const int nb_dmrs_symb = max(count_bits(&dmrs_symb_pos, 1), 1);
   const int ch_est_size = frame_parms->ofdm_symbol_size * nb_dmrs_symb;
-  // compensated symbols per layer
-  const int comp_size = ceil_mod(rel15_ul_ref->rb_size * NR_NB_SC_PER_RB, 16) * frame_parms->symbols_per_slot;
-  const uint64_t ctx_bytes = sizeof(c16_t) * ((uint64_t)total_layers * num_sp_streams * ch_est_size + total_layers * comp_size);
+  // matched filter of the first layer, for the scope only
+  const int scope_size = gNB->scopeData ? ceil_mod(rel15_ul_ref->rb_size * NR_NB_SC_PER_RB, 16) * frame_parms->symbols_per_slot : 0;
+  const uint64_t ctx_bytes = sizeof(c16_t) * ((uint64_t)total_layers * num_sp_streams * ch_est_size + scope_size);
   AssertFatal(ctx_bytes <= NR_MAX_PUSCH_CTX_STACK_BYTES,
               "PUSCH processing context %" PRIu64 " bytes exceeds %d MB: %d layers, %d RX streams\n",
               ctx_bytes,
@@ -1267,10 +1176,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   c16_t *ul_ch_estimates[total_layers * num_sp_streams];
   for (int i = 0; i < total_layers * num_sp_streams; i++)
     ul_ch_estimates[i] = ch_est_mem[i];
-  c16_t comp_mem[total_layers][comp_size] __attribute__((aligned(64)));
-  c16_t *rxdataF_comp[total_layers];
-  for (int i = 0; i < total_layers; i++)
-    rxdataF_comp[i] = comp_mem[i];
+  c16_t scope_iq[max(scope_size, 1)] __attribute__((aligned(64)));
   // REs left per symbol after DMRS/PTRS extraction
   int16_t ul_valid_re_per_slot[NR_SYMBOLS_PER_SLOT] = {0};
   // offset of the LLRs of each symbol, per UE: the UEs of a group can have different modulation orders
@@ -1516,7 +1422,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
       avgs = cmax(avgs, avg[nl][aarx]);
 
   int16_t log2_maxh;
-  // Multi-layer: the receivers' metrics are quadratic in rxdataF_comp/ch_mag/rho, so the input level is
+  // Multi-layer: the receivers' metrics are quadratic in the matched filter and the Gram matrix, so the input level is
   // capped (nr_2layer_log2_maxh) instead of tracking the channel amplitude without bound.
   if (total_layers >= 2) {
     // All 2-layer receivers (ML, L-best and the MMSE = L-best at L = 1) share the LLR scale and this offset table:
@@ -1596,7 +1502,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
                                          .frame_parms = frame_parms,
                                          .rel15_ul = &joint_pdu,
                                          .ul_ch_estimates = ul_ch_estimates,
-                                         .rxdataF_comp = rxdataF_comp,
+                                         .scope_iq = scope_size ? scope_iq : NULL,
                                          .ul_valid_re_per_slot = ul_valid_re_per_slot,
                                          .llr_offset = llr_offset,
                                          .log2_maxh = log2_maxh,
@@ -1781,7 +1687,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   // Copy the data to the scope. This cannot be performed in one call to gNBscopeCopy because the data is not contiguous in the
   // buffer due to reference symbol extraction and padding. The gNBscopeCopy call is broken up into steps: trylock, copy, unlock.
   metadata mt = {.slot = slot, .frame = frame};
-  if (gNBTryLockScopeData(gNB, gNBPuschRxIq, sizeof(c16_t), 1, total_res, &mt)) {
+  if (scope_size && gNBTryLockScopeData(gNB, gNBPuschRxIq, sizeof(c16_t), 1, total_res, &mt)) {
     int buffer_length = ceil_mod(rel15_ul_ref->rb_size * NR_NB_SC_PER_RB, 16);
     size_t offset = 0;
     for (uint8_t symbol = rel15_ul_ref->start_symbol_index;
@@ -1789,7 +1695,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
          symbol++) {
       gNBscopeCopyUnsafe(gNB,
                          gNBPuschRxIq,
-                         &rxdataF_comp[0][symbol * buffer_length],
+                         &scope_iq[symbol * buffer_length],
                          sizeof(c16_t) * ul_valid_re_per_slot[symbol],
                          offset,
                          symbol - rel15_ul_ref->start_symbol_index);

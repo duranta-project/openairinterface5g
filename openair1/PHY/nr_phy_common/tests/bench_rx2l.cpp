@@ -49,7 +49,6 @@ int main(int argc, char **argv)
         memcpy(w0.data(), s0.data(), B * sizeof(c16_t));
         memcpy(w1.data(), s1.data(), B * sizeof(c16_t));
         c16_t *comp[2] = {w0.data(), w1.data()};
-        const uint8_t mod_orders[2] = {(uint8_t)qm, (uint8_t)qm};
         auto a = std::chrono::steady_clock::now();
         if (mmse)
           nr_compute_lbest1_llr(comp[0], comp[1], r00.data(), r01.data(), r10.data(), r11.data(), llr[0], llr[1], nb_re, qm, qm, 100);

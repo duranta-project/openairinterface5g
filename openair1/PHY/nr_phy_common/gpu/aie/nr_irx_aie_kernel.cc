@@ -4,8 +4,8 @@
  * AIE tile kernels of the inner-RX module (nr_irx_aie.cpp) on one chunk of up to NRX_T REs of a symbol, ports of
  * nr_irx_int.cl bit-exact with the CPU except the 2-layer 16QAM metric, which avoids the CPU's intermediate saturation
  * (BLER-identical, see qam16_shift). Built with -DNRX=<antennas> and -DNL=<layers>: NL 1, the single-layer receiver
- * (nr_inner_rx_1layer: the MRC of nr_channel_compensation, the LLRs of nr_compute_llr, descrambling); NL 2, the 2-layer
- * QPSK / 16QAM receiver (nr_inner_rx_2layer_int: the compensation of nr_channel_compensation, the exact ML of
+ * (nr_inner_rx: matched filter with MRC, the LLRs of nr_compute_llr, descrambling); NL 2, the 2-layer
+ * QPSK / 16QAM receiver (nr_inner_rx: matched filter and Gram matrix, the exact ML of
  * nr_qpsk_llr_2layer / nr_qam16_llr_2layer as nr_compute_ML_llr runs it, layer demap, descrambling); NL 12, both, the
  * entry point nr_irx_aie_kernel choosing per chunk (NR_IRX_AIE_2L), built with -Os to fit the 16 KB of program memory
  * (hence the run-time antenna and modulation loops of the shared front ends, and one scratch buffer for both receivers).

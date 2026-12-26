@@ -10,8 +10,8 @@
  * one thread. Passes if the LLRs are the CPU's (the CPU receiver built without contraction) on a GPU running the exact
  * FP16 operations (Mali), or the decisions within 2% + 5 of the CPU's when the module runs mad() (Adreno).
  * Single layer, QPSK to 256QAM, 1 / 2 / 4 Rx, normal and saturating channel amplitudes, lengths with the scalar tail of
- * nr_compute_llr, one PTRS phase error per symbol: bit-exact with the production nr_inner_rx (nr_channel_compensation
- * and nr_compute_llr) on every GPU. 2 layers QPSK / 16QAM: bit-exact with the production chain (nr_channel_compensation,
+ * nr_compute_llr, one PTRS phase error per symbol: bit-exact with the production nr_inner_rx on every
+ * GPU. 2 layers QPSK / 16QAM: bit-exact with the CPU chain over the whole symbol (nr_front_end_ref,
  * nr_qpsk_llr_2layer / nr_qam16_llr_2layer, output shift, layer demap, descrambling) on every GPU. Exit status 77
  * (skipped) without an OpenCL GPU.
  */
@@ -27,6 +27,7 @@
 #include "openair1/PHY/nr_phy_common/src/nr_lbest_f16.h"
 #include "nr_channel_compensation.h"
 #include "nr_compute_llr.h"
+#include "nr_front_end_ref.h"
 
 int nr_irx_init(uint32_t, int, int);
 int nr_irx_shutdown(void);
@@ -76,9 +77,7 @@ static int test_1layer(const uint32_t *bits, c16_t *const rxd[4], int16_t *cw, i
   const c16_t cpes[4] = {{32767, 0}, {32610, 3200}, {32767, 0}, {31000, -10600}};
   const size_t llr_max = (size_t)NRE * 8;
   c16_t *chx = malloc(sizeof(c16_t) * 4 * stride), *rxc = malloc(sizeof(c16_t) * 4 * stride);
-  c16_t *comp = malloc(sizeof(c16_t) * stride), *ma = malloc(sizeof(c16_t) * stride), *mb = malloc(sizeof(c16_t) * stride),
-        *mc = malloc(sizeof(c16_t) * stride);
-  int16_t *ref = malloc(4 * llr_max * 2), *scr16 = malloc(llr_max * 2), *scratch = malloc((stride + 32) * 8 * 2);
+  int16_t *ref = malloc(4 * llr_max * 2), *scr16 = malloc(llr_max * 2);
   int fails = 0;
   for (int mode = 0; mode < nmode; mode++)
     for (int qm = 2; qm <= 8; qm += 2)
@@ -133,7 +132,7 @@ static int test_1layer(const uint32_t *bits, c16_t *const rxd[4], int16_t *cw, i
             bit += len * qm;
           }
           memcpy(nr_irx_staging(x, 0, NR_IRX_STAGING_SCRAMBLE), bits, (bit + 31) / 32 * 4);
-          for (int k = 0; k < 4; k++) { // the production CPU receiver, unfused
+          for (int k = 0; k < 4; k++) { // the production CPU receiver
             const nr_irx_sym_t *s = &sym[k];
             for (int a = 0; a < nb_rx; a++)
               for (uint32_t i = 0; i < s->length; i++) {
@@ -144,30 +143,18 @@ static int test_1layer(const uint32_t *bits, c16_t *const rxd[4], int16_t *cw, i
               const uint32_t b = s->scramble_offset + i;
               scr16[i] = (bits[b >> 5] >> (b & 31)) & 1 ? -1 : 1;
             }
-            c16_t *rxComp[1] = {comp}, *mas[1] = {ma}, *mbs[1] = {mb}, *mcs[1] = {mc};
-            int16_t *ls[1] = {scratch};
-            nr_channel_compensation(stride, stride, nb_rx, 1, rxc, chx, ma, mb, mc, rxComp, NULL, s->cpe, (const uint8_t[]){qm, qm}, 0, shift);
             nr_inner_rx(s->length,
                         stride,
                         nb_rx,
                         1,
-                        qm,
-                        rxc,
-                        chx,
+                        (const uint8_t[]){qm},
+                        (void *)rxc,
+                        (void *)chx,
                         s->cpe,
-                        rxComp,
-                        mas,
-                        mbs,
-                        mcs,
-                        NULL,
-                        NULL,
-                        NULL,
-                        NULL,
                         shift,
-                        false,
                         0,
                         0.0f,
-                        ls,
+                        NULL,
                         scr16,
                         ref + k * llr_max);
           }
@@ -198,13 +185,8 @@ static int test_1layer(const uint32_t *bits, c16_t *const rxd[4], int16_t *cw, i
         }
   free(chx);
   free(rxc);
-  free(comp);
-  free(ma);
-  free(mb);
-  free(mc);
   free(ref);
   free(scr16);
-  free(scratch);
   return fails;
 }
 
@@ -216,7 +198,7 @@ static int test_2layer_int(const uint32_t *bits, c16_t *const rxd[4], int16_t *c
   const size_t llr_max = (size_t)NRE * 2 * 8;
   // the CPU chain's rows: pad = stride + 64 REs, as its kernels read whole vectors past the length
   c16_t *chx = calloc(2 * 4 * pad, sizeof(c16_t)), *rxc = calloc(4 * pad, sizeof(c16_t)),
-        *comp[2] = {calloc(pad + 64, sizeof(c16_t)), calloc(pad + 64, sizeof(c16_t))};
+        *comp = calloc(2 * pad + 64, sizeof(c16_t));
   c16_t *ma = calloc(2 * pad + 64, sizeof(c16_t)), *mb = calloc(2 * pad + 64, sizeof(c16_t)),
         *mc = calloc(2 * pad + 64, sizeof(c16_t)), *rho = calloc(4 * pad + 64, sizeof(c16_t));
   int16_t *lay[2] = {calloc(pad * 4, 2), calloc(pad * 4, 2)}, *ref = malloc(4 * llr_max * 2);
@@ -290,13 +272,18 @@ static int test_2layer_int(const uint32_t *bits, c16_t *const rxd[4], int16_t *c
             for (int a = 0; a < nb_rx; a++)
               for (uint32_t i = 0; i < n; i++)
                 rxc[(size_t)a * pad + i] = rx_ref[k][(size_t)a * stride + i];
-            c16_t *rxComp[2] = {comp[0], comp[1]};
-            nr_channel_compensation(pad, pad, nb_rx, 2, rxc, chx, ma, mb, mc, rxComp, rho, s->cpe, (const uint8_t[]){qm, qm}, 0, shift);
+            nr_front_end_ref(pad, nb_rx, 2, rxc, chx, s->cpe, qm, shift, comp, ma, mb, mc, rho);
             for (int t = 0; t < 2; t++) { // rho [4][pad]: rho01 at 1, rho10 at 2
               if (qm == 2)
-                nr_qpsk_llr_2layer(comp[t], comp[1 - t], lay[t], rho + (1 + t) * pad, n);
+                nr_qpsk_llr_2layer(comp + t * pad, comp + (1 - t) * pad, lay[t], rho + (1 + t) * pad, n);
               else
-                nr_qam16_llr_2layer(comp[t], comp[1 - t], ma + t * pad, ma + (1 - t) * pad, lay[t], rho + (1 + t) * pad, n);
+                nr_qam16_llr_2layer(comp + t * pad,
+                                    comp + (1 - t) * pad,
+                                    ma + t * pad,
+                                    ma + (1 - t) * pad,
+                                    lay[t],
+                                    rho + (1 + t) * pad,
+                                    n);
             }
             int16_t *cwr = ref + k * llr_max;
             for (uint32_t i = 0; i < n; i++)
@@ -337,8 +324,7 @@ static int test_2layer_int(const uint32_t *bits, c16_t *const rxd[4], int16_t *c
         }
   free(chx);
   free(rxc);
-  free(comp[0]);
-  free(comp[1]);
+  free(comp);
   free(ma);
   free(mb);
   free(mc);

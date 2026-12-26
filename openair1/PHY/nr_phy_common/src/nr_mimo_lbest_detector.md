@@ -109,8 +109,8 @@ problem — never needs an explicit matrix inverse.
 `nr_mimo_deflation.c` goes from the extracted symbols and channel estimates to one int16 2-layer problem per target layer,
 the input of the 2-layer kernels: matched filter, Gram matrix and projection in one pass, in fp32 or in FP16 on the CPUs
 that have it (`nr_lbest_f16.c`; both instantiate `nr_mimo_deflation_core.h`). Only the result is rounded to int16: the
-projection cancels most of the matched-filter energy on correlated channels, so the rounding of the int16
-`nr_channel_compensation` in front of it gives a BLER floor with 4 layers. FP16 scales each RE by its own power of two and
+projection cancels most of the matched-filter energy on correlated channels, so an int16 matched filter
+and Gram matrix in front of it give a BLER floor with 4 layers. FP16 scales each RE by its own power of two and
 is slightly behind fp32 with 4 layers. The stage differs from the reference above in two ways:
 
 - **Regularized projection**: `1/(ρ_cc + λ)` instead of `1/ρ_cc`. The projected layers are Gaussian interference instead

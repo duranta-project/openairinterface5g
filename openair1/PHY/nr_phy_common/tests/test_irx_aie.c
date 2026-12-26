@@ -1,8 +1,8 @@
 /*
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  *
- * The AIE inner-RX module (gpu/aie/nr_irx_aie.cpp) through its offload interface against the production CPU receivers:
- * single layer (nr_channel_compensation, nr_inner_rx), QPSK to 256QAM, 1 / 2 / 4 Rx; 2 layers (nr_channel_compensation,
+ * The AIE inner-RX module (gpu/aie/nr_irx_aie.cpp) through its offload interface against the CPU receivers:
+ * single layer (nr_inner_rx), QPSK to 256QAM, 1 / 2 / 4 Rx; 2 layers over the whole symbol (nr_front_end_ref,
  * nr_qpsk_llr_2layer / nr_qam16_llr_2layer, the QPSK output shift, layer demap, descrambling), QPSK / 16QAM, 2 / 4 Rx;
  * normal, saturating and clipped (mostly +-32767 / -32768, the int16 wrap-arounds of the CPU) channel amplitudes, per
  * batch five symbols of 273 PRB: two without RE map (one unit of the NPU), with a PTRS-like map, with the map of a DMRS
@@ -23,6 +23,7 @@
 #include "nr_inner_rx_offload.h"
 #include "nr_channel_compensation.h"
 #include "nr_compute_llr.h"
+#include "nr_front_end_ref.h"
 
 int nr_irx_init(uint32_t, int, int);
 int nr_irx_shutdown(void);
@@ -84,7 +85,7 @@ static void ref_2layer(const nr_irx_sym_t *s, const c16_t *rx, const c16_t *ch, 
 {
   const uint32_t pad = stride + 64, n = s->length;
   c16_t *chx = zalloc(sizeof(c16_t) * 2 * 4 * pad), *rxc = zalloc(sizeof(c16_t) * 4 * pad);
-  c16_t *comp[2] = {zalloc(sizeof(c16_t) * (pad + 64)), zalloc(sizeof(c16_t) * (pad + 64))};
+  c16_t *comp = zalloc(sizeof(c16_t) * (2 * pad + 64));
   c16_t *ma = zalloc(sizeof(c16_t) * (2 * pad + 64)), *mb = zalloc(sizeof(c16_t) * (2 * pad + 64)),
         *mc = zalloc(sizeof(c16_t) * (2 * pad + 64)), *rho = zalloc(sizeof(c16_t) * (4 * pad + 64));
   int16_t *lay[2] = {zalloc(pad * 4 * 2), zalloc(pad * 4 * 2)};
@@ -94,14 +95,12 @@ static void ref_2layer(const nr_irx_sym_t *s, const c16_t *rx, const c16_t *ch, 
   for (int a = 0; a < nb_rx; a++)
     for (uint32_t i = 0; i < n; i++)
       rxc[(size_t)a * pad + i] = rx[(size_t)a * stride + i];
-  c16_t *rxComp[2] = {comp[0], comp[1]};
-  nr_channel_compensation(pad, pad, nb_rx, 2, (void *)rxc, (void *)chx, (void *)ma, (void *)mb, (void *)mc, rxComp, (void *)rho,
-                          s->cpe, (const uint8_t[]){qm, qm}, 0, shift);
+  nr_front_end_ref(pad, nb_rx, 2, rxc, chx, s->cpe, qm, shift, comp, ma, mb, mc, rho);
   for (int t = 0; t < 2; t++) { // rho [4][pad]: rho01 at 1, rho10 at 2
     if (qm == 2)
-      nr_qpsk_llr_2layer(comp[t], comp[1 - t], lay[t], rho + (1 + t) * pad, n);
+      nr_qpsk_llr_2layer(comp + t * pad, comp + (1 - t) * pad, lay[t], rho + (1 + t) * pad, n);
     else
-      nr_qam16_llr_2layer(comp[t], comp[1 - t], ma + t * pad, ma + (1 - t) * pad, lay[t], rho + (1 + t) * pad, n);
+      nr_qam16_llr_2layer(comp + t * pad, comp + (1 - t) * pad, ma + t * pad, ma + (1 - t) * pad, lay[t], rho + (1 + t) * pad, n);
   }
   const int osh = qm == 2 ? 4 : 0;
   for (uint32_t i = 0; i < n; i++)
@@ -110,7 +109,7 @@ static void ref_2layer(const nr_irx_sym_t *s, const c16_t *rx, const c16_t *ch, 
         const uint32_t o = (i * 2 + t) * qm + p, b = s->scramble_offset + o;
         cwr[o] = (int16_t)((int16_t)(lay[t][i * qm + p] >> osh) * ((bits[b >> 5] >> (b & 31)) & 1 ? -1 : 1));
       }
-  void *f[] = {chx, rxc, comp[0], comp[1], ma, mb, mc, rho, lay[0], lay[1]};
+  void *f[] = {chx, rxc, comp, ma, mb, mc, rho, lay[0], lay[1]};
   for (size_t k = 0; k < sizeof(f) / sizeof(f[0]); k++)
     free(f[k]);
 }
@@ -138,10 +137,7 @@ int main(void)
     bits[i] = (uint32_t)(urand() * 4294967296.0);
   // the CPU kernels load whole aligned vectors
   c16_t *chx = aligned_alloc(64, sizeof(c16_t) * 4 * stride), *rxc = aligned_alloc(64, sizeof(c16_t) * 4 * stride);
-  c16_t *comp = aligned_alloc(64, sizeof(c16_t) * stride), *ma = aligned_alloc(64, sizeof(c16_t) * stride),
-        *mb = aligned_alloc(64, sizeof(c16_t) * stride), *mc = aligned_alloc(64, sizeof(c16_t) * stride);
-  int16_t *ref = aligned_alloc(64, NS * llr_max * 2), *cw = malloc(NS * llr_max * 2), *scr16 = aligned_alloc(64, llr_max * 2),
-          *scratch = aligned_alloc(64, (stride + 32) * 8 * 2);
+  int16_t *ref = aligned_alloc(64, NS * llr_max * 2), *cw = malloc(NS * llr_max * 2), *scr16 = aligned_alloc(64, llr_max * 2);
   // rxdataF of 4 antennas in alloc_host memory
   c16_t *rxd[4];
   for (int a = 0; a < 4; a++)
@@ -230,44 +226,18 @@ int main(void)
             const uint32_t b = s->scramble_offset + i;
             scr16[i] = (bits[b >> 5] >> (b & 31)) & 1 ? -1 : 1;
           }
-          c16_t *rxComp[1] = {comp}, *mas[1] = {ma}, *mbs[1] = {mb}, *mcs[1] = {mc};
-          int16_t *ls[1] = {scratch};
-          nr_channel_compensation(stride,
-                                  stride,
-                                  nb_rx,
-                                  1,
-                                  (void *)rxc,
-                                  (void *)chx,
-                                  (void *)ma,
-                                  (void *)mb,
-                                  (void *)mc,
-                                  rxComp,
-                                  NULL,
-                                  s->cpe,
-                                  (const uint8_t[]){qm, qm},
-                                  0,
-                                  shift);
           nr_inner_rx(s->length,
                       stride,
                       nb_rx,
                       1,
-                      qm,
+                      (const uint8_t[]){qm},
                       (void *)rxc,
                       (void *)chx,
                       s->cpe,
-                      rxComp,
-                      mas,
-                      mbs,
-                      mcs,
-                      NULL,
-                      NULL,
-                      NULL,
-                      NULL,
                       shift,
-                      false,
                       0,
                       0.0f,
-                      ls,
+                      NULL,
                       scr16,
                       ref + k * llr_max);
         }

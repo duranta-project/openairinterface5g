@@ -10,7 +10,7 @@
 #include <string.h>
 #include "PHY/impl_defs_top.h"
 
-// first QAM threshold, as ch_mag of nr_channel_compensation
+// first QAM threshold, as the magnitudes of nr_mrc_1layer
 static inline int16_t nr_deflation_mag(int mod_order)
 {
   return mod_order == 4 ? QAM16_n1 : mod_order == 6 ? QAM64_n1 : mod_order == 8 ? QAM256_n1 : 0;

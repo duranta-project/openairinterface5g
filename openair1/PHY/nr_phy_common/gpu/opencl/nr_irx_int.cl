@@ -2,14 +2,14 @@
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  *
  * Integer PUSCH inner receivers in OpenCL for the inner-RX module nr_irx_cl.c, built with -DNRH_NB=1..4 (QPSK to
- * 256QAM), bit-exact with the CPU (ports of nr_inner_rx_gpu.cu): single layer, the MRC of nr_channel_compensation
- * (nb_layers 1) and the LLRs of nr_compute_llr (k_inner_rx_1layer); 2 layers QPSK / 16QAM (NRH_NB 1, 2), the
- * compensation of nr_channel_compensation (nb_layers 2) and the exact ML of nr_qpsk_llr_2layer / nr_qam16_llr_2layer
+ * 256QAM), bit-exact with the CPU (ports of nr_inner_rx_gpu.cu): single layer, the MRC of nr_mrc_1layer
+ * and the LLRs of nr_compute_llr (k_inner_rx_1layer); 2 layers QPSK / 16QAM (NRH_NB 1, 2), the
+ * compensation of nr_inner_rx and the exact ML of nr_qpsk_llr_2layer / nr_qam16_llr_2layer
  * (k_inner_rx, qpsk_2layer_re / qam16_2layer_re of nr_detector_gpu_dev.cuh). The int16 helpers follow the SSE helpers
  * of sse_intrin.h lane by lane (wrapping madd, arithmetic shift, saturating pack); every int16 wrap-around is explicit.
  */
 
-// QAM16_n1, QAM64_n1/n2, QAM256_n1/n2/n3 of PHY/impl_defs_top.h (magnitude scaling of nr_channel_compensation)
+// QAM16_n1, QAM64_n1/n2, QAM256_n1/n2/n3 of PHY/impl_defs_top.h (magnitude scaling of nr_inner_rx)
 #define NRG_QAM16_N1 20724
 #define NRG_QAM64_N1 20225
 #define NRG_QAM64_N2 10112
@@ -276,7 +276,7 @@ static inline void qam16_2layer_re(short2 z0, short2 z1, short mag0, short mag1,
                   max8(met[1], met[3], met[5], met[7], met[9], met[11], met[13], met[15]));
 }
 
-// 2 layers, QPSK / 16QAM: one work-item per RE and symbol. The compensation of nr_channel_compensation (matched filters
+// 2 layers, QPSK / 16QAM: one work-item per RE and symbol. The compensation of nr_inner_rx (matched filters
 // with the CPE-rotated channel and the 16QAM magnitudes: wrapping sums; rho01 = h0^H h1 and rho10 from the raw channel:
 // saturating sums), the exact ML of both layers (the same for L-best and ML, as nr_compute_ML_llr), the output shift
 // of nr_compute_ML_llr (QPSK >> 4), layer demap (per RE layer 0 then layer 1) and descrambling

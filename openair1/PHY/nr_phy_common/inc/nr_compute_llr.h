@@ -285,8 +285,8 @@ void nr_compute_lbest1_llr(c16_t *comp0,
                          float lambda);
 /**
  * @brief 3- and 4-layer receiver from the extracted symbols: matched filter and deflation to 2 layers per target layer
- * (nr_mimo_deflate), then the 2-layer detector. LLR units and output shift as nr_channel_compensation followed by
- * nr_compute_ML_llr / nr_compute_lbest1_llr; at L = 1 it is the nl-layer linear MMSE.
+ * (nr_mimo_deflate), then the 2-layer detector. LLR units and output shift as nr_inner_rx with
+ * 2 layers; at L = 1 it is the nl-layer linear MMSE.
  *
  * @param nl number of layers, 3 or 4
  * @param nb_rx number of RX antennas

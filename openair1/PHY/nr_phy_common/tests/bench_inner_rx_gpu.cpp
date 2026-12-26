@@ -3,8 +3,8 @@
  */
 
 // Slot timing of the fused GPU 2-layer inner RX (nr_gpu_inner_rx_2layer: 12 data symbols x 273 PRB in one call)
-// against the CPU path on one core (fused nr_inner_rx for L-best / ML; nr_channel_compensation + nr_compute_lbest1_llr
-// for the MMSE), same inputs. usage: bench_inner_rx_gpu [nb_rx (default 4)] [ill-conditioned PRB fraction (0.05)]
+// against the CPU path on one core (nr_inner_rx), same inputs. usage: bench_inner_rx_gpu [nb_rx (default 4)] [ill-conditioned PRB
+// fraction (0.05)]
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,9 +19,20 @@
 extern "C" {
 #include "openair1/PHY/nr_phy_common/inc/nr_detector_gpu.h"
 // VLA parameters in the C headers: declared with the decayed types
-void nr_channel_compensation(uint32_t, uint32_t, int, int, c16_t *, c16_t *, c16_t *, c16_t *, c16_t *, c16_t **, c16_t *, c16_t, const uint8_t *, uint32_t, uint32_t);
-bool nr_inner_rx(uint32_t, uint32_t, int, int, int, c16_t *, c16_t *, c16_t, c16_t **, c16_t **, c16_t **, c16_t **, c16_t *, c16_t *, c16_t *, c16_t *, int, bool, int, float, int16_t **, const int16_t *, int16_t *);
-void nr_compute_lbest1_llr(c16_t *, c16_t *, c16_t *, c16_t *, c16_t *, c16_t *, int16_t *, int16_t *, uint32_t, uint8_t, uint8_t, float);
+void nr_inner_rx(uint32_t,
+                 uint32_t,
+                 int,
+                 int,
+                 const uint8_t *,
+                 c16_t *,
+                 c16_t *,
+                 c16_t,
+                 int,
+                 int,
+                 float,
+                 int16_t **,
+                 const int16_t *,
+                 int16_t *);
 }
 
 #define CHECK(x)                                                    \
@@ -124,8 +135,6 @@ int main(int argc, char **argv)
   CHECK(gpuEventCreate(&e0));
   CHECK(gpuEventCreate(&e1));
 
-  // CPU scratch (production fused path / compensation + MMSE)
-  AlignedVector512<c16_t> comp0(stride), comp1(stride), maga(2 * stride), magb(2 * stride), magc(2 * stride), rho(4 * stride);
   AlignedVector512<int16_t> l0((size_t)(stride + 32) * 8), l1((size_t)(stride + 32) * 8);
 
   struct {
@@ -160,14 +169,22 @@ int main(int argc, char **argv)
       const double t0 = now_us();
       for (int s = 0; s < nsym; s++) {
         int16_t *lay[2] = {l0.data(), l1.data()};
-        if (c.det == NR_GPU_DET_MMSE) {
-          c16_t *rxComp[2] = {comp0.data(), comp1.data()};
-          nr_channel_compensation(stride, stride, nb_rx, 2, rx[s].data(), ch[s].data(), maga.data(), magb.data(), magc.data(), rxComp, rho.data(), {32767, 0}, std::array<uint8_t, 2>{(uint8_t)(c.qm), (uint8_t)(c.qm)}.data(), 0, shift);
-          nr_compute_lbest1_llr(comp0.data(), comp1.data(), &rho[0], &rho[stride], &rho[2 * stride], &rho[3 * stride], l0.data(), l1.data(), len, c.qm, c.qm, lambda);
-        } else {
-          const int lbest = c.det == NR_GPU_DET_ML ? 0 : (c.qm == 8 ? 2 : 1);
-          nr_inner_rx(len, stride, nb_rx, 2, c.qm, rx[s].data(), ch[s].data(), {32767, 0}, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, shift, true, lbest, lambda, lay, scr[s].data(), cw[s].data());
-        }
+        const int lbest = c.det == NR_GPU_DET_MMSE ? 3 : c.det == NR_GPU_DET_ML ? 0 : (c.qm == 8 ? 2 : 1); // NR_LBEST_*
+        const uint8_t qms[2] = {(uint8_t)c.qm, (uint8_t)c.qm};
+        nr_inner_rx(len,
+                    stride,
+                    nb_rx,
+                    2,
+                    qms,
+                    rx[s].data(),
+                    ch[s].data(),
+                    {32767, 0},
+                    shift,
+                    lbest,
+                    lambda,
+                    lay,
+                    scr[s].data(),
+                    cw[s].data());
       }
       const double dt = now_us() - t0;
       cbest = dt < cbest ? dt : cbest;

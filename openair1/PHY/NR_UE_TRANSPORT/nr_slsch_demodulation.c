@@ -378,7 +378,6 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
   c16_t data_magc[ext_buffer_length] __attribute__((aligned(32)));
   c16_t rxFext[frame_parms->nb_antennas_rx][ext_buffer_length] __attribute__((aligned(32)));
   c16_t chFext[nrOfLayers*frame_parms->nb_antennas_rx][ext_buffer_length] __attribute__((aligned(32)));
-  c16_t rho[nrOfLayers][nrOfLayers][ext_buffer_length] __attribute__((aligned(32)));
   c16_t rxF_ch_maga  [nrOfLayers][ext_buffer_length] __attribute__((aligned(32)));
   c16_t rxF_ch_magb  [nrOfLayers][ext_buffer_length] __attribute__((aligned(32)));
   c16_t rxF_ch_magc  [nrOfLayers][ext_buffer_length] __attribute__((aligned(32)));
@@ -471,25 +470,19 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
       //----------------------------------------------------------
       //--------------------- Channel Compensation ---------------
       //----------------------------------------------------------
-      memset(rho, 0, sizeof(rho));
-      uint8_t qam_orders[nrOfLayers];
-      for (int l = 0; l < nrOfLayers; l++)
-        qam_orders[l] = qam_mod_order;
-      nr_channel_compensation(ext_buffer_length,
-                              ext_buffer_length,
-                              frame_parms->nb_antennas_rx,
-                              nrOfLayers,
-                              rxFext,
-                              (c16_t(*)[frame_parms->nb_antennas_rx][ext_buffer_length])chFext,
-                              rxF_ch_maga,
-                              rxF_ch_magb,
-                              rxF_ch_magc,
-                              pusch_vars->rxdataF_comp,
-                              nrOfLayers > 1 ? rho : NULL,
-                              (c16_t){.r = INT16_MAX},
-                              qam_orders,
-                              symbol,
-                              pusch_vars->log2_maxh);
+      AssertFatal(nrOfLayers == 1, "Only 1 SL layer for now\n");
+      // the SCI-2 REs are taken from the matched-filter output (QPSK LLRs)
+      nr_mrc_1layer(ext_buffer_length,
+                    frame_parms->nb_antennas_rx,
+                    rxFext,
+                    chFext,
+                    (c16_t){.r = INT16_MAX},
+                    qam_mod_order,
+                    pusch_vars->log2_maxh,
+                    &pusch_vars->rxdataF_comp[0][symbol * ext_buffer_length],
+                    rxF_ch_maga[0],
+                    rxF_ch_magb[0],
+                    rxF_ch_magc[0]);
 
       /*---------------------------------------------------------------------------------------------------- */
       /*--------------------  LLRs computation  -------------------------------------------------------------*/
@@ -499,7 +492,6 @@ void nr_rx_pssch(PHY_VARS_NR_UE *ue,
         pusch_vars->ul_valid_re_per_slot[symbol] -= sci1_re_per_symb;
         sci1_offset=sci1_re_per_symb;
       }
-      AssertFatal(nrOfLayers == 1, "Only 1 SL layer for now\n");
       if (sci2_left>0){
           LOG_D(NR_PHY, "valid_re_per_slot[%d] %d\n", symbol, pusch_vars->ul_valid_re_per_slot[symbol]);
           int available_sci2_res_in_symb = pusch_vars->ul_valid_re_per_slot[symbol];

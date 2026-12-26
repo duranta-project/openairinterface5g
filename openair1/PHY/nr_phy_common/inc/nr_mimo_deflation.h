@@ -17,7 +17,7 @@
 typedef struct {
   c16_t *z[2]; ///< matched-filter outputs
   c16_t *g[2]; ///< Gram diagonal, in both the real and the imaginary part
-  c16_t *mag[2]; ///< g scaled by the first QAM threshold of the target layer, as ch_mag of nr_channel_compensation
+  c16_t *mag[2]; ///< g scaled by the first QAM threshold of the target layer, as the magnitudes of nr_mrc_1layer
   c16_t *rho; ///< h_0^H h_1
 } nr_deflated_2layer_t;
 
@@ -28,7 +28,7 @@ typedef struct {
  * @brief Matched filter, Gram matrix and projection of nl - 2 of the interfering layers, per RE and for every target layer.
  *
  * The projected layers are treated as Gaussian interference (MMSE-regularized Schur complement), so the 2-layer problem
- * keeps the noise level and the LLR units of nr_channel_compensation at the same output_shift: the 2-layer kernels take
+ * keeps the noise level and the LLR units of nr_inner_rx at the same output_shift: the 2-layer kernels take
  * the same lambda, and at L = 1 they give the nl-layer linear MMSE. The set S of projected layers is the one with the
  * least det(G_SS + lambda I), i.e. the weakest interferer for 3 layers: it leaves the 2-layer problem with the largest
  * determinant.

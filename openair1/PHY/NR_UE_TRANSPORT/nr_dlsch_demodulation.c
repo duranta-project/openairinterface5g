@@ -177,20 +177,6 @@ static void nr_dlsch_extract_rbs(uint32_t rxdataF_sz,
   }
 }
 
-// Descramble this symbol's codeword LLR slice in place (+-1 sequence, int16 mullo: bit-exact with
-// the whole-codeword unscrambling pass it replaces).
-static void nr_dlsch_descramble_symbol(int16_t *llr, const int16_t *scramble, int n)
-{
-  int i = 0;
-  for (; i + 16 <= n; i += 16) {
-    simde__m256i v = simde_mm256_loadu_si256((const simde__m256i *)&llr[i]);
-    simde__m256i q = simde_mm256_loadu_si256((const simde__m256i *)&scramble[i]);
-    simde_mm256_storeu_si256((simde__m256i *)&llr[i], simde_mm256_mullo_epi16(v, q));
-  }
-  for (; i < n; i++)
-    llr[i] = llr[i] * scramble[i];
-}
-
 // REs of the symbol the CSI-RS for rate matching occupy, per RB (build_csi_overlap_bitmap)
 static uint32_t pdsch_csi_bitmap(const fapi_nr_dl_config_dlsch_pdu_rel15_t *dlsch_config, int symbol)
 {
@@ -313,15 +299,10 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
                      uint32_t pdsch_buf_size_max,
                      int nbRx,
                      int max_layers,
-                     c16_t rxdataF_comp[][pdsch_buf_size_max],
-                     c16_t dl_ch_mag[][pdsch_buf_size_max],
-                     c16_t dl_ch_magb[][pdsch_buf_size_max],
-                     c16_t dl_ch_magr[][pdsch_buf_size_max],
                      c16_t ptrs_phase,
                      uint ptrs_re_per_symbol,
                      uint32_t nvar,
                      pdsch_scope_req_t *scope_req,
-                     c16_t rho_dl[][pdsch_buf_size_max],
                      uint16_t is_ptrs,
                      const int16_t *scramble)
 {
@@ -340,10 +321,6 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
   // Reinterpret flat dl_ch_estimates_ext as [nl][nbRx][rx_size_symbol]
   c16_t(*chFext)[nbRx][rx_size_symbol] = (void *)dl_ch_estimates_ext;
 
-  c16_t *p_rxComp[nl];
-  for (int l = 0; l < nl; l++)
-    p_rxComp[l] = rxdataF_comp[l];
-
   const int frame = proc->frame_rx;
   const int nr_slot_rx = proc->nr_slot_rx;
   uint8_t slot = 0;
@@ -355,9 +332,6 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
     slot = 1;
 
   uint8_t pilots = (dlsch_config->dlDmrsSymbPos >> symbol) & 1;
-
-  // rho = full nl x nl Gram (H^H H), read by the 2-layer receivers
-  const bool need_rho = (nl == 2);
 
   int nb_rb_pdsch = freq_alloc->num_rbs;
   const uint32_t csi_res_bitmap = pdsch_csi_bitmap(dlsch_config, symbol);
@@ -441,61 +415,6 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
           ue->phy_cpu_stats.cpu_time_stats[DLSCH_CHANNEL_LEVEL_STATS].p_time / (1000.0));
   }
 
-  //----------------------------------------------------------
-  //--------------------- channel compensation ---------------
-  //----------------------------------------------------------
-  // Fused single-layer inner RX (OAI_FUSE): skip the standalone MRC compensation here;
-  // nr_inner_rx_1layer in the LLR block below does MRC+LLR tiled in L1 (no rxComp/mag round-trip,
-  // PTRS CPE applied inline). Not while the scope taps the compensated symbol: the fused path never
-  // materializes rxdataF_comp (so under OAI_FUSE the dlsim rxF_comp debug dump is stale too).
-  static int fuse_env = -1;
-  if (fuse_env < 0) {
-    const char *e = getenv("OAI_FUSE");
-    fuse_env = e ? atoi(e) : 0;
-  }
-  const bool fuse_1layer = fuse_env && (nl == 1) && !scope_req->copy_rxdataF_comp_to_scope;
-  // Fused 2-layer detector (MRC + Gram + detector, nr_inner_rx_2layer_fused): in FP16 for 64/256QAM on CPUs running
-  // the detector in FP16 (no int16 compensation), int16 with OAI_FUSE (not L = 1)
-  const bool fuse_2layer_ml = (nl == 2) && nr_inner_rx_2layer_fused(fuse_env, dlsch->cw_info.qamModOrder, nb_re_pdsch, lbest)
-                              && !scope_req->copy_rxdataF_comp_to_scope;
-
-  start_meas_nr_ue_phy(ue, DLSCH_CHANNEL_COMPENSATION_STATS);
-  uint8_t qam_orders[nl];
-  for (int qam_idx = 0; qam_idx < nl; qam_idx++)
-    qam_orders[qam_idx] = dlsch->cw_info.qamModOrder;
-  // 3 and 4 layers: the deflation starts from the extracted symbols, only the scope and the T tracer read the compensated
-  // ones (the dlsim rxF_comp dump is stale)
-  bool need_comp = nl <= 2 || scope_req->copy_rxdataF_comp_to_scope;
-#if T_TRACER
-  need_comp |= T_ACTIVE(T_UE_PHY_PDSCH_IQ) != 0;
-#endif
-  if (!fuse_1layer && !fuse_2layer_ml && need_comp)
-    nr_channel_compensation(rx_size_symbol,
-                            pdsch_buf_size_max,
-                            nbRx,
-                            nl,
-                            rxdataF_ext,
-                            chFext,
-                            dl_ch_mag,
-                            dl_ch_magb,
-                            dl_ch_magr,
-                            p_rxComp,
-                            need_rho ? (c16_t(*)[nl][pdsch_buf_size_max])rho_dl : NULL,
-                            ptrs_phase,
-                            qam_orders,
-                            0, // symbol already baked into p_rxComp
-                            *log2_maxh);
-  stop_meas_nr_ue_phy(ue, DLSCH_CHANNEL_COMPENSATION_STATS);
-  if (meas_enabled) {
-    LOG_D(PHY,
-          "[AbsSFN %u.%d] Slot%d Symbol %d log2_maxh %d Channel Comp  %5.2f \n",
-          frame,
-          nr_slot_rx,
-          slot,
-          symbol,
-          *log2_maxh,
-          ue->phy_cpu_stats.cpu_time_stats[DLSCH_CHANNEL_COMPENSATION_STATS].p_time / (1000.0));
-  }
   // Please keep it: useful for debugging
 #ifdef DEBUG_PDSCH_RX
   char filename[50];
@@ -507,91 +426,44 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
   write_output(filename, "rxdataF_ext0", &rxdataF_ext[0][0], rx_size_symbol, 1, 1);
   snprintf(filename, 50, "dl_ch_estimates_ext0_symb_%d_nr_slot_rx_%d.m", symbol, nr_slot_rx);
   write_output(filename, "dl_ch_estimates_ext0", &dl_ch_estimates_ext[0][0], rx_size_symbol, 1, 1);
-  snprintf(filename, 50, "rxdataF_comp00_symb_%d_nr_slot_rx_%d.m", symbol, nr_slot_rx);
-  write_output(filename, "rxdataF_comp00", rxdataF_comp[0], pdsch_buf_size_max, 1, 1);
 #endif
 
   const uint8_t qamModOrder = dlsch->cw_info.qamModOrder;
-  /* LLR computation and layer demapping per symbol: channel compensation has
-   * already filled rxdataF_comp/dl_ch_mag* for this symbol; consume them now
-   * while the data is still hot in cache, then write directly into llr. */
-  start_meas_nr_ue_phy(ue, DLSCH_LLR_LAYER_DEMAP_STATS);
-  // Single layer, or the 2-layer L-best family: the detector set shared with the gNB. nr_inner_rx writes this
-  // symbol's layer-demapped, descrambled codeword straight into llr (fused kernels, else LLR on the compensated
-  // stream). rho_dl is [nl*nl][rx_size_symbol]: index 0 / 1 / nl / nl + 1 = rho[0][0] / [0][1] / [1][0] / [1][1].
-  if (nl <= 2) {
-    // padded to 16 REs: the SIMD ML LLR kernels write whole groups of REs
-    __attribute__((aligned(32))) int16_t sym_llr[nl][ceil_mod(nb_re_pdsch, 16) * qamModOrder];
-    int16_t *p_symllr[nl];
-    c16_t *mag_a[nl], *mag_b[nl], *mag_c[nl];
-    for (int l = 0; l < nl; l++) {
-      p_symllr[l] = sym_llr[l];
-      mag_a[l] = dl_ch_mag[l];
-      mag_b[l] = dl_ch_magb[l];
-      mag_c[l] = dl_ch_magr[l];
-    }
-    start_meas_nr_ue_phy(ue, DLSCH_LLR_STATS);
-    nr_inner_rx(nb_re_pdsch,
-                rx_size_symbol,
-                nbRx,
-                nl,
-                qamModOrder,
-                rxdataF_ext,
-                chFext,
-                ptrs_phase,
-                p_rxComp,
-                mag_a,
-                mag_b,
-                mag_c,
-                nl == 2 ? rho_dl[0] : NULL,
-                nl == 2 ? rho_dl[1] : NULL,
-                nl == 2 ? rho_dl[nl] : NULL,
-                nl == 2 ? rho_dl[nl + 1] : NULL,
-                *log2_maxh,
-                fuse_1layer || fuse_2layer_ml,
-                lbest,
-                nl == 2 ? nr_2layer_seed_lambda(nvar, *log2_maxh) : 0,
-                p_symllr,
-                scramble,
-                llr);
-    stop_meas_nr_ue_phy(ue, DLSCH_LLR_STATS);
-  } else {
-    // 3 and 4 layers: LLR into per-layer buffers (the kernels write whole groups of 16 REs), then demapped into llr
-    __attribute__((aligned(32))) int16_t sym_llr[nl][ceil_mod(nb_re_pdsch, 16) * qamModOrder];
-    int16_t *p_symllr[nl];
-    for (int l = 0; l < nl; l++)
-      p_symllr[l] = sym_llr[l];
-    start_meas_nr_ue_phy(ue, DLSCH_LLR_STATS);
-    nr_compute_deflated_llr(nl,
-                            nbRx,
-                            nb_re_pdsch,
-                            rx_size_symbol,
-                            rxdataF_ext[0],
-                            chFext[0][0],
-                            ptrs_phase,
-                            *log2_maxh,
-                            qam_orders,
-                            lbest,
-                            nr_2layer_seed_lambda(nvar, *log2_maxh),
-                            p_symllr);
-    stop_meas_nr_ue_phy(ue, DLSCH_LLR_STATS);
-
-    start_meas_nr_ue_phy(ue, DLSCH_LAYER_DEMAPPING);
-    nr_layer_demapping(nl, qamModOrder, nb_re_pdsch, p_symllr, llr);
-    nr_dlsch_descramble_symbol(llr, scramble, nl * nb_re_pdsch * qamModOrder);
-    stop_meas_nr_ue_phy(ue, DLSCH_LAYER_DEMAPPING);
+  // padded to 16 REs: the kernels write whole groups of REs
+  __attribute__((aligned(32))) int16_t sym_llr[nl][ceil_mod(nb_re_pdsch, 16) * qamModOrder];
+  int16_t *p_symllr[nl];
+  uint8_t mod_orders[nl];
+  for (int l = 0; l < nl; l++) {
+    p_symllr[l] = sym_llr[l];
+    mod_orders[l] = qamModOrder;
   }
-  stop_meas_nr_ue_phy(ue, DLSCH_LLR_LAYER_DEMAP_STATS);
+  start_meas_nr_ue_phy(ue, DLSCH_LLR_STATS);
+  nr_inner_rx(nb_re_pdsch,
+              rx_size_symbol,
+              nbRx,
+              nl,
+              mod_orders,
+              rxdataF_ext,
+              chFext,
+              ptrs_phase,
+              *log2_maxh,
+              lbest,
+              nl > 1 ? nr_2layer_seed_lambda(nvar, *log2_maxh) : 0,
+              p_symllr,
+              scramble,
+              llr);
+  stop_meas_nr_ue_phy(ue, DLSCH_LLR_STATS);
 
-  // rxdataF_comp is 1-symbol-wide like rxdataF_ext above, so only copy to scope when the
-  // try-lock succeeded; without it, skip rather than show stale data, same as pdschRxdataF.
+  // the matched filter of the first layer, for the displays only
+  bool show_comp = scope_req->copy_rxdataF_comp_to_scope;
+#if T_TRACER
+  show_comp |= T_ACTIVE(T_UE_PHY_PDSCH_IQ) != 0;
+#endif
+  __attribute__((aligned(64))) c16_t comp[show_comp ? rx_size_symbol : 1];
+  if (show_comp)
+    nr_mrc_1layer(rx_size_symbol, nbRx, rxdataF_ext, chFext[0], ptrs_phase, 2, *log2_maxh, comp, NULL, NULL, NULL);
   if (scope_req->copy_rxdataF_comp_to_scope) {
-    UEscopeCopyUnsafe(ue,
-                      pdschRxdataF_comp,
-                      rxdataF_comp[0],
-                      nb_re_pdsch * sizeof(c16_t),
-                      scope_req->scope_rxdataF_comp_offset,
-                      symbol);
+    UEscopeCopyUnsafe(ue, pdschRxdataF_comp, comp, nb_re_pdsch * sizeof(c16_t), scope_req->scope_rxdataF_comp_offset, symbol);
     scope_req->scope_rxdataF_comp_offset += nb_re_pdsch * sizeof(c16_t);
   }
 
@@ -614,7 +486,7 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
     T_INT(nb_rb_pdsch),
     T_INT(fp->N_RB_DL),
     T_INT(fp->symbols_per_slot),
-    T_BUFFER(rxdataF_comp[0], nb_re_pdsch * sizeof(c16_t)));
+    T_BUFFER(comp, nb_re_pdsch * sizeof(c16_t)));
 #endif
 
   if (ue->phy_sim_pdsch_rxdataF_comp) {
@@ -624,7 +496,8 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
     for (int l = 0; l < nl; l++) {
       /* Reproduce the [symbol][layer][re] layout that dlsim expects in phy_sim_pdsch_rxdataF_comp. */
       size_t byte_offset = (size_t)(symbol * max_layers + l) * pdsch_buf_size_max * sizeof(c16_t);
-      memcpy((char *)ue->phy_sim_pdsch_rxdataF_comp + byte_offset, rxdataF_comp[l], sizeof(c16_t) * pdsch_buf_size_max);
+      c16_t *out = (c16_t *)((char *)ue->phy_sim_pdsch_rxdataF_comp + byte_offset);
+      nr_mrc_1layer(rx_size_symbol, nbRx, rxdataF_ext, chFext[l], ptrs_phase, 2, *log2_maxh, out, NULL, NULL, NULL);
     }
   }
   if (ue->phy_sim_pdsch_dl_ch_estimates_ext)

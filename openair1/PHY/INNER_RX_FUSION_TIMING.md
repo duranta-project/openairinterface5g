@@ -1,6 +1,9 @@
 <!-- SPDX-License-Identifier: LicenseRef-CSSL-1.0 -->
 # inner_rx compute-fusion — timing
 
+> These measurements led to dropping the unfused path: `nr_inner_rx` always runs the matched filter and the detector per
+> tile, and `OAI_FUSE` no longer exists. The A/B comparison below needs a tree older than that change.
+
 Tracks the inner_rx (channel compensation + detector/LLR) cost, **unfused vs fused** (`OAI_FUSE`), so
 the tiled fusion (L1 scratch) can be compared across platforms and bandwidths.
 

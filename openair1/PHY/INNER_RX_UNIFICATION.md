@@ -1,6 +1,9 @@
 <!-- SPDX-License-Identifier: LicenseRef-CSSL-1.0 -->
 # inner_rx unification — design notes
 
+> Outcome: the gNB and the UE both call `nr_inner_rx` (`nr_channel_compensation.h`) for 1 to 4 layers, from the extracted
+> REs to the LLRs, with no unfused variant. The notes below describe the code before that and how it got there.
+
 Goal: **one shared `inner_rx` used by both the UE (PDSCH) and gNB (PUSCH)**, doing everything
 from channel compensation through the codeword LLR. The per-RE detector/LLR kernels are already
 shared (`nr_phy_common`); what remains duplicated is the **orchestration** — the ~100 lines of

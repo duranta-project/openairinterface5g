@@ -60,7 +60,7 @@ typedef nr_irx_sym_t nr_gpu_rx_sym_t;
 #define NR_GPU_MAX_SYM NR_IRX_MAX_SYM
 enum { NR_GPU_DET_MMSE = NR_IRX_DET_MMSE, NR_GPU_DET_LBEST = NR_IRX_DET_LBEST, NR_GPU_DET_ML = NR_IRX_DET_ML };
 
-/// Front end of the 2-layer inner RX for one symbol, bit-exact with nr_channel_compensation (nb_layers = 2, rho):
+/// Front end of the 2-layer inner RX for one symbol, bit-exact with the int16 one of nr_inner_rx:
 /// out = {comp0, comp1, mag_a0, mag_a1, rho00, rho01, rho10, rho11}, length REs each (mag as (m, m)).
 int nr_gpu_compensation_2layer(const c16_t *rxF,
                                const c16_t *chF,
@@ -88,8 +88,8 @@ int nr_gpu_inner_rx_2layer(const nr_gpu_rx_sym_t *sym,
                            nr_gpu_det_ws_t *ws,
                            void *stream);
 
-/// Single-layer inner RX of nsym (<= NR_GPU_MAX_SYM) symbols in one launch, bit-exact with nr_channel_compensation
-/// (nb_layers = 1) + nr_compute_llr + descrambling (chF [nb_rx][ch_stride]); ws holds the descriptors as for
+/// Single-layer inner RX of nsym (<= NR_GPU_MAX_SYM) symbols in one launch, bit-exact with nr_inner_rx
+/// (chF [nb_rx][ch_stride]); ws holds the descriptors as for
 /// nr_gpu_inner_rx_2layer.
 int nr_gpu_inner_rx_1layer(const nr_gpu_rx_sym_t *sym, int nsym, int nb_rx, int mod_order, int output_shift, nr_gpu_det_ws_t *ws, void *stream);
 

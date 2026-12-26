@@ -3,7 +3,7 @@
  */
 
 // Slot-batched GPU 2-layer inner RX (nr_gpu_inner_rx_2layer) against the CPU chain: the front end bit-exact with
-// nr_channel_compensation, the fused chain bit-exact with {nr_channel_compensation, uncontracted CPU detectors,
+// nr_front_end_ref, the fused chain bit-exact with {nr_front_end_ref, uncontracted CPU detectors,
 // output shift, nr_layer_demapping, descrambling}, and rounding-level against the production fused nr_inner_rx.
 
 #include "gtest/gtest.h"
@@ -17,47 +17,24 @@
 
 #include "PHY/gpu_compat.h" // C++ runtime headers: outside extern "C"
 #include "openair1/PHY/TOOLS/phy_test_tools.hpp" // AlignedVector512: the CPU kernels load aligned vectors
+#include "nr_front_end_ref.h"
 extern "C" {
 #include "openair1/PHY/nr_phy_common/inc/nr_detector_gpu.h"
 // the CPU entry points take VLA parameters, which C++ cannot parse: declared with the decayed types
-void nr_channel_compensation(uint32_t buffer_length,
-                             uint32_t pdsch_buf_size_max,
-                             int nb_rx_ant,
-                             int nb_layers,
-                             c16_t *rxFext,
-                             c16_t *chFext,
-                             c16_t *ch_maga,
-                             c16_t *ch_magb,
-                             c16_t *ch_magc,
-                             c16_t **rxComp,
-                             c16_t *rho,
-                             c16_t cpe,
-                             const uint8_t *mod_orders,
-                             uint32_t symbol,
-                             uint32_t output_shift);
-bool nr_inner_rx(uint32_t length,
-                 uint32_t buffer_length,
-                 int nb_rx_ant,
-                 int nb_layer,
-                 int mod_order,
-                 c16_t *rxFext,
-                 c16_t *chFext,
-                 c16_t cpe,
-                 c16_t **rxComp,
-                 c16_t **mag_a,
-                 c16_t **mag_b,
-                 c16_t **mag_c,
-                 c16_t *rho00,
-                 c16_t *rho01,
-                 c16_t *rho10,
-                 c16_t *rho11,
-                 int output_shift,
-                 bool fuse,
-                 int lbest,
-                 float lambda,
-                 int16_t **layer_scratch,
-                 const int16_t *scramble,
-                 int16_t *llr_cw);
+void nr_inner_rx(uint32_t,
+                 uint32_t,
+                 int,
+                 int,
+                 const uint8_t *,
+                 c16_t *,
+                 c16_t *,
+                 c16_t,
+                 int,
+                 int,
+                 float,
+                 int16_t **,
+                 const int16_t *,
+                 int16_t *);
 void nr_qam64_llr_2layer_lbest_f32_simd_w128_exact(c16_t *, c16_t *, c16_t *, c16_t *, int16_t *, c16_t *, uint32_t, int, float);
 void nr_qam256_llr_2layer_lbest_f32_simd_w128_exact(c16_t *, c16_t *, c16_t *, c16_t *, int16_t *, c16_t *, uint32_t, int, float);
 void nr_qpsk_llr_2layer(c16_t *, c16_t *, int16_t *, c16_t *, uint32_t);
@@ -140,11 +117,22 @@ CpuFe cpu_front_end(Sym &s, int nb_rx, c16_t cpe, int qm, int shift)
 {
   const uint32_t bl = s.stride;
   CpuFe f;
-  AlignedVector512<c16_t> magb(2 * bl), magc(2 * bl), maga(2 * bl), rho(4 * bl), comp0(bl), comp1(bl);
-  c16_t *rxComp[2] = {comp0.data(), comp1.data()};
-  nr_channel_compensation(bl, bl, nb_rx, 2, s.rxF.data(), s.chF.data(), maga.data(), magb.data(), magc.data(), rxComp, rho.data(), cpe, std::array<uint8_t, 2>{(uint8_t)(qm), (uint8_t)(qm)}.data(), 0, shift);
-  f.comp[0].assign(comp0.begin(), comp0.begin() + s.length);
-  f.comp[1].assign(comp1.begin(), comp1.begin() + s.length);
+  AlignedVector512<c16_t> magb(2 * bl), magc(2 * bl), maga(2 * bl), rho(4 * bl), comp(2 * bl);
+  nr_front_end_ref(bl,
+                   nb_rx,
+                   2,
+                   s.rxF.data(),
+                   s.chF.data(),
+                   cpe,
+                   qm,
+                   shift,
+                   comp.data(),
+                   maga.data(),
+                   magb.data(),
+                   magc.data(),
+                   rho.data());
+  for (int l = 0; l < 2; l++)
+    f.comp[l].assign(comp.begin() + l * bl, comp.begin() + l * bl + s.length);
   for (int l = 0; l < 2; l++)
     f.mag[l].assign(maga.begin() + l * bl, maga.begin() + l * bl + s.length);
   for (int k = 0; k < 4; k++)
@@ -369,7 +357,21 @@ TEST(test_inner_rx_gpu, close_to_production_inner_rx)
       int16_t *scratch[2] = {l0.data(), l1.data()};
       // lbest 2 = fp32 3x3 for 256QAM as on the GPU; 64QAM L-best is fp32 at lbest 1
       const int lbest = det == NR_GPU_DET_ML ? 0 : (qm == 8 ? 2 : 1);
-      ASSERT_TRUE(nr_inner_rx(s.length, s.stride, nb_rx, 2, qm, s.rxF.data(), s.chF.data(), c16_t{32767, 0}, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, shift, true, lbest, 20.0f, scratch, s.scr.data(), cw.data()));
+      const uint8_t qms[2] = {(uint8_t)qm, (uint8_t)qm};
+      nr_inner_rx(s.length,
+                  s.stride,
+                  nb_rx,
+                  2,
+                  qms,
+                  s.rxF.data(),
+                  s.chF.data(),
+                  c16_t{32767, 0},
+                  shift,
+                  lbest,
+                  20.0f,
+                  scratch,
+                  s.scr.data(),
+                  cw.data());
       for (size_t k = 0; k < got.size(); k++) {
         ndiff += got[k] != cw[k];
         nsign += (got[k] > 0 && cw[k] < 0) || (got[k] < 0 && cw[k] > 0);
@@ -382,7 +384,7 @@ TEST(test_inner_rx_gpu, close_to_production_inner_rx)
   nr_gpu_det_ws_free(ws);
 }
 
-// single layer against the production CPU nr_inner_rx, unfused (nr_channel_compensation + nr_compute_llr) and fused:
+// single layer against the production CPU nr_inner_rx:
 // bit-exact, including the scalar tail of the last length % 4 REs and saturating channel amplitudes (layer 0 of the
 // generated symbols)
 TEST(test_inner_rx_gpu, single_layer_bit_exact)
@@ -406,19 +408,28 @@ TEST(test_inner_rx_gpu, single_layer_bit_exact)
           Sym &s = slot.sym[k];
           const uint32_t n = s.length * qm;
           auto got = from_dev(slot.dcw[k], n);
-          for (bool fuse : {false, true}) {
+          {
             const uint32_t bl = s.stride;
-            AlignedVector512<c16_t> comp(bl), maga(bl), magb(bl), magc(bl), unused(bl);
-            AlignedVector512<int16_t> scratch((size_t)(bl + 32) * qm), cw((size_t)n + 64);
-            c16_t *rxComp[1] = {comp.data()}, *ma[1] = {maga.data()}, *mb[1] = {magb.data()}, *mc[1] = {magc.data()};
-            int16_t *ls[1] = {scratch.data()};
-            if (!fuse)
-              nr_channel_compensation(bl, bl, nb_rx, 1, s.rxF.data(), s.chF.data(), maga.data(), magb.data(), magc.data(), rxComp, nullptr, cpe[k], std::array<uint8_t, 2>{(uint8_t)(qm), (uint8_t)(qm)}.data(), 0, shift);
-            ASSERT_TRUE(nr_inner_rx(s.length, bl, nb_rx, 1, qm, s.rxF.data(), s.chF.data(), cpe[k], rxComp, ma, mb, mc, nullptr, nullptr, nullptr, nullptr, shift, fuse, 0, 0.0f, ls, s.scr.data(), cw.data()));
+            AlignedVector512<int16_t> cw((size_t)n + 64);
+            const uint8_t qms[1] = {(uint8_t)qm};
+            nr_inner_rx(s.length,
+                        bl,
+                        nb_rx,
+                        1,
+                        qms,
+                        s.rxF.data(),
+                        s.chF.data(),
+                        cpe[k],
+                        shift,
+                        0,
+                        0.0f,
+                        nullptr,
+                        s.scr.data(),
+                        cw.data());
             uint32_t bad = 0;
             for (uint32_t i = 0; i < s.length; i++)
               bad += memcmp(&got[(size_t)i * qm], &cw[(size_t)i * qm], qm * sizeof(int16_t)) != 0;
-            EXPECT_EQ(0u, bad) << "Qm=" << qm << " nb_rx=" << nb_rx << " amp=" << amp << " symbol " << k << " length " << s.length << (fuse ? " fused" : " unfused");
+            EXPECT_EQ(0u, bad) << "Qm=" << qm << " nb_rx=" << nb_rx << " amp=" << amp << " symbol " << k << " length " << s.length;
           }
         }
       }

@@ -495,11 +495,6 @@ static int nr_ue_pdsch_procedures(PHY_VARS_NR_UE *ue,
   const uint32_t pdsch_est_size = scratch->pdsch_est_size;
   const uint32_t pdsch_buf_size_max = scratch->pdsch_buf_size_max;
   int32_t (*pdsch_dl_ch_estimates)[pdsch_est_size] = (int32_t (*)[pdsch_est_size])scratch->pdsch_dl_ch_estimates;
-  c16_t(*rxdataF_comp)[pdsch_buf_size_max] = (c16_t(*)[pdsch_buf_size_max])scratch->rxdataF_comp;
-  c16_t(*dl_ch_mag)[pdsch_buf_size_max] = (c16_t(*)[pdsch_buf_size_max])scratch->dl_ch_mag;
-  c16_t(*dl_ch_magb)[pdsch_buf_size_max] = (c16_t(*)[pdsch_buf_size_max])scratch->dl_ch_magb;
-  c16_t(*dl_ch_magr)[pdsch_buf_size_max] = (c16_t(*)[pdsch_buf_size_max])scratch->dl_ch_magr;
-  c16_t(*rho_dl)[pdsch_buf_size_max] = (c16_t(*)[pdsch_buf_size_max])scratch->rho_dl;
 
   NR_DL_FRAME_PARMS *frame_parms = &ue->frame_parms;
   uint32_t nvar = 0;
@@ -594,9 +589,8 @@ static int nr_ue_pdsch_procedures(PHY_VARS_NR_UE *ue,
 
   start_meas_nr_ue_phy(ue, RX_PDSCH_STATS);
   pdsch_scope_req_t scope_req = {0};
-  /* rxdataF_comp is 1-symbol-wide and overwritten each nr_rx_pdsch() call, so we lock
-   * before the loop and copy each symbol's data inside nr_rx_pdsch while it is still in
-   * the buffer.  The lock uses the same upper-bound RE count as the other scope buffers. */
+  /* nr_rx_pdsch() copies the data of each symbol, so the scope is locked before the loop. The lock uses the same upper-bound RE
+   * count as the other scope buffers. */
   if (UEScopeHasTryLock(ue)) {
     metadata mt = {.frame = proc->frame_rx, .slot = proc->nr_slot_rx};
     int total_re = freq_alloc->num_rbs * NR_NB_SC_PER_RB * dlschCfg->number_symbols;
@@ -650,15 +644,10 @@ static int nr_ue_pdsch_procedures(PHY_VARS_NR_UE *ue,
                                  pdsch_buf_size_max,
                                  frame_parms->nb_antennas_rx,
                                  max_layers,
-                                 rxdataF_comp,
-                                 dl_ch_mag,
-                                 dl_ch_magb,
-                                 dl_ch_magr,
                                  cpe[m],
                                  IS_BIT_SET(ptrs_symb_pos, m) ? ptrs_re_symbol : 0,
                                  nvar,
                                  &scope_req,
-                                 rho_dl,
                                  IS_BIT_SET(ptrs_symb_pos, m),
                                  scramble_out);
     llr_out += (size_t)nb_re * dlsch->cw_info.qamModOrder * dlsch->cw_info.Nl;
