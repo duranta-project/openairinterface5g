@@ -2237,6 +2237,27 @@ static int16_t *ldpc_harq_d(uint32_t pid, uint32_t words_needed)
   return sl->d;
 }
 
+/* Allocate and touch all the soft buffers when the session opens. Growing the DSP heap takes up to 20 ms, more than a batch
+ * may last, and would otherwise hit the first block of each HARQ process. If the memory is short, ldpc_harq_d() still
+ * allocates on first use. */
+#define LDPC_HARQ_PREALLOC_CB 96u /* LDPC_HEX_BATCH_CB, the largest batch */
+static void ldpc_harq_prealloc(void)
+{
+  const uint32_t words = LDPC_HARQ_PREALLOC_CB * 66u * 384u;
+  unsigned n = 0;
+  for (unsigned i = 0; i < LDPC_HEX_MAX_HARQ; i++) {
+    if (!g_harq[i].d) {
+      g_harq[i].d = (int16_t *)malloc((size_t)words * sizeof(int16_t));
+      g_harq[i].words = g_harq[i].d ? words : 0;
+      if (g_harq[i].d)
+        memset(g_harq[i].d, 0, (size_t)words * sizeof(int16_t));
+    }
+    n += g_harq[i].d != NULL;
+  }
+  if (n < LDPC_HEX_MAX_HARQ)
+    printf("[ldpc-dsp] only %u of %u soft buffers allocated at start\n", n, LDPC_HEX_MAX_HARQ);
+}
+
 /* ---- VTCM gather deinterleave -----------------------------------------------
  *
  * The deinterleave is a stride-Qm read, and Qm is 6 for 64QAM. There is no
@@ -2527,7 +2548,7 @@ static int ldpc_batch_prep(ldpc_worker_t *w,
 /* First iteration on which the CRC is tested. The test is not free (gather +
  * pack + CRC), and an iteration that could never have converged is a test spent
  * for nothing. At 273 PRB / MCS 20 / 2 layers / SNR 13.2 the earliest
- * termination observed over 1530 codewords is iteration 3, so testing from 2
+ * termination observed over 1530 codewords is iteration 4, so testing from 2
  * costs nothing measurable and skips one test per codeword.
  *
  * Raising this trades a cheaper decode for the risk of one wasted iteration on
@@ -2583,25 +2604,6 @@ static int32_t ldpc_scalar_core(const int8_t *p_llr,
   w->dbg_hash[0] = ldpc_fnv64(cn_msg, NR_LDPC_SIZE_CN_PROC_BUF);
 #endif
 
-  // First iteration without parity check
-  _t = HAP_perf_get_time_us();
-  cnProc_fused(cn_msg, bn_msg, p_lut, Z, BG);
-  phase_us[LDPC_PHASE_CNPROC] += (uint32_t)(HAP_perf_get_time_us() - _t);
-#ifdef LDPC_HEX_DBG_HASH
-  w->dbg_hash[1] = ldpc_fnv64(bn_msg, NR_LDPC_SIZE_BN_PROC_BUF);
-#endif
-
-  _t = HAP_perf_get_time_us();
-  hvx_bnProcPc(p_lut, bn_msg, llrProcBuf, llrRes, Z);
-  phase_us[LDPC_PHASE_BNPROCPC] += (uint32_t)(HAP_perf_get_time_us() - _t);
-
-  _t = HAP_perf_get_time_us();
-  bnProc_fused(bn_msg, llrRes, cn_msg, p_lut, Z, BG, ac);
-  phase_us[LDPC_PHASE_BNPROC] += (uint32_t)(HAP_perf_get_time_us() - _t);
-#ifdef LDPC_HEX_DBG_HASH
-  w->dbg_hash[2] = ldpc_fnv64(cn_msg, NR_LDPC_SIZE_CN_PROC_BUF);
-#endif
-
   // BP iteration loop with parity check.
   // cnProcPc runs immediately after bnProcPc so llrRes is still hot in L1.
   // bnProc_fused is skipped when converged or on the last iteration (cn_msg
@@ -2636,6 +2638,10 @@ static int32_t ldpc_scalar_core(const int8_t *p_llr,
     _t = HAP_perf_get_time_us();
     cnProc_fused(cn_msg, bn_msg, p_lut, Z, BG);
     phase_us[LDPC_PHASE_CNPROC] += (uint32_t)(HAP_perf_get_time_us() - _t);
+#ifdef LDPC_HEX_DBG_HASH
+    if (numIter == 0)
+      w->dbg_hash[1] = ldpc_fnv64(bn_msg, NR_LDPC_SIZE_BN_PROC_BUF);
+#endif
 
     _t = HAP_perf_get_time_us();
     hvx_bnProcPc(p_lut, bn_msg, llrProcBuf, llrRes, Z);
@@ -2677,6 +2683,10 @@ static int32_t ldpc_scalar_core(const int8_t *p_llr,
       _t = HAP_perf_get_time_us();
       bnProc_fused(bn_msg, llrRes, cn_msg, p_lut, Z, BG, ac);
       phase_us[LDPC_PHASE_BNPROC] += (uint32_t)(HAP_perf_get_time_us() - _t);
+#ifdef LDPC_HEX_DBG_HASH
+      if (numIter == 1)
+        w->dbg_hash[2] = ldpc_fnv64(cn_msg, NR_LDPC_SIZE_CN_PROC_BUF);
+#endif
     }
   }
   /* When the CRC test ran, the gather it needed already produced llr_out for
@@ -2713,6 +2723,7 @@ static int32_t ldpc_scalar_core(const int8_t *p_llr,
 typedef struct {
   const ldpc_q_batch_req_t *br;
   const int8_t *llr_base;
+  int16_t *harq_d; /* soft buffer of the TB (prep_on_dsp), looked up before the workers start */
   uint8_t *out_base;
   uint8_t *meta;
   uint32_t out_bytes;
@@ -2722,6 +2733,19 @@ typedef struct {
 } ldpc_batch_job_t;
 
 static ldpc_batch_job_t g_job;
+
+/* Soft buffer stride of one code block */
+static uint32_t ldpc_harq_stride(const ldpc_q_batch_req_t *br)
+{
+  return (br->BG == 1) ? (66u * br->Z) : (50u * br->Z);
+}
+
+/* Look the TB's soft buffer up, allocating it on first use. On the dispatching thread only:
+ * several workers doing it for the same TB free and allocate the same buffer at once. */
+static void ldpc_job_set_harq(const ldpc_q_batch_req_t *br)
+{
+  g_job.harq_d = br->prep_on_dsp ? ldpc_harq_d(br->harq_pid, (uint32_t)br->C * ldpc_harq_stride(br)) : NULL;
+}
 
 /* Decode one code block. Everything mutable is in `w`, everything shared is
  * read-only (the request, the LUTs, the input buffer), which is what makes this
@@ -2751,8 +2775,8 @@ static void ldpc_decode_one(ldpc_worker_t *w, int r_in, uint32_t *phase_us)
     if (br->prep_on_dsp) {
       /* bufs[0] is the TB codeword (int16); prep it here.
        * One `d` region per code block, stride N. */
-      const uint32_t dstride = (br->BG == 1) ? (66u * br->Z) : (50u * br->Z);
-      int16_t *dbase = ldpc_harq_d(br->harq_pid, (uint32_t)br->C * dstride);
+      const uint32_t dstride = ldpc_harq_stride(br);
+      int16_t *dbase = g_job.harq_d;
       if (dbase
           && ldpc_batch_prep(w, br, (const int16_t *)g_job.llr_base, r, dbase + (size_t)r * dstride, w->prep_out, numLLR) == 0)
         seg_in = w->prep_out;
@@ -3027,6 +3051,7 @@ AEEResult ldpc_hexagon_worker_start(remote_handle64 handle, uint64 queue_id)
       if (br->C == 0 || out_bytes > br->out_stride) {
         status = 1;
       } else {
+        ldpc_job_set_harq(br);
         if (nw > 1) {
           /* fan out: workers claim blocks with an atomic increment */
           g_job.br = br;
@@ -3235,6 +3260,8 @@ int ldpc_hexagon_open(const char *uri, remote_handle64 *handle)
    * bypass L1/L2 to hit VTCM SRAM at ~20 cycles. Same distinction as before,
    * now replicated per worker. */
   g_nworkers = 1;
+  ldpc_crc_tabs_init(); /* before the workers, which only read the tables */
+  ldpc_harq_prealloc();
 #ifdef LDPC_HEX_VTCM
   {
     compute_res_attr_t attr;

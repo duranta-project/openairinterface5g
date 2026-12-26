@@ -35,6 +35,7 @@
  * to avoid.
  */
 
+#include <pthread.h>
 #include <dlfcn.h>
 #include "nr_rate_matching.h"
 #include "PHY/CODING/coding_extern.h"
@@ -202,7 +203,34 @@ int32_t nrLDPC_coding_shutdown(void)
   return LDPCshutdown();
 }
 
-int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *slot)
+/* Transport blocks whose first round never reached the DSP: its soft buffer still holds an older block and has to be cleared
+ * by the next round. As many as the DSP has soft buffers. Under decoder_lock. */
+static struct {
+  uint32_t pid;
+  bool used;
+} clear_owed[16];
+
+static bool take_clear_owed(uint32_t pid)
+{
+  for (int i = 0; i < sizeofArray(clear_owed); i++)
+    if (clear_owed[i].used && clear_owed[i].pid == pid) {
+      clear_owed[i].used = false;
+      return true;
+    }
+  return false;
+}
+
+static void add_clear_owed(uint32_t pid)
+{
+  for (int i = 0; i < sizeofArray(clear_owed); i++)
+    if (!clear_owed[i].used) {
+      clear_owed[i].pid = pid;
+      clear_owed[i].used = true;
+      return;
+    }
+}
+
+static int32_t decode_slot(nrLDPC_slot_decoding_parameters_t *slot)
 {
   int8_t *batch_llr = NULL;
   uint8_t *batch_out = NULL;
@@ -360,7 +388,20 @@ int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *slot)
     bool prep_ok[NR_LDPC_MAX_NUM_CB];
     bool prepped_on_dsp = false;
 
-    if (dsp_prep && prep_fits) {
+    /* A batch that timed out may still be running and reads the shared input: leave that alone and give this one up. */
+    const bool idle = ldpc_hex_batch_idle();
+    if (!idle) {
+      if (dsp_prep && prep_fits) {
+        if (take_clear_owed(tb->harq_unique_pid) || tb->d_to_be_cleared)
+          add_clear_owed(tb->harq_unique_pid);
+      } else { /* the soft buffer is here: combine this round into it */
+        int8_t scratch[NR_LDPC_MAX_NUM_LLR + 64] __attribute__((aligned(64)));
+        for (int r = 0; r < tb->C; r++)
+          prep_segment(tb, r, Kc, scratch);
+      }
+    }
+
+    if (idle && dsp_prep && prep_fits) {
       int16_t *cw = NULL;
       uint32_t max_g = 0;
       if (ldpc_hex_batch_cw(&cw, &max_g) == 0 && tb->G <= max_g) {
@@ -368,7 +409,7 @@ int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *slot)
         b.prep_on_dsp = 1;
         b.Qm = tb->Qm;
         b.rv_index = tb->rv_index;
-        b.d_clear = tb->d_to_be_cleared ? 1 : 0;
+        b.d_clear = take_clear_owed(tb->harq_unique_pid) || tb->d_to_be_cleared;
         b.E = tb->E;
         b.E2 = tb->E2;
         b.F = tb->F;
@@ -380,15 +421,15 @@ int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *slot)
         prepped_on_dsp = true;
       }
     }
-    if (!prepped_on_dsp) {
+    if (idle && !prepped_on_dsp) {
       for (int r = 0; r < tb->C; r++)
         prep_ok[r] = prep_segment(tb, r, Kc, batch_llr + (size_t)r * llr_stride);
     }
 
     uint8_t iters[NR_LDPC_MAX_NUM_CB];
-    start_meas(&tb->ts_ldpc_decode);
-    const int rc = ldpc_hex_batch_run(&b, iters);
-    stop_meas(&tb->ts_ldpc_decode);
+    start_single_meas(&tb->ts_ldpc_decode[0]);
+    const int rc = idle ? ldpc_hex_batch_run(&b, iters) : -1;
+    stop_single_meas(&tb->ts_ldpc_decode[0]);
 
     /* ---- OAI_LDPC_BATCH_SHADOW=1: check the batch against the per-segment path
      * ----
@@ -468,4 +509,28 @@ int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *slot)
     }
   }
   return 0;
+}
+
+/* The batch buffers and the queues to the DSPs exist once per process, while the UE decodes
+ * several slots at a time (one per DL actor): one caller at a time. Priority inheritance, as
+ * the callers are real-time threads. */
+static pthread_mutex_t decoder_lock;
+static pthread_once_t decoder_lock_once = PTHREAD_ONCE_INIT;
+
+static void decoder_lock_init(void)
+{
+  pthread_mutexattr_t attr;
+  pthread_mutexattr_init(&attr);
+  pthread_mutexattr_setprotocol(&attr, PTHREAD_PRIO_INHERIT);
+  pthread_mutex_init(&decoder_lock, &attr);
+  pthread_mutexattr_destroy(&attr);
+}
+
+int32_t nrLDPC_coding_decoder(nrLDPC_slot_decoding_parameters_t *slot)
+{
+  pthread_once(&decoder_lock_once, decoder_lock_init);
+  mutexlock(decoder_lock);
+  const int32_t ret = decode_slot(slot);
+  mutexunlock(decoder_lock);
+  return ret;
 }

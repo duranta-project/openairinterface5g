@@ -24,6 +24,7 @@
 #ifndef LDPC_HEXAGON_BATCH_H
 #define LDPC_HEXAGON_BATCH_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef struct {
@@ -79,6 +80,10 @@ void ldpc_hex_batch_caps(uint32_t *max_cb, uint32_t *max_llr_stride);
  * and decoded to noise. Multi-segment BG1 never hits it because E is per
  * segment. Keep in step with w->prep_e in ldpc_hexagon_imp.c. */
 #define LDPC_HEX_PREP_E_MAX 27000u
+
+/* Collects the responses owed by batches that timed out. False while a DSP still works on one: it reads the shared input, so
+ * the caller must not write there. */
+bool ldpc_hex_batch_idle(void);
 
 int ldpc_hex_batch_run(const ldpc_hex_batch_t *b, uint8_t *iters);
 
