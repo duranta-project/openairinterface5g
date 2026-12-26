@@ -124,6 +124,18 @@ add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test9 "4x4 MIMO, 4 Layers" nr_dlsim 
 add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test10 "4x4 MIMO, 3 Layers" nr_dlsim -P -n30 -s20 -U 3 0 0 2 -x3 -y4 -z4)
 add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test11 "2x2 MIMO, 2 Layers 64 QAM, ML receiver" nr_dlsim -P -n100 -e27 -s30 -x2 -y2 -z2 -E ml)
 add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test12 "4x4 MIMO, 2 Layers 256 QAM, L-best receiver" nr_dlsim -P -n30 -s25 -e22 -q1 -U 3 0 0 2 -gA -x2 -y4 -z4 -E lbest)
+# 3 and 4 layers: -S just above -s, otherwise nr_dlsim raises the SNR until the test passes
+add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test13 "4x4 MIMO, 3 Layers QPSK TDL-A" nr_dlsim -P -n100 -t90 -e9 -s14 -S14.1 -gA,l -x3 -y4 -z4)
+add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test14 "4x4 MIMO, 3 Layers 16 QAM TDL-A" nr_dlsim -P -n100 -t90 -e14 -s22 -S22.1 -gA,l -x3 -y4 -z4)
+add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test15 "4x4 MIMO, 3 Layers 64 QAM TDL-A" nr_dlsim -P -n100 -t90 -e22 -s28 -S28.1 -gA,l -x3 -y4 -z4)
+add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test16 "4x4 MIMO, 3 Layers 256 QAM TDL-A" nr_dlsim -P -n100 -t90 -q1 -e20 -s34 -S34.1 -gA,l -x3 -y4 -z4)
+add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test17 "4x4 MIMO, 3 Layers 64 QAM TDL-A, MMSE receiver" nr_dlsim -P -n100 -t95 -e19 -s22 -S22.1 -gA,l -x3 -y4 -z4 -E mmse)
+add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test18 "4x4 MIMO, 4 Layers QPSK TDL-A" nr_dlsim -P -n100 -t90 -e9 -s18 -S18.1 -gA,l -x4 -y4 -z4)
+add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test19 "4x4 MIMO, 4 Layers 16 QAM TDL-A" nr_dlsim -P -n100 -t90 -e12 -s24 -S24.1 -gA,l -x4 -y4 -z4)
+add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test20 "4x4 MIMO, 4 Layers 64 QAM TDL-A" nr_dlsim -P -n100 -t90 -e18 -s32 -S32.1 -gA,l -x4 -y4 -z4)
+add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test21 "4x4 MIMO, 4 Layers 256 QAM" nr_dlsim -P -n100 -t90 -q1 -e20 -s34 -S34.1 -x4 -y4 -z4)
+add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test22 "4x4 MIMO, 4 Layers 16 QAM TDL-A, MMSE receiver" nr_dlsim -P -n100 -t80 -e10 -s30 -S30.1 -gA,l -x4 -y4 -z4 -E mmse)
+add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test23 "4x4 MIMO, 4 Layers 64 QAM TDL-A, ML receiver" nr_dlsim -P -n100 -t90 -e19 -s32 -S32.1 -gA,l -x4 -y4 -z4 -E ml)
 add_physim_test(physim.5g.nr_dlsim.dmrs.ptrs.csirs.test1 "3 PTRS, 8 Interpolated Symbols" nr_dlsim -P -n300 -s5 -T 2 2 2)
 add_physim_test(physim.5g.nr_dlsim.dmrs.ptrs.csirs.test2 "6 PTRS, 5 Interpolated Symbols" nr_dlsim -P -n300 -s5 -T 2 1 2)
 add_physim_test(physim.5g.nr_dlsim.dmrs.ptrs.csirs.test3 "11 PTRS, 0 Interpolated Symbols" nr_dlsim -P -n300 -s5 -T 2 0 4)
@@ -562,6 +574,8 @@ if(ENABLE_PHYSIM_TESTS)
     physim.5g.nr_dlsim.offset.test1
     physim.5g.nr_dlsim.mcs.mimo.test1
     physim.5g.nr_dlsim.mcs.mimo.test6
+    physim.5g.nr_dlsim.mcs.mimo.test14
+    physim.5g.nr_dlsim.mcs.mimo.test20
     physim.5g.nr_dlsim.dmrs.ptrs.csirs.test1
     physim.5g.nr_dlschsim.test1
     physim.5g.nr_dlschsim.test2
