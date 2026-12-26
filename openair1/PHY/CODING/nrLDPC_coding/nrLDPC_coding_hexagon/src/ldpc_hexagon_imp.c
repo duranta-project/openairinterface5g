@@ -2237,6 +2237,27 @@ static int16_t *ldpc_harq_d(uint32_t pid, uint32_t words_needed)
   return sl->d;
 }
 
+/* Allocate and touch all the soft buffers when the session opens. Growing the DSP heap takes up to 20 ms, more than a batch
+ * may last, and would otherwise hit the first block of each HARQ process. If the memory is short, ldpc_harq_d() still
+ * allocates on first use. */
+#define LDPC_HARQ_PREALLOC_CB 96u /* LDPC_HEX_BATCH_CB, the largest batch */
+static void ldpc_harq_prealloc(void)
+{
+  const uint32_t words = LDPC_HARQ_PREALLOC_CB * 66u * 384u;
+  unsigned n = 0;
+  for (unsigned i = 0; i < LDPC_HEX_MAX_HARQ; i++) {
+    if (!g_harq[i].d) {
+      g_harq[i].d = (int16_t *)malloc((size_t)words * sizeof(int16_t));
+      g_harq[i].words = g_harq[i].d ? words : 0;
+      if (g_harq[i].d)
+        memset(g_harq[i].d, 0, (size_t)words * sizeof(int16_t));
+    }
+    n += g_harq[i].d != NULL;
+  }
+  if (n < LDPC_HEX_MAX_HARQ)
+    printf("[ldpc-dsp] only %u of %u soft buffers allocated at start\n", n, LDPC_HEX_MAX_HARQ);
+}
+
 /* ---- VTCM gather deinterleave -----------------------------------------------
  *
  * The deinterleave is a stride-Qm read, and Qm is 6 for 64QAM. There is no
@@ -3239,6 +3260,8 @@ int ldpc_hexagon_open(const char *uri, remote_handle64 *handle)
    * bypass L1/L2 to hit VTCM SRAM at ~20 cycles. Same distinction as before,
    * now replicated per worker. */
   g_nworkers = 1;
+  ldpc_crc_tabs_init(); /* before the workers, which only read the tables */
+  ldpc_harq_prealloc();
 #ifdef LDPC_HEX_VTCM
   {
     compute_res_attr_t attr;
