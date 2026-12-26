@@ -1797,7 +1797,7 @@ int main(int argc, char *argv[])
     free_and_zero(r_re[i]);
     free_and_zero(r_im[i]);
     free_and_zero(rxdata[i]);
-    free_and_zero(gNB->common_vars.rxdataF[i]);
+    nr_irx_free_rx_buffer(gNB->common_vars.rxdataF[i]);
   }
   free_and_zero(r_re);
   free_and_zero(r_im);
