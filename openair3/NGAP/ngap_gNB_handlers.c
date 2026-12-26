@@ -1100,16 +1100,17 @@ static int ngap_gNB_handle_pdusession_modify_request(sctp_assoc_t assoc_id, uint
     msg->pdusession[i].pdusession_id = item_p->pDUSessionID;
 
     // check for the NAS PDU
+    /* NAS-PDU is optional (TS 38.413 §9.2.1.6); pDUSessionResourceModifyRequestTransfer is mandatory */
     if (item_p->nAS_PDU != NULL && item_p->nAS_PDU->size > 0) {
       msg->pdusession[i].nas_pdu = create_byte_array(item_p->nAS_PDU->size, item_p->nAS_PDU->buf);
-      if (!decodePDUSessionResourceModify(&msg->pdusession[i].pdusessionTransfer, item_p->pDUSessionResourceModifyRequestTransfer)) {
-        NGAP_ERROR("Failed to decode pDUSessionResourceModifyRequestTransfer for PDU session %lu\n", item_p->pDUSessionID);
-        itti_free(TASK_NGAP, message_p);
-        return -1;
+    }
+    if (!decodePDUSessionResourceModify(&msg->pdusession[i].pdusessionTransfer, item_p->pDUSessionResourceModifyRequestTransfer)) {
+      NGAP_ERROR("Failed to decode pDUSessionResourceModifyRequestTransfer for PDU session %lu\n", item_p->pDUSessionID);
+      for (int j = 0; j <= i; j++) {
+        free_byte_array(msg->pdusession[j].nas_pdu);
       }
-    } else {
-      LOG_W(NGAP, "received pdu session modify with void content for UE %u, pdu session %lu\n", msg->gNB_ue_ngap_id, item_p->pDUSessionID);
-      continue;
+      itti_free(ITTI_MSG_ORIGIN_ID(message_p), message_p);
+      return -1;
     }
   }
   itti_send_msg_to_task(TASK_RRC_GNB, ue_desc_p->gNB_instance->instance, message_p);
