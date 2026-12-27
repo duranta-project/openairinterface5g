@@ -3,6 +3,7 @@
  */
 
 #include "rrc_gNB_nrdc.h"
+#include "nr_rrc_proto.h"
 
 #include "rrc_gNB_UE_context.h"
 #include "rrc_gNB_du.h"
@@ -407,7 +408,7 @@ void rrc_gnb_nrdc_start(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue)
 
   int xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
   nrdc->xid = xid;
-  ue->xids[xid] = RRC_F1_NRDC_IN_PROGRESS;
+  rrc_start_transaction(ue, xid, RRC_F1_NRDC_IN_PROGRESS);
 
   uint8_t ue_cap[1024];
   int size = generate_ue_capability_enquiry(ue_cap, sizeof(ue_cap), xid, mcg_band, scg_band);
@@ -551,7 +552,7 @@ void rrc_gnb_nrdc_ue_capabilities_received(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, 
     tick_timeout_stop(nrdc->timer);
   nrdc->timer = NULL;
 
-  ue->xids[nrdc->xid] = RRC_ACTION_NONE;
+  rrc_end_transaction(ue, nrdc->xid);
   nrdc->xid = -1;
 
   /* save the capabilities to send to SCG DU later */
@@ -591,7 +592,7 @@ void rrc_gnb_nrdc_ue_capabilities_received(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, 
   /* configure A4 for the SCG SpCell */
   int xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
   nrdc->xid = xid;
-  ue->xids[xid] = RRC_F1_NRDC_IN_PROGRESS;
+  rrc_start_transaction(ue, xid, RRC_F1_NRDC_IN_PROGRESS);
 
   uint8_t a4_buf[1024];
   int scs = cell->info.mode == NR_MODE_TDD ? cell->info.tdd.dlul.scs : cell->info.fdd.dl.scs;
@@ -645,7 +646,7 @@ void rrc_gnb_nrdc_rrc_reconfiguration_complete_received(gNB_RRC_INST *rrc, gNB_R
     tick_timeout_stop(nrdc->timer);
   nrdc->timer = NULL;
 
-  ue->xids[xid] = RRC_ACTION_NONE;
+  rrc_end_transaction(ue, xid);
   nrdc->xid = -1;
 
   if (nrdc->state == ACTIVATE_NRDC_WAIT_FOR_A4_RECONFIGURATION_COMPLETE) {
@@ -882,7 +883,7 @@ void rrc_gnb_nrdc_timeout(gNB_RRC_INST *rrc, nr_rrc_nrdc_timeout_t *timeout)
 
   /* clear the current action for this xid (if any) */
   if (xid != -1) {
-    ue->xids[xid] = RRC_ACTION_NONE;
+    rrc_end_transaction(ue, xid);
   }
 
   /* cancel the NR-DC activation procedure */
@@ -980,7 +981,7 @@ void nrdc_rrc_CU_process_ue_context_setup_response(gNB_RRC_UE_t *ue, gNB_RRC_INS
   nr_mcg.size = encoded;
 
   uint8_t xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
-  ue->xids[xid] = RRC_F1_NRDC_IN_PROGRESS;
+  rrc_start_transaction(ue, xid, RRC_F1_NRDC_IN_PROGRESS);
   ue->ongoing_reconfiguration = true;
 
   /* build main RRCReconfiguration containing the sCG one
@@ -1199,7 +1200,7 @@ void nrdc_rrc_CU_process_ue_context_modification_response(gNB_RRC_UE_t *ue, gNB_
 
   int xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
   nrdc->xid = xid;
-  ue->xids[xid] = RRC_F1_NRDC_IN_PROGRESS;
+  rrc_start_transaction(ue, xid, RRC_F1_NRDC_IN_PROGRESS);
 
   NR_DL_DCCH_Message_t dl_dcch_msg = {
     .message = {
@@ -1439,7 +1440,7 @@ void nrdc_scg_failure_context_modification_response(gNB_RRC_UE_t *ue, gNB_RRC_IN
 
   int xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
   nrdc->xid = xid;
-  ue->xids[xid] = RRC_F1_NRDC_IN_PROGRESS;
+  rrc_start_transaction(ue, xid, RRC_F1_NRDC_IN_PROGRESS);
 
   NR_DL_DCCH_Message_t dl_dcch_msg = {
     .message = {

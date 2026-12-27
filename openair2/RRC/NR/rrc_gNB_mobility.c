@@ -285,7 +285,10 @@ static void nr_rrc_f1_ho_acknowledge(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
     params.masterKeyUpdate = true;
     params.nextHopChainingCount = UE->nh_ncc;
   }
-  UE->xids[params.transaction_id] = RRC_DEDICATED_RECONF;
+  rrc_start_transaction(UE, params.transaction_id, RRC_DEDICATED_RECONF);
+  /* not supervised: a UE that fails the handover re-establishes after T304 (TS 38.331 5.3.5.8.3) and needs this context,
+   * which is also the one of the source cell */
+  UE->xid_deadline_ms[params.transaction_id] = 0;
   byte_array_t buffer = rrc_gNB_encode_RRCReconfiguration(UE, params);
   free_RRCReconfiguration_params(params);
   if (!buffer.len) {
@@ -591,7 +594,7 @@ static byte_array_t rrc_gNB_encode_HandoverCommand(gNB_RRC_UE_t *UE, gNB_RRC_INS
   when receiving reconfiguration with sync [...]. Similarly, for DRBs
   PDCP re-establishment is necessary with derivation of new UP keys */
   nr_rrc_reconfig_param_t params = get_RRCReconfiguration_params(rrc, UE, (1 << 1) | (1 << 2), true);
-  UE->xids[params.transaction_id] = RRC_DEDICATED_RECONF;
+  rrc_start_transaction(UE, params.transaction_id, RRC_DEDICATED_RECONF);
 
   params.security_config = sec;
   params.masterKeyUpdate = true;
