@@ -124,6 +124,9 @@ static void nr_demap_descramble(int nb_layer, int mod_order, uint32_t length, in
   nr_layer_demapping((uint8_t)nb_layer, (uint8_t)mod_order, (int)length, layers, llr_cw);
   if (scramble) {
     const uint32_t n = length * (uint32_t)nb_layer * (uint32_t)mod_order;
+#ifdef NR_COMP_RVV
+    rvv_descramble(llr_cw, scramble, n);
+#else
     uint32_t k = 0;
     for (; k + 16 <= n; k += 16) {
       simde__m256i v = simde_mm256_loadu_si256((const simde__m256i *)&llr_cw[k]);
@@ -132,6 +135,7 @@ static void nr_demap_descramble(int nb_layer, int mod_order, uint32_t length, in
     }
     for (; k < n; k++)
       llr_cw[k] = (int16_t)(llr_cw[k] * scramble[k]);
+#endif
   }
 }
 

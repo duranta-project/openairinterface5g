@@ -136,10 +136,13 @@ static void nr_mrc_1layer_rvv(uint32_t n,
   }
 }
 
-static inline void rvv_descramble(int16_t *llr, const int16_t *s, uint32_t n)
+// llr *= s, s = +-1 (low 16 bits of the products, as mullo_epi16)
+static inline void rvv_descramble(int16_t *llr, const int16_t *s, size_t n)
 {
-  for (uint32_t k = 0; k < n; k++)
-    llr[k] = (int16_t)(llr[k] * s[k]);
+  for (size_t k = 0, vl; k < n; k += vl) {
+    vl = __riscv_vsetvl_e16m4(n - k);
+    __riscv_vse16_v_i16m4(&llr[k], __riscv_vmul_vv_i16m4(__riscv_vle16_v_i16m4(&llr[k], vl), __riscv_vle16_v_i16m4(&s[k], vl), vl), vl);
+  }
 }
 
 enum { RVV_TILE = 256 }; // REs, a multiple of the 64 lanes of VLEN 1024
