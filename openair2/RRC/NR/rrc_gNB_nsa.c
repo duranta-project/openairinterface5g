@@ -90,7 +90,7 @@ static int cg_config_info_from_ue_cap_file(uint32_t maxlen, uint8_t buf[maxlen])
     char UE_NR_Capability_xer[65536];
     size_t size = fread(UE_NR_Capability_xer, 1, sizeof UE_NR_Capability_xer, f);
     fclose(f);
-    AssertFatal(size > 0 && size < maxlen,
+    AssertFatal(size > 0 && size < sizeof(UE_NR_Capability_xer),
                 "UE Capabilities XER file %s could not be read (read %ld bytes)\n",
                 uecap_file,
                 size);
