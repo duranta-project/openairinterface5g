@@ -7,6 +7,7 @@
 
 #include "NR_UE-NR-Capability.h"
 #include "NR_FrequencyInfoDL.h"
+#include "NR_FeatureSets.h"
 
 typedef struct {
   int dl_feature_set_percc_id;
@@ -25,4 +26,5 @@ NR_feature_set_ids_t get_feature_set_ids(const NR_UE_NR_Capability_t *cap, int b
 NR_feature_set_ids_t feature_set_ids_handler(const NR_UE_NR_Capability_t *cap,
                                              const NR_FrequencyInfoDL_t *frequencyInfoDL,
                                              nr_rat_type_t type);
+void update_uecap_ul_layers(NR_FeatureSets_t *fs, int ul_layers);
 #endif

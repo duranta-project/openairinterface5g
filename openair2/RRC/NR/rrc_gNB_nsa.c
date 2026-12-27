@@ -34,6 +34,7 @@
 #include "LAYER2/nr_pdcp/nr_pdcp_oai_api.h"
 #include "nr_rrc_defs.h"
 #include "openair2/F1AP/f1ap_ids.h"
+#include "openair2/LAYER2/NR_MAC_COMMON/ue_capability_handler.h"
 #include "openair2/LAYER2/NR_MAC_gNB/mac_proto.h"
 #include "openair2/LAYER2/nr_rlc/nr_rlc_oai_api.h"
 #include "openair3/SECU/key_nas_deriver.h"
@@ -97,6 +98,9 @@ static int cg_config_info_from_ue_cap_file(uint32_t maxlen, uint8_t buf[maxlen])
     NR_UE_NR_Capability_t *cap = calloc_or_fail(1, sizeof(*cap));
     asn_dec_rval_t dec_rval = xer_decode(0, &asn_DEF_NR_UE_NR_Capability, (void *)&cap, UE_NR_Capability_xer, size);
     DevAssert(dec_rval.code == RC_OK);
+    /* -L: the UE has to support at least the number of UL layers we want to use */
+    if (target_ul_Nl > 1)
+      update_uecap_ul_layers(cap->featureSets, target_ul_Nl);
     //xer_fprint(stdout, &asn_DEF_NR_UE_NR_Capability, cap);
 
     uint8_t *buf = NULL;

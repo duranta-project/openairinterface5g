@@ -4,6 +4,7 @@
 
 #include "common/utils/LOG/log.h"
 #include "common/config/config_userapi.h"
+#include "openair2/LAYER2/NR_MAC_COMMON/ue_capability_handler.h"
 #include "rrc_defs.h"
 #include "rrc_proto.h"
 #include "uecap_config.h"
@@ -272,35 +273,6 @@ static void set_received_filters(NR_UE_NR_Capability_t *cap, const OCTET_STRING_
   OCTET_STRING_fromBuf(v1560->receivedFilters, (const char *)ue_CapEnquiryExt->buf, ue_CapEnquiryExt->size);
 }
 
-/* Same encoding for MIMO-LayersUL (oneLayer, twoLayers, fourLayers)
- * and maxNumberSRS-Ports-PerResource (n1, n2, n4): 1 -> 0, 2 -> 1, 4 -> 2 */
-static int get_asn_value_from_ul_layers(int ul_layers)
-{
-  return ul_layers / 2;
-}
-
-static void update_mimo_from_config(NR_FeatureSets_t *fs, const nr_uecap_config_t *cfg)
-{
-  if (fs && fs->featureSetsUplink) {
-    for (int i = 0; i < fs->featureSetsUplink->list.count; i++) {
-      NR_FeatureSetUplink_t *fsu = fs->featureSetsUplink->list.array[i];
-      if (fsu->supportedSRS_Resources) {
-
-        fsu->supportedSRS_Resources->maxNumberSRS_Ports_PerResource = get_asn_value_from_ul_layers(cfg->ul_layers);
-      }
-    }
-  }
-  if (fs && fs->featureSetsUplinkPerCC) {
-    for (int i = 0; i < fs->featureSetsUplinkPerCC->list.count; i++) {
-      NR_FeatureSetUplinkPerCC_t *fsucc = fs->featureSetsUplinkPerCC->list.array[i];
-      if (fsucc->maxNumberMIMO_LayersNonCB_PUSCH)
-        *fsucc->maxNumberMIMO_LayersNonCB_PUSCH = get_asn_value_from_ul_layers(cfg->ul_layers);
-      if (fsucc->mimo_CB_PUSCH && fsucc->mimo_CB_PUSCH->maxNumberMIMO_LayersCB_PUSCH)
-        *fsucc->mimo_CB_PUSCH->maxNumberMIMO_LayersCB_PUSCH = get_asn_value_from_ul_layers(cfg->ul_layers);
-    }
-  }
-}
-
 /*
  * Make UECap->UE_NR_Capability consistent with the UE configuration and the received enquiry filters.
  *  - no container (no capability file): a minimal one is created.
@@ -353,7 +325,7 @@ void nr_rrc_ue_update_capability(OAI_NR_UECapability_t *UECap,
     }
   }
   update_feature_sets(cap, scs, is_fr2, dl_mhz, ul_mhz);
-  update_mimo_from_config(cap->featureSets, cfg);
+  update_uecap_ul_layers(cap->featureSets, cfg->ul_layers);
   set_applied_filter(rf, filter);
   set_received_filters(cap, ue_CapEnquiryExt);
 }
