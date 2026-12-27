@@ -135,6 +135,7 @@ add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test19 "4x4 MIMO, 4 Layers 16 QAM TD
 add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test20 "4x4 MIMO, 4 Layers 64 QAM TDL-A" nr_dlsim -P -n100 -t90 -e18 -s32 -S32.1 -gA,l -x4 -y4 -z4)
 add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test21 "4x4 MIMO, 4 Layers 256 QAM" nr_dlsim -P -n100 -t90 -q1 -e20 -s34 -S34.1 -x4 -y4 -z4)
 add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test22 "4x4 MIMO, 4 Layers 16 QAM TDL-A, MMSE receiver" nr_dlsim -P -n100 -t80 -e10 -s30 -S30.1 -gA,l -x4 -y4 -z4 -E mmse)
+add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test24 "4x4 MIMO, 3 Layers 16 QAM TDL-A, high input level" nr_dlsim -P -n100 -t85 -e11 -s13 -S13.1 -gA,l -x3 -y4 -z4 -Q24)
 add_physim_test(physim.5g.nr_dlsim.mcs.mimo.test23 "4x4 MIMO, 4 Layers 64 QAM TDL-A, ML receiver" nr_dlsim -P -n100 -t90 -e19 -s32 -S32.1 -gA,l -x4 -y4 -z4 -E ml)
 add_physim_test(physim.5g.nr_dlsim.dmrs.ptrs.csirs.test1 "3 PTRS, 8 Interpolated Symbols" nr_dlsim -P -n300 -s5 -T 2 2 2)
 add_physim_test(physim.5g.nr_dlsim.dmrs.ptrs.csirs.test2 "6 PTRS, 5 Interpolated Symbols" nr_dlsim -P -n300 -s5 -T 2 1 2)
