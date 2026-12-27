@@ -71,6 +71,9 @@ ue_low_phy_device_stats_t ue_low_phy_device_stats(ue_low_phy_device_t *dev);
 
 /// Answers client sync requests with a PSS/SSS/PBCH search (sync.c): over
 /// the GSCNs of nr_band within the carrier if nr_band > 0, else at ssb_first_sc only.
-void ue_low_phy_device_enable_cell_search(ue_low_phy_device_t *dev, int nr_band, int ssb_first_sc);
+void ue_low_phy_device_enable_cell_search(ue_low_phy_device_t *dev,
+                                          int nr_band,
+                                          int ssb_first_sc,
+                                          int (*mib_sfn_msb)(const uint8_t *, size_t, bool *));
 
 #endif

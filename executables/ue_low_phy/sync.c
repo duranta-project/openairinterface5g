@@ -9,6 +9,7 @@
  * the SFN carried by the MIB.
  */
 
+#include "common/utils/bits.h"
 #include <string.h>
 #include <time.h>
 #include "device.h"
@@ -22,6 +23,7 @@
 typedef struct {
   int nr_band;
   int ssb_first_sc;
+  int (*mib_sfn_msb)(const uint8_t *, size_t, bool *);
 } cell_search_ctx_t;
 
 static uint64_t elapsed_ms(const struct timespec *start)
@@ -29,18 +31,6 @@ static uint64_t elapsed_ms(const struct timespec *start)
   struct timespec now;
   clock_gettime(CLOCK_MONOTONIC, &now);
   return (now.tv_sec - start->tv_sec) * 1000 + (now.tv_nsec - start->tv_nsec) / 1000000;
-}
-
-// SFN of the frame carrying the SSB: 6 MSBs from the MIB (after the BCCH-BCH
-// message-type bit), 4 LSBs from the PBCH payload's extra bits, bit-reversed
-// exactly as nr_ue_decode_mib() reads them.
-static int mib_sfn(const fapiPbch_t *pbch)
-{
-  const int msb = (pbch->decoded_output[0] >> 1) & 0x3f;
-  int lsb = 0;
-  for (int i = 0; i < 4; i++)
-    lsb |= ((pbch->xtra_byte >> i) & 1) << (3 - i);
-  return (msb << 4) | lsb;
 }
 
 static int cell_search(ue_low_phy_device_t *dev, void *ctx_v, int expected_pci, uint32_t timeout_ms)
@@ -116,6 +106,7 @@ static int cell_search(ue_low_phy_device_t *dev, void *ctx_v, int expected_pci, 
     fapiPbch_t pbch = {0};
     int half_frame_bit = 0, ssb_index = 0, symbol_offset = 0, ssb_start_subcarrier = 0;
     bool found = false;
+    int msb = -1;
     for (int g = 0; g < num_gscn && !found; g++) {
       ssb_start_subcarrier = gscn_list[g].ssbFirstSC;
       for (int nid2 = 0; nid2 < 3; nid2++)
@@ -144,6 +135,12 @@ static int cell_search(ue_low_phy_device_t *dev, void *ctx_v, int expected_pci, 
                                   &symbol_offset,
                                   &pbch,
                                   rxdataF_4sym);
+        if (found) {
+          // A barred cell would be cached and replayed on every client retry.
+          bool barred;
+          msb = ctx->mib_sfn_msb(pbch.decoded_output, sizeof(pbch.decoded_output), &barred);
+          found = msb >= 0 && !barred;
+        }
       }
     }
     if (!found)
@@ -156,7 +153,7 @@ static int cell_search(ue_low_phy_device_t *dev, void *ctx_v, int expected_pci, 
     const int64_t pss_in_frame = (int64_t)n_symb_prefix0 * (fft_size + fp->nb_prefix_samples0)
                                  + (int64_t)(symbol_offset - n_symb_prefix0) * (fft_size + fp->nb_prefix_samples);
     const int64_t frame_ts = pss_ts - pss_in_frame;
-    const int sfn = mib_sfn(&pbch);
+    const int sfn = (msb << 4) | reverse_bits(pbch.xtra_byte, 4);
 
     ue_low_phy_cell_t cell = {
         .pci = sp.sss_res.nid_cell,
@@ -187,10 +184,14 @@ static int cell_search(ue_low_phy_device_t *dev, void *ctx_v, int expected_pci, 
   return rc;
 }
 
-void ue_low_phy_device_enable_cell_search(ue_low_phy_device_t *dev, int nr_band, int ssb_first_sc)
+void ue_low_phy_device_enable_cell_search(ue_low_phy_device_t *dev,
+                                          int nr_band,
+                                          int ssb_first_sc,
+                                          int (*mib_sfn_msb)(const uint8_t *, size_t, bool *))
 {
   static cell_search_ctx_t ctx;
   ctx.nr_band = nr_band;
   ctx.ssb_first_sc = ssb_first_sc;
+  ctx.mib_sfn_msb = mib_sfn_msb;
   ue_low_phy_device_set_anchor_service(dev, cell_search, &ctx);
 }

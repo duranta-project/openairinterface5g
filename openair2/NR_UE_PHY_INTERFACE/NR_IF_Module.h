@@ -44,6 +44,7 @@ typedef struct {
     fapi_nr_rx_indication_t *rx_ind;
     /// ssb_index, if ssb is not present in current TTI, value set to -1
     int ssb_index;
+    bool initial_sync; ///< This PBCH was received during cell search.
     /// dci reception indication structure
     fapi_nr_dci_indication_t *dci_ind;
 

@@ -79,6 +79,9 @@ void nr_rrc_ue_decode_NR_SBCCH_SL_BCH_Message(NR_UE_RRC_INST_t *rrc,
                                               const sdu_size_t pdu_len,
                                               const uint16_t rx_slss_id);
 
+// Return the six SFN bits in the MIB, or -1 if BCCH-BCH does not contain a MIB.
+int nr_rrc_mib_sfn_msb(const uint8_t *buf, size_t len, bool *barred);
+
 void nr_rrc_set_mac_queue(instance_t instance, notifiedFIFO_t *mac_input_nf);
 /** @}*/
 #endif

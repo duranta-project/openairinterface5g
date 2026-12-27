@@ -110,7 +110,8 @@ static int handle_bcch_bch(NR_UE_MAC_INST_t *mac,
                            uint32_t ssb_length,
                            uint16_t ssb_start_subcarrier,
                            long ssb_arfcn,
-                           uint16_t cell_id)
+                           uint16_t cell_id,
+                           bool initial_sync)
 {
   mac->mib_ssb = ssb_index_mod8;
   mac->physCellId = cell_id;
@@ -126,7 +127,7 @@ static int handle_bcch_bch(NR_UE_MAC_INST_t *mac,
   else
     mac->frequency_range = FR1;
   //  fixed 3 bytes MIB PDU
-  nr_mac_rrc_data_ind_ue(mac->ue_id, gNB_index, 0, 0, 0, cell_id, ssb_arfcn, NR_BCCH_BCH, (uint8_t *) pduP, 3);
+  nr_mac_rrc_data_ind_ue(mac->ue_id, gNB_index, 0, 0, 0, cell_id, ssb_arfcn, NR_BCCH_BCH, pduP, 3, initial_sync);
   return 0;
 }
 
@@ -321,7 +322,9 @@ static uint32_t nr_ue_dl_processing(NR_UE_MAC_INST_t *mac, nr_downlink_indicatio
                                          rx_indication_body.ssb_pdu.ssb_length,
                                          rx_indication_body.ssb_pdu.ssb_start_subcarrier,
                                          rx_indication_body.ssb_pdu.arfcn,
-                                         rx_indication_body.ssb_pdu.cell_id)) << FAPI_NR_RX_PDU_TYPE_SSB;
+                                         rx_indication_body.ssb_pdu.cell_id,
+                                         dl_info->initial_sync))
+                        << FAPI_NR_RX_PDU_TYPE_SSB;
           }
           break;
         case FAPI_NR_RX_PDU_TYPE_SIB:
@@ -460,7 +463,7 @@ static void handle_sl_bch(int ue_id,
   sl_mac->decoded_DFN = frame;
   sl_mac->decoded_slot = slot;
 
-  nr_mac_rrc_data_ind_ue(ue_id, 0, hfn_rx, frame_rx, slot_rx, rx_slss_id, 0, NR_SBCCH_SL_BCH, (uint8_t *)sl_mib, len);
+  nr_mac_rrc_data_ind_ue(ue_id, 0, hfn_rx, frame_rx, slot_rx, rx_slss_id, 0, NR_SBCCH_SL_BCH, (uint8_t *)sl_mib, len, false);
 
   return;
 }

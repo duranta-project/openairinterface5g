@@ -224,7 +224,7 @@ static void UE_synch(void *arg) {
     fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
     ret = sl_nr_slss_search(UE, &syncD->proc, SL_NR_SSB_REPETITION_IN_FRAMES, syncD->input_sz, syncD->input);
   } else {
-    ret = nr_initial_sync(&syncD->proc, UE, syncD->input_sz, syncD->input, syncD->gscnInfo, syncD->numGscn);
+    ret = nr_initial_sync(&syncD->proc, UE, syncD->input_sz, syncD->input, syncD->gscnInfo, syncD->numGscn, nr_rrc_mib_sfn_msb);
   }
 
   if (ret.cell_detected) {
@@ -596,6 +596,23 @@ static int handle_sync_req_from_mac(PHY_VARS_NR_UE *UE, Actor_t *dl_actors, Acto
     return 0;
   }
   return 1;
+}
+
+// Process queued messages in order. Only the reply to this cell search
+// can complete it, even if an earlier MIB carries the same frame bits.
+int nr_ue_wait_for_mib(PHY_VARS_NR_UE *UE)
+{
+  NR_UE_MAC_INST_t *mac = get_mac_inst(UE->Mod_id);
+  while (true) {
+    notifiedFIFO_elt_t *elt = pullNotifiedFIFO(&mac->input_nf);
+    AssertFatal(elt, "FIFO error waiting for MIB (UE %d)\n", UE->Mod_id);
+    nr_mac_rrc_message_t *msg = NotifiedFifoData(elt);
+    const bool initial_mib = msg->payload_type == NR_MAC_RRC_CONFIG_MIB && msg->payload.config_mib.initial_sync;
+    process_msg_rcc_to_mac(msg, UE->Mod_id);
+    delNotifiedFIFO_elt(elt);
+    if (initial_mib)
+      return mac->mib_frame;
+  }
 }
 
 /** @brief Process what RRC thread sent to MAC */
@@ -975,7 +992,6 @@ void *UE_thread(void *arg)
   int duration_rx_to_tx = get_nrUE_params()->ue_capability_rx2tx;
   int timing_advance = UE->timing_advance + UE->timing_advance_ntn;
   UE->N_TA_offset = determine_N_TA_offset(UE);
-  NR_UE_MAC_INST_t *mac = get_mac_inst(UE->Mod_id);
 
   bool syncRunning = false;
   const int nb_slot_frame = fp->slots_per_frame;
@@ -1021,20 +1037,8 @@ void *UE_thread(void *arg)
           out_of_sync_rrc_tick_seeded = false;
           if (UE->sl_mode == SL_MODE2_SUPPORTED)
             decoded_frame_rx = UE->SL_UE_PHY_PARAMS.sync_params.DFN;
-          else {
-            // Wait for RRC to send the decoded MIB with the frame number. Messages
-            // RRC queued during the search come first: process them in order.
-            bool mib_received = false;
-            while (!mib_received) {
-              notifiedFIFO_elt_t *elt = pullNotifiedFIFO(&mac->input_nf);
-              AssertFatal(elt != NULL, "fifo error while waiting for MIB");
-              nr_mac_rrc_message_t *msg = NotifiedFifoData(elt);
-              mib_received = msg->payload_type == NR_MAC_RRC_CONFIG_MIB;
-              process_msg_rcc_to_mac(msg, UE->Mod_id);
-              delNotifiedFIFO_elt(elt);
-            }
-            decoded_frame_rx = mac->mib_frame;
-          }
+          else
+            decoded_frame_rx = nr_ue_wait_for_mib(UE);
           int decoded_frame_offset = 0;
           if (UE->sl_mode == SL_MODE2_SUPPORTED) {
             const int samples_per_frame = UE->SL_UE_PHY_PARAMS.sl_frame_params.samples_per_frame;
