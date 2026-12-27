@@ -271,14 +271,9 @@ void nr_ue_decode_BCCH_DL_SCH(NR_UE_MAC_INST_t *mac,
 {
   if(ack_nack) {
     LOG_D(NR_MAC, "Decoding NR-BCCH-DL-SCH-Message (SIB1 or SI)\n");
-    nr_mac_rrc_data_ind_ue(mac->ue_id, gNB_index, hfn, frame, slot, mac->physCellId, 0, NR_BCCH_DL_SCH, (uint8_t *) pduP, pdu_len);
-    if (mac->get_sib1)
-      mac->get_sib1 = false;
-    for (int i = 0; i < MAX_SI_GROUPS; i++) {
-      if (mac->get_otherSI[i])
-        mac->get_otherSI[i] = false;
-    }
-    mac->si_SchedInfo.si_window_start = -1;
+    // RRC updates the remaining SI requests after decoding the SIBs in this message.
+    mac->requested_si &= ~NR_SCHED_SIB1;
+    nr_mac_rrc_data_ind_ue(mac->ue_id, gNB_index, hfn, frame, slot, mac->physCellId, 0, NR_BCCH_DL_SCH, (uint8_t *)pduP, pdu_len);
     T(T_NRUE_MAC_DL_PDU_WITH_DATA,
       T_INT(SI_RNTI),
       T_INT(-1 /* frame, unavailable here */),
@@ -287,7 +282,7 @@ void nr_ue_decode_BCCH_DL_SCH(NR_UE_MAC_INST_t *mac,
       T_BUFFER(pduP, pdu_len));
   }
   else {
-    LOG_E(NR_MAC, "Got NACK on NR-BCCH-DL-SCH-Message (%s)\n", mac->get_sib1 ? "SIB1" : "other SI");
+    LOG_E(NR_MAC, "Got NACK on NR-BCCH-DL-SCH-Message (%s)\n", (mac->requested_si & NR_SCHED_SIB1) ? "SIB1" : "other SI");
     nr_mac_rrc_data_ind_ue(mac->ue_id, gNB_index, hfn, frame, slot, mac->physCellId, 0, NR_BCCH_DL_SCH, NULL, 0);
   }
 }
@@ -940,9 +935,10 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
   dlsch_pdu->pduBitmap = 0;
   NR_UE_DL_BWP_t *current_DL_BWP = mac->current_DL_BWP;
   nr_rnti_type_t rnti_type = get_rnti_type(mac, dci_ind->rnti);
+  const bool get_sib1 = mac->requested_si & NR_SCHED_SIB1;
   /* Dedicated PDSCH-Config does not apply to P-RNTI PCCH or SIB1 acquisition: use common defaults. */
   NR_PDSCH_Config_t *pdsch_config =
-      (rnti_type == TYPE_P_RNTI_ || !current_DL_BWP || mac->get_sib1) ? NULL : current_DL_BWP->pdsch_Config;
+      (rnti_type == TYPE_P_RNTI_ || !current_DL_BWP || get_sib1) ? NULL : current_DL_BWP->pdsch_Config;
   if (dci_ind->ss_type == NR_SearchSpace__searchSpaceType_PR_common) {
     dlsch_pdu->BWPSize =
         mac->type0_PDCCH_CSS_config.num_rbs ? mac->type0_PDCCH_CSS_config.num_rbs : mac->sc_info.initial_dl_BWPSize;
@@ -1022,12 +1018,11 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
     return -1;
   }
 
-  dlsch_pdu->refPoint = mac->get_sib1 ? 1 : 0;
+  dlsch_pdu->refPoint = get_sib1 ? 1 : 0;
 
   /* TIME_DOM_RESOURCE_ASSIGNMENT */
   int dmrs_typeA_pos = mac->dmrs_TypeA_Position;
   const int coreset_type = dci_ind->coreset_type == NFAPI_NR_CSET_CONFIG_PDCCH_CONFIG; // 0 for coreset0, 1 otherwise;
-
 
   NR_tda_info_t tda_info = get_dl_tda_info(current_DL_BWP,
                                            dci_ind->ss_type,
@@ -1036,7 +1031,7 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
                                            mux_pattern,
                                            rnti_type,
                                            coreset_type,
-                                           mac->get_sib1);
+                                           get_sib1);
   if (!tda_info.valid_tda)
     return -1;
 
@@ -3920,11 +3915,9 @@ static nr_dci_format_t nr_extract_dci_00_10(NR_UE_MAC_INST_t *mac,
       if (n_RB == 0)
         return NR_DCI_NONE;
       uint8_t sys_info = extract_10_si_rnti(dci_pdu_rel15, dci_pdu, pos, n_RB);
-      // sys info = 0 for SIB1 and 1 for other SIB
-      if (mac->get_sib1 == 0 && sys_info == 0)
-        return NR_DCI_NONE;
-      // received DCI for other SI while still waiting to receive SIB1
-      if (mac->get_sib1 != 0 && sys_info == 1)
+      // The SI indicator is 0 for SIB1 and 1 for other SI.
+      const bool get_sib1 = mac->requested_si & NR_SCHED_SIB1;
+      if (get_sib1 != (sys_info == 0))
         return NR_DCI_NONE;
       break;
     case TYPE_C_RNTI_ :

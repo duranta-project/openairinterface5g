@@ -1232,18 +1232,16 @@ static bool is_cset0_present(frequency_range_t const fr, uint8_t const kssb)
   return (fr == FR1) ? (kssb < 24) : (kssb < 12);
 }
 
-void nr_rrc_mac_sched_sib(module_id_t module_id, int sched_sib)
+void nr_rrc_mac_sched_sib(module_id_t module_id, uint32_t si_mask)
 {
   NR_UE_MAC_INST_t *mac = get_mac_inst(module_id);
-  if (sched_sib == 1) {
-    bool const is_c0 = is_cset0_present(mac->frequency_range, mac->ssb_subcarrier_offset);
-    mac->get_sib1 = is_c0;
-    AssertFatal(is_c0, "RRC scheduling SIB1 reception but MIB indicates no SIB1 present in current cell\n");
-  } else if (sched_sib > 1)
-    mac->get_otherSI[sched_sib - 2] = true;
-
-  if (mac->state == UE_NOT_SYNC && mac->get_sib1)
-    mac->state = UE_RECEIVING_SIB;
+  mac->requested_si = si_mask;
+  if (si_mask & NR_SCHED_SIB1) {
+    AssertFatal(is_cset0_present(mac->frequency_range, mac->ssb_subcarrier_offset),
+                "RRC scheduling SIB1 reception but MIB indicates no SIB1 present in current cell\n");
+    if (mac->state == UE_NOT_SYNC)
+      mac->state = UE_RECEIVING_SIB;
+  }
 }
 
 void nr_rrc_mac_config_req_mib(module_id_t module_id, int cc_idP, NR_MIB_t *mib, bool barred)
@@ -2105,9 +2103,11 @@ static void configure_si_schedulingInfo(NR_UE_MAC_INST_t *mac,
                                         NR_SI_SchedulingInfo_t *si_SchedulingInfo,
                                         NR_SI_SchedulingInfo_v1700_t *si_SchedulingInfo_v1700)
 {
+  // A new SIB1 can assign different SI messages to the same indices.
+  mac->requested_si = 0;
   asn_sequence_empty(&mac->si_SchedInfo.si_SchedInfo_list);
+  mac->si_SchedInfo.si_WindowLength = si_SchedulingInfo ? si_SchedulingInfo->si_WindowLength : 0;
   if (si_SchedulingInfo) {
-    mac->si_SchedInfo.si_WindowLength = si_SchedulingInfo->si_WindowLength;
     for (int i = 0; i < si_SchedulingInfo->schedulingInfoList.list.count; i++) {
       si_schedinfo_config_t *config = calloc_or_fail(1, sizeof(*config));
       config->type = NR_SI_INFO;
