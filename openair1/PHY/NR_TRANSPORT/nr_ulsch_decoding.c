@@ -88,6 +88,16 @@ NR_gNB_ULSCH_t new_gNB_ulsch(uint8_t max_ldpc_iterations, uint16_t N_RB_UL)
   return (ulsch);
 }
 
+/* Shift of the LLRs into the int8 LDPC decoder input. The QPSK / 16QAM LLRs of the ML receiver grow with the input level and
+ * saturate unshifted, mostly at low 16QAM MCS with 3 layers. One bit less than on the PDSCH for QPSK above 2 layers: the
+ * second bit loses precision at a low input level (ulsim -K, TDL-A). */
+static int ulsch_llr8_shift(const NR_gNB_PUSCH *pusch, int mod_order, int nb_layers)
+{
+  if (pusch->near_ml_llrs && mod_order <= 4)
+    return mod_order == 4 ? 2 : 1;
+  return nr_llr8_shift(mod_order, nb_layers);
+}
+
 int nr_ulsch_decoding(PHY_VARS_gNB *phy_vars_gNB,
                       NR_DL_FRAME_PARMS *frame_parms,
                       uint32_t frame,
@@ -141,7 +151,7 @@ int nr_ulsch_decoding(PHY_VARS_gNB *phy_vars_gNB,
     TB_parameters->Qm = pusch_pdu->qam_mod_order;
     TB_parameters->mcs = pusch_pdu->mcs_index;
     TB_parameters->nb_layers = pusch_pdu->nrOfLayers;
-    TB_parameters->llr_shift = nr_llr8_shift(TB_parameters->Qm, TB_parameters->nb_layers);
+    TB_parameters->llr_shift = ulsch_llr8_shift(pusch, TB_parameters->Qm, TB_parameters->nb_layers);
     // ------------------------------------------------------------------
 
     TB_parameters->processedSegments = &harq_process->processedSegments;

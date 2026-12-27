@@ -278,6 +278,7 @@ add_physim_test(physim.5g.nr_ulsim.mimo.test15 "MCS 9 106 PRBs MIMO 4 layers QPS
 add_physim_test(physim.5g.nr_ulsim.mimo.test16 "MCS 12 106 PRBs MIMO 4 layers 16QAM TDL-A" nr_ulsim -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -m12 -s20 -S20 -gA,l -W4 -y4 -z4)
 add_physim_test(physim.5g.nr_ulsim.mimo.test17 "MCS 18 106 PRBs MIMO 4 layers 64QAM TDL-A" nr_ulsim -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -m18 -s32 -S32 -gA,l -W4 -y4 -z4)
 add_physim_test(physim.5g.nr_ulsim.mimo.test18 "MCS 12 106 PRBs MIMO 4 layers 16QAM TDL-A, MMSE receiver" nr_ulsim -P -n100 -t90 -R106 -r106 -U 1,1,1,2 -m12 -s20 -S20 -gA,l -W4 -y4 -z4 -D mmse)
+add_physim_test(physim.5g.nr_ulsim.mimo.test19 "MCS 11 106 PRBs MIMO 3 layers 16QAM TDL-A, high input level" nr_ulsim -P -n100 -t85 -R106 -r106 -U 1,1,1,2 -m11 -s9 -S9 -gA,l -W3 -y4 -z4 -K12)
 add_physim_test(physim.5g.nr_ulsim.uci-pusch.test1 "MCS 9 106 PRBs 1 HARQ BIT" nr_ulsim -P -n300 -m9 -r106 -s10 -o 1,0,0)
 add_physim_test(physim.5g.nr_ulsim.uci-pusch.test2 "MCS 16 51 PRBs 3 HARQ BITS" nr_ulsim -P -n300 -m16 -r51 -s15 -o 3,0,0)
 add_physim_test(physim.5g.nr_ulsim.uci-pusch.test3 "MCS 27 106 PRBs 7 CSI BITS" nr_ulsim -P -n300 -m27 -r106 -s25 -o 0,7,0)

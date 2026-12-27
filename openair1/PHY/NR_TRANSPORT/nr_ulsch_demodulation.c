@@ -1189,6 +1189,12 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
     group_mixed_qam |= rel15_ul_group[u]->qam_mod_order != rel15_ul_ref->qam_mod_order;
   }
 
+  const nr_mimo_rx_t mimo_rx =
+      group_mixed_qam ? NR_MIMO_RX_MMSE
+                      : nr_mimo_rx_resolve(gNB->pusch_mimo_rx, rel15_ul_ref->qam_mod_order, num_sp_streams, total_layers);
+  for (int u = 0; u < group_size; u++)
+    pusch_vars_group[u]->near_ml_llrs = total_layers >= 2 && mimo_rx != NR_MIMO_RX_MMSE;
+
   LOG_D(PHY,
         "%4u.%u MU-MIMO joint RX: %d UEs, %d total layers, rb_start=%u rb_size=%u max qam=%u\n",
         frame,
@@ -1432,9 +1438,6 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
     // 2-layer MU-MIMO groups received with L = 1 (also UEs with different modulation orders, at the larger order) need
     // -3 instead: nr_ulsim_mu_mimo, 2 UEs x 1 layer, 2 RX, 106 PRB, 20 dB, MCS 9/9 (L = 1 forced), 4/16, 9/20,
     // 16/4, offsets +1 / -1 / -3 / -5: only -3 decodes (raw bit errors 27-32%, 42-66% otherwise).
-    const nr_mimo_rx_t mimo_rx =
-        group_mixed_qam ? NR_MIMO_RX_MMSE
-                        : nr_mimo_rx_resolve(gNB->pusch_mimo_rx, rel15_ul_ref->qam_mod_order, num_sp_streams, total_layers);
     const bool mmse = mimo_rx == NR_MIMO_RX_MMSE;
     const int qam = mmse ? group_max_qam : rel15_ul_ref->qam_mod_order;
     const int off = mmse && group_size > 1 && total_layers == 2
