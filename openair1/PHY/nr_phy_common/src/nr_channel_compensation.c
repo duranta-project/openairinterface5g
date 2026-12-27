@@ -36,7 +36,11 @@ static inline simde__m256i nr_cpe_id_256(simde__m256i x)
 
 // ---- width-parameterized fused inner-RX kernels (AVX2 / SSE->NEON) ----
 // Same source instantiated per width from the .c.inc files; the public entries below dispatch.
-// aarch64 runs only w128 (SIMDe maps 256-bit to 2x128 NEON, slower than native 128).
+// aarch64 runs only w128 (SIMDe maps 256-bit to 2x128 NEON, slower than native 128), RISC-V V its own variant.
+#if defined(__riscv) && defined(__riscv_vector)
+#define NR_COMP_RVV
+#include "nr_inner_rx_rvv.c.inc"
+#else
 #if defined(SIMDE_ARM_NEON_A64V8_NATIVE) || defined(__aarch64__)
 #define NR_COMP_W128_ONLY
 #endif
@@ -52,8 +56,9 @@ static inline simde__m256i nr_cpe_id_256(simde__m256i x)
 #include "nr_inner_rx_1layer_simd.c.inc"
 #include "nr_inner_rx_2layer_simd.c.inc"
 #undef NRLB_W
+#endif
 
-#ifndef NR_COMP_W128_ONLY
+#if !defined(NR_COMP_W128_ONLY) && !defined(NR_COMP_RVV)
 // x86 width selection (cached): 1 = w128 (SSE->NEON regression path, OAI_COMP_W128), 0 = w256 (default).
 static int nr_comp_simd_width_mode(void)
 {
@@ -64,7 +69,9 @@ static int nr_comp_simd_width_mode(void)
 }
 #endif
 
-#ifdef NR_COMP_W128_ONLY
+#ifdef NR_COMP_RVV
+#define NR_COMP_DISPATCH(f, ...) f##_rvv(__VA_ARGS__)
+#elif defined(NR_COMP_W128_ONLY)
 #define NR_COMP_DISPATCH(f, ...) f##_w128(__VA_ARGS__)
 #else
 #define NR_COMP_DISPATCH(f, ...)        \
@@ -88,7 +95,9 @@ void nr_mrc_1layer(uint32_t buffer_length,
                    c16_t *magb,
                    c16_t *magc)
 {
-#ifdef NR_COMP_W128_ONLY
+#ifdef NR_COMP_RVV
+  const uint32_t n = buffer_length;
+#elif defined(NR_COMP_W128_ONLY)
   const uint32_t n = buffer_length / 4;
 #else
   const uint32_t n = buffer_length / (nr_comp_simd_width_mode() == 1 ? 4 : 8);
