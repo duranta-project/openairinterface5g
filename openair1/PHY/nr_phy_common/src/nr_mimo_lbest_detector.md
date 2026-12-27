@@ -130,10 +130,11 @@ linear MMSE at code rate 0.75 / 0.88:
 
 `nr_compute_deflated_llr` runs the stage and the 2-layer detector per target layer, in tiles of 128 REs. It is the
 3/4-layer receiver of the UE (PDSCH) and of the gNB (PUSCH and MU-MIMO groups), for all the receiver settings (`mmse` =
-L = 1); groups of UEs with different modulation orders are received with L = 1. `auto` takes `ml` for QPSK/16QAM, `lbest`
-for 64QAM and `mmse` for 256QAM. The output shift is the 2-layer one plus `nr_deflation_maxh_off`: the deflation removes
-energy from the target layer, and without the correction the LLRs of its weak layers round to zero. The channel
-compensation is skipped above 2 layers, unless the scope displays its output.
+L = 1); groups of UEs with different modulation orders are received with L = 1. `auto` takes `ml` for QPSK/16QAM and
+`lbest` for 64QAM and 256QAM. The 256QAM L-best always has the fp32 (or FP16) metric and the adaptive window here: with
+4 layers it then matches full ML, while the int16 3×3 window is no better than MMSE. The output shift is the 2-layer one
+plus `nr_deflation_maxh_off`: the deflation removes energy from the target layer, and without the correction the LLRs of
+its weak layers round to zero. The channel compensation is skipped above 2 layers, unless the scope displays its output.
 
 Determinant against angle selection: 0 to 0.13 dB better for 3 layers (0.18 dB worse at rate 0.88 with one layer 10 dB
 down), up to 0.7 dB better for 4 layers.
@@ -202,9 +203,8 @@ hard saturation there would be systematically wrong — this is what the **grade
 Selected per direction: UE `--pdsch-mimo-receiver` / `nr_dlsim -E`, gNB `pusch_mimo_receiver` /
 `nr_ulsim -D`, each `auto` (default), `mmse`, `ml` or `lbest`. `auto` resolves per PDSCH/PUSCH: `ml` for
 QPSK/16QAM (exact ML costs no more than MMSE there and gains up to 1 dB, more with 2 Rx), `mmse` for
-64/256QAM with ≥ 4 Rx (within ~0.4 dB of ML up to MCS 24 at a third of the L-best cost), `lbest` for
-64/256QAM with 2 Rx (1-4 dB over MMSE) and
-with 3 layers, and for 64QAM with 4 layers. Wired into
+2-layer 64/256QAM with ≥ 4 Rx (within ~0.4 dB of ML up to MCS 24 at a third of the L-best cost), `lbest` for
+64/256QAM with 2 Rx (1-4 dB over MMSE) or with 3 and 4 layers. Wired into
 **both** RX directions — UE RX (downlink PDSCH: `nr_dlsch_demodulation.c`, `phy_procedures_nr_ue.c`)
 and gNB RX (uplink PUSCH: `nr_ulsch_demodulation.c`) — via the shared kernels in `nr_compute_llr.c`.
 

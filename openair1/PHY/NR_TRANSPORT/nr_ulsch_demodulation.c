@@ -278,9 +278,10 @@ static void inner_rx(PHY_VARS_gNB *gNB,
   bool mixed_qam = false;
   for (int l = 1; l < nb_layer; l++)
     mixed_qam |= mod_orders[l] != qam;
-  const int lbest = mixed_qam
-                        ? NR_LBEST_L1
-                        : nr_mimo_rx_lbest(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, qam, nb_rx_ant, nb_layer), gNB->pusch_mimo_hires);
+  const int lbest =
+      mixed_qam
+          ? NR_LBEST_L1
+          : nr_mimo_rx_lbest(nr_mimo_rx_resolve(gNB->pusch_mimo_rx, qam, nb_rx_ant, nb_layer), gNB->pusch_mimo_hires, nb_layer);
   nr_inner_rx(nb_re_pusch,
               buffer_length,
               nb_rx_ant,

@@ -315,7 +315,7 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
   // Multi-layer detector of the L-best family (--pdsch-mimo-receiver; mmse = L = 1), as on the gNB. 3 and 4 layers are
   // deflated to 2 per target layer.
   const nr_mimo_rx_t mimo_rx = nr_mimo_rx_resolve(ue->pdsch_mimo_rx, dlsch->cw_info.qamModOrder, nbRx, nl);
-  const int lbest = nr_mimo_rx_lbest(mimo_rx, ue->pdsch_mimo_hires);
+  const int lbest = nr_mimo_rx_lbest(mimo_rx, ue->pdsch_mimo_hires, nl);
   const bool window = lbest == NR_LBEST_WINDOW || lbest == NR_LBEST_WINDOW_HIRES;
 
   // Reinterpret flat dl_ch_estimates_ext as [nl][nbRx][rx_size_symbol]
@@ -607,7 +607,7 @@ int nr_pdsch_irx_offload(PHY_VARS_NR_UE *ue,
                          ue->chest_time,
                          dlsch->rnti,
                          ptrs0);
-    const int lbest = nr_mimo_rx_lbest(mimo_rx, ue->pdsch_mimo_hires);
+    const int lbest = nr_mimo_rx_lbest(mimo_rx, ue->pdsch_mimo_hires, nl);
     log2_maxh = pdsch_log2_maxh(proc,
                                 dlsch,
                                 mimo_rx,

@@ -35,8 +35,12 @@ extern uint16_t ue_id_g;
 #define  CONFIG_HLP_DISABLE_BLIND_SEARCH   "Disable blind search for UE searches by neighboring cells\n"
 #define CONFIG_HLP_UE_START_SPACING \
   "Delay in ms between the first cell search of consecutive UE instances (--num-ues), to spread their random accesses\n"
-#define  CONFIG_HLP_PDSCH_MIMO_HIRES      "256QAM 2-layer L-best with the fp32 metric: ~0.2-0.6 dB better at 70% throughput (MCS 20-26), ~1.4 dB at MCS 27, for ~16% more detector cost\n"
-#define  CONFIG_HLP_PDSCH_MIMO_RX         "multi-layer PDSCH receiver: auto (default: ml for QPSK/16QAM, mmse for 64/256QAM with >= 4 Rx, lbest otherwise, with 3 layers and for 64QAM with 4), lbest (L-best), mmse (L-best at L = 1), ml (full ML); 3/4 layers are deflated to 2 per target layer\n"
+#define CONFIG_HLP_PDSCH_MIMO_HIRES                                                                                            \
+  "256QAM 2-layer L-best with the fp32 metric: ~0.2-0.6 dB better at 70% throughput (MCS 20-26), ~1.4 dB at MCS 27, for ~16% " \
+  "more detector cost (always on with 3 and 4 layers)\n"
+#define CONFIG_HLP_PDSCH_MIMO_RX                                                                                              \
+  "multi-layer PDSCH receiver: auto (default: ml for QPSK/16QAM, mmse for 2-layer 64/256QAM with >= 4 Rx, lbest otherwise), " \
+  "lbest (L-best), mmse (L-best at L = 1), ml (full ML); 3/4 layers are deflated to 2 per target layer\n"
 #define  CONFIG_HLP_RX2TX                  "Defines ue capability in slots to produce an UL feedback from its relative DL meassage (DCI->ULSCH or PDSCH->PUCCH)"
 #define  CONFIG_HLP_SL_SYNCSOURCEUE        "Sidelink UE acts as SYNC REF UE"
 
