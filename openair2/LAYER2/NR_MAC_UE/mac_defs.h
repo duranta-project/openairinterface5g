@@ -748,8 +748,11 @@ typedef struct {
   long si_WindowPosition;
 } si_schedinfo_config_t;
 
+// Request SIB1 alone or select SI messages by their order in schedulingInfoList, then schedulingInfoList2-r17.
+#define NR_SCHED_SIB1 1U
+#define NR_SCHED_OTHER_SI(i) (1U << ((i) + 1))
+
 typedef struct {
-  int si_window_start;
   int si_WindowLength;
   A_SEQUENCE_OF(si_schedinfo_config_t) si_SchedInfo_list;
 } si_schedInfo_t;
@@ -805,8 +808,7 @@ typedef struct NR_UE_MAC_INST_s {
   NR_UE_L2_STATE_t state;
   int servCellIndex;
   long physCellId;
-  bool get_sib1;
-  bool get_otherSI[MAX_SI_GROUPS];
+  uint32_t requested_si;
   NR_MIB_t *mib;
 
   si_schedInfo_t si_SchedInfo;

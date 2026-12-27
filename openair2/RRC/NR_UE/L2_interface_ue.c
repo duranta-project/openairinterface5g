@@ -149,7 +149,7 @@ void process_msg_rcc_to_mac(nr_mac_rrc_message_t *msg, int instance_id)
       nr_rrc_mac_start_ra(instance_id, msg->payload.start_ra.cause);
       break;
     case NR_MAC_RRC_SCHED_SIB:
-      nr_rrc_mac_sched_sib(instance_id, msg->payload.sched_sib.get_sib);
+      nr_rrc_mac_sched_sib(instance_id, msg->payload.sched_sib.si_mask);
       break;
     case NR_MAC_RRC_RESUME_RB:
       nr_rrc_mac_resume_rb(instance_id, msg->payload.resume_rb.is_srb, msg->payload.resume_rb.rb_id);
