@@ -138,7 +138,7 @@ static inline __attribute__((always_inline)) void deflate_block(int nl,
   NRLB_VF sum = DV_ADD(DV_ADD(m.p[0], m.p[1]), m.p[2]);
   if (nl == 4)
     sum = DV_ADD(sum, m.p[3]);
-  const NRLB_VF lame = DV_ADD(lambda, DV_MUL(sum, DV_SET1(NR_2LAYER_CSI_EPS / nl)));
+  const NRLB_VF lame = DV_ADD(lambda, DV_MUL(sum, DV_SET1(NR_DEFLATION_CSI_EPS / nl)));
   store_target(nl, 0, &m, lame, n1, out, re_out);
   store_target(nl, 1, &m, lame, n1, out, re_out);
   store_target(nl, 2, &m, lame, n1, out, re_out);

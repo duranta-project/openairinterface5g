@@ -164,7 +164,7 @@ double lambda_eff(const Mimo &m, uint32_t re)
   double s = 0;
   for (int l = 0; l < m.nl; l++)
     s += m.gd[l * m.nl + l][re].real();
-  return m.lambda + NR_2LAYER_CSI_EPS * s / m.nl;
+  return m.lambda + NR_DEFLATION_CSI_EPS * s / m.nl;
 }
 
 // eliminates layer c, with regularization lam, from the double-precision problem

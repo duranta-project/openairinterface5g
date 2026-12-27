@@ -594,7 +594,7 @@ static inline __attribute__((always_inline)) void nrh_deflate_block(int nl,
   hv sum = hv_add(hv_add(m.p[0], m.p[1]), m.p[2]);
   if (nl == 4)
     sum = hv_add(sum, m.p[3]);
-  const hv lame = hv_fma(hv_lam(lambda, &up), sum, hv_set1(NR_2LAYER_CSI_EPS / nl));
+  const hv lame = hv_fma(hv_lam(lambda, &up), sum, hv_set1(NR_DEFLATION_CSI_EPS / nl));
   nrh_store_target(nl, 0, &m, lame, &back, n1, out, re_out);
   nrh_store_target(nl, 1, &m, lame, &back, n1, out, re_out);
   nrh_store_target(nl, 2, &m, lame, &back, n1, out, re_out);

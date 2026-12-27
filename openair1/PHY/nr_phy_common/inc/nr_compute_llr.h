@@ -43,6 +43,10 @@ bool nr_lbest_f16_enabled(void);
 /// with lambda + eps * (P0 + P1) / 2 per RE: at high SNR this error, not the thermal noise, limits the linear
 /// estimate (TDL-A, 2 Rx, 64QAM MCS 27: +3-5 points of L-best throughput at 26-30 dB; neutral with 4 Rx).
 #define NR_2LAYER_CSI_EPS 0.003f
+/// The same for the layers projected out by the 3/4-layer deflation, relative to the mean layer power. What it leaves of
+/// them is noise for the 2-layer detector: with NR_2LAYER_CSI_EPS, 4-layer 256QAM has an error floor (nr_ulsim, MCS 20,
+/// 4 Rx, TDL-A: 30% BLER for ML).
+#define NR_DEFLATION_CSI_EPS 0.0003f
 /// 2-layer L-best adaptive window: an RE whose target-layer post-MMSE SINR, det / (lambda_eff (P1 + lambda_eff)) as
 /// in the seed, is below this (linear) searches the full target grid instead of the 3x3 window. On ill-conditioned
 /// 2x2 channels (2 Rx) the seed is too unreliable for the window and the bits it does not span fall back to the seed
