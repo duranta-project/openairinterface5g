@@ -648,6 +648,53 @@ uint32_t polar_decoder_int16(const int16_t *input,
                              uint16_t messageLength,
                              int aggregation_level)
 {
+  return polar_decoder_int16_rel(input, out, ones_flag, messageType, messageLength, aggregation_level, NULL);
+}
+
+/* Agreement between the decoded codeword and the LLRs, in the mother code domain (after rate recovery).
+ * Both are still in the decoder tree once SC decoding is done, so no re-encoding is needed: alpha of the root
+ * node holds the LLRs (> 0 for bit 0), beta of the root node the decoded codeword x = u G_N (-1 for bit 0,
+ * +1 for bit 1). Shortened positions (known bits, set to INT16_MAX) carry no information and are skipped,
+ * punctured positions are 0 and don't contribute. */
+static void polar_decoder_reliability(t_nrPolar_params *pp, polar_decoder_rel_t *rel)
+{
+  const int16_t *alpha = treeAlpha(pp->decoder.root);
+  const int8_t *beta = treeBeta(pp->decoder.root);
+  const simde__m256i ones = simde_mm256_set1_epi16(1);
+  const simde__m256i shortened = simde_mm256_set1_epi16(INT16_MAX);
+  simde__m256i vnum = simde_mm256_setzero_si256(), vden = simde_mm256_setzero_si256();
+  AssertFatal(pp->N % 16 == 0, "N = %d must be a multiple of 16\n", pp->N);
+  for (int i = 0; i < pp->N; i += 16) {
+    simde__m256i a = simde_mm256_loadu_si256((const simde__m256i *)(alpha + i));
+    a = simde_mm256_andnot_si256(simde_mm256_cmpeq_epi16(a, shortened), a);
+    const simde__m256i b = simde_mm256_cvtepi8_epi16(simde_mm_loadu_si128((const simde__m128i *)(beta + i)));
+    vnum = simde_mm256_add_epi32(vnum, simde_mm256_madd_epi16(simde_mm256_sign_epi16(a, b), ones));
+    vden = simde_mm256_add_epi32(vden, simde_mm256_madd_epi16(simde_mm256_abs_epi16(a), ones));
+  }
+  int32_t num[8], den[8];
+  simde_mm256_storeu_si256((simde__m256i *)num, vnum);
+  simde_mm256_storeu_si256((simde__m256i *)den, vden);
+  rel->num = rel->den = 0;
+  for (int k = 0; k < 8; k++) {
+    rel->num -= num[k]; // beta is -1 for bit 0, the opposite sign of a matching LLR
+    rel->den += den[k];
+  }
+  rel->n = min(pp->encoderLength, pp->N);
+  rel->valid = true;
+}
+
+/* Same as polar_decoder_int16(). If rel != NULL and the decoder returns rel->crc_ref (CRC match), also returns
+ * the agreement between the decoded codeword and the LLRs: num / den is ~1 for a genuine codeword at good SNR,
+ * and much lower for a random word passing the CRC by chance (the closest codeword to noise). One pass over
+ * N <= 512 values, nothing for the decodings failing the CRC. */
+uint32_t polar_decoder_int16_rel(const int16_t *input,
+                                 uint64_t *out,
+                                 uint8_t ones_flag,
+                                 int8_t messageType,
+                                 uint16_t messageLength,
+                                 int aggregation_level,
+                                 polar_decoder_rel_t *rel)
+{
   t_nrPolar_params *polarParams = nr_polar_params(messageType, messageLength, aggregation_level);
   const uint N = polarParams->N;
 #ifdef POLAR_CODING_DEBUG
@@ -816,6 +863,12 @@ uint32_t polar_decoder_int16(const int16_t *input,
 #endif
 
   out[0] = Ar;
+
+  if (rel) {
+    rel->valid = false;
+    if ((crc ^ rxcrc) == rel->crc_ref)
+      polar_decoder_reliability(polarParams, rel);
+  }
 
   polarReturn(polarParams);
   return crc ^ rxcrc;

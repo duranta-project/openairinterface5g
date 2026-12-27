@@ -10,6 +10,7 @@
 #define __openair_SCHED_H__
 
 #include "PHY/defs_nr_UE.h"
+#include "PHY/NR_UE_ESTIMATION/nr_estimation.h"
 #include "common/utils/bits.h"
 
 /*enum THREAD_INDEX { OPENAIR_THREAD_INDEX = 0,
@@ -109,7 +110,8 @@ void nr_pdcch_generate_llr(PHY_VARS_NR_UE *ue,
                            int max_symb,
                            c16_t rxdataF[ue->frame_parms.nb_antennas_rx][ue->frame_parms.ofdm_symbol_size],
                            c16_t pdcch_llr[phy_data->phy_pdcch_config.nb_search_space][num_monitoring_occ][max_symb * llr_size_symbol],
-			   int pscch_processing);
+                           int pscch_processing,
+                           nr_pdcch_dmrs_rb_stats_t *dmrs_stats);
 
 void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
                              int llr_size,
@@ -117,7 +119,9 @@ void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
                              PHY_VARS_NR_UE *ue,
                              nr_phy_data_t *phy_data,
                              c16_t llr[phy_data->phy_pdcch_config.nb_search_space][max_monOcc][llr_size],
-			     int sci_indication);
+                             int sci_indication,
+                             int max_symb,
+                             const nr_pdcch_dmrs_rb_stats_t *dmrs_stats);
 
 void nr_ue_csi_im_procedures(PHY_VARS_NR_UE *ue,
                              const c16_t rxdataF[][ue->frame_parms.samples_per_slot_wCP],
