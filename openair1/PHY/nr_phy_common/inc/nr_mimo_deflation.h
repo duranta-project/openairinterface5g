@@ -23,7 +23,11 @@ typedef struct {
 } nr_deflated_2layer_t;
 
 /// The outputs are written in whole vectors, of up to this many REs
+#ifdef __riscv
+#define NR_DEFLATION_MAX_VEC 64
+#else
 #define NR_DEFLATION_MAX_VEC 32
+#endif
 
 /**
  * @brief Matched filter, Gram matrix and projection of nl - 2 of the interfering layers, per RE and for every target layer.

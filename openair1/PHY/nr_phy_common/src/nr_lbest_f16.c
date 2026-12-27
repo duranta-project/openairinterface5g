@@ -40,18 +40,34 @@
 // an AVX512-FP16 host it runs on FP16 hardware). Fused multiply-adds are the contracted a + b * c (-ffp-contract=fast,
 // the GNU C default).
 #define NRH_GENERIC
+// lanes per vector: 16 (VLEN >= 256, the X100) or 64 (NRH_N_GENERIC=64: VLEN >= 1024, the A100, which issues a
+// 1024-bit operation every 2 cycles; at 16 lanes it would run a quarter-filled register at that rate)
+#ifdef NRH_N_GENERIC
+#define NRH_N NRH_N_GENERIC
+#else
 #define NRH_N 16
+#endif
 // the grid's "no candidate" metric: finite, as the RISC-V build assumes finite math (vfmax for the max-log)
 #define NRH_NEG (-65504.0f)
-typedef _Float16 hv __attribute__((vector_size(32)));
-typedef int16_t hi __attribute__((vector_size(32)));
-typedef int16_t hm __attribute__((vector_size(32))); // lanes all ones / zero
-typedef float hf __attribute__((vector_size(32)));
-typedef int32_t hw __attribute__((vector_size(32)));
-typedef _Float16 hv8 __attribute__((vector_size(16)));
-typedef int16_t hi8 __attribute__((vector_size(16)));
+typedef _Float16 hv __attribute__((vector_size(2 * NRH_N)));
+typedef int16_t hi __attribute__((vector_size(2 * NRH_N)));
+typedef int16_t hm __attribute__((vector_size(2 * NRH_N))); // lanes all ones / zero
+typedef float hf __attribute__((vector_size(2 * NRH_N))); // half the lanes in fp32
+typedef int32_t hw __attribute__((vector_size(2 * NRH_N)));
+typedef _Float16 hv8 __attribute__((vector_size(NRH_N)));
+typedef int16_t hi8 __attribute__((vector_size(NRH_N)));
+#if NRH_N == 16
 #define NRH_LO 0, 1, 2, 3, 4, 5, 6, 7
 #define NRH_HI 8, 9, 10, 11, 12, 13, 14, 15
+#define NRH_EVEN 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30
+#define NRH_ODD 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31
+#endif
+#if NRH_N == 64
+#define NRH_LO 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31
+#define NRH_HI 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63
+#define NRH_EVEN 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54, 56, 58, 60, 62, 64, 66, 68, 70, 72, 74, 76, 78, 80, 82, 84, 86, 88, 90, 92, 94, 96, 98, 100, 102, 104, 106, 108, 110, 112, 114, 116, 118, 120, 122, 124, 126
+#define NRH_ODD 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31, 33, 35, 37, 39, 41, 43, 45, 47, 49, 51, 53, 55, 57, 59, 61, 63, 65, 67, 69, 71, 73, 75, 77, 79, 81, 83, 85, 87, 89, 91, 93, 95, 97, 99, 101, 103, 105, 107, 109, 111, 113, 115, 117, 119, 121, 123, 125, 127
+#endif
 static inline hv hv_set1(float x) { return (hv){} + (_Float16)x; }
 static inline hv hv_add(hv a, hv b) { return a + b; }
 static inline hv hv_sub(hv a, hv b) { return a - b; }
@@ -101,15 +117,10 @@ static inline void hi_load_c16(const c16_t *p, hi *re, hi *im) // NRH_N complex,
   hi a, b;
   memcpy(&a, p, sizeof(a));
   memcpy(&b, p + NRH_N / 2, sizeof(b));
-  *re = __builtin_shufflevector(a, b, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30);
-  *im = __builtin_shufflevector(a, b, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31);
+  *re = __builtin_shufflevector(a, b, NRH_EVEN);
+  *im = __builtin_shufflevector(a, b, NRH_ODD);
 }
-static inline void hi_store_c16(c16_t *p, hi re, hi im)
-{
-  for (int i = 0; i < NRH_N; i++)
-    p[i] = (c16_t){re[i], im[i]};
-}
-// per-RE fp32 scales 2^k (lanes 0-7 / 8-15)
+// per-RE fp32 scales 2^k (lower / upper half of the lanes)
 typedef struct {
   hf lo, hi;
 } hs;
@@ -158,7 +169,30 @@ static inline void nrh_store_seg(int16_t *out, ptrdiff_t stride, const hi res[8]
   }
 #undef NRH_V
 }
+// one unit-stride store of re + 2^16 im: segment stores are slow on the A100
+static inline void hi_store_c16(c16_t *p, hi re, hi im)
+{
+  const vuint16m1_t r = __riscv_vle16_v_u16m1((const uint16_t *)&re, NRH_N), i = __riscv_vle16_v_u16m1((const uint16_t *)&im, NRH_N);
+  __riscv_vse32_v_u32m2((uint32_t *)p, __riscv_vwmaccu_vx_u32m2(__riscv_vwaddu_vv_u32m2(r, i, NRH_N), 0xffff, i, NRH_N), NRH_N);
+}
+static inline hi hv_round16(hv a) // to nearest, ties to even
+{
+  hi r;
+  __riscv_vse16_v_i16m1((int16_t *)&r, __riscv_vfcvt_x_f_v_i16m1(__riscv_vle16_v_f16m1((const _Float16 *)&a, NRH_N), NRH_N), NRH_N);
+  return r;
+}
 #else
+static inline void hi_store_c16(c16_t *p, hi re, hi im)
+{
+  for (int i = 0; i < NRH_N; i++)
+    p[i] = (c16_t){re[i], im[i]};
+}
+static inline hi hv_round16(hv a) // to nearest, ties to even
+{
+  hi r;
+  NRH_LANES(r, (int16_t)__builtin_roundevenf(a[i]))
+  return r;
+}
 static inline void nrh_store_seg(int16_t *out, ptrdiff_t stride, const hi res[8], int Qm)
 {
   for (int i = 0; i < NRH_N; i++)
@@ -245,6 +279,7 @@ static inline hs hs_pow2(hi k)
               vreinterpretq_f32_s32(vshlq_n_s32(vaddq_s32(vmovl_high_s16(k), vdupq_n_s32(127)), 23))};
 }
 static inline hi hv_trunc16(hv a) { return vcvtq_s16_f16(a); } // toward zero
+static inline hi hv_round16(hv a) { return vcvtnq_s16_f16(a); } // to nearest, ties to even
 // lambda * up as FP16 (fp32, clamped below the FP16 overflow)
 static inline hv hv_lam(float lam, const hs *up)
 {
@@ -322,6 +357,7 @@ typedef struct {
 static inline __m512 f32_pow2(__m256i k) { return _mm512_castsi512_ps(_mm512_slli_epi32(_mm512_add_epi32(_mm512_cvtepi16_epi32(k), _mm512_set1_epi32(127)), 23)); }
 static inline hs hs_pow2(hi k) { return (hs){f32_pow2(_mm512_castsi512_si256(k)), f32_pow2(_mm512_extracti64x4_epi64(k, 1))}; }
 static inline hi hv_trunc16(hv a) { return _mm512_cvttph_epi16(a); }
+static inline hi hv_round16(hv a) { return _mm512_cvtph_epi16(a); } // to nearest, ties to even
 static inline hv hv_lam(float lam, const hs *up)
 {
   const __m512 mx = _mm512_set1_ps(30000.0f), l = _mm512_set1_ps(lam);
@@ -331,6 +367,42 @@ static inline hv hv_lam(float lam, const hs *up)
 }
 #else
 #error "nr_lbest_f16.c needs ARMv8.2 FP16 vector arithmetic, AVX512-FP16 or RISC-V V + Zvfh"
+#endif
+
+// public entry points: the 64-lane RISC-V build exports them as <name>_v1024 (NRH_SUFFIX), and the 16-lane build
+// forwards to those on VLEN >= 1024 cores (NRH_FWD, set when both are built)
+#define NRH_CAT2(a, b) a##b
+#define NRH_CAT(a, b) NRH_CAT2(a, b)
+#ifdef NRH_SUFFIX
+#define NRH_PUB(f) NRH_CAT(f, NRH_SUFFIX)
+#else
+#define NRH_PUB(f) f
+#endif
+#ifdef NRH_FWD
+int nr_lbest_f16_lanes_v1024(void);
+void nr_qam256_llr_2layer_lbest_f16_v1024(c16_t *, c16_t *, c16_t *, c16_t *, int16_t *, c16_t *, uint32_t, int, float);
+void nr_qam64_llr_2layer_lbest_f16_v1024(c16_t *, c16_t *, c16_t *, c16_t *, int16_t *, c16_t *, uint32_t, int, float);
+void nr_llr_2layer_lbest1_f16_v1024(c16_t *, c16_t *, c16_t *, c16_t *, int16_t *, c16_t *, uint32_t, int, float);
+void nr_inner_rx_2layer_f16_v1024(uint32_t, uint32_t, int, const c16_t *, const c16_t *, c16_t, int, int, float, int, int16_t *, int16_t *, int16_t *, const int16_t *);
+void nr_mimo_deflate_f16_v1024(int, int, uint32_t, uint32_t, const c16_t *, const c16_t *, c16_t, int, const uint8_t[], float, const nr_deflated_2layer_t[]);
+static bool nrh_v1024(void)
+{
+  static int w = -1;
+  if (w < 0)
+    w = __riscv_vsetvlmax_e8m1() >= 128;
+  return w;
+}
+#define NRH_FORWARD(call) \
+  if (nrh_v1024()) {      \
+    call;                 \
+    return;               \
+  }
+#define NRH_FORWARD_RET(call) \
+  if (nrh_v1024())            \
+    return call;
+#else
+#define NRH_FORWARD(call)
+#define NRH_FORWARD_RET(call)
 #endif
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -360,8 +432,9 @@ static inline void nrh_store(int16_t *out, const hi res[8], int Qm)
 #endif
 }
 
-int nr_lbest_f16_lanes(void)
+int NRH_PUB(nr_lbest_f16_lanes)(void)
 {
+  NRH_FORWARD_RET(nr_lbest_f16_lanes_v1024())
   return NRH_N;
 }
 
@@ -427,18 +500,21 @@ static void nrh_lbest(c16_t *s0, c16_t *s1, c16_t *cm0, c16_t *cm1, int16_t *out
   f[nb - 3][mode](s0, s1, cm0, cm1, out, rho, length, lambda);
 }
 
-void nr_qam256_llr_2layer_lbest_f16(c16_t *stream0_in, c16_t *stream1_in, c16_t *ch_mag, c16_t *ch_mag_i, int16_t *stream0_out, c16_t *rho01, uint32_t length, int pattern, float lambda)
+void NRH_PUB(nr_qam256_llr_2layer_lbest_f16)(c16_t *stream0_in, c16_t *stream1_in, c16_t *ch_mag, c16_t *ch_mag_i, int16_t *stream0_out, c16_t *rho01, uint32_t length, int pattern, float lambda)
 {
+  NRH_FORWARD(nr_qam256_llr_2layer_lbest_f16_v1024(stream0_in, stream1_in, ch_mag, ch_mag_i, stream0_out, rho01, length, pattern, lambda))
   nrh_lbest(stream0_in, stream1_in, ch_mag, ch_mag_i, stream0_out, rho01, length, pattern == 3 ? NRH_FULL : NRH_WINDOW, lambda, 4);
 }
 
-void nr_qam64_llr_2layer_lbest_f16(c16_t *stream0_in, c16_t *stream1_in, c16_t *ch_mag, c16_t *ch_mag_i, int16_t *stream0_out, c16_t *rho01, uint32_t length, int pattern, float lambda)
+void NRH_PUB(nr_qam64_llr_2layer_lbest_f16)(c16_t *stream0_in, c16_t *stream1_in, c16_t *ch_mag, c16_t *ch_mag_i, int16_t *stream0_out, c16_t *rho01, uint32_t length, int pattern, float lambda)
 {
+  NRH_FORWARD(nr_qam64_llr_2layer_lbest_f16_v1024(stream0_in, stream1_in, ch_mag, ch_mag_i, stream0_out, rho01, length, pattern, lambda))
   nrh_lbest(stream0_in, stream1_in, ch_mag, ch_mag_i, stream0_out, rho01, length, pattern == 3 ? NRH_FULL : NRH_WINDOW, lambda, 3);
 }
 
-void nr_llr_2layer_lbest1_f16(c16_t *z0, c16_t *z1, c16_t *g00, c16_t *g11, int16_t *out, c16_t *rho01, uint32_t length, int mod_order, float lambda)
+void NRH_PUB(nr_llr_2layer_lbest1_f16)(c16_t *z0, c16_t *z1, c16_t *g00, c16_t *g11, int16_t *out, c16_t *rho01, uint32_t length, int mod_order, float lambda)
 {
+  NRH_FORWARD(nr_llr_2layer_lbest1_f16_v1024(z0, z1, g00, g11, out, rho01, length, mod_order, lambda))
   nrh_lbest(z0, z1, g00, g11, out, rho01, length, NRH_L1, lambda, mod_order / 2);
 }
 
@@ -495,41 +571,6 @@ static inline hi nrh_front_end(const c16_t *rx, const c16_t *ch, uint32_t bl, in
     ri = hv_fms(hv_fma(ri, a0r, a1i), a0i, a1r);
   }
   *f = (nrh_fe_t){z0r, z0i, z1r, z1i, P0, P1, rr, ri};
-  return ls;
-}
-static inline hi nrh_front_end_1l(const c16_t *rx, const c16_t *ch, uint32_t bl, int nb_rx, uint32_t re, c16_t cpe, hv *zr, hv *zi, hv *P)
-{
-  const bool rot = !(cpe.r == 32767 && cpe.i == 0);
-  const hv CR = hv_set1(cpe.r / 32768.0f), CI = hv_set1(cpe.i / 32768.0f);
-  hi amax = hi_set1(1);
-  for (int a = 0; a < nb_rx; a++) {
-    hi yr, yi, hr, hi_;
-    hi_load_c16(&rx[(size_t)a * bl + re], &yr, &yi);
-    hi_load_c16(&ch[(size_t)a * bl + re], &hr, &hi_);
-    amax = hi_max(amax, hi_max(hi_abs_sat(yr), hi_abs_sat(yi)));
-    amax = hi_max(amax, hi_max(hi_abs_sat(hr), hi_abs_sat(hi_)));
-  }
-  const hi ls = hi_neg_floor_log2(amax);
-  const hv S = hv_pow2(ls);
-  hv a_zr = hv_set1(0.0f), a_zi = a_zr, a_P = a_zr;
-  for (int a = 0; a < nb_rx; a++) {
-    hi y16r, y16i, h16r, h16i;
-    hi_load_c16(&rx[(size_t)a * bl + re], &y16r, &y16i);
-    hi_load_c16(&ch[(size_t)a * bl + re], &h16r, &h16i);
-    hv yr = hv_mul(hv_cvt(y16r), S), yi = hv_mul(hv_cvt(y16i), S);
-    if (rot) {
-      const hv tr = hv_fma(hv_mul(CR, yr), CI, yi);
-      yi = hv_fms(hv_mul(CR, yi), CI, yr);
-      yr = tr;
-    }
-    const hv cr = hv_mul(hv_cvt(h16r), S), ci = hv_mul(hv_cvt(h16i), S);
-    a_zr = hv_fma(hv_fma(a_zr, cr, yr), ci, yi);
-    a_zi = hv_fms(hv_fma(a_zi, cr, yi), ci, yr);
-    a_P = hv_fma(hv_fma(a_P, cr, cr), ci, ci);
-  }
-  *zr = a_zr;
-  *zi = a_zi;
-  *P = a_P;
   return ls;
 }
 #elif defined(__aarch64__)
@@ -704,7 +745,7 @@ NRH_FUSED_SPEC(4, 1)
 NRH_FUSED_SPEC(4, 2)
 #undef NRH_FUSED_SPEC
 
-void nr_inner_rx_2layer_f16(uint32_t length,
+void NRH_PUB(nr_inner_rx_2layer_f16)(uint32_t length,
                             uint32_t buffer_length,
                             int nb_rx_ant,
                             const c16_t *rxFext,
@@ -719,6 +760,7 @@ void nr_inner_rx_2layer_f16(uint32_t length,
                             int16_t *llr_cw,
                             const int16_t *scramble)
 {
+  NRH_FORWARD(nr_inner_rx_2layer_f16_v1024(length, buffer_length, nb_rx_ant, rxFext, chFext, cpe, mod_order, lbest, lambda, output_shift, llr0, llr1, llr_cw, scramble))
   static void (*const f[2][3])(uint32_t, uint32_t, int, const c16_t *, const c16_t *, c16_t, float, int, int16_t *, int16_t *, int16_t *, const int16_t *) = {
       {nrh_fused_3_0, nrh_fused_3_1, nrh_fused_3_2},
       {nrh_fused_4_0, nrh_fused_4_1, nrh_fused_4_2}};
@@ -746,7 +788,7 @@ void nr_inner_rx_2layer_f16(uint32_t length,
 
 static inline hi nrh_round16(hv x) // 32752: the largest FP16 value in the int16 range
 {
-  return hv_trunc16(hv_rndn(nrh_clamp(x, hv_set1(32752.0f))));
+  return hv_round16(nrh_clamp(x, hv_set1(32752.0f)));
 }
 
 static inline __attribute__((always_inline)) void nrh_store_target(int nl,
@@ -846,18 +888,19 @@ static inline __attribute__((always_inline)) void nrh_deflate_block(int nl,
     nrh_store_target(nl, 3, &m, lame, &back, n1, out, re_out);
 }
 
-void nr_mimo_deflate_f16(int nl,
-                         int nb_rx,
-                         uint32_t length,
-                         uint32_t buffer_length,
-                         const c16_t *rx,
-                         const c16_t *ch,
-                         c16_t cpe,
-                         int output_shift,
-                         const uint8_t mod_orders[],
-                         float lambda,
-                         const nr_deflated_2layer_t out[])
+void NRH_PUB(nr_mimo_deflate_f16)(int nl,
+                                  int nb_rx,
+                                  uint32_t length,
+                                  uint32_t buffer_length,
+                                  const c16_t *rx,
+                                  const c16_t *ch,
+                                  c16_t cpe,
+                                  int output_shift,
+                                  const uint8_t mod_orders[],
+                                  float lambda,
+                                  const nr_deflated_2layer_t out[])
 {
+  NRH_FORWARD(nr_mimo_deflate_f16_v1024(nl, nb_rx, length, buffer_length, rx, ch, cpe, output_shift, mod_orders, lambda, out))
   int16_t n1[4] = {0};
   for (int l = 0; l < nl; l++)
     n1[l] = nr_deflation_mag(mod_orders[l]);
