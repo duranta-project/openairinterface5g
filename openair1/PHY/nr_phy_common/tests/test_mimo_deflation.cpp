@@ -149,12 +149,16 @@ Deflated deflate(deflate_fn f, const Mimo &m, c16_t cpe = NO_CPE)
   return d;
 }
 
-bool same(const Deflated &a, const Deflated &b, uint32_t n)
+// equal, or within tol units in the last place
+bool same(const Deflated &a, const Deflated &b, uint32_t n, int tol = 0)
 {
   for (size_t t = 0; t < a.b.size(); t++)
     for (size_t k = 0; k < a.b[t].size(); k++)
-      if (memcmp(a.b[t][k].data(), b.b[t][k].data(), n * sizeof(c16_t)))
-        return false;
+      for (uint32_t i = 0; i < n; i++) {
+        const c16_t x = a.b[t][k][i], y = b.b[t][k][i];
+        if (abs(x.r - y.r) > tol || abs(x.i - y.i) > tol)
+          return false;
+      }
   return true;
 }
 
@@ -209,6 +213,11 @@ TEST(mimo_deflation, widths_and_lengths)
 #if defined(__AVX512BW__) && defined(__AVX512VL__) && defined(__AVX512F__)
   wide.push_back(nr_mimo_deflate_w512);
 #endif
+#ifdef __riscv
+  const int tol = 1; // the compiler fuses multiply-adds
+#else
+  const int tol = 0;
+#endif
   for (int nl = 3; nl <= 4; nl++)
     for (int qm = 2; qm <= 8; qm += 2)
       for (uint32_t n : {1u, 5u, 12u, 31u, 1200u}) {
@@ -219,10 +228,10 @@ TEST(mimo_deflation, widths_and_lengths)
             for (uint32_t i = (n + NR_DEFLATION_MAX_VEC - 1) / NR_DEFLATION_MAX_VEC * NR_DEFLATION_MAX_VEC; i < n + PAD; i++)
               ASSERT_TRUE(b[i].r == 0x5a5a && b[i].i == 0x5a5a);
         if (!nr_mimo_deflate_in_f16(nl, m.qms.data())) {
-          EXPECT_TRUE(same(a, p, n)) << "nl " << nl << " Qm " << qm << " n " << n;
+          EXPECT_TRUE(same(a, p, n, tol)) << "nl " << nl << " Qm " << qm << " n " << n;
         }
         for (auto f : wide)
-          EXPECT_TRUE(same(a, deflate(f, m), n)) << "nl " << nl << " Qm " << qm << " n " << n;
+          EXPECT_TRUE(same(a, deflate(f, m), n, tol)) << "nl " << nl << " Qm " << qm << " n " << n;
       }
 }
 
@@ -257,7 +266,7 @@ TEST(mimo_deflation, reference)
   for (int nl = 3; nl <= 4; nl++)
     for (double snr : {5.0, 20.0, 40.0}) {
       const Mimo m = make_mimo(nl, 6, n, snr, 1000, 100 + nl);
-      const bool f16 = nl == 3 && nr_lbest_f16_enabled();
+      const bool f16 = nl == 3 && nr_mimo_deflate_in_f16(nl, m.qms.data());
       const Deflated d = deflate(nr_mimo_deflate, m);
       for (int t = 0; t < nl; t++) {
         const auto &a = d.b[t];

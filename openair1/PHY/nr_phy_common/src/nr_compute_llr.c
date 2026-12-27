@@ -3978,7 +3978,7 @@ static void nr_llr_2layer_mmse(const c16_t *z0,
 
 bool nr_mimo_deflate_in_f16(int nl, const uint8_t mod_orders[])
 {
-#if defined(NR_LBEST_F16)
+#if defined(NR_LBEST_F16) && !defined(__riscv)
   int qm = 0;
   for (int l = 0; l < nl; l++)
     qm = max(qm, mod_orders[l]);
@@ -4000,7 +4000,10 @@ void nr_mimo_deflate(int nl,
                      float lambda,
                      const nr_deflated_2layer_t out[])
 {
-#if defined(NR_LBEST_F16)
+#if defined(NR_LBEST_F16) && defined(__riscv)
+  if (nr_lbest_f16() && nr_mimo_deflate_rvv(nl, nb_rx, length, buffer_length, rx, ch, cpe, output_shift, mod_orders, lambda, out))
+    return;
+#elif defined(NR_LBEST_F16)
   if (nr_mimo_deflate_in_f16(nl, mod_orders)) {
     nr_mimo_deflate_f16(nl, nb_rx, length, buffer_length, rx, ch, cpe, output_shift, mod_orders, lambda, out);
     return;

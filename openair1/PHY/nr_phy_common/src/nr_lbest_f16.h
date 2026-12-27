@@ -5,6 +5,7 @@
 #ifndef NR_LBEST_F16_H
 #define NR_LBEST_F16_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "platform_types.h"
 #include "nr_mimo_deflation.h"
@@ -48,6 +49,20 @@ void nr_mimo_deflate_f16(int nl,
                          const uint8_t mod_orders[],
                          float lambda,
                          const nr_deflated_2layer_t out[]);
+#ifdef __riscv
+/// nr_mimo_deflate in fp32 (nr_mimo_deflation_rvv.c), on the cores that run the FP16 kernels; false: not built for this VLEN
+bool nr_mimo_deflate_rvv(int nl,
+                         int nb_rx,
+                         uint32_t length,
+                         uint32_t buffer_length,
+                         const c16_t *rx,
+                         const c16_t *ch,
+                         c16_t cpe,
+                         int output_shift,
+                         const uint8_t mod_orders[],
+                         float lambda,
+                         const nr_deflated_2layer_t out[]);
+#endif
 /// REs per vector of the FP16 kernels (the minimum length of nr_inner_rx_2layer_f16)
 int nr_lbest_f16_lanes(void);
 

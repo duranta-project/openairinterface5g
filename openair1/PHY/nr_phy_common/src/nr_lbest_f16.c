@@ -384,7 +384,6 @@ void nr_qam256_llr_2layer_lbest_f16_v1024(c16_t *, c16_t *, c16_t *, c16_t *, in
 void nr_qam64_llr_2layer_lbest_f16_v1024(c16_t *, c16_t *, c16_t *, c16_t *, int16_t *, c16_t *, uint32_t, int, float);
 void nr_llr_2layer_lbest1_f16_v1024(c16_t *, c16_t *, c16_t *, c16_t *, int16_t *, c16_t *, uint32_t, int, float);
 void nr_inner_rx_2layer_f16_v1024(uint32_t, uint32_t, int, const c16_t *, const c16_t *, c16_t, int, int, float, int, int16_t *, int16_t *, int16_t *, const int16_t *);
-void nr_mimo_deflate_f16_v1024(int, int, uint32_t, uint32_t, const c16_t *, const c16_t *, c16_t, int, const uint8_t[], float, const nr_deflated_2layer_t[]);
 // read per call (one vsetvli): a process can run on cores of different VLEN (the K3 X100 / A100 clusters), and the
 // 64-lane code on a 256-bit core would run at a truncated vl
 static inline bool nrh_v1024(void)
@@ -767,6 +766,7 @@ void NRH_PUB(nr_inner_rx_2layer_f16)(uint32_t length,
   f[mod_order == 6 ? 0 : 1][mode](length, buffer_length, nb_rx_ant, rxFext, chFext, cpe, lambda, output_shift, llr0, llr1, llr_cw, scramble);
 }
 
+#ifndef __riscv // fp32 is as fast there: nr_mimo_deflation_rvv.c
 // ---------------------------------------------------------------------------------------------------------------------
 // deflation of 3 and 4 layers to 2 (nr_mimo_deflate)
 // ---------------------------------------------------------------------------------------------------------------------
@@ -887,19 +887,18 @@ static inline __attribute__((always_inline)) void nrh_deflate_block(int nl,
     nrh_store_target(nl, 3, &m, lame, &back, n1, out, re_out);
 }
 
-void NRH_PUB(nr_mimo_deflate_f16)(int nl,
-                                  int nb_rx,
-                                  uint32_t length,
-                                  uint32_t buffer_length,
-                                  const c16_t *rx,
-                                  const c16_t *ch,
-                                  c16_t cpe,
-                                  int output_shift,
-                                  const uint8_t mod_orders[],
-                                  float lambda,
-                                  const nr_deflated_2layer_t out[])
+void nr_mimo_deflate_f16(int nl,
+                         int nb_rx,
+                         uint32_t length,
+                         uint32_t buffer_length,
+                         const c16_t *rx,
+                         const c16_t *ch,
+                         c16_t cpe,
+                         int output_shift,
+                         const uint8_t mod_orders[],
+                         float lambda,
+                         const nr_deflated_2layer_t out[])
 {
-  NRH_FORWARD(nr_mimo_deflate_f16_v1024(nl, nb_rx, length, buffer_length, rx, ch, cpe, output_shift, mod_orders, lambda, out))
   int16_t n1[4] = {0};
   for (int l = 0; l < nl; l++)
     n1[l] = nr_deflation_mag(mod_orders[l]);
@@ -920,3 +919,4 @@ void NRH_PUB(nr_mimo_deflate_f16)(int nl,
       nrh_deflate_block(4, nb_rx, NRH_N, 0, in[0], in[nb_rx], rotation, output_shift, lambda, n1, out, re);
   }
 }
+#endif

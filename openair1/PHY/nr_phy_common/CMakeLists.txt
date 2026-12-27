@@ -43,11 +43,21 @@ if(NR_LBEST_F16_FLAGS)
   target_include_directories(nr_lbest_f16 PRIVATE inc/)
   set_target_properties(nr_lbest_f16 PROPERTIES POSITION_INDEPENDENT_CODE ON)
   list(APPEND NR_PHY_COMMON_SRC $<TARGET_OBJECTS:nr_lbest_f16>)
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "riscv") # fp32 deflation, for the same cores
+    target_sources(nr_lbest_f16 PRIVATE src/nr_mimo_deflation_rvv.c)
+    check_c_compiler_flag("-march=${OAI_RISCV_MARCH}_zvl256b -mrvv-vector-bits=zvl" HAVE_RVV_VECTOR_BITS)
+    if(HAVE_RVV_VECTOR_BITS)
+      # without the vector length GCC passes vectors to the intrinsics through memory; scheduling before register
+      # allocation adds half as many spills again
+      set_source_files_properties(src/nr_mimo_deflation_rvv.c PROPERTIES
+                                  COMPILE_OPTIONS "-mrvv-vector-bits=zvl;-fno-schedule-insns")
+    endif()
+  endif()
   # RISC-V: a 64-lane build for VLEN >= 1024 cores (the K3 A100), which the 16-lane entry points forward to at run time
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "riscv")
     check_c_compiler_flag(-march=${OAI_RISCV_MARCH}_zvl1024b_zfh_zvfh HAVE_MARCH_ZVL1024)
     if(HAVE_MARCH_ZVL1024)
-      add_library(nr_lbest_f16_v1024 OBJECT src/nr_lbest_f16.c)
+      add_library(nr_lbest_f16_v1024 OBJECT src/nr_lbest_f16.c src/nr_mimo_deflation_rvv.c)
       target_compile_options(nr_lbest_f16_v1024 PRIVATE -march=${OAI_RISCV_MARCH}_zvl1024b_zfh_zvfh -ffinite-math-only -fno-signed-zeros)
       target_compile_definitions(nr_lbest_f16_v1024 PRIVATE NRH_N_GENERIC=64 NRH_SUFFIX=_v1024)
       target_link_libraries(nr_lbest_f16_v1024 PRIVATE UTIL PHY_COMMON)
