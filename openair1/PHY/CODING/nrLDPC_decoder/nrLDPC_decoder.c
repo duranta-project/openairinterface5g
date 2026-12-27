@@ -78,6 +78,18 @@ int32_t LDPCdecoder(t_nrLDPC_dec_params* p_decParams,
     return numIter;
 }
 
+// A zero LLR gives no preference between the two bit values, but the hard decision selects zero.
+static inline bool nrLDPC_ambiguous_zero_block(const int8_t* llr, int Kprime)
+{
+  bool undecided = false;
+  for (int i = 0; i < Kprime; i++) {
+    if (llr[i] < 0)
+      return false;
+    undecided |= llr[i] == 0;
+  }
+  return undecided;
+}
+
 /**
    \brief PerformsnrLDPC decoding of one code block
    \param p_llr Input LLRs
@@ -208,8 +220,28 @@ static inline uint32_t nrLDPC_decoder_core(int8_t* p_llr,
 #endif
 #endif
 
-   // Parity Check
-        if (!p_decParams->check_crc) {
+        bool crc_ok = false;
+        if (p_decParams->check_crc && numIter > 0) {
+          int8_t llrOut[NR_LDPC_MAX_NUM_LLR] __attribute__((aligned(64))) = {0};
+          int8_t* p_llrOut = outMode == nrLDPC_outMode_LLRINT8 ? (int8_t*)p_out : llrOut;
+          nrLDPC_llrRes2llrOut(p_lut, p_llrOut, llrRes, Z, BG);
+          if (outMode == nrLDPC_outMode_BIT)
+            nrLDPC_llr2bitPacked(p_out, p_llrOut, numLLR);
+          else
+            nrLDPC_llr2bit(p_out, p_llrOut, numLLR);
+          crc_ok = p_decParams->check_crc(p_out, p_decParams->Kprime, p_decParams->crc_type);
+          // A parity-only retransmission can leave both data and CRC undecided. All zeros pass the CRC.
+          // LLRINT8 converts in place, so only the bit output modes still have the soft decisions here.
+          if (!crc_ok) {
+            LOG_D(PHY, "Segment CRC NOK, Kprime %d, BG %d, Z %d\n", p_decParams->Kprime, BG, Z);
+          } else if (outMode == nrLDPC_outMode_LLRINT8 || !nrLDPC_ambiguous_zero_block(p_llrOut, p_decParams->Kprime)) {
+            LOG_D(PHY, "Segment CRC OK, exiting LDPC decoder\n");
+            break;
+          }
+        }
+
+        // With CRC enabled, only an ambiguous all-zero block still needs a parity check.
+        if (!p_decParams->check_crc || crc_ok) {
           NR_LDPC_PROFILER_DETAIL(p_profiler, start_meas(&p_profiler->cnProcPc));
 #if NR_LDPC_ROT
           pcRes = nrLDPC_cnProcPc_rot(&edges, p_llr, bnProcBufRes, bnProcBuf, Z);
@@ -220,22 +252,9 @@ static inline uint32_t nrLDPC_decoder_core(int8_t* p_llr,
             pcRes = nrLDPC_cnProcPc_BG2(p_lut, cnProcBuf, cnProcBufRes, Z);
 #endif
           NR_LDPC_PROFILER_DETAIL(p_profiler, stop_meas(&p_profiler->cnProcPc));
-        } else {
-          if (numIter > 0) {
-            int8_t llrOut[NR_LDPC_MAX_NUM_LLR] __attribute__((aligned(64))) = {0};
-            int8_t* p_llrOut = outMode == nrLDPC_outMode_LLRINT8 ? (int8_t*)p_out : llrOut;
-            nrLDPC_llrRes2llrOut(p_lut, p_llrOut, llrRes, Z, BG);
-            if (outMode == nrLDPC_outMode_BIT)
-              nrLDPC_llr2bitPacked(p_out, p_llrOut, numLLR);
-            else // if (outMode == nrLDPC_outMode_BITINT8)
-              nrLDPC_llr2bit(p_out, p_llrOut, numLLR);
-            if (p_decParams->check_crc((uint8_t*)p_out, p_decParams->Kprime, p_decParams->crc_type)) {
-              LOG_D(PHY, "Segment CRC OK, exiting LDPC decoder\n");
-              break;
-            } else {
-              LOG_D(PHY, "Segment CRC NOK, Kprime %d, BG %d, Z %d\n", p_decParams->Kprime, BG, Z);
-            }
-          }
+          // A CRC success on the last iteration must return before numIter reaches numMaxIter.
+          if (crc_ok && pcRes == 0)
+            break;
         }
       // Increase iteration counter
       numIter++;
