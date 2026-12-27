@@ -10,6 +10,7 @@
 #ifndef NR_MIMO_DEFLATION_H
 #define NR_MIMO_DEFLATION_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "PHY/TOOLS/tools_defs.h"
 
@@ -59,5 +60,13 @@ void nr_mimo_deflate(int nl,
                      const uint8_t mod_orders[],
                      float lambda,
                      const nr_deflated_2layer_t out[]);
+
+/**
+ * @brief Whether nr_mimo_deflate runs in FP16 (half the cost of fp32 on the CPUs that have it).
+ *
+ * Not for 4 layers with 64 or 256QAM: with two layers to project, the FP16 rounding error of the Gram matrix is of the order of
+ * NR_DEFLATION_CSI_EPS: it gives an error floor (nr_ulsim, 256QAM MCS 20, 4 Rx, TDL-A, 40 dB: 13% BLER, fp32 2%).
+ */
+bool nr_mimo_deflate_in_f16(int nl, const uint8_t mod_orders[]);
 
 #endif

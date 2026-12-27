@@ -36,7 +36,7 @@ void nr_inner_rx_2layer_f16(uint32_t length,
                             int16_t *llr1,
                             int16_t *llr_cw,
                             const int16_t *scramble);
-/// nr_mimo_deflate in FP16, nl = 3 or 4: slightly higher BLER than fp32 with 4 layers
+/// nr_mimo_deflate in FP16, nl = 3 or 4; where it is accurate enough: nr_mimo_deflate_in_f16()
 void nr_mimo_deflate_f16(int nl,
                          int nb_rx,
                          uint32_t length,

@@ -209,8 +209,6 @@ TEST(mimo_deflation, widths_and_lengths)
 #if defined(__AVX512BW__) && defined(__AVX512VL__) && defined(__AVX512F__)
   wide.push_back(nr_mimo_deflate_w512);
 #endif
-  if (!nr_lbest_f16_enabled())
-    wide.push_back(nr_mimo_deflate);
   for (int nl = 3; nl <= 4; nl++)
     for (int qm = 2; qm <= 8; qm += 2)
       for (uint32_t n : {1u, 5u, 12u, 31u, 1200u}) {
@@ -220,6 +218,9 @@ TEST(mimo_deflation, widths_and_lengths)
           for (auto &b : t)
             for (uint32_t i = (n + NR_DEFLATION_MAX_VEC - 1) / NR_DEFLATION_MAX_VEC * NR_DEFLATION_MAX_VEC; i < n + PAD; i++)
               ASSERT_TRUE(b[i].r == 0x5a5a && b[i].i == 0x5a5a);
+        if (!nr_mimo_deflate_in_f16(nl, m.qms.data())) {
+          EXPECT_TRUE(same(a, p, n)) << "nl " << nl << " Qm " << qm << " n " << n;
+        }
         for (auto f : wide)
           EXPECT_TRUE(same(a, deflate(f, m), n)) << "nl " << nl << " Qm " << qm << " n " << n;
       }
@@ -248,14 +249,15 @@ TEST(mimo_deflation, phase_error)
 }
 
 // every output within the rounding of a double-precision elimination of the set of least regularized determinant; in FP16
-// within its precision (11 bits of the largest Gram entry, amplified by the elimination), but for nearly singular REs
+// within its precision (11 bits of the largest Gram entry, amplified by the elimination), but for nearly singular REs.
+// 4 layers of 64QAM must be in fp32
 TEST(mimo_deflation, reference)
 {
   const uint32_t n = 6000;
   for (int nl = 3; nl <= 4; nl++)
     for (double snr : {5.0, 20.0, 40.0}) {
       const Mimo m = make_mimo(nl, 6, n, snr, 1000, 100 + nl);
-      const bool f16 = nr_lbest_f16_enabled();
+      const bool f16 = nl == 3 && nr_lbest_f16_enabled();
       const Deflated d = deflate(nr_mimo_deflate, m);
       for (int t = 0; t < nl; t++) {
         const auto &a = d.b[t];
