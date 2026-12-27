@@ -64,7 +64,7 @@ typedef struct {
   int nb_layers;
   int nb_rx;
   int mod_order;
-  int detector; ///< 2 layers only
+  int detector; ///< 2 layers and more
   int output_shift; ///< log2_maxh of the matched filter
   float lambda; ///< noise variance >> output_shift (nr_2layer_seed_lambda)
 } nr_irx_params_t;

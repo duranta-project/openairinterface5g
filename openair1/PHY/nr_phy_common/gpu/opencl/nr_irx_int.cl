@@ -109,6 +109,7 @@ typedef struct {
   uint scr; // codeword bit of the first LLR, 0xffffffff: no descrambling
   short2 cpe;
   uint direct;
+  uint flt;
 } nrh_sym1_t;
 
 // one work-item per RE and symbol: MRC with the magnitudes |h|^2 >> s of the NB - 1 QAM thresholds (wrapping sums over
@@ -340,6 +341,39 @@ __kernel void nr_inner_rx_2layer_int(__global const nrh_sym1_t *sym,
       }
       out[dg->out + o + p] = v;
     }
+  }
+}
+
+// 3 and 4 layers, QPSK / 16QAM: the exact ML on the 2-layer problems of nr_deflation.cl, rounded to int16; work-items
+// [RE, layer, symbol]
+#pragma OPENCL EXTENSION cl_khr_fp16 : enable
+__kernel void nr_deflated_int(__global const nrh_sym1_t *sym,
+                              __global const half8 *def,
+                              __global const uint *scr,
+                              __global short *out,
+                              int nl,
+                              float lambda,
+                              uint stride)
+{
+  const uint i = get_global_id(0), t = get_global_id(1), k = get_global_id(2);
+  __global const nrh_sym1_t *dg = &sym[k];
+  if (i >= dg->length)
+    return;
+  const short8 v = convert_short8_sat_rte(def[(k * nl + t) * stride + i]);
+  short llr[4];
+  if (NRH_NB == 1)
+    qpsk_2layer_re(v.s01, v.s23, v.s45, llr);
+  else
+    qam16_2layer_re(v.s01, v.s23, mulhrs(v.s6, NRG_QAM16_N1), mulhrs(v.s7, NRG_QAM16_N1), v.s45, llr);
+  const uint o = (i * nl + t) * 2 * NRH_NB;
+  for (int p = 0; p < 2 * NRH_NB; p++) {
+    short w = NRH_NB == 1 ? llr[p] >> 4 : llr[p];
+    if (dg->scr != 0xffffffffu) {
+      const uint n = dg->scr + o + p;
+      if ((scr[n >> 5] >> (n & 31)) & 1)
+        w = neg16(w);
+    }
+    out[dg->out + o + p] = w;
   }
 }
 #endif

@@ -83,6 +83,7 @@ typedef struct {
   uint scr; // codeword bit of the first LLR, NRH_NO_SCR: no descrambling
   short2 cpe; // PTRS common phase error, (32767, 0) without PTRS
   uint direct;
+  uint flt; // 3 and 4 layers: index of the channel estimate among the filters of nr_deflation.cl
 } nrh_sym_t;
 #define NRH_NO_MAP 0xffffffffu
 #define NRH_NO_SCR 0xffffffffu
@@ -130,12 +131,11 @@ static inline void nrh_irx_seed(const hv f[8], int t, hv lam, nrh_seed_t *s)
            s);
 }
 
-// LLRs of layer t of RE re, layer-demapped (per RE: layer 0 then layer 1) and descrambled with the packed codeword bits
+// LLRs of one layer and RE, from codeword bit o of the symbol on (layer-demapped: per RE layer 0 then layer 1), and descrambled with the packed codeword bits
 // (bit n of the codeword: word n / 32, bit n % 32; 1 negates); 64QAM with the one-bit cooling of nr_compute_ML_llr
-static inline void nrh_irx_store(hi res[8], const nrh_sym_t *d, uint re, int t, __global short *out, __global const uint *scr)
+static inline void nrh_irx_store(hi res[8], const nrh_sym_t *d, uint o, __global short *out, __global const uint *scr)
 {
   const int Qm = 2 * NRH_NB;
-  const uint o = re * 2 * Qm + t * Qm;
   for (int p = 0; p < Qm; p++) {
     short v = NRH_NB == 3 ? hi_shr1(res[p]) : res[p];
     if (d->scr != NRH_NO_SCR) {
@@ -201,6 +201,7 @@ static inline void nrh_mmse_layer(hv ztr, hv zti, hv zor, hv zoi, hv Pt, hv Po, 
 #endif
 }
 
+#ifndef NRH_DEFLATED
 // Single pass: the 3x3 window with the full grid on its wide REs (NRH_DET 0), the full grid (NRH_DET 1)
 // or the linear MMSE (NRH_DET 2, both layers per work-item)
 __kernel void nr_inner_rx_2layer_f16(__global const nrh_sym_t *sym,
@@ -237,7 +238,7 @@ __kernel void nr_inner_rx_2layer_f16(__global const nrh_sym_t *sym,
       nrh_layer_full(&s, NRH_NB, &inv, res);
     else
       nrh_layer_window(&s, NRH_NB, &inv, 0, res);
-    nrh_irx_store(res, &d, re, t, out, scr);
+    nrh_irx_store(res, &d, (re * 2 + t) * 2 * NRH_NB, out, scr);
   }
 #endif
 }
@@ -274,7 +275,7 @@ __kernel void nr_inner_rx_2layer_f16_p1(__global const nrh_sym_t *sym,
     hi res[8];
     if (nrh_layer_window(&s, NRH_NB, &inv, 1, res))
       wide[atomic_inc(nwide)] = (uint)k << 17 | re << 1 | t;
-    nrh_irx_store(res, &d, re, t, out, scr);
+    nrh_irx_store(res, &d, (re * 2 + t) * 2 * NRH_NB, out, scr);
   }
 }
 
@@ -307,5 +308,6 @@ __kernel void nr_inner_rx_2layer_f16_p2(__global const nrh_sym_t *sym,
   nrh_irx_seed(f, t, lam, &s);
   hi res[8];
   nrh_layer_full(&s, NRH_NB, &inv, res);
-  nrh_irx_store(res, &d, re, t, out, scr);
+  nrh_irx_store(res, &d, (re * 2 + t) * 2 * NRH_NB, out, scr);
 }
+#endif

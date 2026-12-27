@@ -11,7 +11,9 @@
 // no contraction of separate multiplies and adds: the operations of the CPU layer, one rounding each
 #pragma OPENCL FP_CONTRACT OFF
 
+// constants of nr_compute_llr.h
 #define NR_2LAYER_CSI_EPS 0.003f
+#define NR_DEFLATION_CSI_EPS 0.0003f
 #ifndef NR_LBEST_WIDE_SINR64
 #define NR_LBEST_WIDE_SINR64 10.0f
 #endif
@@ -92,3 +94,18 @@ static inline hi hv_trunc16(hv a) { return convert_short_rtz(a); } // toward zer
 // lambda 2^k as FP16 (fp32, clamped below the FP16 overflow)
 static inline hv hv_lam(float lam, hi k) { return convert_half(fmin(as_float((k + 127) << 23) * lam, 30000.0f)); }
 // clang-format on
+
+// vector layer of nr_mimo_deflation_core.h, as the fp32 one of nr_mimo_deflation.c
+#define DV float
+#define DV_PIVOT_MIN 1e-3f
+#define DV_DIV(a, b) ((a) / (b))
+#define DM int
+#define DV_SET1(x) ((DV)(x))
+#define DV_ADD(a, b) ((a) + (b))
+#define DV_SUB(a, b) ((a) - (b))
+#define DV_MUL(a, b) ((a) * (b))
+#define DV_MAX(a, b) fmax(a, b)
+#define DV_MIN(a, b) fmin(a, b)
+#define DV_LT(a, b) ((a) < (b))
+#define DV_SEL(m, a, b) ((m) ? (a) : (b))
+#define DM_ANDNOT(a, b) ((a) & !(b))

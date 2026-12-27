@@ -1485,7 +1485,7 @@ int nr_rx_pusch_group_tp(PHY_VARS_gNB *gNB,
   const int nb_rx_ref = rel15_ul_ref->param_v4.numSpatialStreamIndices;
   const int irx_nl = rel15_ul_ref->nrOfLayers;
   if (gNB->irx.run && !gNB->irx_pending.cpu_only && group_size == 1
-      && (irx_nl == 2 || (irx_nl == 1 && rel15_ul_ref->transform_precoding != transformPrecoder_enabled))
+      && (irx_nl >= 2 || (irx_nl == 1 && rel15_ul_ref->transform_precoding != transformPrecoder_enabled))
       && gNB->irx.supported(irx_nl,
                             nb_rx_ref,
                             rel15_ul_ref->qam_mod_order,

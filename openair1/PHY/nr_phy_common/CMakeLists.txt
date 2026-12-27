@@ -104,7 +104,9 @@ if (ENABLE_PHY_OPENCL)
   find_package(OpenCL REQUIRED)
   set(NR_IRX_CL_SRC ${CMAKE_CURRENT_SOURCE_DIR}/gpu/opencl/nr_lbest_f16_layer.cl
                     ${CMAKE_CURRENT_SOURCE_DIR}/src/nr_lbest_f16_core.h
-                    ${CMAKE_CURRENT_SOURCE_DIR}/gpu/opencl/nr_lbest_f16_kernels.cl)
+                    ${CMAKE_CURRENT_SOURCE_DIR}/gpu/opencl/nr_lbest_f16_kernels.cl
+                    ${CMAKE_CURRENT_SOURCE_DIR}/src/nr_mimo_deflation_core.h
+                    ${CMAKE_CURRENT_SOURCE_DIR}/gpu/opencl/nr_deflation.cl)
   string(REPLACE ";" "|" NR_IRX_CL_SRC_ARG "${NR_IRX_CL_SRC}") # a command argument cannot hold a list
   add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/nr_irx_cl_src.c
                      COMMAND ${CMAKE_COMMAND} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/nr_irx_cl_src.c -DNAME=nr_irx_cl_src

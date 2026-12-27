@@ -2,11 +2,12 @@
  * SPDX-License-Identifier: LicenseRef-CSSL-1.0
  *
  * Elimination step of the 3/4-layer deflation (nr_mimo_deflation.h), written once against a small vector layer: fp32
- * (nr_mimo_deflation.c) and FP16 (nr_lbest_f16.c). The including file defines DV (vector), DM (mask), DV_SET1, DV_ADD,
+ * (nr_mimo_deflation.c) and FP16 (nr_lbest_f16.c), and for the GPU (gpu/opencl/nr_deflation.cl). The including file defines DV (vector), DM (mask), DV_SET1, DV_ADD,
  * DV_SUB, DV_MUL, DV_DIV, DV_MAX, DV_MIN, DV_LT, DV_SEL(m, a, b) = m ? a : b, DM_ANDNOT(a, b) = a & ~b, and DV_PIVOT_MIN,
  * a pivot below any that carries signal (REs that are zero in all inputs).
  */
 
+#ifndef __OPENCL_VERSION__ // also the source of the OpenCL kernels (gpu/opencl/nr_deflation.cl)
 #include <string.h>
 #include "PHY/impl_defs_top.h"
 
@@ -32,6 +33,7 @@ static inline void nr_deflation_tail(int nl,
   for (int a = 0; a < nl * nb_rx; a++)
     memcpy(&in[(nb_rx + a) * width], &ch[a * buffer_length], n * sizeof(*in));
 }
+#endif
 
 typedef struct {
   DV r, i;

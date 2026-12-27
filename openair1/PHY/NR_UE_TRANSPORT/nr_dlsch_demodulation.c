@@ -573,7 +573,7 @@ int nr_pdsch_irx_offload(PHY_VARS_NR_UE *ue,
   const int nl = dlsch->cw_info.Nl, qm = dlsch->cw_info.qamModOrder, nbRx = fp->nb_antennas_rx;
   const nr_mimo_rx_t mimo_rx = nr_mimo_rx_resolve(ue->pdsch_mimo_rx, qm, nbRx, nl);
   const int nb_rb = freq_alloc->num_rbs, nb_re_alloc = nb_rb * NR_NB_SC_PER_RB;
-  if (!irx->run || nl > 2 || nbRx > NR_IRX_MAX_RX || freq_alloc->last_rb - freq_alloc->first_rb + 1 != nb_rb
+  if (!irx->run || nbRx > NR_IRX_MAX_RX || freq_alloc->last_rb - freq_alloc->first_rb + 1 != nb_rb
       || !irx->supported(nl, nbRx, qm, nr_irx_detector(mimo_rx)))
     return 1;
   nr_irx_ctx_t *ctx = irx->acquire();
@@ -687,7 +687,7 @@ int nr_pdsch_irx_offload(PHY_VARS_NR_UE *ue,
                                .mod_order = qm,
                                .detector = nr_irx_detector(mimo_rx),
                                .output_shift = log2_maxh,
-                               .lambda = nl == 2 ? nr_2layer_seed_lambda(nvar, log2_maxh) : 0};
+                               .lambda = nl > 1 ? nr_2layer_seed_lambda(nvar, log2_maxh) : 0};
     ret = irx->run(ctx, sym, n, &p) == 0 ? 0 : -1;
   }
   irx->release(ctx);

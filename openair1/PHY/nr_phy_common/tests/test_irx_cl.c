@@ -12,7 +12,8 @@
  * Single layer, QPSK to 256QAM, 1 / 2 / 4 Rx, normal and saturating channel amplitudes, lengths with the scalar tail of
  * nr_compute_llr, one PTRS phase error per symbol: bit-exact with the production nr_inner_rx on every
  * GPU. 2 layers QPSK / 16QAM: bit-exact with the CPU chain over the whole symbol (nr_front_end_ref,
- * nr_qpsk_llr_2layer / nr_qam16_llr_2layer, output shift, layer demap, descrambling) on every GPU. Exit status 77
+ * nr_qpsk_llr_2layer / nr_qam16_llr_2layer, output shift, layer demap, descrambling) on every GPU. 3 and 4 layers: against
+ * nr_compute_deflated_llr. Exit status 77
  * (skipped) without an OpenCL GPU.
  */
 
@@ -335,6 +336,176 @@ static int test_2layer_int(const uint32_t *bits, c16_t *const rxd[4], int16_t *c
   return fails;
 }
 
+// 3 and 4 layers, 4 Rx: a slot of 12 symbols against nr_compute_deflated_llr of the CPU, QPSK to 256QAM, all detectors
+// the module supports: decisions within 2% + 5 of the CPU's, whose deflation rounds differently
+static int test_34layer(const uint32_t *bits, c16_t *const rxd[4], int16_t *cwd, int nmode)
+{
+  const uint32_t stride = (NRE + 15) & ~15u, pad = stride + 64;
+  const int nb_rx = 4;
+  const size_t llr_max = (size_t)NRE * 4 * 8;
+  c16_t *chx = malloc(sizeof(c16_t) * 16 * pad), *rxc = malloc(sizeof(c16_t) * 4 * pad);
+  int16_t *cw = malloc(NSYM * llr_max * 2), *ref = malloc(NSYM * llr_max * 2), *lay[4];
+  int8_t *sgn = malloc(NSYM * NRE * 4);
+  for (int l = 0; l < 4; l++)
+    lay[l] = malloc(pad * 8 * sizeof(int16_t));
+  int fails = 0;
+  for (int mode = 0; mode < nmode; mode++)
+    for (int nl = 3; nl <= 4; nl++)
+      for (int qm = 2; qm <= 8; qm += 2)
+        for (int id = 0; id < 3; id++) {
+          const int det = (const int[]){NR_IRX_DET_MMSE, NR_IRX_DET_LBEST, NR_IRX_DET_ML}[id];
+          if (qm <= 4 && det != NR_IRX_DET_LBEST) // the same ML for both, MMSE on the CPU
+            continue;
+          const double amp = nl == 3 ? 400 : 1200, noise = qm == 8 ? 0.01 : qm == 6 ? 0.03 : 0.1;
+          const int shift = nl == 3 ? 7 : 10, M = 1 << (qm / 2);
+          const double sk = (const double[]){1.4142, 3.1623, 6.48, 13.04}[qm / 2 - 1];
+          const float lambda = ldexp(2 * noise * noise * amp * amp, -shift);
+          rs = 0x34A7u + qm * 31 + det * 7 + nl;
+          nr_irx_ctx_t *x = nr_irx_acquire();
+          if (!x)
+            return 1;
+          for (int c = 0; c < 2; c++) {
+            c16_t *ch = nr_irx_staging(x, c, NR_IRX_STAGING_CH);
+            for (int r = 0; r < nl * nb_rx; r++)
+              for (int i = 0; i < NRE; i++)
+                ch[(size_t)r * stride + i] = (c16_t){(int16_t)lrint(gauss() * amp), (int16_t)lrint(gauss() * amp)};
+          }
+          nr_irx_sym_t sym[NSYM];
+          uint32_t bit = 0;
+          memcpy(nr_irx_staging(x, 0, NR_IRX_STAGING_SCRAMBLE), bits, NSYM * llr_max / 8);
+          double tc = 0;
+          for (int k = 0; k < NSYM; k++) {
+            const c16_t *ch = nr_irx_staging(x, k >= NSYM / 2, NR_IRX_STAGING_CH);
+            uint16_t *map = nr_irx_staging(x, k, NR_IRX_STAGING_REMAP);
+            c16_t *rx = nr_irx_staging(x, k, NR_IRX_STAGING_RX);
+            const uint32_t nre = k == 7 ? 1001 : NRE; // a length with a tail
+            const c16_t cpe = k % 4 == 3 ? (c16_t){32610, 3200} : (c16_t){32767, 0};
+            uint32_t len = 0;
+            for (uint32_t i = 0; i < nre; i++)
+              if (k % 3 != 1 || i % 25 != 3)
+                map[len++] = i;
+            for (uint32_t i = 0; i < len; i++) {
+              double xs[4][2], y[4][2];
+              for (int l = 0; l < nl; l++) {
+                xs[l][0] = (2 * (int)(urand() * M) - M + 1) / sk;
+                xs[l][1] = (2 * (int)(urand() * M) - M + 1) / sk;
+                sgn[(k * NRE + i) * 4 + l] = xs[l][0] > 0 ? 1 : -1;
+              }
+              for (int a = 0; a < nb_rx; a++) {
+                double yr = gauss() * amp * noise, yi = gauss() * amp * noise;
+                for (int l = 0; l < nl; l++) {
+                  const c16_t h = ch[(size_t)(l * nb_rx + a) * stride + map[i]];
+                  yr += h.r * xs[l][0] - h.i * xs[l][1];
+                  yi += h.r * xs[l][1] + h.i * xs[l][0];
+                }
+                y[a][0] = (yr * cpe.r - yi * cpe.i) / 32768;
+                y[a][1] = (yr * cpe.i + yi * cpe.r) / 32768;
+                const c16_t v = {(int16_t)lrint(fmax(-32767, fmin(32767, y[a][0]))),
+                                 (int16_t)lrint(fmax(-32767, fmin(32767, y[a][1])))};
+                rx[(size_t)a * stride + i] = v;
+                if (mode)
+                  rxd[a][k * FFT + map[i]] = v;
+              }
+            }
+            sym[k] = (nr_irx_sym_t){.rxF = mode ? NULL : rx,
+                                    .chF = ch,
+                                    .re_map = map,
+                                    .scramble = nr_irx_staging(x, 0, NR_IRX_STAGING_SCRAMBLE),
+                                    .scramble_offset = bit,
+                                    .llr_cw = (mode ? cwd : cw) + k * llr_max,
+                                    .length = len,
+                                    .stride = stride,
+                                    .ch_stride = stride,
+                                    .cpe = cpe};
+            if (mode)
+              for (int a = 0; a < nb_rx; a++)
+                sym[k].rx_ant[a] = rxd[a] + k * FFT;
+            for (int r = 0; r < nl * nb_rx; r++)
+              for (uint32_t i = 0; i < len; i++)
+                chx[(size_t)r * pad + i] = ch[(size_t)r * stride + map[i]];
+            for (int a = 0; a < nb_rx; a++)
+              memcpy(rxc + (size_t)a * pad, rx + (size_t)a * stride, len * sizeof(*rx));
+            const uint8_t mods[4] = {qm, qm, qm, qm};
+            const double t0 = now();
+            nr_compute_deflated_llr(nl,
+                                    nb_rx,
+                                    len,
+                                    pad,
+                                    rxc,
+                                    chx,
+                                    cpe,
+                                    shift,
+                                    mods,
+                                    det == NR_IRX_DET_MMSE ? NR_LBEST_L1 : det == NR_IRX_DET_LBEST ? NR_LBEST_WINDOW : NR_LBEST_ML,
+                                    lambda,
+                                    lay);
+            tc += now() - t0;
+            for (uint32_t i = 0; i < len; i++)
+              for (int t = 0; t < nl; t++)
+                for (int p = 0; p < qm; p++) {
+                  const uint32_t o = (i * nl + t) * qm + p, b = bit + o;
+                  ref[k * llr_max + o] = (int16_t)(lay[t][i * qm + p] * ((bits[b >> 5] >> (b & 31)) & 1 ? -1 : 1));
+                }
+            bit += len * nl * qm;
+          }
+          const nr_irx_params_t p =
+              {.nb_layers = nl, .nb_rx = nb_rx, .mod_order = qm, .detector = det, .output_shift = shift, .lambda = lambda};
+          double tg = 1e30, cg = 0;
+          int r = 0;
+          for (int i = 0; i < 4 && r == 0; i++) {
+            const double t0 = now(), c0 = cpu_now();
+            r = nr_irx_run(x, sym, NSYM, &p);
+            if (i && now() - t0 < tg) {
+              tg = now() - t0;
+              cg = cpu_now() - c0;
+            }
+          }
+          nr_irx_release(x);
+          long diff = 0, flips = 0, err_cpu = 0, err_gpu = 0, maxd = 0;
+          for (int k = 0; k < NSYM && r == 0; k++) {
+            const int16_t *g = sym[k].llr_cw, *f = ref + k * llr_max;
+            for (uint32_t i = 0; i < sym[k].length * nl * qm; i++) {
+              const long e = labs((long)g[i] - f[i]);
+              diff += e != 0;
+              maxd = e > maxd ? e : maxd;
+              flips += (long)g[i] * f[i] < 0;
+            }
+            for (uint32_t i = 0; i < sym[k].length; i++)
+              for (int l = 0; l < nl; l++) {
+                const uint32_t o = (i * nl + l) * qm, b = sym[k].scramble_offset + o;
+                const int s = ((bits[b >> 5] >> (b & 31)) & 1 ? -1 : 1) * sgn[(k * NRE + i) * 4 + l];
+                err_cpu += f[o] * s <= 0;
+                err_gpu += g[o] * s <= 0;
+              }
+          }
+          printf("%s %d layers Qm %d %-5s: %s%ld/%u LLRs differ (max %ld, %ld sign flips), MSB errors cpu %ld gpu %ld | run "
+                 "%.0f us (CPU %.0f us), cpu 1 thread %.0f us\n",
+                 mode ? "in place" : "staging ",
+                 nl,
+                 qm,
+                 det == NR_IRX_DET_MMSE ? "mmse" : det == NR_IRX_DET_LBEST ? "lbest" : "ml",
+                 r ? "RUN FAILED " : "",
+                 diff,
+                 bit,
+                 maxd,
+                 flips,
+                 err_cpu,
+                 err_gpu,
+                 tg * 1e6,
+                 cg * 1e6,
+                 tc * 1e6);
+          fails += r != 0 || err_gpu > err_cpu + err_cpu / 50 + 5;
+        }
+  free(chx);
+  free(rxc);
+  free(cw);
+  free(ref);
+  free(sgn);
+  for (int l = 0; l < 4; l++)
+    free(lay[l]);
+  return fails;
+}
+
 int main(void)
 {
   const uint32_t stride = (NRE + 15) & ~15u;
@@ -353,13 +524,13 @@ int main(void)
   c16_t *chf = malloc(2 * sizeof(c16_t) * 2 * 4 * NRE), *chx = malloc(sizeof(c16_t) * 2 * 4 * stride),
         *rxc = malloc(sizeof(c16_t) * 4 * stride);
   int8_t *sgn = malloc(NSYM * 2 * NRE);
-  uint32_t *bits = malloc(NSYM * llr_max / 8 + 64);
+  uint32_t *bits = malloc(2 * NSYM * llr_max / 8 + 64);
   rs = 0x5c4;
-  for (size_t i = 0; i < NSYM * llr_max / 32 + 16; i++)
+  for (size_t i = 0; i < 2 * NSYM * llr_max / 32 + 16; i++)
     bits[i] = (uint32_t)(urand() * 4294967296.0);
   // in-place memory (rxdataF of 4 antennas, the codeword buffer) when the module has some
   c16_t *rxd[4] = {NULL};
-  int16_t *cwd = nr_irx_alloc_host(NSYM * llr_max * 2);
+  int16_t *cwd = nr_irx_alloc_host(2 * NSYM * llr_max * 2); // up to 4 layers
   for (int a = 0; a < 4 && cwd; a++)
     rxd[a] = nr_irx_alloc_host(NSYM * FFT * sizeof(c16_t));
   const int nmode = cwd && rxd[3] ? 2 : 1;
@@ -536,6 +707,7 @@ int main(void)
           }
   const int fails1 = test_1layer(bits, rxd, cw, cwd, nmode);
   const int fails2i = test_2layer_int(bits, rxd, cw, cwd, nmode);
+  const int fails34 = test_34layer(bits, rxd, cwd, nmode);
   nr_irx_shutdown();
   for (int a = 0; a < 4; a++)
     if (rxd[a])
@@ -545,5 +717,6 @@ int main(void)
   printf("2 layers: %s\n", fails ? "FAILED" : exact ? "PASSED: bit-exact" : "PASSED: decisions of the CPU receiver");
   printf("1 layer: %s\n", fails1 ? "FAILED" : "PASSED: bit-exact");
   printf("2 layers QPSK / 16QAM: %s\n", fails2i ? "FAILED" : "PASSED: bit-exact");
-  return fails + fails1 + fails2i != 0;
+  printf("3 and 4 layers: %s\n", fails34 ? "FAILED" : "PASSED: decisions of the CPU receiver");
+  return fails + fails1 + fails2i + fails34 != 0;
 }
