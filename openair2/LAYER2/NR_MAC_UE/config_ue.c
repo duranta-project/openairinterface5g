@@ -2200,7 +2200,6 @@ static void nr_mac_start_ra(NR_UE_MAC_INST_t *mac, module_id_t module_id, nr_mac
 {
   switch (cause) {
     case NR_MAC_RA_START_SETUP:
-    case NR_MAC_RA_START_T300:
       reset_ra(mac, false);
       reset_mac_inst(mac);
       mac->msg3_C_RNTI = false;

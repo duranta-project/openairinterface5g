@@ -267,6 +267,33 @@ TEST(test_ra_resource_selection, four_step_cfra_second_ssb)
   EXPECT_EQ(ra->sched_ro_info.association_period_idx, 0);
 }
 
+TEST(test_rar, backoff_indicator_only)
+{
+  NR_UE_MAC_INST_t mac = {};
+  RA_config_t *ra = &mac.ra;
+  mac.frame_structure.numb_slots_frame = 20;
+  ra->scaling_factor_bi = 1;
+  // ra-ResponseWindow is suspended from the DCI to the processing of its PDSCH
+  nr_timer_setup(&ra->response_window_timer, 20, 1);
+  nr_timer_start(&ra->response_window_timer);
+  nr_timer_suspension(&ra->response_window_timer, true);
+
+  uint8_t pdu[9] = {5}; // E = 0, T = 0, BI = 5, then padding
+  fapi_nr_rx_indication_t rx_ind = {};
+  rx_ind.number_pdus = 1;
+  rx_ind.rx_indication_body[0].pdu_type = FAPI_NR_RX_PDU_TYPE_RAR;
+  rx_ind.rx_indication_body[0].pdsch_pdu.ack_nack = 1;
+  rx_ind.rx_indication_body[0].pdsch_pdu.pdu_length = sizeof(pdu);
+  rx_ind.rx_indication_body[0].pdsch_pdu.pdu = pdu;
+  nr_downlink_indication_t dl_info = {};
+  dl_info.rx_ind = &rx_ind;
+  nr_ue_send_sdu(&mac, &dl_info, 0);
+
+  EXPECT_EQ(ra->RA_backoff_limit, 60 * 2); // 60 ms in slots
+  EXPECT_TRUE(nr_timer_is_active(&ra->response_window_timer));
+  EXPECT_FALSE(ra->response_window_timer.suspended);
+}
+
 int main(int argc, char **argv)
 {
   logInit();

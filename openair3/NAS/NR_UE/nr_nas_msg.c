@@ -1398,6 +1398,20 @@ static void handle_authentication_reject(nr_ue_nas_t *nas, uint8_t *pdu, int pdu
   nas->fiveGMM_state = FGS_DEREGISTERED;
 }
 
+/** @brief The RRC connection establishment failed: delay in seconds before the next attempt
+ * Initial registration (TS 24.501 §5.5.1.2.7, case e): T3511, or T3502 after 5 failures (default values, §10.2).
+ * Service request: restarted (§5.6.1.7, case h). No timer is specified, a delay is needed: a UE out of reach with uplink
+ * data would keep the PRACH busy. */
+int nas_setup_retry_delay(nr_ue_nas_t *nas)
+{
+  const int t3511 = 10;
+  const int t3502 = 12 * 60;
+  if (nas->fiveGMM_state == FGS_SERVICE_REQUEST_INITIATED || ++nas->registration_attempts < 5)
+    return t3511;
+  nas->registration_attempts = 0; // reset when T3502 expires (§5.5.1.1)
+  return t3502;
+}
+
 int nas_itti_kgnb_refresh_req(instance_t instance, const uint8_t kgnb[32])
 {
   MessageDef *message_p;
@@ -2591,6 +2605,7 @@ static void handle_registration_accept(nr_ue_nas_t *nas, const uint8_t *pdu_buff
   LOG_I(NAS, "SMS %s in 5GS Registration Result\n", msg.sms_allowed ? "allowed" : "not allowed");
 
   pdu_buffer += decoded;
+  nas->registration_attempts = 0;
   // process GUTI
   if (msg.guti) {
     process_guti(&msg.guti->guti, nas);
