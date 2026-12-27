@@ -440,11 +440,56 @@ static int get_ulsyncvalidityduration_enum_value(int val)
   return retval;
 }
 
+static void determine_initial_BWP(NR_ServingCellConfigCommon_t *scc)
+{
+  long scs = *scc->ssbSubcarrierSpacing;
+  NR_FrequencyInfoDL_t *frequencyInfoDL = scc->downlinkConfigCommon->frequencyInfoDL;
+  frequency_range_t frequency_range = get_freq_range_from_band(*frequencyInfoDL->frequencyBandList.list.array[0]);
+  int off_pA = get_ssb_offset_to_pointA(*frequencyInfoDL->absoluteFrequencySSB,
+                                        frequencyInfoDL->absoluteFrequencyPointA,
+                                        scs,
+                                        frequency_range);
+  int ssb_prb_offset_pointA = frequency_range == FR1 ? off_pA >> scs : off_pA >> (scs - 2);
+  int start_rb, nb_rb;
+  if (IS_SA_MODE(get_softmodem_params())) {
+    NR_PDCCH_ConfigCommon_t *pdcch_configcommon = scc->downlinkConfigCommon->initialDownlinkBWP->pdcch_ConfigCommon->choice.setup;
+    NR_ControlResourceSetZero_t *csetZero = pdcch_configcommon->controlResourceSetZero;
+    AssertFatal(csetZero, "Coreset0 index not available\n");
+    int ssb_offset =  get_ssb_subcarrier_offset(*frequencyInfoDL->absoluteFrequencySSB,
+                                                frequencyInfoDL->absoluteFrequencyPointA,
+                                                *scc->ssbSubcarrierSpacing);
+    int nr_band = *scc->downlinkConfigCommon->frequencyInfoDL->frequencyBandList.list.array[0];
+    NR_Type0_PDCCH_CSS_config_t type0_PDCCH_CSS_config = {0};
+    // TODO assuming SSB and PDCCH SCS are the same
+    get_info_from_cset_tables(&type0_PDCCH_CSS_config, scs, scs, ssb_offset, *csetZero, nr_band);
+    int bw = frequencyInfoDL->scs_SpecificCarrierList.list.array[0]->carrierBandwidth;
+    // 6 is the size of RB groups in CORESET frequencyDomainResources
+    // if the full BW is less than 6 RBs larger than the coreset 0
+    // we set the intial BW as the full BW
+    // otherwise it would be more difficult to configure coreset
+    if (bw - type0_PDCCH_CSS_config.num_rbs < 6) {
+      start_rb = 0;
+      nb_rb = bw;
+    } else {
+      start_rb = ssb_prb_offset_pointA - type0_PDCCH_CSS_config.rb_offset;
+      nb_rb = type0_PDCCH_CSS_config.num_rbs;
+    }
+  } else {
+    // for NSA we make the arbitrary choice to have an initial BWP of 24 PRBs
+    // it is more than the 20 PRBs of SSB and equal to the smaller BW normally used in NR
+    nb_rb = 24;
+    start_rb = ssb_prb_offset_pointA < 4 ? 0 : ssb_prb_offset_pointA - 4;
+  }
+  int riv = PRBalloc_to_locationandbandwidth(nb_rb, start_rb);
+  LOG_I(GNB_APP, "Initial BWP RIV %d nb PRBs %d start PRB %d\n", riv, nb_rb, start_rb);
+  scc->downlinkConfigCommon->initialDownlinkBWP->genericParameters.locationAndBandwidth = riv;
+  scc->uplinkConfigCommon->initialUplinkBWP->genericParameters.locationAndBandwidth = riv;
+}
+
 void fix_scc(NR_ServingCellConfigCommon_t *scc, uint64_t ssbmap)
 {
   scc->ssb_PositionsInBurst->present = get_ssb_len(scc);
   uint8_t curr_bit;
-
   // changing endianicity of ssbmap and filling the ssb_PositionsInBurst buffers
   if(scc->ssb_PositionsInBurst->present == NR_ServingCellConfigCommon__ssb_PositionsInBurst_PR_shortBitmap) {
     scc->ssb_PositionsInBurst->choice.shortBitmap.size = 1;
@@ -548,6 +593,8 @@ void fix_scc(NR_ServingCellConfigCommon_t *scc, uint64_t ssbmap)
   // check pucch_ResourceConfig
   AssertFatal(*scc->uplinkConfigCommon->initialUplinkBWP->pucch_ConfigCommon->choice.setup->pucch_ResourceCommon < 2,
 	      "pucch_ResourceConfig should be 0 or 1 for now\n");
+
+  determine_initial_BWP(scc);
 
   if (*scc->ext2->ntn_Config_r17->ntn_UlSyncValidityDuration_r17 == 0) {
     free(scc->ext2->ntn_Config_r17->ntn_UlSyncValidityDuration_r17);
@@ -1350,31 +1397,55 @@ void nfapi_stop_l1()
   }
 }
 
-static void get_bwp_config(nr_mac_config_t *configuration, const int bw, const int idx)
+static void get_bwp_config(nr_mac_config_t *configuration, const int bw, const int scs, const int idx)
 {
   char path[MAX_OPTNAME_SIZE * 2 + 8];
   snprintf(path, sizeof(path), "%s.[%i]", GNB_CONFIG_STRING_GNB_LIST, idx);
   GET_PARAMS_LIST(BWPParamList, BWPParams, GNBBWPPARAMS_DESC, GNB_CONFIG_STRING_BWP_LIST, path, BWPPARAMS_CHECK);
-  configuration->num_additional_bwps = BWPParamList.numelt;
-  AssertFatal(configuration->num_additional_bwps >= 0 && configuration->num_additional_bwps <= 4,
-              "Invalid number of additional BWPs %d\n",
-              configuration->num_additional_bwps);
-  for (int i = 0; i < configuration->num_additional_bwps; i++) {
-    configuration->bwp_config[i].id = i + 1;
-    int bwp_start = *BWPParamList.paramarray[i][GNB_BWP_START_IDX].iptr;
+
+  // The first element is always BWP1: full BW by default, overwritten below if present in the config file
+  configuration->bwp_config[0].id = 1;
+  configuration->bwp_config[0].location_and_bw = PRBalloc_to_locationandbandwidth(bw, 0);
+  configuration->bwp_config[0].scs = scs;
+
+  int num_bwps = 1;
+  uint8_t configured_ids = 0; // bitmap of the BWP IDs found in the config file
+  for (int i = 0; i < BWPParamList.numelt; i++) {
+    const int id = *BWPParamList.paramarray[i][GNB_BWP_ID_IDX].iptr;
+    AssertFatal(id >= 1 && id <= NR_MAX_NUM_BWP, "Invalid BWP ID %d\n", id);
+    AssertFatal(!(configured_ids & (1 << id)), "BWP ID %d configured more than once\n", id);
+    configured_ids |= 1 << id;
+
+    const int bwp_start = *BWPParamList.paramarray[i][GNB_BWP_START_IDX].iptr;
     AssertFatal(bwp_start >= 0 && bwp_start < bw, "Invalid BWP start value %d\n", bwp_start);
-    int bwp_size = *BWPParamList.paramarray[i][GNB_BWP_SIZE_IDX].iptr;
-    AssertFatal(bwp_start + bwp_size <= bw, "BWP start %d and BWP size %d exceeds full BW %d\n", bwp_start, bwp_size, bw);
-    configuration->bwp_config[i].location_and_bw = PRBalloc_to_locationandbandwidth(bwp_size, bwp_start);
-    configuration->bwp_config[i].scs = *BWPParamList.paramarray[i][GNB_BWP_SCS_IDX].iptr;
-    LOG_I(GNB_APP,
-          "BWP %d, start PRB %d size %d locationandbandwidth %d, scs %d\n",
-          configuration->bwp_config[i].id,
-          bwp_start,
-          bwp_size,
-          configuration->bwp_config[i].location_and_bw,
-          configuration->bwp_config[i].scs);
+    const int bwp_size = *BWPParamList.paramarray[i][GNB_BWP_SIZE_IDX].iptr;
+    AssertFatal(bwp_size > 0 && bwp_start + bwp_size <= bw,
+                "Invalid BWP size %d for BWP start %d and full BW %d\n",
+                bwp_size,
+                bwp_start,
+                bw);
+
+    // unique IDs in the range 1 to 4 guarantee that we never exceed the array size
+    const int pos = id == 1 ? 0 : num_bwps++;
+    configuration->bwp_config[pos].id = id;
+    configuration->bwp_config[pos].location_and_bw = PRBalloc_to_locationandbandwidth(bwp_size, bwp_start);
+    configuration->bwp_config[pos].scs = *BWPParamList.paramarray[i][GNB_BWP_SCS_IDX].iptr;
   }
+  configuration->num_additional_bwps = num_bwps;
+
+  bool first_active_configured = false;
+  for (int i = 0; i < num_bwps; i++) {
+    if (configuration->bwp_config[i].id == configuration->first_active_bwp)
+      first_active_configured = true;
+    LOG_I(GNB_APP,
+          "BWP %d, start PRB %d size %d, scs %d%s\n",
+          configuration->bwp_config[i].id,
+          NRRIV2PRBOFFSET(configuration->bwp_config[i].location_and_bw, MAX_BWP_SIZE),
+          NRRIV2BW(configuration->bwp_config[i].location_and_bw, MAX_BWP_SIZE),
+          configuration->bwp_config[i].scs,
+          i == 0 && !(configured_ids & (1 << 1)) ? " (default full BWP)" : "");
+  }
+  AssertFatal(first_active_configured, "1st active BWP does not belong to the configured BWPs\n");
 }
 
 /* sscanf() returns the number of assignments, not whether trailing literals matched, so
@@ -1644,7 +1715,7 @@ static nr_mac_config_t get_mac_config(configmodule_interface_t *cfg,
                                       paramdef_t *timer_p,
                                       const paramdef_t *macrlc_p,
                                       int macrlc_np,
-                                      const int bw)
+                                      const NR_ServingCellConfigCommon_t *scc)
 {
   nr_mac_config_t config = {0};
   config.pdsch_AntennaPorts.N1 = *gnb_p[GNB_PDSCH_ANTENNAPORTS_N1_IDX].iptr;
@@ -1791,9 +1862,10 @@ static nr_mac_config_t get_mac_config(configmodule_interface_t *cfg,
     LOG_I(NR_MAC, "UL MU-MIMO scheduler disabled\n");
 
   // BWP
-  get_bwp_config(&config, bw, idx);
   config.first_active_bwp = *gnb_p[GNB_1ST_ACTIVE_BWP_IDX].iptr;
-  AssertFatal(config.first_active_bwp <= config.num_additional_bwps, "1st active BWP does not belog to the configured BWPs\n");
+  const int bw = scc->downlinkConfigCommon->frequencyInfoDL->scs_SpecificCarrierList.list.array[0]->carrierBandwidth;
+  int scs = scc->downlinkConfigCommon->frequencyInfoDL->scs_SpecificCarrierList.list.array[0]->subcarrierSpacing;
+  get_bwp_config(&config, bw, scs, idx);
 
   // read before resolving bf_method: the table decides how L1 treats the beam IDs
   config.bt.num_beams = 0;
@@ -2055,11 +2127,10 @@ void RCconfig_nr_macrlc(configmodule_interface_t *cfg)
     GET_PARAMS(Timers_Params, GNB_TIMERS_PARAMS_DESC, aprefix);
     NR_ServingCellConfigCommon_t *scc = get_scc_config(idx);
     nr_cell_sched_t *cell = nr_mac_cell_alloc(nrmac, scc);
-    const int bw = scc->downlinkConfigCommon->frequencyInfoDL->scs_SpecificCarrierList.list.array[0]->carrierBandwidth;
 
     macrlc_p = MacRLC_ParamList.paramarray[idx];
     nr_mac_config_t config =
-        get_mac_config(cfg, &num_tx, idx, GNBParamList.paramarray[idx], Timers_Params, macrlc_p, macrlc_np, bw);
+        get_mac_config(cfg, &num_tx, idx, GNBParamList.paramarray[idx], Timers_Params, macrlc_p, macrlc_np, scc);
     config_aoa_beams(macrlc_p, macrlc_np, scc, &config);
 
     nrmac->stats_max_ue = *gpd(macrlc_p, macrlc_np, MACRLC_STATS_MAX_UE)->iptr;
