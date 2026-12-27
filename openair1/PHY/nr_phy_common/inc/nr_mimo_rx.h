@@ -31,14 +31,15 @@ typedef enum {
 /// Receiver used for one allocation: AUTO resolves on its modulation order and the number of Rx streams. With 4 Rx,
 /// L = 1 matches L-best and ML for 64/256QAM up to MCS 24 (within ~0.4 dB, TDL-A) at a third of the cost; with 2 Rx the
 /// near-ML receivers gain 1-4 dB; for QPSK/16QAM exact ML costs no more than L = 1 and gains up to 1 dB. With 3 and 4
-/// layers (deflated to 2) on 4 Rx, L-best gains 1-3 dB over L = 1 at 64QAM and little at 256QAM.
+/// layers (deflated to 2) on 4 Rx, L-best gains 1-3 dB over L = 1 at 64QAM and, with 3 layers, 0.4 dB (MCS 20) to 2 dB
+/// (MCS 24) at 256QAM; it gains nothing at 256QAM with 4 layers (ulsim TDL-A).
 static inline nr_mimo_rx_t nr_mimo_rx_resolve(nr_mimo_rx_t rx, int qm, int nb_rx, int nb_layers)
 {
   if (rx != NR_MIMO_RX_AUTO)
     return rx;
   if (qm <= 4)
     return NR_MIMO_RX_ML;
-  if (qm == 6 && nb_layers > 2)
+  if (nb_layers == 3 || (nb_layers == 4 && qm == 6))
     return NR_MIMO_RX_LBEST;
   return nb_rx >= 4 ? NR_MIMO_RX_MMSE : NR_MIMO_RX_LBEST;
 }

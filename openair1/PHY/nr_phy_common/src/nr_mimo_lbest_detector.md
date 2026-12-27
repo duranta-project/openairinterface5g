@@ -203,7 +203,8 @@ Selected per direction: UE `--pdsch-mimo-receiver` / `nr_dlsim -E`, gNB `pusch_m
 `nr_ulsim -D`, each `auto` (default), `mmse`, `ml` or `lbest`. `auto` resolves per PDSCH/PUSCH: `ml` for
 QPSK/16QAM (exact ML costs no more than MMSE there and gains up to 1 dB, more with 2 Rx), `mmse` for
 64/256QAM with ≥ 4 Rx (within ~0.4 dB of ML up to MCS 24 at a third of the L-best cost), `lbest` for
-64/256QAM with 2 Rx (1-4 dB over MMSE). Wired into
+64/256QAM with 2 Rx (1-4 dB over MMSE) and
+with 3 layers, and for 64QAM with 4 layers. Wired into
 **both** RX directions — UE RX (downlink PDSCH: `nr_dlsch_demodulation.c`, `phy_procedures_nr_ue.c`)
 and gNB RX (uplink PUSCH: `nr_ulsch_demodulation.c`) — via the shared kernels in `nr_compute_llr.c`.
 
