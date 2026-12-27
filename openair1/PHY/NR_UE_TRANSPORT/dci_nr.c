@@ -684,11 +684,12 @@ static void nr_sci_decoding_procedure(const UE_nr_rxtx_proc_t *proc,
 
 /* Decode DCI from LLRs for each Search-Space and send to MAC */
 void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
-                             int llr_size,
+                             int llr_size_symbol,
+                             int max_symb,
                              int max_monOcc,
                              PHY_VARS_NR_UE *ue,
                              nr_phy_data_t *phy_data,
-                             c16_t llr[phy_data->phy_pdcch_config.nb_search_space][max_monOcc][llr_size],
+                             c16_t llr[phy_data->phy_pdcch_config.nb_search_space][max_monOcc][max_symb * llr_size_symbol],
                              int sci_indication)
 {
   NR_UE_PDCCH_CONFIG *phy_pdcch_config = &phy_data->phy_pdcch_config;
@@ -702,7 +703,6 @@ void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
     fapi_nr_dl_config_dci_dl_pdu_rel15_t *rel15 = &phy_pdcch_config->pdcch_config[ss_idx];
     uint8_t start_symb[NR_SYMBOLS_PER_SLOT] = {0};
     const int num_monitoring_occ = get_pdcch_mon_occasions_slot(rel15, ue->frame_parms.symbols_per_slot, start_symb);
-    const int llr_stride = llr_size / rel15->coreset.duration;
     int n_rb, cset_start;
     if (!sci_indication) {
       get_coreset_rballoc(rel15->coreset.frequency_domain_resource, &n_rb, &cset_start);
@@ -724,7 +724,7 @@ void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
                                         rel15->number_of_candidates,
                                         rel15->CCE,
                                         rel15->L,
-                                        llr_stride,
+                                        llr_size_symbol,
                                         sci_indication);
 
       if (sci_indication)
