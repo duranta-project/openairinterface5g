@@ -297,3 +297,37 @@ NR_feature_set_ids_t get_feature_set_ids(const NR_UE_NR_Capability_t *cap, int b
     LOG_E(NR_MAC, "No feature set for band %d with SCS %d\n", band, scs);
   return ids;
 }
+
+/* Same encoding for MIMO-LayersUL (oneLayer, twoLayers, fourLayers)
+ * and maxNumberSRS-Ports-PerResource (n1, n2, n4): 1 -> 0, 2 -> 1, 4 -> 2 */
+static int get_asn_value_from_ul_layers(int ul_layers)
+{
+  return ul_layers / 2;
+}
+
+/* Set the number of UL layers and SRS ports in all the UL feature sets where these fields are present */
+void update_uecap_ul_layers(NR_FeatureSets_t *fs, int ul_layers)
+{
+  AssertFatal(ul_layers == 1 || ul_layers == 2 || ul_layers == 4,
+              "UE capability number of UL layers %d not supported\n",
+              ul_layers);
+  if (!fs)
+    return;
+  const int val = get_asn_value_from_ul_layers(ul_layers);
+  if (fs->featureSetsUplink) {
+    for (int i = 0; i < fs->featureSetsUplink->list.count; i++) {
+      NR_FeatureSetUplink_t *fsu = fs->featureSetsUplink->list.array[i];
+      if (fsu->supportedSRS_Resources)
+        fsu->supportedSRS_Resources->maxNumberSRS_Ports_PerResource = val;
+    }
+  }
+  if (fs->featureSetsUplinkPerCC) {
+    for (int i = 0; i < fs->featureSetsUplinkPerCC->list.count; i++) {
+      NR_FeatureSetUplinkPerCC_t *fsucc = fs->featureSetsUplinkPerCC->list.array[i];
+      if (fsucc->maxNumberMIMO_LayersNonCB_PUSCH)
+        *fsucc->maxNumberMIMO_LayersNonCB_PUSCH = val;
+      if (fsucc->mimo_CB_PUSCH && fsucc->mimo_CB_PUSCH->maxNumberMIMO_LayersCB_PUSCH)
+        *fsucc->mimo_CB_PUSCH->maxNumberMIMO_LayersCB_PUSCH = val;
+    }
+  }
+}

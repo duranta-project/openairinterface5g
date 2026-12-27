@@ -318,5 +318,5 @@ converted to ECEF via the standard WGS84 geodetic-to-ECEF formula:
   };
   ```
 ```bash
-sudo ./nr-uesoftmodem -O ../targets/PROJECTS/GENERIC-NR-5GC/CONF/ue.conf --band 256 -C 2185000000 --CO -190000000 -r 25 --numerology 0 --ssb 60 --uecap_file ../targets/PROJECTS/GENERIC-NR-5GC/CONF/uecap_ports1.xml --device.name oai_zmqdevif --zmq.[0].tx_channels tcp://127.0.0.1:2101 --zmq.[0].rx_channels tcp://127.0.0.1:2100
+sudo ./nr-uesoftmodem -O ../targets/PROJECTS/GENERIC-NR-5GC/CONF/ue.conf --band 256 -C 2185000000 --CO -190000000 -r 25 --numerology 0 --ssb 60 --uecap_file ../targets/PROJECTS/GENERIC-NR-5GC/CONF/uecap.xml --device.name oai_zmqdevif --zmq.[0].tx_channels tcp://127.0.0.1:2101 --zmq.[0].rx_channels tcp://127.0.0.1:2100
 ```

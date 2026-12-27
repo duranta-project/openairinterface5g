@@ -138,7 +138,7 @@ services:
              - /dev/net/tun:/dev/net/tun
         volumes:
             - ../../conf_files/nrue.uicc.min_rxtx.yaml:/opt/oai-nr-ue/etc/nr-ue.yaml
-            - ../../../targets/PROJECTS/GENERIC-NR-5GC/CONF/uecap_ports1.xml:/opt/oai-nr-ue/etc/caps.xml
+            - ../../../targets/PROJECTS/GENERIC-NR-5GC/CONF/uecap.xml:/opt/oai-nr-ue/etc/caps.xml
             - tmp_data:/tmp/
         healthcheck:
             test: /bin/bash -c "pgrep nr-uesoftmodem"

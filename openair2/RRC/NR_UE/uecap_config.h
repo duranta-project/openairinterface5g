@@ -13,10 +13,14 @@
 #define UECAP_CONFIG_SECTION_PREFIX "uecap"
 
 #define UECAP_CONFIG_STRING_RELEASE "release"
+#define UECAP_CONFIG_STRING_UL_LAYERS "ul_layers"
+
 #define UECAP_HELP_STRING_RELEASE "3GPP release advertised in the UE capabilities\n"
+#define UECAP_HELP_STRING_UL_LAYERS "number of UL layers and SRS ports advertised in UE capabilities\n"
 
 typedef struct nr_uecap_config_s {
   int release;
+  int ul_layers;
 } nr_uecap_config_t;
 
 // clang-format off
@@ -24,7 +28,8 @@ typedef struct nr_uecap_config_s {
 /*   optname                         helpstr                      paramflags  XXXptr                   defXXXval     type    numelt */
 /*------------------------------------------------------------------------------------------------------------------------------*/
 #define UECAP_CONFIG_PARAMS_DEF(cfg) { \
-  {UECAP_CONFIG_STRING_RELEASE,      UECAP_HELP_STRING_RELEASE,   0,          .iptr = &(cfg)->release, .defintval = 15, TYPE_INT, 0}, \
+  {UECAP_CONFIG_STRING_RELEASE,      UECAP_HELP_STRING_RELEASE,   0,          .iptr = &(cfg)->release,   .defintval = 15, TYPE_INT, 0}, \
+  {UECAP_CONFIG_STRING_UL_LAYERS,    UECAP_HELP_STRING_UL_LAYERS, 0,          .iptr = &(cfg)->ul_layers, .defintval = 1,  TYPE_INT, 0}, \
 }
 // clang-format on
 

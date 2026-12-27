@@ -22,7 +22,7 @@ services:
             USE_ADDITIONAL_OPTIONS: --usrp-args type=n3xx,addr=192.168.10.2 -r 106 --numerology 1 --band 78 -C 3425010000 --ssb 509 --ue-fo-compensation --ue-rxgain 60 --ue-txgain 6 --tune-offset 20000000 -A 90 --log_config.global_log_options level,nocolor,time --uicc0.imsi 001020000000111 --uecap_file /opt/oai-nr-ue/etc/uecap.xml --rx_subdev A:1 --tx_subdev A:1
         volumes:
             - ../../conf_files/ue.sa.conf:/opt/oai-nr-ue/etc/nr-ue.conf
-            - ../../../targets/PROJECTS/GENERIC-NR-5GC/CONF/uecap_ports1.xml:/opt/oai-nr-ue/etc/uecap.xml
+            - ../../../targets/PROJECTS/GENERIC-NR-5GC/CONF/uecap.xml:/opt/oai-nr-ue/etc/uecap.xml
         healthcheck:
             test: /bin/bash -c "pgrep nr-uesoftmodem"
             interval: 10s

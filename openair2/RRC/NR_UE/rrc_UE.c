@@ -1953,18 +1953,6 @@ void process_nsa_message(NR_UE_RRC_INST_t *rrc, nsa_message_t nsa_message_type, 
   }
 }
 
-/**
- * @brief Verify UE capabilities parameters against CL-fed params
- *        (e.g. number of physical TX antennas)
- */
-static bool verify_ue_cap(NR_UE_NR_Capability_t *UE_NR_Capability, int nb_antennas_tx)
-{
-  NR_FeatureSetUplink_t *ul_feature_setup = UE_NR_Capability->featureSets->featureSetsUplink->list.array[0];
-  int srs_ant_ports = 1 << ul_feature_setup->supportedSRS_Resources->maxNumberSRS_Ports_PerResource;
-  AssertFatal(srs_ant_ports <= nb_antennas_tx, "SRS antenna ports (%d) > nb_antennas_tx (%d)\n", srs_ant_ports, nb_antennas_tx);
-  return true;
-}
-
 NR_UE_RRC_INST_t* nr_rrc_init_ue(char* uecap_file, int instance_id, int num_ant_tx)
 {
   AssertFatal(instance_id < MAX_NUM_NR_UE_INST, "RRC instance %d out of bounds\n", instance_id);
@@ -2003,10 +1991,14 @@ NR_UE_RRC_INST_t* nr_rrc_init_ue(char* uecap_file, int instance_id, int num_ant_
     DevAssert(dec_rval.code == RC_OK);
     free(UE_NR_Capability_xer);
     fclose(f);
-    /* Verify consistency of num PHY antennas vs UE Capabilities */
-    verify_ue_cap(rrc->UECap.UE_NR_Capability, num_ant_tx);
   }
   nr_rrc_ue_read_uecap_config(instance_id, &rrc->uecap_cfg);
+  AssertFatal(uecap_file || rrc->uecap_cfg.ul_layers == 1,
+              "uecap ul_layers (%d) > 1 requires a UE capability file (--uecap_file)\n",
+              rrc->uecap_cfg.ul_layers);
+  AssertFatal(rrc->uecap_cfg.ul_layers <= num_ant_tx,
+              "uecap ul_layers (%d) > nb_antennas_tx (%d)\n",
+              rrc->uecap_cfg.ul_layers, num_ant_tx);
 
   memset(&rrc->timers_and_constants, 0, sizeof(rrc->timers_and_constants));
   set_default_timers_and_constants(&rrc->timers_and_constants);

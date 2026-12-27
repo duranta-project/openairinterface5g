@@ -147,8 +147,8 @@ You can view all available options by typing:
 The `--uecap_file` option can be used to pass the UE Capabilities input file
 (path location + filename):
 
-- `targets/PROJECTS/GENERIC-NR-5GC/CONF/uecap_portsX.xml` for X=1,2,4 layer(s).
-  Those are sample files and might need to be tweaked for your scenario.
+- `targets/PROJECTS/GENERIC-NR-5GC/CONF/uecap.xml`
+  This is a sample file and might need to be tweaked for your scenario.
 
 This option is available for the following combinations of operation modes and gNB/nrUE softmodems:
 
@@ -160,22 +160,32 @@ This option is available for the following combinations of operation modes and g
 
 If this option is not provided in SA, the UE generates automatically minimal UE capability information to be sent to the gNB.
 Additionally, it is possible to select UE capability information to be modified via UE configuration file per-UE-instance.
-These additional parameters can be set regardless of the presence of the UE capability file.
+These additional parameters can be set regardless of the presence of the UE capability file,
+except `ul_layers`, which can be larger than 1 only if a UE capability file is provided.
 The section name is `uecap<instance>` and currently the following parameters can be selected:
 - `release`
+- `ul_layers`
 
 Example of usage in config file:
 ```
 uecap0 = {
   release = 16;
+  ul_layers = 2;
 };
 ```
 
 Exaple of command line for UE capability file:
 
 ```shell
-sudo ./nr-uesoftmodem -r 106 --numerology 1 --band 78 -C 3319680000 --ue-nb-ant-tx 2 --ue-nb-ant-rx 2 --uecap_file /opt/oai-nr-ue/etc/uecap.xml
+sudo ./nr-uesoftmodem -r 106 --numerology 1 --band 78 -C 3319680000 --ue-nb-ant-tx 2 --ue-nb-ant-rx 2 --uecap_file /opt/oai-nr-ue/etc/uecap.xml --uecap0.ul_layers 2
 ```
+
+To configure UE capabilities with more than a single UL layer and SRS port, the user needs to set `ul_layers` parameter in UE configuration file
+section for UE capabilities.
+
+In phy-test and do-ra modes, the gNB does not read the `uecap<instance>` section. To mimic a UE supporting more than a single UL layer
+and SRS port, use the `-L` option of `nr-softmodem` (2 or 4) together with `--uecap_file`. The number of layers configured by the gNB
+is still limited by `pusch_AntennaPorts`.
 
 With a USRP, frequency and gain changes (e.g. the frequency-offset correction after initial sync) are applied to every
 channel, which matters on devices with one LO per channel (e.g. X410).

@@ -4,6 +4,7 @@
 
 #include "common/utils/LOG/log.h"
 #include "common/config/config_userapi.h"
+#include "openair2/LAYER2/NR_MAC_COMMON/ue_capability_handler.h"
 #include "rrc_defs.h"
 #include "rrc_proto.h"
 #include "uecap_config.h"
@@ -17,6 +18,9 @@ void nr_rrc_ue_read_uecap_config(int instance, nr_uecap_config_t *cfg)
   int ret = config_get(config_get_if(), params, sizeofArray(params), section);
   AssertFatal(ret >= 0, "could not read UE capability configuration section %s\n", section);
   AssertFatal(cfg->release >= 15 && cfg->release <= 17, "UE capability release version %d not supported\n", cfg->release);
+  AssertFatal(cfg->ul_layers == 1 || cfg->ul_layers == 2 || cfg->ul_layers == 4,
+              "UE capability number of UL layers %d not supported\n",
+              cfg->ul_layers);
 }
 
 static NR_AccessStratumRelease_t get_uecap_release(int release)
@@ -321,6 +325,7 @@ void nr_rrc_ue_update_capability(OAI_NR_UECapability_t *UECap,
     }
   }
   update_feature_sets(cap, scs, is_fr2, dl_mhz, ul_mhz);
+  update_uecap_ul_layers(cap->featureSets, cfg->ul_layers);
   set_applied_filter(rf, filter);
   set_received_filters(cap, ue_CapEnquiryExt);
 }
