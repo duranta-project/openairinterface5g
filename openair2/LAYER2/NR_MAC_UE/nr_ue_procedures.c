@@ -3492,6 +3492,8 @@ static void nr_ue_process_rar(NR_UE_MAC_INST_t *mac, nr_downlink_indication_t *d
         rarh += sizeof(NR_RA_HEADER_BI);
         continue;
       } else {
+        // only a Backoff Indicator (TS 38.321 6.1.5): go on monitoring until the end of ra-ResponseWindow
+        nr_timer_suspension(&ra->response_window_timer, false);
         break;
       }
     }
