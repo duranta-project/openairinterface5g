@@ -543,6 +543,7 @@ static bool nr_rrc_process_sib1(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *SI_inf
   SI_info->sib1_validity = true;
   if (rrc->nrRrcState == RRC_STATE_IDLE_NR) {
     rrc->ra_trigger = RRC_CONNECTION_SETUP;
+    nr_timer_stop(&rrc->setup_retry_timer); // the MAC starts the random access after SIB1
   }
 
   NR_SIB1_v1700_IEs_t *sib1_v1700 = NULL;
@@ -2275,25 +2276,38 @@ static void nr_rrc_prepare_msg3_payload(NR_UE_RRC_INST_t *rrc)
     case RRC_CONNECTION_SETUP:
       // preparing RRC setup request payload in advance
       nr_rrc_ue_prepare_RRCSetupRequest(rrc);
+      // TS 38.331 5.3.3.2: T300 starts with the procedure and runs over all its preambles
+      if (!nr_timer_is_active(&rrc->timers_and_constants.T300))
+        nr_timer_start(&rrc->timers_and_constants.T300);
       break;
     case RRC_CONNECTION_REESTABLISHMENT:
       // preparing MSG3 for re-establishment in advance
       nr_rrc_ue_prepare_RRCReestablishmentRequest(rrc);
+      break;
+    case RA_NOT_RUNNING:
+      // sent before the MAC processed the reset at the expiry of T300
       break;
     default:
       AssertFatal(false, "RA trigger not implemented\n");
   }
 }
 
+static void nr_rrc_start_connection_setup(NR_UE_RRC_INST_t *rrc)
+{
+  nr_timer_stop(&rrc->setup_retry_timer);
+  rrc->ra_trigger = RRC_CONNECTION_SETUP;
+  nr_rrc_ue_prepare_RRCSetupRequest(rrc);
+  nr_rrc_trigger_mac_ra(rrc, NR_MAC_RA_START_SETUP);
+}
+
 static void nr_rrc_handle_msg3_indication(NR_UE_RRC_INST_t *rrc, rnti_t rnti)
 {
-  NR_UE_Timers_Constants_t *tac = &rrc->timers_and_constants;
   switch (rrc->ra_trigger) {
     case RRC_CONNECTION_SETUP:
-      // After SIB1 is received, prepare RRCConnectionRequest
       rrc->rnti = rnti;
-      // start timer T300
-      nr_timer_start(&tac->T300);
+      break;
+    case RA_NOT_RUNNING:
+      // sent before the MAC processed the reset at the expiry of T300
       break;
     case RRC_CONNECTION_REESTABLISHMENT:
       rrc->rnti = rnti;
@@ -3651,11 +3665,8 @@ void *rrc_nrue(void *notUsed)
                rrc->nrRrcState);
       /* Without a valid SIB1, cell selection is ongoing: SIB1 reception starts RA (nr_rrc_process_sib1()). */
       if (rrc->nrRrcState == RRC_STATE_IDLE_NR && rrc->perNB[0].SInfo.sib1_validity) {
-        RA_trigger_t prev_trigger = rrc->ra_trigger;
-        rrc->ra_trigger = RRC_CONNECTION_SETUP;
-        nr_rrc_ue_prepare_RRCSetupRequest(rrc);
-        nr_rrc_trigger_mac_ra(rrc, NR_MAC_RA_START_SETUP);
-        RRCLOG_I("Triggering MAC RA for RRCSetupComplete pending NAS (prev_trigger=%d)\n", prev_trigger);
+        RRCLOG_I("Triggering MAC RA for RRCSetupComplete pending NAS (prev_trigger=%d)\n", rrc->ra_trigger);
+        nr_rrc_start_connection_setup(rrc);
       }
       break;
     }
@@ -3936,6 +3947,7 @@ void nr_rrc_going_to_IDLE(NR_UE_RRC_INST_t *rrc,
     // cell reselection priorities not implemented yet
     nr_timer_stop(&tac->T320);
   }
+  nr_timer_stop(&rrc->setup_retry_timer);
   // Stop all the timers except T302, T320 and T325
   nr_timer_stop(&tac->T300);
   nr_timer_stop(&tac->T301);
@@ -4069,13 +4081,24 @@ void handle_302_expired_stopped(NR_UE_RRC_INST_t *rrc)
 
 void handle_t300_expiry(NR_UE_RRC_INST_t *rrc)
 {
-  rrc->ra_trigger = RRC_CONNECTION_SETUP;
-  nr_rrc_ue_prepare_RRCSetupRequest(rrc);
-
-  nr_rrc_trigger_mac_ra(rrc, NR_MAC_RA_START_T300);
-
+  // TS 38.331 5.3.3.7: reset MAC and release its configuration, the UE stays camped on the cell
+  nr_mac_rrc_message_t rrc_msg = {.payload_type = NR_MAC_RRC_CONFIG_RESET};
+  rrc_msg.payload.config_reset.cause = GO_TO_IDLE_KEEP_CAMPED;
+  nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
+  rrc->ra_trigger = RA_NOT_RUNNING;
   // TODO handle connEstFailureControl
-  // TODO inform upper layers about the failure to establish the RRC connection
+
+  const int delay = nas_setup_retry_delay(get_ue_nas_info(rrc->ue_id));
+  RRCLOG_W("RRC connection establishment failed, next attempt in %d s\n", delay);
+  nr_timer_setup(&rrc->setup_retry_timer, delay * 1000, 10);
+  nr_timer_start(&rrc->setup_retry_timer);
+}
+
+void handle_setup_retry(NR_UE_RRC_INST_t *rrc)
+{
+  // a service request is still in pending_initial_nas; without a valid SIB1, its reception starts the random access
+  if (rrc->nrRrcState == RRC_STATE_IDLE_NR && rrc->perNB[0].SInfo.sib1_validity)
+    nr_rrc_start_connection_setup(rrc);
 }
 
 void handle_t430_expiry(NR_UE_RRC_INST_t *rrc)

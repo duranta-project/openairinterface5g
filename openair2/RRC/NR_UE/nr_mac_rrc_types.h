@@ -7,7 +7,6 @@
 
 typedef enum {
   NR_MAC_RA_START_SETUP,
-  NR_MAC_RA_START_T300,
   NR_MAC_RA_START_REESTABLISHMENT,
 } nr_mac_ra_start_cause_t;
 

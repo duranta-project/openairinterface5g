@@ -181,6 +181,9 @@ void nr_rrc_handle_timers(NR_UE_RRC_INST_t *rrc)
     handle_t300_expiry(rrc);
   }
 
+  if (nr_timer_tick(&rrc->setup_retry_timer))
+    handle_setup_retry(rrc);
+
   bool t301_expired = nr_timer_tick(&timers->T301);
   // Upon T301 expiry, the UE shall perform the actions upon going to RRC_IDLE
   // with release cause 'RRC connection failure'

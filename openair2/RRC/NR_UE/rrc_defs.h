@@ -224,6 +224,8 @@ typedef struct NR_UE_RRC_INST_s {
   OAI_NR_UECapability_t UECap;
   nr_uecap_config_t uecap_cfg; /* modifications of UECap from the configuration file */
   NR_UE_Timers_Constants_t timers_and_constants;
+  // delay of the NAS (T3511, T3502) after a failed establishment: runs here to follow the radio time
+  NR_timer_t setup_retry_timer;
 
   RA_trigger_t ra_trigger;
   NR_ReestablishmentCause_t reestablishment_cause;
