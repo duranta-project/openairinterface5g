@@ -527,6 +527,19 @@ static bool set_simultaneous_harqcsi(const NR_PUCCH_Config_t *pucch_Config, cons
   return false;
 }
 
+static NR_PUCCH_CSI_Resource_t *get_pucch_csi_res(const NR_CSI_ReportConfig_t *csirep, int bwp_id)
+{
+  NR_PUCCH_CSI_Resource_t *pucchcsires = NULL;
+  AssertFatal(csirep->reportConfigType.choice.periodic, "Only periodic CSI reporting is implemented currently\n");
+  for (int p = 0; p < csirep->reportConfigType.choice.periodic->pucch_CSI_ResourceList.list.count; p++) {
+    if (csirep->reportConfigType.choice.periodic->pucch_CSI_ResourceList.list.array[p]->uplinkBandwidthPartId == bwp_id) {
+      pucchcsires = csirep->reportConfigType.choice.periodic->pucch_CSI_ResourceList.list.array[p];
+      break;
+    }
+  }
+  return pucchcsires;
+}
+
 // to schedule periodic CSI measurement reporting reception
 void nr_csi_meas_reporting(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, frame_t frame, slot_t slot)
 {
@@ -553,8 +566,12 @@ void nr_csi_meas_reporting(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, frame_t f
       if (csirep->reportConfigType.present != NR_CSI_ReportConfig__reportConfigType_PR_periodic)
         continue;
 
-      const NR_PUCCH_CSI_Resource_t *pucchcsires = csirep->reportConfigType.choice.periodic->pucch_CSI_ResourceList.list.array[0];
-      if(pucchcsires->uplinkBandwidthPartId > 1) {
+      NR_PUCCH_CSI_Resource_t *pucchcsires = get_pucch_csi_res(csirep, ul_bwp->bwp_id);
+      if (!pucchcsires) {
+        LOG_E(NR_MAC, "UE %04x: couldn't find PUCCH CSI resource for current BWP %ld in CSI reporting\n", UE->rnti, ul_bwp->bwp_id);
+        continue;
+      }
+      if (pucchcsires->uplinkBandwidthPartId > 1) {
         LOG_E(NR_MAC, "Invalid PUCCH BWP ID %ld, we only configure BWP up to 1\n", pucchcsires->uplinkBandwidthPartId);
         continue;
       }
@@ -1070,6 +1087,7 @@ static void extract_pucch_csi_report(NR_CSI_MeasConfig_t *csi_MeasConfig,
       NR_CSI_ReportConfig__ext2__reportQuantity_r16_PR_NOTHING;
   NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
   NR_UE_DL_BWP_t *dl_bwp = &UE->current_DL_BWP;
+  NR_UE_UL_BWP_t *ul_bwp = &UE->current_UL_BWP;
   const int n_slots_frame = cell->frame_structure.numb_slots_frame;
   int cumul_bits = 0;
   int r_index = 0;
@@ -1086,7 +1104,11 @@ static void extract_pucch_csi_report(NR_CSI_MeasConfig_t *csi_MeasConfig,
     uint8_t li_bitlen = 0;
     uint8_t pmi_bitlen = 0;
     uint8_t cqi_table = (dl_bwp->dci_format == NR_DL_DCI_FORMAT_1_1 && csirep->cqi_Table) ? *csirep->cqi_Table : NR_CSI_ReportConfig__cqi_Table_table1;
-    const NR_PUCCH_CSI_Resource_t *pucchcsires = csirep->reportConfigType.choice.periodic->pucch_CSI_ResourceList.list.array[0];
+    const NR_PUCCH_CSI_Resource_t *pucchcsires = get_pucch_csi_res(csirep, ul_bwp->bwp_id);
+    if (!pucchcsires) {
+      LOG_E(NR_MAC, "UE %04x: couldn't find PUCCH CSI resource for current BWP %ld in CSI reporting\n", UE->rnti, ul_bwp->bwp_id);
+      continue;
+    }
     if(pucchcsires->uplinkBandwidthPartId > 1) {
       LOG_E(NR_MAC, "Invalid PUCCH BWP ID %ld, we only configure BWP up to 1\n", pucchcsires->uplinkBandwidthPartId);
       continue;
