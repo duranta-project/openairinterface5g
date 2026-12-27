@@ -112,11 +112,12 @@ void nr_pdcch_generate_llr(PHY_VARS_NR_UE *ue,
 			   int pscch_processing);
 
 void nr_pdcch_dci_indication(const UE_nr_rxtx_proc_t *proc,
-                             int llr_size,
+                             int llr_size_symbol,
+                             int max_symb,
                              int max_monOcc,
                              PHY_VARS_NR_UE *ue,
                              nr_phy_data_t *phy_data,
-                             c16_t llr[phy_data->phy_pdcch_config.nb_search_space][max_monOcc][llr_size],
+                             c16_t llr[phy_data->phy_pdcch_config.nb_search_space][max_monOcc][max_symb * llr_size_symbol],
 			     int sci_indication);
 
 void nr_ue_csi_im_procedures(PHY_VARS_NR_UE *ue,
