@@ -26,9 +26,12 @@
 // L-best seed regularization in the compensated (Pp, rho) units: the Gram is |h|^2 >> shift and the
 // matched-filter noise is |h|^2 * nvar >> shift, so the MMSE term is nvar / 2^shift (fractional: at high SNR
 // it is below one unit). NR_2LAYER_CSI_EPS adds the channel-estimation error in the kernels.
+// nvar is the residual of the DMRS smoothing, not the noise of the data REs: 6.7 times less where the noise dominates
+// (nr_ulsim, 1-4 layers), but it also contains the interpolation error of selective channels, for which the full factor
+// regularizes too much (TDL-C, 2 Rx).
 float nr_2layer_seed_lambda(uint32_t nvar, int shift)
 {
-  return ldexpf((float)nvar, -shift);
+  return ldexpf((float)nvar, 2 - shift);
 }
 
 int nr_llr8_shift(int mod_order, int nb_layers)
