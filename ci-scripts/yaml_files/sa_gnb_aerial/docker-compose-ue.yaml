@@ -53,7 +53,7 @@ services:
         volumes:
             - ../../conf_files/ue.sa.conf:/opt/oai-nr-ue/etc/nr-ue.conf
             # UL throughput is worse with 256-qam table
-            - ../../../targets/PROJECTS/GENERIC-NR-5GC/CONF/uecap_ports1.xml:/opt/oai-nr-ue/uecap_ports1.xml
+            - ../../../targets/PROJECTS/GENERIC-NR-5GC/CONF/uecap.xml:/opt/oai-nr-ue/etc/uecap.xml
             #For GUI
             - ${HOME}/.Xauthority:/root/.Xauthority:rw
             - /tmp/.X11-unix:/tmp/.X11-unix
