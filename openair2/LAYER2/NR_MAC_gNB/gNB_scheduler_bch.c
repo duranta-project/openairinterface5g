@@ -446,6 +446,7 @@ void schedule_nr_sib1(nr_cell_sched_t *cell,
                                            &sched_pdcch,
                                            &cell->sched_ctrlSIB1->coreset,
                                            0);
+      AssertFatal(cce_index >= 0, "Could not find CCE for SIB1 DCI for SSB %d at %d.%d\n", i, frameP, slotP);
 
       bool res = false;
       if (cell->sib1_pdsch[i].time_domain_allocation < 0) {
