@@ -7,15 +7,18 @@
  */
 #include <riscv_vector.h>
 #include "common/utils/utils.h"
+#include "PHY/TOOLS/tools_defs.h"
 
-typedef vint16m1x2_t rvv_c16_t;
-#define RVV_LD2(ptr, vl) __riscv_vlseg2e16_v_i16m1x2((const int16_t *)(ptr), (vl))
-#define RVV_RE(t) __riscv_vget_v_i16m1x2_i16m1((t), 0)
-#define RVV_IM(t) __riscv_vget_v_i16m1x2_i16m1((t), 1)
+// c16_t vectors as e32 elements: unit-stride loads/stores with re/im split by narrowing shifts (rvv_c16_*), instead of
+// vlseg2/vsseg2, which the A100 runs one element at a time. RVV_RE/RVV_IM take vl from the enclosing scope.
+typedef vint32m2_t rvv_c16_t;
+#define RVV_LD2(ptr, vl) __riscv_vle32_v_i32m2((const int32_t *)(ptr), (vl))
+#define RVV_RE(t) rvv_c16_re((t), vl)
+#define RVV_IM(t) rvv_c16_im((t), vl)
 
 static inline void rvv_store_c16(c16_t *p, vint16m1_t re, vint16m1_t im, size_t vl)
 {
-  __riscv_vsseg2e16_v_i16m1x2((int16_t *)p, __riscv_vcreate_v_i16m1x2(re, im), vl);
+  __riscv_vse32_v_i32m2((int32_t *)p, rvv_c16_pack(re, im, vl), vl);
 }
 
 // p = {re, im}, or p += {re, im} (wrapping) from the second antenna on
