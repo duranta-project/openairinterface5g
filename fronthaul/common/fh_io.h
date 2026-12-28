@@ -29,10 +29,11 @@ typedef void (*fh_io_tx_cb)(struct rte_mbuf *pkt, void *user_data);
 
 typedef struct {
   const char *name; // prefix of the mbuf pool names, unique per instance
+  // One port for both planes, or one for the U-Plane and one for the C-Plane
   uint16_t port_ids[FH_IO_MAX_PORTS];
   uint16_t num_ports;
-  // MACs of the other end: the O-DU's on an O-RU, the O-RU's on an O-DU. One for both planes or
-  // one per plane; packets go to the first.
+  // MACs of the other end: the O-DU's on an O-RU, the O-RU's on an O-DU. One for both planes, or
+  // one for the U-Plane and one for the C-Plane.
   struct rte_ether_addr peer_macs[FH_IO_MAX_PEER_MACS];
   uint16_t num_macs;
   int numerology;
@@ -59,7 +60,7 @@ typedef struct {
 
 typedef struct {
   fh_timer_t timer;
-  fh_send_t send;
+  fh_send_t send[FH_IO_MAX_PORTS]; // one per port
   fh_recv_t recv;
   fh_io_config_t conf;
   struct rte_ether_addr local_macs[FH_IO_MAX_PORTS];
@@ -81,7 +82,7 @@ typedef struct {
 int fh_io_init(fh_io_t *io, fh_io_config_t *conf);
 
 /**
- * @brief Send packets to the first peer MAC.
+ * @brief Send packets, each from the port and to the peer MAC of its plane.
  * Prepends the Ethernet header and transmits immediately. With retry_refused, the packets go out
  * after the ones the NIC refused earlier, and the ones it refuses now are kept for a retry.
  *

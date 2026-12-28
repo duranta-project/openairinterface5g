@@ -297,8 +297,14 @@ void du_fh_print_stats(void *handle)
   du_fh_t *fh = (du_fh_t *)handle;
   du_packet_processor_print_stats(fh->packet_processor);
   du_tx_print_stats(fh->tx_scheduler);
-  if (fh->io.send.backlog_queued > 0)
-    LOG_I(HW, "  NIC Refused, Sent Later: %lu\n", fh->io.send.backlog_queued - fh->io.send.backlog_count);
-  if (fh->io.send.backlog_full > 0)
-    LOG_I(HW, "  NIC Refused, Backlog Full Drops: %lu\n", fh->io.send.backlog_full);
+  uint64_t sent_later = 0;
+  uint64_t backlog_full = 0;
+  for (int i = 0; i < fh->io_config.num_ports; i++) {
+    sent_later += fh->io.send[i].backlog_queued - fh->io.send[i].backlog_count;
+    backlog_full += fh->io.send[i].backlog_full;
+  }
+  if (sent_later > 0)
+    LOG_I(HW, "  NIC Refused, Sent Later: %lu\n", sent_later);
+  if (backlog_full > 0)
+    LOG_I(HW, "  NIC Refused, Backlog Full Drops: %lu\n", backlog_full);
 }

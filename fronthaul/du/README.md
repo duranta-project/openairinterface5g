@@ -56,8 +56,9 @@ and only sends them. The worker also registers the UL receive expectations, from
 sends, so the receive side is touched by the worker alone. Application threads read completed UL
 jobs through the API.
 
-All packets go out on the first DPDK port, to the first RU MAC address; every configured port
-receives.
+With two DPDK ports, the U-Plane goes out on the first and the C-Plane on the second, and likewise
+for two RU MAC addresses; with one, it serves both planes. Every configured port receives.
+The order between the planes holds up to the NIC: a port that refuses packets delays its own plane only.
 
 The timer also produces one event per OTA slot, DL or UL, once that slot's UL receive window has
 closed. `du_fh_wait_slot()` blocks on it, which gives the application a slot clock that matches
