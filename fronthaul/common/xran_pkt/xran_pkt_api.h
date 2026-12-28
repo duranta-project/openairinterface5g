@@ -38,6 +38,14 @@ struct xran_eaxcid_config {
   uint8_t bit_ruPortId;
 };
 
+/* eAxC ID layout of the OAI O-DU and O-RU: DU port, band sector, CC and RU port, 4 bits each */
+#define XRAN_EAXCID_CONFIG_OAI                                                                                \
+  {                                                                                                         \
+    .mask_cuPortId = 0xF000, .mask_bandSectorId = 0x0F00, .mask_ccId = 0x00F0, .mask_ruPortId = 0x000F,    \
+    .bit_cuPortId = 12, .bit_bandSectorId = 8, .bit_ccId = 4, .bit_ruPortId = 0                            \
+  }
+#define XRAN_NUM_RU_PORT_IDS 16 /* values of the 4-bit RU port field above */
+
 struct xran_recv_packet_info {
   int ecpri_version;
   enum ecpri_msg_type msg_type;

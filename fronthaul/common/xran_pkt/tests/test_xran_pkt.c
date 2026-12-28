@@ -15,14 +15,7 @@
 #include "xran_pkt_api.h"
 
 /* Global config for tests */
-struct xran_eaxcid_config g_eaxcid_config = {.mask_cuPortId = 0xF000,
-                                             .mask_bandSectorId = 0x0F00,
-                                             .mask_ccId = 0x00F0,
-                                             .mask_ruPortId = 0x000F,
-                                             .bit_cuPortId = 12,
-                                             .bit_bandSectorId = 8,
-                                             .bit_ccId = 4,
-                                             .bit_ruPortId = 0};
+struct xran_eaxcid_config g_eaxcid_config = XRAN_EAXCID_CONFIG_OAI;
 
 void test_cid_compose_decompose()
 {
@@ -74,6 +67,36 @@ void test_parse_ecpri_hdr()
   rte_pktmbuf_free(mbuf);
   rte_mempool_free(mp);
   printf("eCPRI header parsing passed!\n");
+}
+
+// C-Plane messages byte by byte: the eCPRI payload size counts the eAxC ID and sequence ID (eCPRI 3.1.3.1.5), and
+// freqOffset is 24 bits followed by a reserved byte (O-RAN CUS table 7.4.5-1)
+void test_cplane_bytes()
+{
+  printf("Testing C-Plane message bytes...\n");
+  struct rte_mempool *mp = rte_pktmbuf_pool_create("test_pool_cp", 1024, 0, 0, 2048, rte_socket_id());
+  assert(mp != NULL);
+  struct xran_radioapp_udComp_header udComp = {.udCompMeth = 1, .udIqWidth = 9};
+
+  struct rte_mbuf *mbuf = rte_pktmbuf_alloc(mp);
+  assert(mbuf != NULL);
+  fill_cplane_section1(mbuf, &g_eaxcid_config, XRAN_DIR_UL, 0, 0, 0, 0, 0, udComp, 0, 0, 0, 0, 0, 14, 0, 273, 0xfff, 0, 0);
+  const uint8_t *b = rte_pktmbuf_mtod(mbuf, const uint8_t *);
+  assert(rte_pktmbuf_data_len(mbuf) == 24);
+  assert(b[2] == 0 && b[3] == 20);
+  rte_pktmbuf_free(mbuf);
+
+  mbuf = rte_pktmbuf_alloc(mp);
+  assert(mbuf != NULL);
+  fill_cplane_section3(mbuf, &g_eaxcid_config, 0, 0, 0, 0, 3, 0, 0, 0, 0, udComp, 0, 4, 0, 0, 0, 12, 0, 12, (uint32_t)-3276);
+  b = rte_pktmbuf_mtod(mbuf, const uint8_t *);
+  assert(rte_pktmbuf_data_len(mbuf) == 32);
+  assert(b[2] == 0 && b[3] == 28);
+  assert(b[28] == 0xff && b[29] == 0xf3 && b[30] == 0x34 && b[31] == 0);
+  rte_pktmbuf_free(mbuf);
+
+  rte_mempool_free(mp);
+  printf("C-Plane message bytes passed!\n");
 }
 
 void test_extract_iq_samples()
@@ -156,6 +179,7 @@ int main(int argc, char *argv[])
 
   test_cid_compose_decompose();
   test_parse_ecpri_hdr();
+  test_cplane_bytes();
   test_extract_iq_samples();
 
   printf("All tests passed!\n");

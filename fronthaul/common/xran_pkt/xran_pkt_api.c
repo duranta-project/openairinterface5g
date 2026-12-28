@@ -192,7 +192,7 @@ void fill_cplane_section1(struct rte_mbuf *mbuf, struct xran_eaxcid_config *eaxc
 
   struct xran_ecpri_hdr *ecpri_hdr = (struct xran_ecpri_hdr *)buf;
   uint16_t eaxc = rte_be_to_cpu_16(xran_compose_cid(eaxcid_config, 0, 0, cc_id, ant_id));
-  fill_ecpri_header(ecpri_hdr, ECPRI_RT_CONTROL_DATA, app_hdr_len + section_len, eaxc, seq_id);
+  fill_ecpri_header(ecpri_hdr, ECPRI_RT_CONTROL_DATA, total_len - sizeof(ecpri_hdr->cmnhdr), eaxc, seq_id);
 
   struct xran_cp_radioapp_section1_header *apphdr = (struct xran_cp_radioapp_section1_header *)(ecpri_hdr + 1);
   apphdr->cmnhdr.field.all_bits = 0;
@@ -217,7 +217,7 @@ void fill_cplane_section1(struct rte_mbuf *mbuf, struct xran_eaxcid_config *eaxc
   section->hdr.u.s1.reMask = reMask;
 
   section->hdr.u1.second_4byte = 0;
-  section->hdr.u1.common.numPrbc = num_prbc;
+  section->hdr.u1.common.numPrbc = XRAN_CONVERT_NUMPRBC(num_prbc); // 0 means all PRBs
   section->hdr.u1.common.startPrbc = start_prbc;
   section->hdr.u1.common.symInc = symInc;
   section->hdr.u1.common.rb = rb;
@@ -242,7 +242,7 @@ void fill_cplane_section3(struct rte_mbuf *mbuf, struct xran_eaxcid_config *eaxc
 
   struct xran_ecpri_hdr *ecpri_hdr = (struct xran_ecpri_hdr *)buf;
   uint16_t eaxc = rte_be_to_cpu_16(xran_compose_cid(eaxcid_config, 0, 0, cc_id, ant_id));
-  fill_ecpri_header(ecpri_hdr, ECPRI_RT_CONTROL_DATA, app_hdr_len + section_len, eaxc, seq_id);
+  fill_ecpri_header(ecpri_hdr, ECPRI_RT_CONTROL_DATA, total_len - sizeof(ecpri_hdr->cmnhdr), eaxc, seq_id);
 
   struct xran_cp_radioapp_section3_header *apphdr = (struct xran_cp_radioapp_section3_header *)(ecpri_hdr + 1);
   apphdr->cmnhdr.field.all_bits = 0;
@@ -277,7 +277,7 @@ void fill_cplane_section3(struct rte_mbuf *mbuf, struct xran_eaxcid_config *eaxc
   section->hdr.u1.common.rb = 0;
   section->hdr.u1.common.sectionId = section_id;
 
-  uint32_t freq_word = (freq_offset & 0xFFFFFF);
+  uint32_t freq_word = freq_offset << 8; // 24 bits, then a reserved byte
   uint32_t freq_be = rte_cpu_to_be_32(freq_word);
   memcpy((uint8_t *)section + 8, &freq_be, sizeof(freq_be));
 

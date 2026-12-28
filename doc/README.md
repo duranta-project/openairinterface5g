@@ -65,6 +65,7 @@ More general information is available in the
 - [F1 design](./F1AP/F1-design.md): CU/DU split and implementation status
 - [E1 design](./E1AP/E1-design.md): CU-CP/CU-UP split and how to run it
 - [O-RAN 7.2 fronthaul](./ORAN_FHI7.2_Tutorial.md): run the gNB with O-RAN 7.2 radio units
+- [Native O-DU fronthaul driver](../radio/fhi_72_native/README.md): run the gNB with O-RAN 7.2 radio units without xran
 - [OAI O-RU](./ORAN_FHI7.2_ORU_Tutorial.md): configure, build and run the native OAI O-RU executable
 - [Native 7.2x fronthaul library](../fronthaul/README.md): architecture and implementation of the DPDK-based fronthaul stack
 - [OAI-VNF and OAI-PNF](./nfapi.md): FAPI/nFAPI split, with general remarks on FAPI/nFAPI

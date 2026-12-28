@@ -33,6 +33,12 @@ add_dependencies(tests test_fh_send)
 add_test(NAME test_fh_send COMMAND test_fh_send ${DPDK_TEST_ARGS} "--file-prefix=test_fh_send" "--vdev=net_null0")
 set_property(TEST test_fh_send PROPERTY LABELS fronthaul)
 
+add_executable(test_fh_send_backlog test_fh_send_backlog.c)
+target_link_libraries(test_fh_send_backlog PRIVATE fh_send PkgConfig::dpdk rte_net_ring)
+add_dependencies(tests test_fh_send_backlog)
+add_test(NAME test_fh_send_backlog COMMAND test_fh_send_backlog ${DPDK_TEST_ARGS} "--file-prefix=test_fh_send_backlog")
+set_property(TEST test_fh_send_backlog PROPERTY LABELS fronthaul)
+
 add_executable(test_fh_recv test_fh_recv.c)
 target_link_libraries(test_fh_recv PRIVATE fh_recv PkgConfig::dpdk)
 add_dependencies(tests test_fh_recv)
@@ -40,7 +46,7 @@ add_test(NAME test_fh_recv COMMAND test_fh_recv ${DPDK_TEST_ARGS} "--file-prefix
 set_property(TEST test_fh_recv PROPERTY LABELS fronthaul)
 
 add_executable(test_fh_io test_fh_io.c)
-target_link_libraries(test_fh_io PRIVATE fh_io PkgConfig::dpdk)
+target_link_libraries(test_fh_io PRIVATE fh_io UTIL PkgConfig::dpdk)
 add_dependencies(tests test_fh_io)
 add_test(NAME test_fh_io COMMAND test_fh_io ${DPDK_TEST_ARGS} "-m" "1024" "--file-prefix=test_fh_io" "--vdev=net_null0" "--vdev=net_null1")
 set_property(TEST test_fh_io PROPERTY LABELS fronthaul)

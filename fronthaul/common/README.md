@@ -15,7 +15,8 @@ This directory contains the logic shared across the fronthaul stack components.
 - **`fh_symbol`**: Arithmetic on absolute symbols: frame, slot and symbol numbers, header timing differences,
   microseconds to symbols.
 - **`fh_histogram`**: Histograms of packet timing relative to the receive windows, for the statistics.
-- **`fh_send`**: Provides `fh_send_immediate` - a way to send fronthaul packets immediately.
+- **`fh_send`**: Provides `fh_send_immediate` - a way to send fronthaul packets immediately - and `fh_send_ordered`,
+  which keeps the packets the NIC refuses in a backlog and sends new ones after it; `fh_send_flush` retries the backlog.
 - **`fh_timer`**: Provides `fh_timer_cb` - a callback at each symbol.
 
 ## Threading
@@ -25,3 +26,6 @@ serializing timer and packet RX events. The functions registered to these callba
 for too long.
 
 `fh_send_immediate` does not require a dedicated CPU and instead uses locking to allow immediate sending from many cores at the same time. It does not support delayed sending of packets. All delays need to be handled by the application.
+
+When `fh_io` is set up with `retry_refused`, it sends with `fh_send_ordered` and the receive poll loop calls `fh_send_flush`
+on every iteration, so refused packets go out, in order, as soon as the NIC takes them.

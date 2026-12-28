@@ -29,10 +29,11 @@ typedef void (*fh_io_tx_cb)(struct rte_mbuf *pkt, void *user_data);
 
 typedef struct {
   const char *name; // prefix of the mbuf pool names, unique per instance
+  // One port for both planes, or one for the U-Plane and one for the C-Plane
   uint16_t port_ids[FH_IO_MAX_PORTS];
   uint16_t num_ports;
-  // MACs of the other end: the O-DU's on an O-RU, the O-RU's on an O-DU. One for both planes or
-  // one per plane; packets go to the first.
+  // MACs of the other end: the O-DU's on an O-RU, the O-RU's on an O-DU. One for both planes, or
+  // one for the U-Plane and one for the C-Plane.
   struct rte_ether_addr peer_macs[FH_IO_MAX_PEER_MACS];
   uint16_t num_macs;
   int numerology;
@@ -43,6 +44,12 @@ typedef struct {
   void *timer_user_data;
   fh_io_tx_cb tx_cb; // optional
   void *tx_user_data;
+  // Keep the packets the NIC refuses and retry them from the poll loop, in order, instead of
+  // freeing them. For a sender that runs only on the symbol tick.
+  bool retry_refused;
+  // SCHED_FIFO priority of the worker while it polls, on a core of its own; 0 keeps the lcore's
+  // scheduling. EAL lcores have normal priority, so kernel threads of the core preempt them.
+  int worker_rt_priority;
   // Mbuf pool configuration
   uint16_t mbuf_data_room;
   uint32_t mbuf_count;
@@ -56,14 +63,13 @@ typedef struct {
 
 typedef struct {
   fh_timer_t timer;
-  fh_send_t send;
+  fh_send_t send[FH_IO_MAX_PORTS]; // one per port
   fh_recv_t recv;
   fh_io_config_t conf;
   struct rte_ether_addr local_macs[FH_IO_MAX_PORTS];
   uint16_t mtus[FH_IO_MAX_PORTS];
   struct rte_mempool *rx_pool;
   struct rte_mempool *tx_pool;
-  uint16_t mbuf_size;
   fh_io_flow_t flows[FH_IO_MAX_FLOWS];
   int num_flows;
 } fh_io_t;
@@ -79,19 +85,21 @@ typedef struct {
 int fh_io_init(fh_io_t *io, fh_io_config_t *conf);
 
 /**
- * @brief Send packets to the first peer MAC.
- * Prepends the Ethernet header and transmits immediately.
+ * @brief Send packets, each from the port and to the peer MAC of its plane.
+ * Prepends the Ethernet header and transmits immediately. With retry_refused, the packets go out
+ * after the ones the NIC refused earlier, and the ones it refuses now are kept for a retry.
  *
  * @param io Pointer to fh_io handle
  * @param mbufs Array of packets, starting at the eCPRI header
  * @param num_mbufs Number of mbufs
- * @return int Number of packets the NIC accepted; the others were freed, among them any without
- * headroom for the Ethernet header
+ * @return int Number of packets the NIC accepted, or with retry_refused the number taken; the
+ * others were freed, among them any without headroom for the Ethernet header
  */
 int fh_io_send(fh_io_t *io, struct rte_mbuf **mbufs, uint32_t num_mbufs);
 
 /**
- * @brief Run the fronthaul loops.
+ * @brief Run the fronthaul loops. The timer restarts from the clock, so its first tick is the
+ *        symbol after the current one, however long ago fh_io_init() was called.
  *
  * @param io Pointer to fh_io handle
  * @param worker_lcore Lcore ID to run the integrated receiver and timer

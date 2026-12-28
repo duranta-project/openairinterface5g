@@ -3,6 +3,9 @@
  */
 
 #include "fh_io.h"
+#include <pthread.h>
+#include <sched.h>
+#include <string.h>
 #include <rte_ether.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +14,8 @@
 #include <rte_errno.h>
 #include "assertions.h"
 #include <rte_version.h>
+
+#define TX_BURST 64
 
 static int configure_flows(fh_io_t *io, uint16_t port_id, int num_peer_macs, struct rte_ether_addr *peer_macs)
 {
@@ -158,6 +163,14 @@ static int configure_dpdk_port(uint16_t port_id, fh_io_config_t *conf, struct rt
   return 0;
 }
 
+// Poll loop hook: packets the NIC refused go out as soon as it takes them
+static void flush_refused(void *user_data)
+{
+  fh_io_t *io = user_data;
+  for (uint16_t i = 0; i < io->conf.num_ports; i++)
+    fh_send_flush(&io->send[i]);
+}
+
 int fh_io_init(fh_io_t *io, fh_io_config_t *conf)
 {
   if (!io || !conf || !conf->name || conf->num_ports == 0)
@@ -180,7 +193,6 @@ int fh_io_init(fh_io_t *io, fh_io_config_t *conf)
       fprintf(stderr, "Failed to create mbuf pool %s: %s\n", pool_name, rte_strerror(rte_errno));
       return -1;
     }
-    io->mbuf_size = conf->mbuf_data_room; // Record data size for fragmentation awareness
   }
 
   // 2. Configure Ports
@@ -212,9 +224,11 @@ int fh_io_init(fh_io_t *io, fh_io_config_t *conf)
     fh_timer_set_timebase(&io->timer, FH_CLOCK_TAI);
   fh_timer_register_cb(&io->timer, conf->timer_cb, conf->timer_user_data);
 
-  // 4. Initialize Send (on primary port)
-  if (fh_send_init(&io->send, &io->timer, conf->port_ids[0], 0) < 0)
-    return -1;
+  // 4. Initialize Send (on all configured ports)
+  for (uint16_t i = 0; i < conf->num_ports; i++) {
+    if (fh_send_init(&io->send[i], &io->timer, conf->port_ids[i], 0) < 0)
+      return -1;
+  }
 
   // 5. Initialize Recv (on all configured ports)
   if (conf->num_ports == 1) {
@@ -250,34 +264,71 @@ int fh_io_init(fh_io_t *io, fh_io_config_t *conf)
     fprintf(stderr, "Unsupported number of ports: %d\n", conf->num_ports);
     return -1;
   }
+  if (conf->retry_refused)
+    fh_recv_set_poll_cb(&io->recv, flush_refused, io);
   return 0;
+}
+
+static int send_burst(fh_io_t *io, uint16_t port, struct rte_mbuf **mbufs, uint32_t n)
+{
+  if (!io->conf.retry_refused)
+    return fh_send_immediate(&io->send[port], mbufs, n);
+  fh_send_ordered(&io->send[port], mbufs, n);
+  return n;
 }
 
 int fh_io_send(fh_io_t *io, struct rte_mbuf **mbufs, uint32_t num_mbufs)
 {
-  // A packet without headroom for the Ethernet header cannot be sent: free it
-  uint32_t kept = 0;
+  struct rte_mbuf *burst[FH_IO_MAX_PORTS][TX_BURST];
+  uint32_t num_burst[FH_IO_MAX_PORTS] = {0};
+  int taken = 0;
   for (uint32_t i = 0; i < num_mbufs; i++) {
+    const struct xran_ecpri_hdr *ecpri = rte_pktmbuf_mtod(mbufs[i], const struct xran_ecpri_hdr *);
+    bool cplane = ecpri->cmnhdr.bits.ecpri_mesg_type == ECPRI_RT_CONTROL_DATA;
+    uint16_t port = cplane && io->conf.num_ports > 1 ? 1 : 0;
+    uint16_t peer = cplane && io->conf.num_macs > 1 ? 1 : 0;
+    // A packet without headroom for the Ethernet header cannot be sent: free it
     struct rte_ether_hdr *eth = (struct rte_ether_hdr *)rte_pktmbuf_prepend(mbufs[i], sizeof(struct rte_ether_hdr));
     if (!eth) {
       rte_pktmbuf_free(mbufs[i]);
       continue;
     }
     eth->ether_type = rte_cpu_to_be_16(ECPRI_ETHER_TYPE);
-    rte_ether_addr_copy(&io->conf.peer_macs[0], &eth->dst_addr);
-    rte_ether_addr_copy(&io->local_macs[0], &eth->src_addr);
+    rte_ether_addr_copy(&io->conf.peer_macs[peer], &eth->dst_addr);
+    rte_ether_addr_copy(&io->local_macs[port], &eth->src_addr);
 
     if (io->conf.tx_cb)
       io->conf.tx_cb(mbufs[i], io->conf.tx_user_data);
-    mbufs[kept++] = mbufs[i];
+    burst[port][num_burst[port]++] = mbufs[i];
+    if (num_burst[port] == TX_BURST) {
+      taken += send_burst(io, port, burst[port], TX_BURST);
+      num_burst[port] = 0;
+    }
   }
+  for (uint16_t port = 0; port < io->conf.num_ports; port++) {
+    if (num_burst[port] > 0)
+      taken += send_burst(io, port, burst[port], num_burst[port]);
+  }
+  return taken;
+}
 
-  return fh_send_immediate(&io->send, mbufs, kept);
+static int run_worker(void *arg)
+{
+  fh_io_t *io = arg;
+  if (io->conf.worker_rt_priority > 0) {
+    const struct sched_param param = {.sched_priority = io->conf.worker_rt_priority};
+    int ret = pthread_setschedparam(pthread_self(), SCHED_FIFO, &param);
+    if (ret != 0)
+      fprintf(stderr, "Warning: fronthaul worker keeps normal priority, SCHED_FIFO %d refused: %s\n", param.sched_priority, strerror(ret));
+  }
+  return fh_recv_run(&io->recv);
 }
 
 int fh_io_run(fh_io_t *io, unsigned int worker_lcore)
 {
-  return rte_eal_remote_launch(fh_recv_run, &io->recv, worker_lcore);
+  // Tick from now, not from fh_io_init()
+  fh_timer_restart(&io->timer);
+  return rte_eal_remote_launch(run_worker, io, worker_lcore);
 }
 
 void fh_io_stop(fh_io_t *io)
@@ -288,6 +339,8 @@ void fh_io_stop(fh_io_t *io)
 
 void fh_io_cleanup(fh_io_t *io)
 {
+  for (uint16_t i = 0; i < io->conf.num_ports; i++)
+    fh_send_cleanup(&io->send[i]);
   for (int i = 0; i < io->num_flows; i++) {
     rte_flow_destroy(io->flows[i].port_id, io->flows[i].flow, NULL);
   }
