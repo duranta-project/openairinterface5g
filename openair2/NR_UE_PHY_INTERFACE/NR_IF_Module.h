@@ -66,6 +66,9 @@ typedef struct {
     uint32_t slot;
     /// True when the time-domain UE has no samples for this Uu transmit slot.
     bool empty_tx_slot;
+    /// The split UE leaves transmit timing to Low-PHY.
+    bool has_tx_timestamp;
+    uint32_t sib19_version;
 
     /// dci reception indication structure
     fapi_nr_dci_indication_t *dci_ind;

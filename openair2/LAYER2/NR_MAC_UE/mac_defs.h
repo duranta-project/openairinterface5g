@@ -898,6 +898,7 @@ typedef struct NR_UE_MAC_INST_s {
   A_SEQUENCE_OF(NR_TAG_t) TAG_list;
   NR_TimeAlignmentTimer_t timeAlignmentTimerCommon;
   NR_timer_t time_alignment_timer;
+  uint32_t sib19_version; ///< Updated under if_mutex when SIB19 supplies NTN timing.
 
   //SIDELINK MAC PARAMETERS
   sl_nr_ue_mac_params_t *SL_MAC_PARAMS;
