@@ -1088,11 +1088,25 @@ static f1ap_served_cell_info_t read_du_cell_info(int idx, const paramdef_t *gnb_
 
   // PLMN
   plmn_id_t p[NR_MAX_NB_PLMNS] = {0};
-  set_plmn_config(p, 0);
-  info.plmn = p[0];
-  info.nr_cellid = (uint64_t) *gnb_p[GNB_NRCELLID_IDX].u64ptr;
+  uint8_t num_plmn = set_plmn_config(p, 0);
+  AssertFatal(num_plmn <= F1AP_MAX_NB_PLMNS, "F1AP: %d served PLMNs, max %d\n", num_plmn, F1AP_MAX_NB_PLMNS);
 
-  // SNSSAI
+  info.num_plmn = num_plmn;
+  for (int i = 0; i < num_plmn; i++) {
+    // populate served_plmn_list with each broadcast PLMN and its slices
+    info.served_plmn_list[i].plmn = p[i];
+    info.served_plmn_list[i].num_nssai = set_snssai_config(info.served_plmn_list[i].nssai,
+                                                           MAX_NUM_SLICES,
+                                                           0, // gNB index (first gNB)
+                                                           i // PLMN index (current PLMN in loop)
+    );
+  }
+
+  info.plmn = p[0]; // primary PLMN of the NR CGI
+  info.nr_cellid = *gnb_p[GNB_NRCELLID_IDX].u64ptr;
+
+  // compat bridge: keep populating the legacy slice list (first PLMN) for
+  // consumers not yet migrated (O1/telnet); removed once O1 migrates.
   info.num_ssi = set_snssai_config(info.nssai, MAX_NUM_SLICES, 0, 0);
 
   info.nr_pci = *scc->physCellId;

@@ -81,7 +81,9 @@
 /* 9.2.12.3 of 3GPP TS 38.473 V16.21.0*/
 #define MAX_NUM_MEASURE_TRPS 64
 
-/* Maximum number of PLMNs that can be served by a cell */
+/* The F1AP ServedPLMNs-List supports up to 6 PLMNs (TS 38.473, 9.3.1.10).
+ * Supporting all 12 PLMNs allowed by NGAP/RRC (NR_MAX_NB_PLMNS)
+ * requires implementing the ExtendedServedPLMNs-List. */
 #define F1AP_MAX_NB_PLMNS 6
 
 typedef struct f1ap_net_config_t {
