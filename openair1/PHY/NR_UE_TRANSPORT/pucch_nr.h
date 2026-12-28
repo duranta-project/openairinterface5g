@@ -18,6 +18,28 @@
 #include "T.h"
 #define ONE_OVER_SQRT2 23170 // 32767/sqrt(2) = 23170 (ONE_OVER_SQRT2)
 
+// Shared PUCCH format 0 and PSFCH waveform parameters, independent of the MAC-PHY PDU.
+typedef struct {
+  uint16_t bwp_start;
+  uint16_t prb_start;
+  uint16_t second_hop_prb;
+  uint32_t hopping_id;
+  uint16_t initial_cyclic_shift;
+  uint8_t start_symbol_index;
+  uint8_t nr_of_symbols;
+  uint8_t freq_hop_flag;
+  uint8_t group_hop_flag;
+  uint8_t sequence_hop_flag;
+  uint8_t mcs;
+} nr_control_format0_tx_params_t;
+
+// Generate the common sequence and map it to the configured time-frequency resources.
+void nr_generate_control_format0(c16_t **txdataF,
+                                 const NR_DL_FRAME_PARMS *frame_parms,
+                                 int16_t amp,
+                                 int nr_slot_tx,
+                                 const nr_control_format0_tx_params_t *params);
+
 void nr_generate_pucch0(c16_t **txdataF,
                         const NR_DL_FRAME_PARMS *frame_parms,
                         const int16_t amp,

@@ -56,14 +56,55 @@
 #define TRS_CFO_THRESH 500
 
 #include "impl_defs_nr.h"
-// This is for ULSCH RX structures used for Sidelink
-#include "defs_gNB.h"
 #include "time_meas.h"
 #include "PHY/CODING/coding_defs.h"
 #include "PHY/CODING/nrLDPC_coding/nrLDPC_coding_interface.h"
 #include "PHY/TOOLS/tools_defs.h"
 #include "common/platform_types.h"
 #include "NR_UE_TRANSPORT/nr_transport_ue.h"
+
+typedef struct {
+  uint8_t round;
+  bool harq_to_be_cleared;
+  uint8_t *b;
+  uint8_t *c;
+  int16_t *d;
+  uint32_t C;
+  uint32_t processedSegments;
+  decode_abort_t abort_decode;
+  int llrLen;
+} nr_slsch_rx_harq_t;
+
+typedef struct {
+  uint32_t frame;
+  uint32_t slot;
+  nr_slsch_rx_harq_t harq_process;
+  uint8_t max_ldpc_iterations;
+  bool active;
+} nr_slsch_rx_t;
+
+typedef struct {
+  int32_t **ch_estimates;
+  c16_t **rxdataF_comp;
+  int16_t log2_maxh;
+  uint32_t pssch_power[8];
+  uint32_t pssch_power_tot;
+  uint32_t pssch_noise_power[8];
+  uint32_t pssch_noise_power_tot;
+  int16_t *slsch_llrs;
+  int16_t *valid_re_per_slot;
+  int DTX;
+} nr_pssch_rx_t;
+
+typedef struct {
+  sl_nr_ue_phy_params_t phy;
+  NR_UL_UE_HARQ_t sl_harq_processes[NR_MAX_HARQ_PROCESSES];
+  nr_slsch_rx_t *slsch;
+  nr_pssch_rx_t *pssch_vars;
+  int max_nb_slsch;
+  int pssch_num_actors;
+  int pssch_thres;
+} nr_ue_sidelink_t;
 #include "openair1/PHY/defs_common.h"
 
 #if defined(UPGRADE_RAT_NR)
@@ -293,10 +334,6 @@ typedef struct UE_nr_rxtx_proc_s UE_nr_rxtx_proc_t;
 /// FD-UE interface device, see executables/nr-ue-fd.h
 typedef struct nr_ue_fd_ifdevice_s nr_ue_fd_ifdevice_t;
 
-// forward declarations for PSSCH reusing PUSCH
-struct NR_gNB_ULSCH_s;
-struct NR_gNB_PUSCH_s;
-
 /// Top-level PHY Data Structure for UE
 /// Multi-layer PDSCH detector. MMSE is 0 so an unconfigured UE gets the default.
 typedef enum {
@@ -388,7 +425,6 @@ typedef struct PHY_VARS_NR_UE_s {
   NR_UE_PRS *prs_vars[NR_MAX_PRS_COMB_SIZE];
   NR_DL_UE_HARQ_t dl_harq_processes[2][NR_MAX_HARQ_PROCESSES];
   NR_UL_UE_HARQ_t ul_harq_processes[NR_MAX_HARQ_PROCESSES];
-  NR_UL_UE_HARQ_t sl_harq_processes[NR_MAX_HARQ_PROCESSES];
 
   // Scrambling IDs used in PUSCH DMRS
   c16_t X_u[64][839];
@@ -490,17 +526,9 @@ typedef struct PHY_VARS_NR_UE_s {
   /// FD-UE interface device; NULL: FFT/IFFT on the radio's samples
   nr_ue_fd_ifdevice_t *fd_ifdevice;
 
-  // Sidelink parameters
+  // Sidelink context is allocated only when sidelink is enabled.
   sl_nr_sidelink_mode_t sl_mode;
-  sl_nr_ue_phy_params_t SL_UE_PHY_PARAMS;
-  int max_nb_slsch;
-  // we use the gNB ULSCH context for SLSCH reception
-  struct NR_gNB_ULSCH_s *slsch;
-  /// PSSCH demodulation scratch, one per DL actor as for the PDSCH
-  int pssch_num_actors;
-  struct NR_gNB_PUSCH_s *pssch_vars;
-  /// PSSCH signal detection threshold
-  int pssch_thres;
+  nr_ue_sidelink_t *sl;
   // PUCCH0 Look-up table for cyclic-shifts (used by PSFCH reception)
   NR_PUCCH0_LUT_t pucch0_lut;
   pthread_t main_thread;

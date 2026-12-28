@@ -31,192 +31,183 @@ uint16_t nr_sl_sci1_nid(uint64_t payload, uint16_t payload_bits)
 void nr_sci_scrambling(uint32_t *in, uint32_t size, uint32_t Nid, uint32_t scrambling_RNTI, uint32_t *out,int sci2_flag)
 {
   int roundedSz = ((size + 31) / 32);
-  // c_init used here:
-  //   sci2_flag == 0 (SCI-1A on PSCCH): (scrambling_RNTI << 16) + Nid   [= (1010<<16)+Nid]
-  //   sci2_flag  > 0 (SCI-2 on PSSCH) : (Nid << 15) + 1010
-  // NOTE(spec): TS 38.211 specifies a fixed c_init = 1010 for the PSCCH (the SCI-1A
-  // path uses (1010<<16)+Nid instead -- it currently decodes only because the RX
-  // nr_pdcch_unscrambling() uses the exact same value; this should be reconciled
-  // with the spec). The SCI-2 value (Nid<<15)+1010 matches TS 38.211 8.3.1.1; the RX
-  // must descramble SCI-2 with the SAME init (it previously used the PDCCH init
-  // (1010<<16)+Nid, which did not match and broke SCI-2 decoding).
+  // TS 38.211 sections 8.3.1.1 and 8.3.2.1 specify PSSCH and PSCCH initialization respectively.
   uint32_t *seq = gold_cache(sci2_flag > 0 ? (Nid << 15) + 1010 : (scrambling_RNTI << 16) + Nid, roundedSz);
   for (int i = 0; i < roundedSz; i++)
     out[i] = in[i] ^ seq[i];
 }
 
-uint32_t nr_generate_sci(PHY_VARS_NR_UE *ue,
-                         nfapi_nr_dl_tti_pdcch_pdu_rel15_t *pdcch_pdu_rel15,
+uint32_t nr_generate_sci(const sl_nr_tx_config_pscch_pssch_pdu_t *pscch_pdu,
                          c16_t *txdataF,
                          int16_t amp,
-                         NR_DL_FRAME_PARMS *frame_parms,
+                         const NR_DL_FRAME_PARMS *frame_parms,
                          int slot) {
 
   uint16_t cset_start_sc;
   uint8_t cset_start_symb, cset_nsymb;
   int k,l,k_prime,dci_idx, dmrs_idx;
 
-  // compute rb_offset and n_prb based on frequency allocation
-  // for SCI: FreqDomainResource[0] = startRB, FreqDomainResource[1] = numRBs
-  int rb_offset = pdcch_pdu_rel15->FreqDomainResource[0];
-  int n_rb = pdcch_pdu_rel15->FreqDomainResource[1];
+  const uint16_t rb_offset = pscch_pdu->startrb;
+  const uint8_t n_rb = pscch_pdu->pscch_numrbs;
+  const uint8_t num_symbols = pscch_pdu->pscch_numsym;
+  const uint8_t aggregation = pscch_pdu->pscch_numrbs * pscch_pdu->pscch_numsym;
+  const uint16_t scrambling_id = pscch_pdu->pscch_dmrs_scrambling_id;
 
   // txdataF is FFT shifted (see apply_nr_rotation_TX()): the REs of the carrier are
   // contiguous from index 0, so the RE index is the subcarrier number itself.
-  cset_start_sc = (pdcch_pdu_rel15->BWPStart + rb_offset) * NR_NB_SC_PER_RB;
+  cset_start_sc = rb_offset * NR_NB_SC_PER_RB;
 
-  c16_t mod_dmrs[pdcch_pdu_rel15->StartSymbolIndex+pdcch_pdu_rel15->DurationSymbols][(((n_rb+rb_offset+pdcch_pdu_rel15->BWPStart)*6+15)>>5)<<5] __attribute__((aligned(16)));
+  c16_t mod_dmrs[1 + num_symbols][(((n_rb + rb_offset) * 6 + 15) >> 5) << 5] __attribute__((aligned(16)));
 
   uint32_t sci_Nid = 0;
 
-  for (int d=0;d<pdcch_pdu_rel15->numDlDci;d++) {
-    /*The coreset is initialised
-     * in frequency: the first subcarrier is obtained by adding the first CRB overlapping the SSB and the rb_offset for coreset 0
-     * or the rb_offset for other coresets
-     * in time: by its first slot and its first symbol*/
-    const nfapi_nr_dl_dci_pdu_t *dci_pdu = &pdcch_pdu_rel15->dci_pdu[d];
+  cset_start_symb = 1;
+  cset_nsymb = num_symbols;
+  dci_idx = 0;
+  LOG_D(NR_PHY, "pscch: rb_offset %d, nb_rb %d BWP Start %d\n", rb_offset, n_rb, 0);
+  LOG_D(NR_PHY, "pscch: starting subcarrier %d on symbol %d (%d symbols)\n", cset_start_sc, cset_start_symb, cset_nsymb);
+  // DMRS length is per OFDM symbol
+  uint32_t dmrs_length = n_rb * 6; // 2 (QPSK) * 3 DM-RS RE per RB
+  uint32_t encoded_length = aggregation * 18; // 2(QPSK)*9(per RB) for SCI
+  LOG_D(PHY,
+        "SCI : rb_offset %d, nb_rb %d, DMRS length per symbol %d\t SCI encoded length %d "
+        "(precoder_granularity %d, reg_mapping %d), Scrambling_Id %d, PayloadSizeBits %d\n",
+        rb_offset,
+        n_rb,
+        dmrs_length,
+        encoded_length,
+        0,
+        0,
+        scrambling_id,
+        pscch_pdu->pscch_sci_payload_len);
 
-    cset_start_symb = pdcch_pdu_rel15->StartSymbolIndex;
-    cset_nsymb = pdcch_pdu_rel15->DurationSymbols;
-    dci_idx = 0;
-    LOG_D(NR_PHY, "pscch: rb_offset %d, nb_rb %d BWP Start %d\n",rb_offset,n_rb,pdcch_pdu_rel15->BWPStart);
-    LOG_D(NR_PHY, "pscch: starting subcarrier %d on symbol %d (%d symbols)\n", cset_start_sc, cset_start_symb, cset_nsymb);
-    // DMRS length is per OFDM symbol
-    uint32_t dmrs_length = n_rb * 6; // 2 (QPSK) * 3 DM-RS RE per RB
-    uint32_t encoded_length = dci_pdu->AggregationLevel*18; //2(QPSK)*9(per RB) for SCI
-    if (dci_pdu->RNTI != 0xFFFF)
-      LOG_D(PHY, "SCI : rb_offset %d, nb_rb %d, DMRS length per symbol %d\t SCI encoded length %d (precoder_granularity %d, reg_mapping %d), Scrambling_Id %d, ScramblingRNTI %x, PayloadSizeBits %d\n",
-            rb_offset, n_rb,dmrs_length, encoded_length,pdcch_pdu_rel15->precoderGranularity,pdcch_pdu_rel15->CceRegMappingType,
-            dci_pdu->ScramblingId,dci_pdu->ScramblingRNTI,dci_pdu->PayloadSizeBits);
-
-    /// DMRS QPSK modulation
-    for (int symb=cset_start_symb; symb<cset_start_symb + pdcch_pdu_rel15->DurationSymbols; symb++) {
-
-      const uint32_t *gold_pscch_dmrs =
-          nr_gold_pdcch(frame_parms->N_RB_UL, frame_parms->symbols_per_slot, dci_pdu->ScramblingId, slot, symb);
-      nr_modulation(gold_pscch_dmrs, dmrs_length, DMRS_MOD_ORDER, (int16_t*)mod_dmrs[symb]); //Qm = 2 as DMRS is QPSK modulated
+  /// DMRS QPSK modulation
+  for (int symb = cset_start_symb; symb < cset_start_symb + num_symbols; symb++) {
+    const uint32_t *gold_pscch_dmrs = nr_gold_pdcch(frame_parms->N_RB_UL, frame_parms->symbols_per_slot, scrambling_id, slot, symb);
+    nr_modulation(gold_pscch_dmrs, dmrs_length, DMRS_MOD_ORDER, (int16_t *)mod_dmrs[symb]); // Qm = 2 as DMRS is QPSK modulated
 
 #ifdef DEBUG_PSCCH_DMRS
-      if(dci_pdu->RNTI!=0xFFFF) {
-        for (int i=0; i<dmrs_length>>1; i++)
-          printf("symb %d i %d %p gold seq 0x%08x mod_dmrs %d %d\n", symb, i,
-                 &gold_pscch_dmrs[i>>5],gold_pscch_dmrs[i>>5], mod_dmrs[symb][i].r, mod_dmrs[symb][i].i);
-      }
-#endif
+    {
+      for (int i = 0; i < dmrs_length >> 1; i++)
+        printf("symb %d i %d %p gold seq 0x%08x mod_dmrs %d %d\n",
+               symb,
+               i,
+               &gold_pscch_dmrs[i >> 5],
+               gold_pscch_dmrs[i >> 5],
+               mod_dmrs[symb][i].r,
+               mod_dmrs[symb][i].i);
     }
+#endif
+  }
 
-    /// SCI payload processing
-    // CRC attachment + Scrambling + Channel coding + Rate matching
-    uint32_t encoder_output[NR_MAX_DCI_SIZE_DWORD];
+  /// SCI payload processing
+  // CRC attachment + Scrambling + Channel coding + Rate matching
+  uint32_t encoder_output[NR_MAX_DCI_SIZE_DWORD];
 
-    uint16_t n_RNTI = dci_pdu->RNTI;
-    uint16_t Nid    = dci_pdu->ScramblingId;
-    uint16_t scrambling_RNTI = dci_pdu->ScramblingRNTI;
-    uint64_t p;
-    memcpy(&p, dci_pdu->Payload, sizeof(p));
-    LOG_D(NR_PHY, "SCI-1A payload %lx\n", p);
-    polar_encoder_fast(&p, (void*)encoder_output, n_RNTI, 1,
-                       NR_POLAR_SCI_MESSAGE_TYPE,
-                       dci_pdu->PayloadSizeBits, dci_pdu->AggregationLevel);
+  uint16_t n_RNTI = 0;
+  uint64_t p;
+  memcpy(&p, pscch_pdu->pscch_sci_payload, sizeof(p));
+  LOG_D(NR_PHY, "SCI-1A payload %lx\n", p);
+  polar_encoder_fast(&p, (void*)encoder_output, n_RNTI, 1,
+                     NR_POLAR_SCI_MESSAGE_TYPE,
+                     pscch_pdu->pscch_sci_payload_len, aggregation);
 #ifdef DEBUG_CHANNEL_CODING
 //debug dump sci
-    printf("polar rnti %x,length %d, L %d\n",n_RNTI, dci_pdu->PayloadSizeBits,pdcch_pdu_rel15->dci_pdu->AggregationLevel);
-    printf("SCI PDU: [0]->0x%lx \t [1]->0x%lx\n",
-	   ((uint64_t*)dci_pdu->Payload)[0], ((uint64_t*)dci_pdu->Payload)[1]);
-    printf("Encoded Payload (length:%u dwords):\n", encoded_length>>5);
+  printf("polar rnti %x,length %d, L %d\n",n_RNTI, pscch_pdu->pscch_sci_payload_len,aggregation);
+  printf("SCI PDU: [0]->0x%lx \t [1]->0x%lx\n",
+	   (unsigned long)p, 0UL);
+  printf("Encoded Payload (length:%u dwords):\n", encoded_length>>5);
 
-    for (int i=0; i<encoded_length>>5; i++)
-      printf("[%d]->0x%08x \t", i,encoder_output[i]);
+  for (int i=0; i<encoded_length>>5; i++)
+    printf("[%d]->0x%08x \t", i,encoder_output[i]);
 
-    printf("\n");
+  printf("\n");
 #endif
-    /// Scrambling
-    uint32_t scrambled_output[NR_MAX_DCI_SIZE_DWORD]= {0};
-    nr_sci_scrambling(encoder_output, encoded_length, Nid, scrambling_RNTI, scrambled_output, 0);
+  /// Scrambling
+  uint32_t scrambled_output[NR_MAX_DCI_SIZE_DWORD]= {0};
+  // TS 38.211 section 8.3.2.1: PSCCH scrambling uses c_init = 1010.
+  nr_sci_scrambling(encoder_output, encoded_length, 1010, 0, scrambled_output, 0);
 #ifdef DEBUG_CHANNEL_CODING
-    printf("scrambled output: [0]->0x%08x \t [1]->0x%08x \t [2]->0x%08x \t [3]->0x%08x\t [4]->0x%08x\t [5]->0x%08x\n \
+  printf("scrambled output: [0]->0x%08x \t [1]->0x%08x \t [2]->0x%08x \t [3]->0x%08x\t [4]->0x%08x\t [5]->0x%08x\n \
 [6]->0x%08x \t [7]->0x%08x \t [8]->0x%08x \t [9]->0x%08x\t [10]->0x%08x\t [11]->0x%08x\n",
 	   scrambled_output[0], scrambled_output[1], scrambled_output[2], scrambled_output[3], scrambled_output[4],scrambled_output[5],
 	   scrambled_output[6], scrambled_output[7], scrambled_output[8], scrambled_output[9], scrambled_output[10],scrambled_output[11] );
 #endif
-    /// QPSK modulation
-    c16_t mod_dci[encoded_length] __attribute__((aligned(16)));
-    nr_modulation(scrambled_output, encoded_length, DMRS_MOD_ORDER, (int16_t*)mod_dci); //Qm = 2 as DMRS is QPSK modulated
+  /// QPSK modulation
+  c16_t mod_dci[encoded_length] __attribute__((aligned(16)));
+  nr_modulation(scrambled_output, encoded_length, DMRS_MOD_ORDER, (int16_t*)mod_dci); //Qm = 2 as DMRS is QPSK modulated
 #ifdef DEBUG_SCI
 
-    for (int i=0; i<encoded_length>>1; i++)
-      printf("i %d mod_dci %d %d\n", i, mod_dci[i].r, mod_dci[i].i );
+  for (int i=0; i<encoded_length>>1; i++)
+    printf("i %d mod_dci %d %d\n", i, mod_dci[i].r, mod_dci[i].i );
 
 #endif
 
-    /// Resource mapping
+  /// Resource mapping
 
-    if (cset_start_sc >= frame_parms->ofdm_symbol_size)
-      cset_start_sc -= frame_parms->ofdm_symbol_size;
+  if (cset_start_sc >= frame_parms->ofdm_symbol_size)
+    cset_start_sc -= frame_parms->ofdm_symbol_size;
 
-    int num_regs = dci_pdu->AggregationLevel/pdcch_pdu_rel15->DurationSymbols;
+  int num_regs = aggregation / num_symbols;
 
-    /*Mapping the encoded SCI along with the DMRS */
-    for(int symbol_idx = 0; symbol_idx < pdcch_pdu_rel15->DurationSymbols; symbol_idx++) {
-      // allocating rbs per symbol
-      for (int reg_count = 0; reg_count < num_regs; reg_count++) {
-        if (reg_count == 0) k = cset_start_sc + pdcch_pdu_rel15->dci_pdu[d].CceIndex * NR_NB_SC_PER_RB;
-        if (k >= frame_parms->ofdm_symbol_size)
-          k -= frame_parms->ofdm_symbol_size;
+  /*Mapping the encoded SCI along with the DMRS */
+  for (int symbol_idx = 0; symbol_idx < num_symbols; symbol_idx++) {
+    // allocating rbs per symbol
+    for (int reg_count = 0; reg_count < num_regs; reg_count++) {
+      if (reg_count == 0)
+        k = cset_start_sc;
+      if (k >= frame_parms->ofdm_symbol_size)
+        k -= frame_parms->ofdm_symbol_size;
 
-        l = cset_start_symb + symbol_idx;
-        // PSCCH DM-RS sequence indexing is local to the PSCCH allocation.
-          dmrs_idx = reg_count * 3;
+      l = cset_start_symb + symbol_idx;
+      // PSCCH DM-RS sequence indexing is local to the PSCCH allocation.
+      dmrs_idx = reg_count * 3;
 
-        k_prime = 0;
+      k_prime = 0;
 
-        for (int m = 0; m < NR_NB_SC_PER_RB; m++) {
-          if (m == (k_prime << 2) + 1) { // DMRS if not already mapped
-            txdataF[l * frame_parms->ofdm_symbol_size + k].r = (amp * mod_dmrs[l][dmrs_idx].r) >> 15;
-            txdataF[l * frame_parms->ofdm_symbol_size + k].i = (amp * mod_dmrs[l][dmrs_idx].i) >> 15;
+      for (int m = 0; m < NR_NB_SC_PER_RB; m++) {
+        if (m == (k_prime << 2) + 1) { // DMRS if not already mapped
+          txdataF[l * frame_parms->ofdm_symbol_size + k].r = (amp * mod_dmrs[l][dmrs_idx].r) >> 15;
+          txdataF[l * frame_parms->ofdm_symbol_size + k].i = (amp * mod_dmrs[l][dmrs_idx].i) >> 15;
 
 #ifdef DEBUG_PSCCH_DMRS
-            LOG_I(PHY,
-                  "PSCCH DMRS %d: l %d position %d => (%d,%d)\n",
-                  dmrs_idx,
-                  l,
-                  k,
-                  txdataF[l * frame_parms->ofdm_symbol_size + k].r,
-                  txdataF[l * frame_parms->ofdm_symbol_size + k].i);
+          LOG_I(PHY,
+                "PSCCH DMRS %d: l %d position %d => (%d,%d)\n",
+                dmrs_idx,
+                l,
+                k,
+                txdataF[l * frame_parms->ofdm_symbol_size + k].r,
+                txdataF[l * frame_parms->ofdm_symbol_size + k].i);
 #endif
 
-            dmrs_idx++;
-            k_prime++;
+          dmrs_idx++;
+          k_prime++;
 
-          } else { // SCI payload
-            txdataF[l * frame_parms->ofdm_symbol_size + k].r = (amp * mod_dci[dci_idx].r) >> 15;
-            txdataF[l * frame_parms->ofdm_symbol_size + k].i = (amp * mod_dci[dci_idx].i) >> 15;
+        } else { // SCI payload
+          txdataF[l * frame_parms->ofdm_symbol_size + k].r = (amp * mod_dci[dci_idx].r) >> 15;
+          txdataF[l * frame_parms->ofdm_symbol_size + k].i = (amp * mod_dci[dci_idx].i) >> 15;
 #ifdef DEBUG_SCI
-            LOG_I(PHY,
-                  "PSCCH: l %d position %d => (%d,%d)\n",
-                  l,
-                  k,
-                  txdataF[l * frame_parms->ofdm_symbol_size + k].r,
-                  txdataF[l * frame_parms->ofdm_symbol_size + k].i);
+          LOG_I(PHY,
+                "PSCCH: l %d position %d => (%d,%d)\n",
+                l,
+                k,
+                txdataF[l * frame_parms->ofdm_symbol_size + k].r,
+                txdataF[l * frame_parms->ofdm_symbol_size + k].i);
 #endif
 
-            dci_idx++;
-          }
+          dci_idx++;
+        }
 
-          k++;
+        k++;
 
-          if (k >= frame_parms->ofdm_symbol_size)
-            k -= frame_parms->ofdm_symbol_size;
-        } // m
-      } // reg_count
-    } // symbol_idx
+        if (k >= frame_parms->ofdm_symbol_size)
+          k -= frame_parms->ofdm_symbol_size;
+      } // m
+    } // reg_count
+  } // symbol_idx
 
-    LOG_D(NR_PHY,
-          "SCI: payloadSize = %d | payload = %llx\n",
-          dci_pdu->PayloadSizeBits,
-          *(unsigned long long *)dci_pdu->Payload);
+  LOG_D(NR_PHY, "SCI: payloadSize = %d | payload = %llx\n", pscch_pdu->pscch_sci_payload_len, (unsigned long long)p);
 
-    sci_Nid = nr_sl_sci1_nid(p, dci_pdu->PayloadSizeBits);
-  } // for (int d=0;d<pdcch_pdu_rel15->numDlDci;d++)
+  sci_Nid = nr_sl_sci1_nid(p, pscch_pdu->pscch_sci_payload_len);
   return sci_Nid;
 }

@@ -17,7 +17,7 @@
 
 
 //#define DEBUG_CH
-//#define DEBUG_PUSCH
+//#define DEBUG_PSSCH
 
 #define NO_INTERP 1
 #define dBc(x,y) (dB_fixed(((int32_t)(x))*(x) + ((int32_t)(y))*(y)))
@@ -41,16 +41,16 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
   FILE *debug_ch_est;
   debug_ch_est = fopen("debug_ch_est.txt","w");
 #endif
-  NR_gNB_PUSCH *pusch_vars = &ue->pssch_vars[ul_id];
-  c16_t **ul_ch_estimates = (c16_t **)pusch_vars->ul_ch_estimates;
-  const int symbolSize = ue->SL_UE_PHY_PARAMS.sl_frame_params.ofdm_symbol_size;
+  nr_pssch_rx_t *pssch_vars = &ue->sl->pssch_vars[ul_id];
+  c16_t **ul_ch_estimates = (c16_t **)pssch_vars->ch_estimates;
+  const int symbolSize = ue->sl->phy.sl_frame_params.ofdm_symbol_size;
   const int soffset = 0;
   const int nushift = (p>>1)&1;
   int ch_offset     = symbolSize*symbol;
   const int symbol_offset = symbolSize*symbol;
 
   const int k0 = bwp_start_subcarrier;
-  const int nb_rb_pusch = pssch_pdu->subchannel_size*pssch_pdu->l_subch;
+  const int nb_rb_pssch = pssch_pdu->subchannel_size * pssch_pdu->l_subch;
 
   LOG_D(PHY, "In %s: ch_offset %d, soffset %d, symbol_offset %d, OFDM size %d, Ns = %d, k0 = %d, symbol %d\n",
         __FUNCTION__,
@@ -64,19 +64,19 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
   //------------------generate DMRS------------------//
 
   // compute gold sequence based on Nid from SCI1A
-  int nb_re = ue->SL_UE_PHY_PARAMS.sl_frame_params.N_RB_UL*12;
+  int nb_re = ue->sl->phy.sl_frame_params.N_RB_UL*12;
   uint32_t pssch_dmrs[(nb_re>>5)+1];
-  nr_init_pssch_dmrs_oneshot(&ue->SL_UE_PHY_PARAMS.sl_frame_params,pssch_pdu->Nid,pssch_dmrs,Ns,symbol);
-  float beta_dmrs_pusch = get_beta_dmrs(pssch_pdu->num_layers, pusch_dmrs_type1);
-  int16_t dmrs_scaling = (1 / beta_dmrs_pusch) * (1 << 14);
-  nr_pusch_dmrs_rx(NR_NORMAL, pssch_dmrs, (c16_t *)pilot, (1000+p), 0, nb_rb_pusch,
+  nr_init_pssch_dmrs_oneshot(&ue->sl->phy.sl_frame_params,pssch_pdu->Nid,pssch_dmrs,Ns,symbol);
+  float beta_dmrs_pssch = get_beta_dmrs(pssch_pdu->num_layers, pusch_dmrs_type1);
+  int16_t dmrs_scaling = (1 / beta_dmrs_pssch) * (1 << 14);
+  nr_pusch_dmrs_rx(NR_NORMAL, pssch_dmrs, (c16_t *)pilot, (1000+p), 0, nb_rb_pssch,
                    (pssch_pdu->startrb)*NR_NB_SC_PER_RB, 0, dmrs_scaling);
 
   //------------------------------------------------//
 
-#ifdef DEBUG_PUSCH
+#ifdef DEBUG_PSSCH
 
-  for (int i = 0; i < (6 * nb_rb_pusch); i++) {
+  for (int i = 0; i < (6 * nb_rb_pssch); i++) {
     LOG_I(PHY, "In %s: %d + j*(%d)\n", __FUNCTION__, pilot[i].r,pilot[i].i);
   }
 
@@ -88,7 +88,7 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
   memset(ul_ls_est, 0, sizeof(c16_t) * symbolSize);
   delay_t delay;
   memset(&delay, 0, sizeof(delay));
-  NR_DL_FRAME_PARMS *fp = &ue->SL_UE_PHY_PARAMS.sl_frame_params;
+  NR_DL_FRAME_PARMS *fp = &ue->sl->phy.sl_frame_params;
   int nrx = fp->nb_antennas_rx;
   c16_t ch_estimates_time[symbolSize] __attribute__((aligned(32)));
   for (int aarx=0; aarx<nrx; aarx++) {
@@ -96,10 +96,16 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
     c16_t *ul_ch = &ul_ch_estimates[p*nrx+aarx][ch_offset];
 
     memset(ul_ch,0,sizeof(*ul_ch)*symbolSize);
-#ifdef DEBUG_PUSCH
+#ifdef DEBUG_PSSCH
     LOG_I(PHY, "In %s symbol_offset %d, nushift %d\n", __FUNCTION__, symbol_offset, nushift);
     LOG_I(PHY, "In %s ch est pilot, N_RB_UL %d\n", __FUNCTION__, fp->N_RB_UL);
-    LOG_I(PHY, "In %s bwp_start_subcarrier %d, k0 %d, first_carrier %d, nb_rb_pusch %d\n", __FUNCTION__, bwp_start_subcarrier, k0, fp->first_carrier_offset, nb_rb_pusch);
+    LOG_I(PHY,
+          "In %s bwp_start_subcarrier %d, k0 %d, first_carrier %d, nb_rb_pssch %d\n",
+          __FUNCTION__,
+          bwp_start_subcarrier,
+          k0,
+          fp->first_carrier_offset,
+          nb_rb_pssch);
     LOG_I(PHY, "In %s ul_ch addr %p nushift %d\n", __FUNCTION__, ul_ch, nushift);
 #endif
 
@@ -124,7 +130,7 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
       uint64_t coh_e = 0;
       int coh_n = 0;
 
-      for (int n = 0; n < 3 * nb_rb_pusch; n++) {
+      for (int n = 0; n < 3 * nb_rb_pssch; n++) {
         // LS estimation
         c32_t ch = {0};
 
@@ -155,16 +161,16 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
       freq2time(symbolSize, (int16_t *)ul_ls_est, (int16_t*)ch_estimates_time);
 
       nr_est_delay(symbolSize, ul_ls_est, ch_estimates_time, &delay);
-      int pusch_delay = delay.est_delay;
-      int delay_idx = get_delay_idx(pusch_delay, MAX_DELAY_COMP);
+      int pssch_delay = delay.est_delay;
+      int delay_idx = get_delay_idx(pssch_delay, MAX_DELAY_COMP);
       c16_t *ul_delay_table = fp->delay_table[delay_idx];
 
-#ifdef DEBUG_PUSCH
-      LOG_I(NR_PHY,"Estimated delay = %i\n", pusch_delay >> 1);
+#ifdef DEBUG_PSSCH
+      LOG_I(NR_PHY,"Estimated delay = %i\n", pssch_delay >> 1);
 #endif
 
       pilot_cnt = 0;
-      for (int n = 0; n < 3*nb_rb_pusch; n++) {
+      for (int n = 0; n < 3*nb_rb_pssch; n++) {
 
         // Channel interpolation
         for (int k_line = 0; k_line <= 1; k_line++) {
@@ -173,7 +179,7 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
           int k = pilot_cnt << 1;
           c16_t ch16 = c16mulShift(ul_ls_est[k], ul_delay_table[k], 8);
 
-#ifdef DEBUG_PUSCH
+#ifdef DEBUG_PSSCH
           re_offset = (k0 + (n << 2) + (k_line << 1)) % symbolSize;
           c16_t *rxF = &rxdataF2[soffset + re_offset];
           LOG_I(NR_PHY,"pilot %4d: ul_delay` -> (%6d,%6d), rxF -> (%4d,%4d), ch -> (%4d,%4d)\n",
@@ -184,7 +190,7 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
             c16multaddVectRealComplex(filt16_ul_p0, &ch16, ul_ch, 16);
           } else if (pilot_cnt == 1 || pilot_cnt == 2) {
             c16multaddVectRealComplex(filt16_ul_p1p2, &ch16, ul_ch, 16);
-          } else if (pilot_cnt == (6 * nb_rb_pusch - 1)) {
+          } else if (pilot_cnt == (6 * nb_rb_pssch - 1)) {
             c16multaddVectRealComplex(filt16_ul_last, &ch16, ul_ch, 16);
           } else {
             c16multaddVectRealComplex(filt16_ul_middle, &ch16, ul_ch, 16);
@@ -200,9 +206,9 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
       // Revert delay
       pilot_cnt = 0;
       ul_ch = &ul_ch_estimates[p * nrx + aarx][ch_offset];
-      int inv_delay_idx = get_delay_idx(-pusch_delay, MAX_DELAY_COMP);
+      int inv_delay_idx = get_delay_idx(-pssch_delay, MAX_DELAY_COMP);
       c16_t *ul_inv_delay_table = fp->delay_table[inv_delay_idx];
-      for (int n = 0; n < 3 * nb_rb_pusch; n++) {
+      for (int n = 0; n < 3 * nb_rb_pssch; n++) {
         for (int k_line = 0; k_line <= 1; k_line++) {
           int k = pilot_cnt << 1;
           ul_ch[k] = c16mulShift(ul_ch[k], ul_inv_delay_table[k], 8);
@@ -210,7 +216,7 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
           noise_amp2 += c16amp2(c16sub(ul_ls_est[k], ul_ch[k]));
           noise_amp2 += c16amp2(c16sub(ul_ls_est[k + 1], ul_ch[k + 1]));
 
-#ifdef DEBUG_PUSCH
+#ifdef DEBUG_PSSCH
           re_offset = (k0 + (n << 2) + (k_line << 1)) % symbolSize;
           c16_t *rxF = &rxdataF2[soffset + re_offset];
           LOG_I(NR_PHY,"ch -> (%4d,%4d), ch_inter -> (%4d,%4d)\n", ul_ls_est[k].r, ul_ls_est[k].i, ul_ch[k].r, ul_ch[k].i);
@@ -242,7 +248,7 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
       ul_ch -= 12;
 #endif
 
-      for (int pilot_cnt=6; pilot_cnt<6*(nb_rb_pusch-1); pilot_cnt += 6) {
+      for (int pilot_cnt = 6; pilot_cnt < 6 * (nb_rb_pssch - 1); pilot_cnt += 6) {
         ch=c32x16cumulVectVectWithSteps(pilot, &pil_offset, 1, rxF, &re_offset, 2, symbolSize, 6);
         *max_ch = max(*max_ch, max(abs(ch.r), abs(ch.i)));
 
@@ -279,9 +285,9 @@ int nr_pssch_channel_estimation(PHY_VARS_NR_UE *ue,
 #endif
     }
 
-#ifdef DEBUG_PUSCH
-    ul_ch = &ul_ch_estimates[p * ue->SL_UE_PHY_PARAMS.sl_frame_params.nb_antennas_rx + aarx][ch_offset];
-    for (int idxP = 0; idxP < ceil((float)nb_rb_pusch * 12 / 8); idxP++) {
+#ifdef DEBUG_PSSCH
+    ul_ch = &ul_ch_estimates[p * ue->sl->phy.sl_frame_params.nb_antennas_rx + aarx][ch_offset];
+    for (int idxP = 0; idxP < ceil((float)nb_rb_pssch * 12 / 8); idxP++) {
       for (int idxI = 0; idxI < 8; idxI++) {
           LOG_I(NR_PHY,"%d\t%d\t", ul_ch[idxP * 8 + idxI].r, ul_ch[idxP * 8 + idxI].i);
       }

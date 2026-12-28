@@ -297,7 +297,7 @@ void sl_generate_and_map_psbch(c16_t *txF,
  */
 void nr_tx_psbch(PHY_VARS_NR_UE *UE, uint32_t frame_tx, uint32_t slot_tx, sl_nr_tx_config_psbch_pdu_t *psbch_vars, c16_t **txdataF)
 {
-  sl_nr_ue_phy_params_t *sl_ue_phy_params = &UE->SL_UE_PHY_PARAMS;
+  sl_nr_ue_phy_params_t *sl_ue_phy_params = &UE->sl->phy;
   uint16_t slss_id = psbch_vars->tx_slss_id;
   NR_DL_FRAME_PARMS *sl_fp = &sl_ue_phy_params->sl_frame_params;
   uint32_t psbch_payload = *((uint32_t *)psbch_vars->psbch_payload);

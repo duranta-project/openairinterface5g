@@ -134,7 +134,7 @@ static void configure_NR_UE(PHY_VARS_NR_UE *UE, int mu, int N_RB)
 static void sl_init_frame_parameters(PHY_VARS_NR_UE *UE)
 {
   NR_DL_FRAME_PARMS *nr_fp = &UE->frame_parms;
-  NR_DL_FRAME_PARMS *sl_fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
+  NR_DL_FRAME_PARMS *sl_fp = &UE->sl->phy.sl_frame_params;
 
   memcpy(sl_fp, nr_fp, sizeof(NR_DL_FRAME_PARMS));
   sl_fp->ofdm_offset_divisor = 8; // What is this used for?
@@ -145,8 +145,8 @@ static void sl_init_frame_parameters(PHY_VARS_NR_UE *UE)
   sl_fp->sl_CarrierFreq = 5880000000;
   sl_fp->N_RB_SL = sl_fp->N_RB_DL;
 
-  sl_fp->ssb_start_subcarrier = UE->SL_UE_PHY_PARAMS.sl_config.sl_bwp_config.sl_ssb_offset_point_a;
-  sl_fp->Nid_cell = UE->SL_UE_PHY_PARAMS.sl_config.sl_sync_source.rx_slss_id;
+  sl_fp->ssb_start_subcarrier = UE->sl->phy.sl_config.sl_bwp_config.sl_ssb_offset_point_a;
+  sl_fp->Nid_cell = UE->sl->phy.sl_config.sl_sync_source.rx_slss_id;
 
 #ifdef DEBUG_INIT
   LOG_I(PHY, "Dumping Sidelink Frame Parameters\n");
@@ -156,8 +156,8 @@ static void sl_init_frame_parameters(PHY_VARS_NR_UE *UE)
 
 static void configure_SL_UE(PHY_VARS_NR_UE *UE, int mu, int N_RB, int ssb_offset, int slss_id)
 {
-  sl_nr_phy_config_request_t *config = &UE->SL_UE_PHY_PARAMS.sl_config;
-  NR_DL_FRAME_PARMS *fp = &UE->SL_UE_PHY_PARAMS.sl_frame_params;
+  sl_nr_phy_config_request_t *config = &UE->sl->phy.sl_config;
+  NR_DL_FRAME_PARMS *fp = &UE->sl->phy.sl_frame_params;
 
   config->sl_bwp_config.sl_scs = mu;
   config->sl_bwp_config.sl_ssb_offset_point_a = ssb_offset;
@@ -182,8 +182,8 @@ static void configure_SL_UE(PHY_VARS_NR_UE *UE, int mu, int N_RB, int ssb_offset
 
 static int freq_domain_loopback(PHY_VARS_NR_UE *UE_tx, PHY_VARS_NR_UE *UE_rx, int frame, int slot, nr_phy_data_tx_t *phy_data)
 {
-  sl_nr_ue_phy_params_t *sl_ue1 = &UE_tx->SL_UE_PHY_PARAMS;
-  sl_nr_ue_phy_params_t *sl_ue2 = &UE_rx->SL_UE_PHY_PARAMS;
+  sl_nr_ue_phy_params_t *sl_ue1 = &UE_tx->sl->phy;
+  sl_nr_ue_phy_params_t *sl_ue2 = &UE_rx->sl->phy;
 
   printf("\nPSBCH SIM -F: %d:%d slss id TX UE:%d, RX UE:%d\n",
          frame,
@@ -465,6 +465,8 @@ int main(int argc, char **argv)
   /*****configure UE *************************/
   UE_TX = calloc_or_fail(1, sizeof(PHY_VARS_NR_UE));
   UE_RX = calloc_or_fail(1, sizeof(PHY_VARS_NR_UE));
+  UE_TX->sl = calloc_or_fail(1, sizeof(*UE_TX->sl));
+  UE_RX->sl = calloc_or_fail(1, sizeof(*UE_RX->sl));
   LOG_I(PHY, "Configure UE-TX and sidelink UE-TX.\n");
   configure_NR_UE(UE_TX, mu, N_RB_DL);
   configure_SL_UE(UE_TX, mu, N_RB_DL, ssb_offset, 0xFFFF);
@@ -474,8 +476,8 @@ int main(int argc, char **argv)
   UE_RX->is_synchronized = (test_slss_search) ? 0 : 1;
   configure_SL_UE(UE_RX, mu, N_RB_DL, ssb_offset, slss_id);
   /*****************************************/
-  sl_nr_ue_phy_params_t *sl_uetx = &UE_TX->SL_UE_PHY_PARAMS;
-  sl_nr_ue_phy_params_t *sl_uerx = &UE_RX->SL_UE_PHY_PARAMS;
+  sl_nr_ue_phy_params_t *sl_uetx = &UE_TX->sl->phy;
+  sl_nr_ue_phy_params_t *sl_uerx = &UE_RX->sl->phy;
   frame_parms = &sl_uetx->sl_frame_params;
   frame_tx = frame % 1024;
   slot_tx = slot % frame_parms->slots_per_frame;
@@ -575,15 +577,15 @@ int main(int argc, char **argv)
         nr_initial_sync_t ret = {false, 0};
         UE_nr_rxtx_proc_t proc = {0};
         // Should not have SLSS id configured. Search should find SLSS id from TX UE
-        UE_RX->SL_UE_PHY_PARAMS.sl_config.sl_sync_source.rx_slss_id = 0xFFFF;
+        UE_RX->sl->phy.sl_config.sl_sync_source.rx_slss_id = 0xFFFF;
         ret = sl_nr_slss_search(UE_RX, &proc, 1, frame_length_complex_samples, UE_RX->common_vars.rxdata);
         printf("Sidelink SLSS search returns status:%d, rx_offset:%d\n", ret.cell_detected, ret.rx_offset);
         if (!ret.cell_detected)
           sl_uerx->psbch.rx_errors = 1;
         else {
-          AssertFatal(UE_RX->SL_UE_PHY_PARAMS.sync_params.N_sl_id == slss_id,
+          AssertFatal(UE_RX->sl->phy.sync_params.N_sl_id == slss_id,
                       "DETECTED INCORRECT SLSS ID in SEARCH.CHECK id:%d\n",
-                      UE_RX->SL_UE_PHY_PARAMS.sync_params.N_sl_id);
+                      UE_RX->sl->phy.sync_params.N_sl_id);
           sl_uerx->psbch.rx_ok = 1;
         }
       } else
