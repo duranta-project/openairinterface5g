@@ -99,8 +99,12 @@ static void *sdap_tun_read_thread(void *arg)
   char rx_buf[NL_MAX_PAYLOAD];
   tuntap_reblock(entity->tun.sock);
 
+  // Cancel only in read(): SDAP, PDCP and RLC must not lose a lock that this thread holds
+  pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
   while (1) {
+    pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
     int len = read(entity->tun.sock, rx_buf, NL_MAX_PAYLOAD);
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
     if (len == -1) {
       if (errno == EINTR)
         continue; // interrupted system call

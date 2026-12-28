@@ -13,6 +13,7 @@
 #include "common/utils/LOG/log.h"
 #include "common/utils/alg/find.h"
 #include "nr_sdap_entity.h"
+#include "openair2/LAYER2/nr_pdcp/nr_pdcp_oai_api.h"
 
 #define MAX_NUM_SDAP_QOS_RULES 64
 
@@ -39,8 +40,11 @@ void nr_sdap_qos_rules_init(nr_sdap_entity_t *entity)
 
 void nr_sdap_qos_rules_free(nr_sdap_entity_t *entity)
 {
-  pthread_mutex_destroy(&entity->qos_rules_lock);
+  // The entity is unlinked. Wait for any NAS update that already found it.
+  pthread_mutex_lock(&entity->qos_rules_lock);
   seq_arr_free(&entity->qos_rules, free_qos_rule);
+  pthread_mutex_unlock(&entity->qos_rules_lock);
+  pthread_mutex_destroy(&entity->qos_rules_lock);
 }
 
 static bool eq_rule_id(const void *value, const void *it)
@@ -246,6 +250,20 @@ uint8_t nr_sdap_match_ul_packet(nr_sdap_entity_t *entity, const uint8_t *ip_pkt,
   return default_qfi;
 }
 
+// Acquire the rule lock before RRC can unlink the entity. The caller releases it after the update.
+static nr_sdap_entity_t *lock_ue_qos_rules(ue_id_t ue_id, int pdusession_id)
+{
+  nr_pdcp_ue_manager_t *manager = nr_pdcp_sdap_get_ue_manager();
+  nr_pdcp_manager_lock(manager);
+  nr_sdap_entity_t *entity = nr_sdap_get_entity(ue_id, pdusession_id);
+  if (entity && !entity->tun.is_gnb)
+    pthread_mutex_lock(&entity->qos_rules_lock);
+  else
+    entity = NULL;
+  nr_pdcp_manager_unlock(manager);
+  return entity;
+}
+
 void nr_sdap_qos_rule_add(ue_id_t ue_id,
                           int pdusession_id,
                           uint8_t rule_id,
@@ -255,8 +273,8 @@ void nr_sdap_qos_rule_add(ue_id_t ue_id,
                           const packet_filter_decoded_t *pf_list,
                           int num_pf)
 {
-  nr_sdap_entity_t *entity = nr_sdap_get_entity(ue_id, pdusession_id);
-  if (entity == NULL || entity->tun.is_gnb) {
+  nr_sdap_entity_t *entity = lock_ue_qos_rules(ue_id, pdusession_id);
+  if (entity == NULL) {
     LOG_E(SDAP, "UE %ld PDU session %d: no UE entity for QoS rule add\n", ue_id, pdusession_id);
     return;
   }
@@ -265,7 +283,6 @@ void nr_sdap_qos_rule_add(ue_id_t ue_id,
   seq_arr_init(&rule.packet_filters, sizeof(packet_filter_decoded_t));
   add_packet_filters(&rule.packet_filters, pf_list, num_pf);
 
-  pthread_mutex_lock(&entity->qos_rules_lock);
   if (seq_arr_size(&entity->qos_rules) >= MAX_NUM_SDAP_QOS_RULES) {
     pthread_mutex_unlock(&entity->qos_rules_lock);
     free_qos_rule(&rule);
@@ -297,13 +314,12 @@ void nr_sdap_qos_rule_add(ue_id_t ue_id,
 
 void nr_sdap_qos_rule_remove(ue_id_t ue_id, int pdusession_id, uint8_t rule_id)
 {
-  nr_sdap_entity_t *entity = nr_sdap_get_entity(ue_id, pdusession_id);
-  if (entity == NULL || entity->tun.is_gnb) {
+  nr_sdap_entity_t *entity = lock_ue_qos_rules(ue_id, pdusession_id);
+  if (entity == NULL) {
     LOG_E(SDAP, "UE %ld PDU session %d: no UE entity for QoS rule remove\n", ue_id, pdusession_id);
     return;
   }
 
-  pthread_mutex_lock(&entity->qos_rules_lock);
   nr_sdap_qos_rule_t *rule = find_qos_rule(&entity->qos_rules, rule_id);
   if (rule != NULL) {
     LOG_I(SDAP, "UE %ld PDU session %d: Removing QoS rule %d (QFI %d)\n", ue_id, pdusession_id, rule_id, rule->qfi);
@@ -328,13 +344,12 @@ void nr_sdap_qos_rule_update(ue_id_t ue_id,
                              int num_pf,
                              bool replace)
 {
-  nr_sdap_entity_t *entity = nr_sdap_get_entity(ue_id, pdusession_id);
-  if (entity == NULL || entity->tun.is_gnb) {
+  nr_sdap_entity_t *entity = lock_ue_qos_rules(ue_id, pdusession_id);
+  if (entity == NULL) {
     LOG_E(SDAP, "UE %ld PDU session %d: no UE entity for QoS rule update\n", ue_id, pdusession_id);
     return;
   }
 
-  pthread_mutex_lock(&entity->qos_rules_lock);
   nr_sdap_qos_rule_t *rule = find_qos_rule(&entity->qos_rules, rule_id);
   if (rule == NULL) {
     LOG_W(SDAP, "UE %ld PDU session %d: QoS rule %d not found for update\n", ue_id, pdusession_id, rule_id);
@@ -376,13 +391,12 @@ void nr_sdap_qos_rule_update(ue_id_t ue_id,
 
 void nr_sdap_qos_rule_delete_pf(ue_id_t ue_id, int pdusession_id, uint8_t rule_id, const uint8_t *pf_ids, int num_ids)
 {
-  nr_sdap_entity_t *entity = nr_sdap_get_entity(ue_id, pdusession_id);
-  if (entity == NULL || entity->tun.is_gnb) {
+  nr_sdap_entity_t *entity = lock_ue_qos_rules(ue_id, pdusession_id);
+  if (entity == NULL) {
     LOG_E(SDAP, "UE %ld PDU session %d: no UE entity for QoS rule packet filter deletion\n", ue_id, pdusession_id);
     return;
   }
 
-  pthread_mutex_lock(&entity->qos_rules_lock);
   nr_sdap_qos_rule_t *rule = find_qos_rule(&entity->qos_rules, rule_id);
   if (rule == NULL) {
     LOG_W(SDAP, "UE %ld PDU session %d: QoS rule %d not found for packet filter deletion\n", ue_id, pdusession_id, rule_id);
