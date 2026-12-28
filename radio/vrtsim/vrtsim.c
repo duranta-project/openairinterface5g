@@ -67,7 +67,7 @@ typedef enum { ROLE_SERVER = 1, ROLE_CLIENT } role;
   "calls run in between. 0: one call per write.\n"
 #define RX_HELPER_CORES_HLP                                                                                          \
   "Server only: comma-separated CPU cores of busy-polling helper threads. The reading thread and its helpers split " \
-  "each read's antennas. Empty: the reading thread copies all antennas.\n"
+  "each read's antennas, and each sums the UEs for its antennas. Empty: the reading thread reads all antennas.\n"
 #define VRTSIM_MAX_RX_HELPERS 7
 
 // clang-format off
@@ -155,6 +155,7 @@ typedef struct {
   uint64_t timestamp;
   int nsamps;
   int nb_ant;
+  int num_ues;
   void **samples;
   vrtsim_seq_t posted;
   vrtsim_seq_t done[VRTSIM_MAX_RX_HELPERS];
@@ -1112,17 +1113,23 @@ static inline void vrtsim_spin_pause(void)
 #endif
 }
 
-// Copies antennas [chunk * nb_ant / num_chunks, (chunk + 1) * nb_ant / num_chunks) of the posted read. Returns the
-// status of the chunk's first antenna.
+// Reads antennas [chunk * nb_ant / num_chunks, (chunk + 1) * nb_ant / num_chunks) of the posted read, summed over the
+// UEs (stream u * nb_ant + aarx) as the air sums them: UE 0 is read into the output and the others are added to it in
+// place, saturating. A stream that cannot be read adds nothing. Returns the status of UE 0 on the chunk's first antenna.
 static IQChannelErrorType vrtsim_rx_chunk(const vrtsim_rx_split_t *s, int chunk)
 {
   const int a0 = chunk * s->nb_ant / s->num_chunks;
   const int a1 = (chunk + 1) * s->nb_ant / s->num_chunks;
   IQChannelErrorType first = CHANNEL_NO_ERROR;
   for (int aarx = a0; aarx < a1; aarx++) {
-    IQChannelErrorType ret = shm_td_iq_channel_rx(s->channel, s->timestamp, s->nsamps, aarx, s->samples[aarx]);
+    sample_t *out = s->samples[aarx];
+    IQChannelErrorType ret = shm_td_iq_channel_rx(s->channel, s->timestamp, s->nsamps, aarx, out);
     if (aarx == a0)
       first = ret;
+    if (s->num_ues > 1 && ret != CHANNEL_NO_ERROR)
+      memset(out, 0, s->nsamps * sizeof(sample_t));
+    for (int u = 1; u < s->num_ues; u++)
+      shm_td_iq_channel_rx_add(s->channel, s->timestamp, s->nsamps, u * s->nb_ant + aarx, out);
   }
   return first;
 }
@@ -1193,12 +1200,18 @@ static void vrtsim_stop_rx_helpers(vrtsim_state_t *vrtsim_state)
   vrtsim_state->rx_split = NULL;
 }
 
-// Single-UE server read on the reading thread (chunk 0) and the RX helpers. Returns the status of antenna 0.
-static IQChannelErrorType vrtsim_rx_split_read(vrtsim_rx_split_t *s, uint64_t timestamp, int nsamps, int nb_ant, void **samples)
+// Server read on the reading thread (chunk 0) and the RX helpers. Returns the status of UE 0 on antenna 0.
+static IQChannelErrorType vrtsim_rx_split_read(vrtsim_rx_split_t *s,
+                                               uint64_t timestamp,
+                                               int nsamps,
+                                               int nb_ant,
+                                               int num_ues,
+                                               void **samples)
 {
   s->timestamp = timestamp;
   s->nsamps = nsamps;
   s->nb_ant = nb_ant;
+  s->num_ues = num_ues;
   s->samples = samples;
   const uint64_t seq = atomic_load_explicit(&s->posted.seq, memory_order_relaxed) + 1;
   atomic_store_explicit(&s->posted.seq, seq, memory_order_release);
@@ -1249,7 +1262,20 @@ static int vrtsim_read(openair0_device_t *device, openair0_timestamp_t *ptimesta
     }
   }
   if (vrtsim_state->role == ROLE_SERVER) {
-    if (vrtsim_state->num_ues > 1) {
+    if (vrtsim_state->rx_split) {
+      /* Server UL read, split by antenna over the RX helpers; each sums the UEs for its antennas */
+      IQChannelErrorType ret = vrtsim_rx_split_read(vrtsim_state->rx_split,
+                                                    vrtsim_state->last_received_sample,
+                                                    nsamps,
+                                                    nbAnt,
+                                                    vrtsim_state->num_ues,
+                                                    samplesVoid);
+      if (ret == CHANNEL_ERROR_TOO_LATE) {
+        vrtsim_state->rx_samples_late += nsamps;
+      } else if (ret == CHANNEL_ERROR_TOO_EARLY) {
+        vrtsim_state->rx_early += 1;
+      }
+    } else if (vrtsim_state->num_ues > 1) {
       /* Multi-UE UL combining: the air sums the UEs. The first UE's streams are read into the output and the others
        * are added to it in place from the ring, saturating. */
       for (int u = 0; u < vrtsim_state->num_ues; u++) {
@@ -1267,15 +1293,6 @@ static int vrtsim_read(openair0_device_t *device, openair0_timestamp_t *ptimesta
           if (u == 0 && ret != CHANNEL_NO_ERROR)
             memset(samplesVoid[aarx], 0, nsamps * sizeof(sample_t));
         }
-      }
-    } else if (vrtsim_state->rx_split) {
-      /* Single-UE server UL read, split by antenna over the RX helpers */
-      IQChannelErrorType ret =
-          vrtsim_rx_split_read(vrtsim_state->rx_split, vrtsim_state->last_received_sample, nsamps, nbAnt, samplesVoid);
-      if (ret == CHANNEL_ERROR_TOO_LATE) {
-        vrtsim_state->rx_samples_late += nsamps;
-      } else if (ret == CHANNEL_ERROR_TOO_EARLY) {
-        vrtsim_state->rx_early += 1;
       }
     } else {
       /* Single-UE server UL read */
