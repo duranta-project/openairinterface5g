@@ -236,6 +236,7 @@ int main(int argc, char **argv)
   ru->threadPool = malloc(sizeof(tpool_t));
   initNamedTpool(pool, ru->threadPool, false, "ul_worker");
 
+  oru_alloc_ul_queues(&oru);
   /* Create south before north so TX/RX start even if a north reader stalls. */
   threadCreate(&oru.south_read_thread,
                oru_south_read_thread,
@@ -249,10 +250,18 @@ int main(int argc, char **argv)
                "south_write_thread",
                oru.tx_write.core,
                OAI_PRIORITY_RT_MAX);
+  oru_start_dl_helpers(&oru);
+  oru_dl_reader_arg_t dl_reader_args[MAX_DL_READ_THREADS];
   for (int i = 0; i < oru.num_dl_read_threads; i++) {
     char thread_name[32];
     snprintf(thread_name, sizeof(thread_name), "north_read_%d", i);
-    threadCreate(&oru.dl_read_threads[i], oru_north_read_worker, (void *)&oru, thread_name, oru.north_cores[i], OAI_PRIORITY_RT_MAX);
+    dl_reader_args[i] = (oru_dl_reader_arg_t){.oru = &oru, .idx = i};
+    threadCreate(&oru.dl_read_threads[i],
+                 oru_north_read_worker,
+                 &dl_reader_args[i],
+                 thread_name,
+                 oru.north_cores[i],
+                 OAI_PRIORITY_RT_MAX);
   }
 
   int diag_countdown_s = 10;
@@ -277,6 +286,7 @@ int main(int argc, char **argv)
   for (int i = 0; i < oru.num_dl_read_threads; i++) {
     pthread_join(oru.dl_read_threads[i], NULL);
   }
+  oru_stop_dl_helpers(&oru);
   pthread_join(oru.south_read_thread, NULL);
   pthread_join(oru.south_write_thread, NULL);
 
@@ -285,6 +295,7 @@ int main(int argc, char **argv)
     free(ru->threadPool);
     ru->threadPool = NULL;
   }
+  oru_free_ul_queues(&oru);
 
   pthread_mutex_destroy(&oru.tx_write.mutex);
   pthread_cond_destroy(&oru.tx_write.cond);

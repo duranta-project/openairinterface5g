@@ -282,6 +282,32 @@ TEST(work_q, two_producers_not_overwritten)
   work_q_free(&q);
 }
 
+// work_q_reserve() hands out the same slots as work_q_push(), without the copy, and refuses a held slot.
+TEST(work_q, reserve_in_place)
+{
+  constexpr size_t CNT = 4;
+  work_q_t q;
+  ASSERT_TRUE(work_q_alloc(&q, CNT, sizeof(Item)));
+  std::vector<Item *> held;
+  for (size_t i = 0; i < CNT; ++i) {
+    Item *it = (Item *)work_q_reserve(&q);
+    ASSERT_NE(it, nullptr);
+    ASSERT_EQ(idx_of(&q, it), i);
+    *it = Item{i, &q};
+    held.push_back(it);
+  }
+  EXPECT_EQ(work_q_reserve(&q), nullptr); // all slots held
+  work_q_done(&q, held[1]);
+  Item *again = nullptr;
+  for (size_t i = 0; i < CNT && again == nullptr; ++i)
+    again = (Item *)work_q_reserve(&q);
+  ASSERT_EQ(again, held[1]);
+  EXPECT_EQ(again->id, 1u); // the slot keeps what its previous user left
+  for (size_t i = 0; i < CNT; ++i)
+    work_q_done(&q, held[i]);
+  work_q_free(&q);
+}
+
 int main(int argc, char **argv)
 {
   ::testing::InitGoogleTest(&argc, argv);

@@ -21,9 +21,7 @@ typedef struct {
   int sample_offset_slot;
 } prach_ru_params_t;
 
-static prach_ru_params_t get_prach_ru_params(prach_item_t *p,
-                                             int prachStartSymbol,
-                                             NR_DL_FRAME_PARMS *fp)
+static prach_ru_params_t get_prach_ru_params(const prach_item_t *p, int slot, int prachStartSymbol, NR_DL_FRAME_PARMS *fp)
 {
   prach_ru_params_t par = {0};
   const int sum = fp->ofdm_symbol_size + fp->nb_prefix_samples;
@@ -36,7 +34,7 @@ static prach_ru_params_t get_prach_ru_params(prach_item_t *p,
     else
       par.sample_offset_slot = sum * (prachStartSymbol - 2) + sum0 * 2;
   } else {
-    if (!(p->slot % (fp->slots_per_subframe / 2)))
+    if (!(slot % (fp->slots_per_subframe / 2)))
       par.sample_offset_slot = sum * (prachStartSymbol - 1) + sum0;
     else
       par.sample_offset_slot = sum * prachStartSymbol;
@@ -355,8 +353,11 @@ void nr_schedule_rx_prach(PHY_VARS_gNB *gNB, int SFN, int Slot, nfapi_nr_prach_p
     LOG_W(NR_PHY, "%4d.%2d PRACH occ queue is full: dropping PRACH request\n", SFN, Slot);
 }
 
-static void rx_nr_prach_ru_internal_rep(prach_item_t *p,
+// DFT of repetition rep on RX antennas [ant_offset, ant_offset + nb_ant), added into rxsigF[0..nb_ant)
+static void rx_nr_prach_ru_internal_rep(const prach_item_t *p,
+                                        int slot,
                                         int ant_offset,
+                                        int nb_ant,
                                         int32_t **rxdata,
                                         NR_DL_FRAME_PARMS *fp,
                                         int N_TA_offset,
@@ -366,10 +367,10 @@ static void rx_nr_prach_ru_internal_rep(prach_item_t *p,
 {
   AssertFatal(rep >= 0 && rep < params->reps, "rep %d is out of range (reps = %d)\n", rep, params->reps);
 
-  int slot2 = p->prach_sequence_length ? p->slot : p->slot;
-  int sample_offset = get_samples_slot_timestamp(fp, slot2) + params->sample_offset_slot - N_TA_offset + params->Ncp + rep * params->dftlen;
+  int sample_offset =
+      get_samples_slot_timestamp(fp, slot) + params->sample_offset_slot - N_TA_offset + params->Ncp + rep * params->dftlen;
 
-  for (int aa = 0; aa < p->nb_rx; aa++) {
+  for (int aa = 0; aa < nb_ant; aa++) {
     int idx = ant_offset + aa;
     c16_t *prach2 = (c16_t *)&rxdata[idx][sample_offset];
 
@@ -395,7 +396,7 @@ static void rx_nr_prach_ru_internal(prach_item_t *p,
                                     int N_TA_offset,
                                     bool das)
 {
-  prach_ru_params_t params = get_prach_ru_params(p, prachStartSymbol, fp);
+  prach_ru_params_t params = get_prach_ru_params(p, p->slot, prachStartSymbol, fp);
   c16_t rxsigF_tmp[p->nb_rx][NR_PRACH_SEQ_LEN_L];
   memset(rxsigF_tmp, 0, sizeof(rxsigF_tmp));
 
@@ -415,7 +416,7 @@ static void rx_nr_prach_ru_internal(prach_item_t *p,
                         p->pdu.param_v4.numSpatialStreamIndices > 0 ? p->pdu.param_v4.spatialStreamIndices[ant_offset] : 0);
 
   for (int rep = 0; rep < params.reps; rep++) {
-    rx_nr_prach_ru_internal_rep(p, ant_start, rxdata, fp, N_TA_offset, rep, &params, rxsigF_tmp);
+    rx_nr_prach_ru_internal_rep(p, p->slot, ant_start, p->nb_rx, rxdata, fp, N_TA_offset, rep, &params, rxsigF_tmp);
   }
 
   for (int aa = 0; aa < p->nb_rx; aa++) {
@@ -436,18 +437,20 @@ void rx_nr_prach_ru(prach_item_t *p, int32_t **rxdata, NR_DL_FRAME_PARMS *fp, in
   }
 }
 
-void rx_nr_prach_ru_rep(prach_item_t *p,
+void rx_nr_prach_ru_rep(const prach_item_t *p,
+                        int slot,
+                        int ant,
                         int32_t **rxdata,
                         NR_DL_FRAME_PARMS *fp,
                         int N_TA_offset,
                         int rep,
                         int prachOccasion,
-                        c16_t (*rxsigF)[NR_PRACH_SEQ_LEN_L])
+                        c16_t rxsigF[NR_PRACH_SEQ_LEN_L])
 {
   int N_dur = get_nr_prach_duration(p->pdu.prach_format);
   int prachStartSymbol = p->pdu.prach_start_symbol + prachOccasion * N_dur;
-  prach_ru_params_t params = get_prach_ru_params(p, prachStartSymbol, fp);
-  rx_nr_prach_ru_internal_rep(p, 0, rxdata, fp, N_TA_offset, rep, &params, rxsigF);
+  prach_ru_params_t params = get_prach_ru_params(p, slot, prachStartSymbol, fp);
+  rx_nr_prach_ru_internal_rep(p, slot, ant, 1, rxdata, fp, N_TA_offset, rep, &params, (c16_t(*)[NR_PRACH_SEQ_LEN_L])rxsigF);
 }
 
 rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
