@@ -159,6 +159,22 @@ typedef struct gtpv1u_gnb_delete_tunnel_req_s gtpv1u_gnb_delete_tunnel_req_t;
                         uint32_t desired_buffer_size);
   void gtpv1uSendDirectWithQFI(instance_t instance, ue_id_t ue_id, int bearer_id, int qfi, uint8_t *buf, size_t len);
 
+  /** F1-U DU: G-PDU (buf may be NULL) with an optional DDDS (TS 38.425 clause 5.5.2.2).
+   * highest_transmitted_sn / highest_delivered_sn: -1 if absent */
+  void gtpv1uSendDirectWithDdds(instance_t instance,
+                                ue_id_t ue_id,
+                                int bearer_id,
+                                uint8_t *buf,
+                                size_t len,
+                                bool send_ddds,
+                                uint32_t desired_buffer_size,
+                                int32_t highest_transmitted_sn,
+                                int32_t highest_delivered_sn);
+
+  /* F1-U DU: DL USER DATA Report Delivered, the DL report NR PDCP PDU SN is passed to the callback in muiP
+   * (TS 38.425 clause 5.4.1.1) */
+#define GTPU_MUI_REPORT_DELIVERED 0x80000000u
+
   void gtpv1uSendDirectWithNRUSeqNum(instance_t instance,
                                      ue_id_t ue_id,
                                      int bearer_id,

@@ -39,7 +39,9 @@ static _Atomic uint64_t nr_up_time_ms;
 /** Time-manager callback, once per real or simulated millisecond */
 void nr_up_ms_tick(void)
 {
-  atomic_fetch_add_explicit(&nr_up_time_ms, 1, memory_order_relaxed);
+  const uint64_t now = atomic_fetch_add_explicit(&nr_up_time_ms, 1, memory_order_relaxed) + 1;
+  if (nr_up_if.periodic != NULL)
+    nr_up_if.periodic(now);
 }
 
 /** Elapsed managed milliseconds */

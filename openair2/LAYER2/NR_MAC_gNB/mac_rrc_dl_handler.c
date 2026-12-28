@@ -10,6 +10,7 @@
 #include "openair2/F1AP/f1ap_common.h"
 #include "openair2/LAYER2/nr_rlc/nr_rlc_oai_api.h"
 #include "openair2/NRUP/nr_up_du.h"
+#include "openair2/NRUP/nr_up_du_ddds.h"
 #include "openair2/NRUP/nr_up.h"
 #include "F1AP_CauseRadioNetwork.h"
 #include "NR_HandoverPreparationInformation.h"
@@ -48,6 +49,7 @@ static void nr_mac_du_delete_f1u_tunnel(instance_t f1inst, ue_id_t ue_id, rb_id_
 {
   newGtpuDeleteOneTunnel(f1inst, ue_id, rb_id);
   nr_up_release_drb(ue_id, rb_id);
+  nr_up_du_ddds_release_drb(ue_id, rb_id);
 }
 
 /** @brief Delete all F1-U tunnels for a UE and drop DDS entries */
@@ -55,6 +57,7 @@ static void nr_mac_du_delete_all_f1u_tunnels(instance_t f1inst, ue_id_t ue_id)
 {
   newGtpuDeleteAllTunnels(f1inst, ue_id);
   nr_up_release_ue(ue_id);
+  nr_up_du_ddds_release_ue(ue_id);
 }
 
 /** @brief Fill and send request to create GTP-U tunnel on F1 */
@@ -356,6 +359,8 @@ int handle_ue_context_drbs_setup(NR_UE_info_t *UE,
                                             .incoming_rb_id = drb->id,
                                             .dst_addr.length = 32};
       memcpy(&req.dst_addr.buffer, &drb->up_ul_tnl[0].tl_address, sizeof(uint8_t) * 4); // only IPv4 now
+      const int dl_pdcp_sn_bits = drb->dl_pdcp_sn_len == NULL ? 0 : (*drb->dl_pdcp_sn_len == F1AP_PDCP_SN_12B ? 12 : 18);
+      nr_up_du_ddds_add_drb(UE->rnti, drb->id, dl_pdcp_sn_bits, rlc_BearerConfig->rlc_Config->present == NR_RLC_Config_PR_am);
       resp_drb->up_dl_tnl[0] = f1_drb_gtpu_create(&req);
     }
 
@@ -1199,6 +1204,7 @@ static void process_reestablishment(gNB_MAC_INST *mac, uint32_t new_dl_rrc_id, u
   if (f1inst >= 0) { // we actually use F1-U
     gtpv1u_update_ue_id(f1inst, old_dl_rrc_id, new_dl_rrc_id);
     nr_up_update_ue_id(old_dl_rrc_id, new_dl_rrc_id);
+    nr_up_du_ddds_update_ue_id(old_dl_rrc_id, new_dl_rrc_id);
   }
 
   /* Per TS 38.331 5.3.7.2: the UE releases the spCellConfig, so we drop it

@@ -327,6 +327,60 @@ TEST(nr_rlc_am_entity, test_status_size_cache)
   entity->delete_entity(entity);
 }
 
+static int sdu_transmitted_count = 0;
+static int sdu_transmitted_id = -1;
+static void sdu_transmitted(void *data, nr_rlc_entity_t *entity, int sdu_id)
+{
+  UNUSED(data);
+  UNUSED(entity);
+  sdu_transmitted_count++;
+  sdu_transmitted_id = sdu_id;
+}
+
+TEST(nr_rlc_am_entity, test_sdu_transmitted_once)
+{
+  nr_rlc_entity_t *tx_entity = new_nr_rlc_entity_am(100,
+                                                    100,
+                                                    deliver_sdu,
+                                                    NULL,
+                                                    sdu_successful_delivery,
+                                                    NULL,
+                                                    max_retx_reached,
+                                                    NULL,
+                                                    45,
+                                                    35,
+                                                    0,
+                                                    -1,
+                                                    -1,
+                                                    8,
+                                                    12);
+  tx_entity->sdu_transmitted = sdu_transmitted;
+  sdu_transmitted_count = 0;
+  tx_entity->set_time(tx_entity, 1);
+  char sdu[30] = "Message";
+  tx_entity->recv_sdu(tx_entity, sdu, sizeof(sdu), 7);
+
+  char buf[100];
+  int segments = 0;
+  int size;
+  while ((size = tx_entity->generate_pdu(tx_entity, buf, 10)) > 0) {
+    segments++;
+    if (tx_entity->buffer_status(tx_entity, 100).tx_size > 0) {
+      EXPECT_EQ(sdu_transmitted_count, 0) << "reported before the last segment";
+    }
+  }
+  EXPECT_GT(segments, 1) << "the SDU is expected to be segmented";
+  EXPECT_EQ(sdu_transmitted_count, 1);
+  EXPECT_EQ(sdu_transmitted_id, 7);
+
+  /* no status PDU: t-PollRetransmit expiry gives a retransmission, not a new report */
+  tx_entity->set_time(tx_entity, 100);
+  EXPECT_GT(tx_entity->generate_pdu(tx_entity, buf, sizeof(buf)), 0) << "expected a retransmission";
+  EXPECT_EQ(sdu_transmitted_count, 1);
+
+  tx_entity->delete_entity(tx_entity);
+}
+
 int main(int argc, char **argv)
 {
   logInit();

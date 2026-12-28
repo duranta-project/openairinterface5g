@@ -524,6 +524,32 @@ rb_found:
   }
 }
 
+static nr_rlc_drb_sdu_hook_t drb_sdu_transmitted_hook;
+static nr_rlc_drb_sdu_hook_t drb_sdu_delivered_hook;
+
+void nr_rlc_set_drb_sdu_hooks(nr_rlc_drb_sdu_hook_t transmitted, nr_rlc_drb_sdu_hook_t delivered)
+{
+  drb_sdu_transmitted_hook = transmitted;
+  drb_sdu_delivered_hook = delivered;
+}
+
+/** @return DRB id (1..MAX_DRBS_PER_UE) of the entity, or 0 if it is not a DRB of this UE */
+static int get_drb_id(const nr_rlc_ue_t *ue, const nr_rlc_entity_t *entity)
+{
+  for (int i = 0; i < MAX_DRBS_PER_UE; i++)
+    if (entity == ue->drb[i])
+      return i + 1;
+  return 0;
+}
+
+static void sdu_transmitted(void *_ue, nr_rlc_entity_t *entity, int sdu_id)
+{
+  nr_rlc_ue_t *ue = _ue;
+  const int drb_id = get_drb_id(ue, entity);
+  if (drb_id != 0 && drb_sdu_transmitted_hook != NULL)
+    drb_sdu_transmitted_hook(ue->ue_id, drb_id, sdu_id);
+}
+
 static void successful_delivery(void *_ue, nr_rlc_entity_t *entity, int sdu_id)
 {
   nr_rlc_ue_t *ue = _ue;
@@ -561,9 +587,11 @@ rb_found:
         is_srb ? "SRB" : "DRB",
         rb_id);
 
-  /* TODO: do something for DRBs? */
-  if (is_srb == 0)
+  if (is_srb == 0) {
+    if (drb_sdu_delivered_hook != NULL)
+      drb_sdu_delivered_hook(ue->ue_id, rb_id, sdu_id);
     return;
+  }
 
   int is_gnb = nr_rlc_manager_get_gnb_flag(nr_rlc_ue_manager);
   if (!is_gnb)
@@ -847,6 +875,8 @@ static void add_drb_am(int ue_id, int drb_id, const NR_RLC_BearerConfig_t *rlc_B
                                                       t_reassembly, t_status_prohibit,
                                                       poll_pdu, poll_byte, max_retx_threshold,
                                                       sn_field_length);
+    nr_rlc_am->sdu_transmitted = sdu_transmitted;
+    nr_rlc_am->sdu_transmitted_data = ue;
     nr_rlc_ue_add_drb_rlc_entity(ue, drb_id, nr_rlc_am);
 
     LOG_I(RLC, "Added drb %d to UE %d\n", drb_id, ue_id);
@@ -963,6 +993,8 @@ static void add_drb_um(int ue_id, int drb_id, const NR_RLC_BearerConfig_t *rlc_B
                                                       deliver_sdu, ue,
                                                       t_reassembly,
                                                       sn_field_length);
+    nr_rlc_um->sdu_transmitted = sdu_transmitted;
+    nr_rlc_um->sdu_transmitted_data = ue;
     nr_rlc_ue_add_drb_rlc_entity(ue, drb_id, nr_rlc_um);
 
     LOG_D(RLC, "Added drb %d to UE %d\n", drb_id, ue_id);

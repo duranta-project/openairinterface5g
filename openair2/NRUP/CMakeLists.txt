@@ -24,5 +24,5 @@ target_link_libraries(nr_up_ue PUBLIC nr_up_transfer_user_data PRIVATE log_heade
 add_library(nr_up_cu STATIC nr_up_cu.c)
 target_link_libraries(nr_up_cu PUBLIC nr_up_transfer_user_data PRIVATE f1ap asn1_nr_rrc_hdrs asn1_lte_rrc_hdrs)
 
-add_library(nr_up_du STATIC nr_up_du.c)
+add_library(nr_up_du STATIC nr_up_du.c nr_up_du_ddds.c)
 target_link_libraries(nr_up_du PRIVATE nr_up nr_rlc f1ap asn1_nr_rrc_hdrs asn1_lte_rrc_hdrs ds log_headers)
