@@ -1296,34 +1296,6 @@ void *UE_thread(void *arg)
         LOG_E(PHY,"can't compensate: diff =%d\n", first_symbols);
     }
 
-    // use previous timing_advance value to compute writeTimestamp
-    const openair0_timestamp_t writeTimestamp =
-        rx_timestamp + get_samples_slot_duration(fp, slot_nr, duration_rx_to_tx) - firstSymSamp - UE->N_TA_offset - timing_advance;
-
-    // Calculate TX deadline, approximately 1 symbol before the first sample should be written
-    const uint64_t samples_diff = writeTimestamp - rx_timestamp - fp->ofdm_symbol_size;
-    const float deadline_us = samples_diff * 1e3 / fp->samples_per_subframe;
-    const uint64_t absolute_deadline_us = current_time.tv_sec * 1e6 + current_time.tv_nsec * 1e-3 + deadline_us;
-
-    // but use current UE->timing_advance value to compute writeBlockSize
-    int writeBlockSize = get_samples_per_slot((slot_nr + duration_rx_to_tx) % nb_slot_frame, fp) - iq_shift_to_apply;
-    int new_timing_advance = UE->timing_advance + UE->timing_advance_ntn;
-    if (new_timing_advance != timing_advance) {
-      writeBlockSize -= new_timing_advance - timing_advance;
-      timing_advance = new_timing_advance;
-    }
-    int new_N_TA_offset = determine_N_TA_offset(UE);
-    if (new_N_TA_offset != UE->N_TA_offset) {
-      LOG_I(PHY, "N_TA_offset changed from %d to %d\n", UE->N_TA_offset, new_N_TA_offset);
-      writeBlockSize -= new_N_TA_offset - UE->N_TA_offset;
-      UE->N_TA_offset = new_N_TA_offset;
-    }
-    if (writeBlockSize < 0) {
-      timing_advance += writeBlockSize;
-      LOG_I(PHY, "writeBlockSize is %d, setting it to 0 and changing timing_advance to %d\n", writeBlockSize, timing_advance);
-      writeBlockSize = 0;
-    }
-
     if (curMsg.proc.nr_slot_rx == 0)
       nr_ue_rrc_timer_trigger(UE->Mod_id, curMsg.proc.hfn_rx, curMsg.proc.frame_rx, curMsg.proc.gNB_id);
 
@@ -1352,6 +1324,29 @@ void *UE_thread(void *arg)
       delNotifiedFIFO_elt(newRx);
     }
 
+    // This slot starts where the previous write ended, using the advance already applied.
+    const openair0_timestamp_t writeTimestamp =
+        rx_timestamp + get_samples_slot_duration(fp, slot_nr, duration_rx_to_tx) - firstSymSamp - UE->N_TA_offset - timing_advance;
+
+    // Use the advance updated by UE_dl_preprocessing() to set the start of the next slot.
+    int writeBlockSize = get_samples_per_slot((slot_nr + duration_rx_to_tx) % nb_slot_frame, fp) - iq_shift_to_apply;
+    int new_timing_advance = UE->timing_advance + UE->timing_advance_ntn;
+    if (new_timing_advance != timing_advance) {
+      writeBlockSize -= new_timing_advance - timing_advance;
+      timing_advance = new_timing_advance;
+    }
+    int new_N_TA_offset = determine_N_TA_offset(UE);
+    if (new_N_TA_offset != UE->N_TA_offset) {
+      LOG_I(PHY, "N_TA_offset changed from %d to %d\n", UE->N_TA_offset, new_N_TA_offset);
+      writeBlockSize -= new_N_TA_offset - UE->N_TA_offset;
+      UE->N_TA_offset = new_N_TA_offset;
+    }
+    if (writeBlockSize < 0) {
+      timing_advance += writeBlockSize;
+      LOG_I(PHY, "writeBlockSize is %d, setting it to 0 and changing timing_advance to %d\n", writeBlockSize, timing_advance);
+      writeBlockSize = 0;
+    }
+
     // apply new NTN timing information
     apply_ntn_config(UE,
                      fp,
@@ -1362,6 +1357,11 @@ void *UE_thread(void *arg)
                      &timing_advance,
                      &ntn_koffset,
                      &ntn_targetcell);
+
+    // Calculate TX deadline, approximately 1 symbol before the first sample should be written
+    const uint64_t samples_diff = writeTimestamp - rx_timestamp - fp->ofdm_symbol_size;
+    const float deadline_us = samples_diff * 1e3 / fp->samples_per_subframe;
+    const uint64_t absolute_deadline_us = current_time.tv_sec * 1e6 + current_time.tv_nsec * 1e-3 + deadline_us;
 
     // Start TX slot processing here. It runs in parallel with RX slot processing
     // in current code, DURATION_RX_TO_TX constant is the limit to get UL data to encode from a RX slot
