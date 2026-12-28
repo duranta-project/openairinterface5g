@@ -1088,12 +1088,22 @@ static f1ap_served_cell_info_t read_du_cell_info(int idx, const paramdef_t *gnb_
 
   // PLMN
   plmn_id_t p[NR_MAX_NB_PLMNS] = {0};
-  set_plmn_config(p, 0);
-  info.plmn = p[0];
-  info.nr_cellid = (uint64_t) *gnb_p[GNB_NRCELLID_IDX].u64ptr;
+  uint8_t num_plmn = set_plmn_config(p, 0);
+  AssertFatal(num_plmn <= F1AP_MAX_NB_PLMNS, "F1AP: %d served PLMNs, max %d\n", num_plmn, F1AP_MAX_NB_PLMNS);
 
-  // SNSSAI
-  info.num_ssi = set_snssai_config(info.nssai, MAX_NUM_SLICES, 0, 0);
+  info.num_plmn = num_plmn;
+  for (int i = 0; i < num_plmn; i++) {
+    // populate served_plmn_list with each broadcast PLMN and its slices
+    info.served_plmn_list[i].plmn = p[i];
+    info.served_plmn_list[i].num_nssai = set_snssai_config(info.served_plmn_list[i].nssai,
+                                                           MAX_NUM_SLICES,
+                                                           0, // gNB index (first gNB)
+                                                           i // PLMN index (current PLMN in loop)
+    );
+  }
+
+  info.plmn = p[0]; // primary PLMN of the NR CGI
+  info.nr_cellid = *gnb_p[GNB_NRCELLID_IDX].u64ptr;
 
   info.nr_pci = *scc->physCellId;
   if (scc->tdd_UL_DL_ConfigurationCommon) {
@@ -2080,7 +2090,7 @@ void RCconfig_nr_macrlc(configmodule_interface_t *cfg)
   if (IS_SA_MODE(get_softmodem_params())) {
     // in NSA we don't transmit SIB1, so cannot fill DU system information
     // so cannot send MIB either
-    nr_mac_configure_sib1(cell, &info.plmn, info.nr_cellid, *info.tac);
+    nr_mac_configure_sib1(cell, info.nr_cellid, *info.tac, info.num_plmn, info.served_plmn_list);
     req->cell[idx].sys_info = get_sys_info(cc->mib, cc->sib1, cc->du_SIBs);
   }
 

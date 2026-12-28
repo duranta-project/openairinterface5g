@@ -516,6 +516,35 @@ static bool get_sib1_selected_plmn(const NR_PLMN_IdentityInfo_t *plmn_info, long
   return true;
 }
 
+/* Return the 1-based position of the serving PLMN once connected, otherwise the IMSI match
+ * or the first PLMN. Return 0 to ignore this SIB1. */
+static long select_sib1_plmn(const NR_UE_RRC_INST_t *rrc, const nr_ue_nas_t *nas, const NR_PLMN_IdentityInfo_t *plmn_info)
+{
+  const int count = plmn_info->plmn_IdentityList.list.count;
+  if (count < 1 || count > NR_MAX_NB_PLMNS)
+    return 0;
+
+  plmn_id_t plmns[NR_MAX_NB_PLMNS] = {0};
+  for (int j = 0; j < count; j++)
+    get_sib1_selected_plmn(plmn_info, j + 1, &plmns[j]); /* failure: zeroed placeholder, index kept */
+
+  /* A reordered list must not change the serving PLMN. */
+  const bool connected = rrc->nrRrcState == RRC_STATE_CONNECTED_NR || rrc->nrRrcState == RRC_STATE_INACTIVE_NR;
+  const plmn_id_t *sn = nas->sn_id;
+  if (connected && sn) {
+    for (int j = 0; j < count; j++) {
+      if (plmns[j].mcc == sn->mcc && plmns[j].mnc == sn->mnc && plmns[j].mnc_digit_length == sn->mnc_digit_length)
+        return j + 1;
+    }
+    return 0;
+  }
+
+  long selected = 1;
+  if (!nas_get_selected_plmn(nas, plmns, count, &selected))
+    RRCLOG_W("No PLMN matched UE IMSI; falling back to selected_plmn_identity=1\n");
+  return selected;
+}
+
 static bool nr_rrc_process_sib1(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *SI_info, NR_SIB1_t *sib1, bool is_dedicatedSIB1)
 {
   if (g_log->log_component[NR_RRC].level >= OAILOG_DEBUG)
@@ -523,16 +552,18 @@ static bool nr_rrc_process_sib1(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *SI_inf
 
   /* This UE currently selects within the first PLMN-IdentityInfo. */
   const NR_PLMN_IdentityInfo_t *plmn_info = sib1->cellAccessRelatedInfo.plmn_IdentityInfoList.list.array[0];
+  nr_ue_nas_t *nas = get_ue_nas_info(rrc->ue_id);
+  const long selected_plmn_identity = select_sib1_plmn(rrc, nas, plmn_info);
   plmn_id_t selected;
-  if (!get_sib1_selected_plmn(plmn_info, rrc->selected_plmn_identity, &selected)) {
-    RRCLOG_W("Ignoring SIB1: cannot read selected PLMN at index %ld\n", rrc->selected_plmn_identity);
+  if (!get_sib1_selected_plmn(plmn_info, selected_plmn_identity, &selected)) {
+    RRCLOG_W("Ignoring SIB1: cannot read selected PLMN at index %ld\n", selected_plmn_identity);
     return false;
   }
   RRCLOG_A("SIB1 decoded\n");
 
   plmn_id_t *plmn_id = malloc_or_fail(sizeof(*plmn_id));
   *plmn_id = selected;
-  nr_ue_nas_t *nas = get_ue_nas_info(rrc->ue_id);
+  rrc->selected_plmn_identity = selected_plmn_identity;
   nas->sn_id = plmn_id;
 
   /* Extract 36-bit NR Cell Identity */

@@ -213,9 +213,19 @@ static void test_f1ap_setup_request(void)
       .plmn.mcc = 1,
       .plmn.mnc = 1,
       .plmn.mnc_digit_length = 3,
-      .num_ssi = 1,
-      .nssai[0].sst = 1,
-      .nssai[0].sd = 1,
+      .num_plmn = 2,
+      .served_plmn_list[0].plmn.mcc = 1,
+      .served_plmn_list[0].plmn.mnc = 1,
+      .served_plmn_list[0].plmn.mnc_digit_length = 3,
+      .served_plmn_list[0].num_nssai = 1,
+      .served_plmn_list[0].nssai[0].sst = 1,
+      .served_plmn_list[0].nssai[0].sd = 1,
+      .served_plmn_list[1].plmn.mcc = 208,
+      .served_plmn_list[1].plmn.mnc = 93,
+      .served_plmn_list[1].plmn.mnc_digit_length = 2,
+      .served_plmn_list[1].num_nssai = 1,
+      .served_plmn_list[1].nssai[0].sst = 2,
+      .served_plmn_list[1].nssai[0].sd = 2,
       .tac = tac,
   };
   // create message
@@ -304,7 +314,16 @@ static void test_f1ap_setup_request(void)
         "410009c40800004d00270002300000ab000120");
     f1ap_setup_req_t msg = {0};
     AssertFatal(decode_f1ap_setup_request(pdu, &msg), "could not decode served PLMN with NPN Support Information\n");
-    AssertFatal(msg.cell[0].info.num_ssi == 0, "unexpected slices: %d\n", msg.cell[0].info.num_ssi);
+    AssertFatal(msg.num_cells_available == 1 && msg.cell != NULL, "expected 1 cell, got %d\n", msg.num_cells_available);
+    const f1ap_served_cell_info_t *ci = &msg.cell[0].info;
+    AssertFatal(ci->num_plmn == 1, "expected 1 served PLMN, got %d\n", ci->num_plmn);
+    const f1ap_served_plmn_info_t *sp = &ci->served_plmn_list[0];
+    AssertFatal(sp->num_nssai == 0,
+                "unexpected slices for PLMN %03d.%0*d: %d\n",
+                sp->plmn.mcc,
+                sp->plmn.mnc_digit_length,
+                sp->plmn.mnc,
+                sp->num_nssai);
     free_f1ap_setup_request(&msg);
     f1ap_msg_free(pdu);
   }
@@ -579,6 +598,11 @@ static void test_f1ap_du_configuration_update(void)
       .plmn.mcc = 1,
       .plmn.mnc = 1,
       .plmn.mnc_digit_length = 3,
+      .num_plmn = 1,
+      .served_plmn_list[0].plmn.mcc = 1,
+      .served_plmn_list[0].plmn.mnc = 1,
+      .served_plmn_list[0].plmn.mnc_digit_length = 3,
+      .served_plmn_list[0].num_nssai = 0,
       .tac = tac,
   };
   char *mtc2_data = "mtc2";
@@ -600,6 +624,11 @@ static void test_f1ap_du_configuration_update(void)
       .plmn.mcc = 2,
       .plmn.mnc = 2,
       .plmn.mnc_digit_length = 2,
+      .num_plmn = 1,
+      .served_plmn_list[0].plmn.mcc = 2,
+      .served_plmn_list[0].plmn.mnc = 2,
+      .served_plmn_list[0].plmn.mnc_digit_length = 2,
+      .served_plmn_list[0].num_nssai = 0,
   };
   /* create message */
   f1ap_gnb_du_configuration_update_t orig = {
