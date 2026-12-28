@@ -4,106 +4,7 @@
 
 #include "PHY/nr_phy_common/inc/nr_phy_common_csi_rs.h"
 #include "PHY/NR_REFSIG/nr_refsig.h"
-#include "PHY/MODULATION/nr_modulation.h"
 #include "log.h"
-
-static void csi_rs_resource_mapping(c16_t **dataF,
-                                    int first_symbol,
-                                    int csi_rs_length,
-                                    int16_t mod_csi[][csi_rs_length >> 1],
-                                    int ofdm_symbol_size,
-                                    const csi_mapping_parms_t *mapping_parms,
-                                    int start_rb,
-                                    int nb_rbs,
-                                    double alpha,
-                                    int beta,
-                                    double rho,
-                                    int gs,
-                                    int freq_density)
-{
-  // resource mapping according to 38.211 7.4.1.5.3
-  for (int n = start_rb; n < (start_rb + nb_rbs); n++) {
-    if ((freq_density > 1) || (freq_density == (n % 2))) {  // for freq density 0.5 checks if even or odd RB
-      for (int ji = 0; ji < mapping_parms->size; ji++) { // loop over CDM groups
-        for (int s = 0 ; s < gs; s++)  { // loop over each CDM group size
-          int p = s + mapping_parms->j[ji] * gs; // port index
-          for (int kp = 0; kp <= mapping_parms->kprime; kp++) { // loop over frequency resource elements within a group
-            // frequency index of current resource element
-            int k = ((n * NR_NB_SC_PER_RB) + mapping_parms->koverline[ji] + kp);
-            // wf according to tables 7.4.5.3-2 to 7.4.5.3-5
-            int wf = kp == 0 ? 1 : (-2 * (s % 2) + 1);
-            int na = n * alpha;
-            int kpn = (rho * mapping_parms->koverline[ji]) / NR_NB_SC_PER_RB;
-            int mprime = na + kp + kpn; // sequence index
-            for (int lp = 0; lp <= mapping_parms->lprime; lp++) { // loop over frequency resource elements within a group
-              int l = lp + mapping_parms->loverline[ji];
-              // wt according to tables 7.4.5.3-2 to 7.4.5.3-5
-              int wt;
-              if (s < 2)
-                wt = 1;
-              else if (s < 4)
-                wt = -2 * (lp % 2) + 1;
-              else if (s < 6)
-                wt = -2 * (lp / 2) + 1;
-              else {
-                if ((lp == 0) || (lp == 3))
-                  wt = 1;
-                else
-                  wt = -1;
-              }
-              int index = ((l - first_symbol) * ofdm_symbol_size + k);
-              dataF[p][index].r = (beta * wt * wf * mod_csi[l][mprime << 1]) >> 15;
-              dataF[p][index].i = (beta * wt * wf * mod_csi[l][(mprime << 1) + 1]) >> 15;
-              LOG_D(PHY,
-                    "l,k (%d,%d)  seq. index %d \t port %d \t (%d,%d)\n",
-                    l,
-                    k,
-                    mprime,
-                    p + 3000,
-                    dataF[p][index].r,
-                    dataF[p][index].i);
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-static void get_modulated_csi_symbols(int symbols_per_slot,
-                                      int slot,
-                                      int N_RB_DL,
-                                      int mod_length,
-                                      int16_t mod_csi[][(N_RB_DL << 4) >> 1],
-                                      int lprime,
-                                      int l0,
-                                      int l1,
-                                      int row,
-                                      int scramb_id)
-{
-  for (int lp = 0; lp <= lprime; lp++) {
-    int symb = l0;
-    const uint32_t *gold =
-        nr_gold_csi_rs(N_RB_DL, symbols_per_slot, slot, symb + lp, scramb_id);
-    nr_modulation(gold, mod_length, DMRS_MOD_ORDER, mod_csi[symb + lp]);
-    if ((row == 5) || (row == 7) || (row == 11) || (row == 13) || (row == 16)) {
-      const uint32_t *gold =
-          nr_gold_csi_rs(N_RB_DL, symbols_per_slot, slot, symb + 1, scramb_id);
-      nr_modulation(gold, mod_length, DMRS_MOD_ORDER, mod_csi[symb + 1]);
-    }
-    if ((row == 14) || (row == 13) || (row == 16) || (row == 17)) {
-      symb = l1;
-      const uint32_t *gold =
-          nr_gold_csi_rs(N_RB_DL, symbols_per_slot, slot, symb + lp, scramb_id);
-      nr_modulation(gold, mod_length, DMRS_MOD_ORDER, mod_csi[symb + lp]);
-      if ((row == 13) || (row == 16)) {
-        const uint32_t *gold =
-            nr_gold_csi_rs(N_RB_DL, symbols_per_slot, slot, symb + 1, scramb_id);
-        nr_modulation(gold, mod_length, DMRS_MOD_ORDER, mod_csi[symb + 1]);
-      }
-    }
-  }
-}
 
 static uint32_t get_csi_beta_amplitude(const int16_t amp, int power_control_offset_ss)
 {
@@ -126,21 +27,6 @@ static uint32_t get_csi_beta_amplitude(const int16_t amp, int power_control_offs
       AssertFatal(false, "Invalid SS power offset density index for CSI\n");
   }
   return beta;
-}
-
-static int get_csi_modulation_length(double rho, int freq_density, int kprime, int start_rb, int nr_rbs)
-{
-  int csi_length = 0;
-  if (rho < 1) {
-    if (freq_density == 0) {
-      csi_length = (((start_rb + nr_rbs) >> 1) << kprime) << 1;
-    } else {
-      csi_length = ((((start_rb + nr_rbs) >> 1) << kprime) + 1) << 1;
-    }
-  } else {
-    csi_length = (((uint16_t) rho * (start_rb + nr_rbs)) << kprime) << 1;
-  }
-  return csi_length;
 }
 
 static double get_csi_rho(int freq_density)
@@ -546,6 +432,34 @@ csi_mapping_parms_t get_csi_mapping_parms(int row, int b, int l0, int l1)
   return csi_parms;
 }
 
+nr_csi_rs_seq_t nr_csi_rs_sequence(const NR_DL_FRAME_PARMS *frame_parms,
+                                   const csi_mapping_parms_t *mapping_parms,
+                                   int16_t amp,
+                                   int slot,
+                                   uint8_t freq_density,
+                                   uint16_t scramb_id,
+                                   uint8_t power_control_offset_ss,
+                                   uint8_t cdm_type)
+{
+  // rho is 0.5, 1 or 3: 2 rho and 2 alpha are integers
+  const int rho2 = 2 * get_csi_rho(freq_density);
+  nr_csi_rs_seq_t seq = {
+      .map = mapping_parms,
+      .cdm_group_size = get_cdm_group_size(cdm_type),
+      .beta = get_csi_beta_amplitude(amp, power_control_offset_ss),
+      .alpha2 = mapping_parms->ports == 1 ? rho2 : 2 * rho2,
+  };
+  for (int cdm_id = 0; cdm_id < mapping_parms->size; cdm_id++) {
+    seq.kpn[cdm_id] = rho2 * mapping_parms->koverline[cdm_id] / (2 * NR_NB_SC_PER_RB);
+    for (int lp = 0; lp <= mapping_parms->lprime; lp++) {
+      const int l = mapping_parms->loverline[cdm_id] + lp;
+      if (!seq.gold[l])
+        seq.gold[l] = nr_gold_csi_rs(frame_parms->N_RB_DL, frame_parms->symbols_per_slot, slot, l, scramb_id);
+    }
+  }
+  return seq;
+}
+
 void nr_generate_csi_rs(const NR_DL_FRAME_PARMS *frame_parms,
                         const csi_mapping_parms_t *phy_csi_parms,
                         const int16_t amp,
@@ -553,72 +467,32 @@ void nr_generate_csi_rs(const NR_DL_FRAME_PARMS *frame_parms,
                         const uint8_t freq_density,
                         const uint16_t start_rb,
                         const uint16_t nr_of_rbs,
-                        const uint8_t symb_l0,
-                        const uint8_t symb_l1,
-                        const uint8_t row,
                         const uint16_t scramb_id,
                         const uint8_t power_control_offset_ss,
                         const uint8_t cdm_type,
                         c16_t **dataF,
                         int first_symbol)
 {
-#ifdef NR_CSIRS_DEBUG
-  LOG_I(NR_PHY,
-        "CSI Params: start_rb = %i, nr_of_rbs = %i, row = %i, symb_l0 = %i, symb_l1 = %i, cdm_type = %i, freq_density = %i (0: "
-        "dot5 (even RB), 1: dot5 (odd RB), 2: one, 3: three), scramb_id = %i, power_control_offset_ss = %i\n",
-        start_rb,
-        nr_of_rbs,
-        row,
-        symb_l0,
-        symb_l1,
-        cdm_type,
-        freq_density,
-        scramb_id,
-        power_control_offset_ss);
-#endif
-
-  // setting the frequency density from its index
-  const double rho = get_csi_rho(freq_density);
-  const int csi_length = get_csi_modulation_length(rho, freq_density, phy_csi_parms->kprime, start_rb, nr_of_rbs);
-
-#ifdef NR_CSIRS_DEBUG
-  printf(" start rb %d, nr of rbs %d, csi length %d\n", start_rb, nr_of_rbs, csi_length);
-#endif
-
-  //*8(max allocation per RB)*2(QPSK))
-  int16_t mod_csi[frame_parms->symbols_per_slot][(frame_parms->N_RB_DL << 4) >> 1] __attribute__((aligned(16)));
-  get_modulated_csi_symbols(frame_parms->symbols_per_slot,
-                            slot,
-                            frame_parms->N_RB_DL,
-                            csi_length,
-                            mod_csi,
-                            phy_csi_parms->lprime,
-                            symb_l0,
-                            symb_l1,
-                            row,
-                            scramb_id);
-
-  const uint32_t beta = get_csi_beta_amplitude(amp, power_control_offset_ss);
-  const double alpha = (phy_csi_parms->ports == 1) ? rho : 2 * rho;
-
-#ifdef NR_CSIRS_DEBUG
-  printf(" rho %f, alpha %f\n", rho, alpha);
-#endif
-
-  // CDM group size from CDM type index
-  const int gs = get_cdm_group_size(cdm_type);
-
-  csi_rs_resource_mapping(dataF,
-                          first_symbol,
-                          frame_parms->N_RB_DL << 4,
-                          mod_csi,
-                          frame_parms->ofdm_symbol_size,
-                          phy_csi_parms,
-                          start_rb,
-                          nr_of_rbs,
-                          alpha,
-                          beta,
-                          rho,
-                          gs,
-                          freq_density);
+  const nr_csi_rs_seq_t seq =
+      nr_csi_rs_sequence(frame_parms, phy_csi_parms, amp, slot, freq_density, scramb_id, power_control_offset_ss, cdm_type);
+  const int gs = seq.cdm_group_size;
+  // resource mapping of TS 38.211 Section 7.4.1.5.3, one RE of a CDM group at a time across the RBs: the port
+  // buffers and their symbol rows are 4 KiB aligned, so walking all the REs of one RB at once thrashes a cache set
+  // with up to 32 ports x 4 symbols
+  for (int ji = 0; ji < phy_csi_parms->size; ji++) {
+    for (int lp = 0; lp <= phy_csi_parms->lprime; lp++) {
+      for (int kp = 0; kp <= phy_csi_parms->kprime; kp++) {
+        const int l = phy_csi_parms->loverline[ji] + lp - first_symbol;
+        const int re0 = l * frame_parms->ofdm_symbol_size + phy_csi_parms->koverline[ji] + kp;
+        for (int n = start_rb; n < start_rb + nr_of_rbs; n++) {
+          if (freq_density <= 1 && freq_density != (n % 2)) // density 0.5: even or odd RBs
+            continue;
+          const int re = re0 + n * NR_NB_SC_PER_RB;
+          const c16_t qpsk = nr_csi_rs_qpsk(&seq, n, ji, kp, lp);
+          for (int s = 0; s < gs; s++)
+            dataF[s + phy_csi_parms->j[ji] * gs][re] = nr_csi_rs_re(&seq, qpsk, s, kp, lp);
+        }
+      }
+    }
+  }
 }

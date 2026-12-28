@@ -42,3 +42,7 @@ add_executable(test_csi_pmi test_csi_pmi.cpp)
 target_link_libraries(test_csi_pmi PRIVATE nr_csi_pmi GTest::gtest GTest::gtest_main)
 add_dependencies(tests test_csi_pmi)
 add_test(NAME test_csi_pmi COMMAND ./test_csi_pmi)
+
+# not in ctest: time per call of the PMI search for every (N1, N2)
+add_executable(bench_csi_pmi bench_csi_pmi.cpp)
+target_link_libraries(bench_csi_pmi PRIVATE nr_csi_pmi)
