@@ -456,8 +456,8 @@ int main(int argc, char **argv)
 
   startingPRB_intraSlotHopping = N_RB_DL - 1;
   uint32_t hopping_id = Nid_cell;
-  uint32_t dmrs_scrambling_id = 0;
-  uint32_t data_scrambling_id = 0;
+  uint32_t dmrs_scrambling_id = 0x155;
+  uint32_t data_scrambling_id = 0x2aa;
 
   // configure UE
   PHY_VARS_NR_UE *UE = calloc_or_fail(1, sizeof(PHY_VARS_NR_UE));

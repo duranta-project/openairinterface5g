@@ -78,6 +78,7 @@ add_physim_test(physim.5g.polartest.test1 "PBCH polar test" polartest -q -s-10 -
 add_physim_test(physim.5g.polartest.test2 "DCI polar test" polartest -q -s-10 -f0 -m1)
 add_physim_test(physim.5g.polartest.test3 "UCI polar test,6-bit CRC" polartest -q -s-2 -f2 -m2 -k12)
 add_physim_test(physim.5g.polartest.test4 "UCI polar test,11-bit CRC" polartest -q -s-2 -f2 -m2 -k20)
+add_physim_test(physim.5g.polartest.test5 "UCI polar test, 2 PRB" polartest -q -s10 -f10 -m2 -k12 -L2)
 
 ####################################################################################
 ######                           nr_pbchsim unit test                         ######
@@ -232,6 +233,10 @@ add_physim_test(physim.5g.nr_pucchsim.test57 "Format 3 7-bit number of symbols =
 add_physim_test(physim.5g.nr_pucchsim.test58 "Format 3 3-bit number of symbols = 4, frequency hopping, 1/106 PRB, 4RX" nr_pucchsim -R 106 -z4 -i 4 -P 3 -q1 -b 3 -B 3 -I 0 -s-7 -n3000 -C)
 add_physim_test(physim.5g.nr_pucchsim.test59 "Format 1 ACK 10 symbols from symbol 4, OCC 1, 106PRB"
   nr_pucchsim -R 106 -z4 -i 10 -I 4 -P 1 -b 1 -B 1 -w 1 -s-14 -S-14 -n3000)
+add_physim_test(physim.5g.nr_pucchsim.test60 "Format 2 8-bit 2 symbols 2/106 PRB" nr_pucchsim -R 106 -i 2 -P 2 -q2 -b 8 -s0 -S0 -n300)
+add_physim_test(physim.5g.nr_pucchsim.test61 "Format 2 19-bit 2 symbols 3/106 PRB" nr_pucchsim -R 106 -i 2 -P 2 -q3 -b 19 -s3 -S3 -n300)
+add_physim_test(physim.5g.nr_pucchsim.test62 "Format 2 64-bit 2 symbols 9/106 PRB" nr_pucchsim -R 106 -i 2 -P 2 -q9 -b 64 -s1 -S1 -n300)
+add_physim_test(physim.5g.nr_pucchsim.test63 "Format 2 12-bit 1 symbol 2/106 PRB" nr_pucchsim -R 106 -i 1 -P 2 -q2 -b 12 -s11 -S11 -n300)
 
 ####################################################################################
 ######                           nr_ulsim unit test                           ######
@@ -592,6 +597,10 @@ if(ENABLE_PHYSIM_TESTS)
     physim.5g.nr_pucchsim.test5
     physim.5g.nr_pucchsim.test51
     physim.5g.nr_pucchsim.test54
+    physim.5g.nr_pucchsim.test60
+    physim.5g.nr_pucchsim.test61
+    physim.5g.nr_pucchsim.test62
+    physim.5g.nr_pucchsim.test63
     physim.5g.ldpctest.test1
     physim.5g.ldpctest.test5
     physim.5g.ldpctest.test11
@@ -599,6 +608,7 @@ if(ENABLE_PHYSIM_TESTS)
     physim.5g.polartest.test2
     physim.5g.polartest.test3
     physim.5g.polartest.test4
+    physim.5g.polartest.test5
     physim.5g.smallblocktest.test1
     physim.5g.smallblocktest.test4
   )
