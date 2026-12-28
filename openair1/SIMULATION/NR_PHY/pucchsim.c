@@ -776,14 +776,8 @@ int main(int argc, char **argv)
         pucch_pdu.prb_start = startingPRB;
         pucch_pdu.dmrs_scrambling_id = dmrs_scrambling_id;
         pucch_pdu.data_scrambling_id = data_scrambling_id;
-        if (format == 3) {
-          pucch_pdu.freq_hop_flag = pucch_tx_pdu.freq_hop_flag;
-          pucch_pdu.second_hop_prb = pucch_tx_pdu.second_hop_prb;
-        } else if (nrofSymbols > 1) {
-          pucch_pdu.freq_hop_flag = 1;
-          pucch_pdu.second_hop_prb = N_RB_DL - 1;
-        } else
-          pucch_pdu.freq_hop_flag = 0;
+        pucch_pdu.freq_hop_flag = pucch_tx_pdu.freq_hop_flag;
+        pucch_pdu.second_hop_prb = pucch_tx_pdu.second_hop_prb;
         start_meas(&gNB->pucch23_proc_rx);
         if (format == 3)
           nr_decode_pucch3(gNB, rxdataF, nr_frame_tx, nr_slot_tx, &uci_pdu, &pucch_pdu);

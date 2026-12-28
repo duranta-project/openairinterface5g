@@ -1156,11 +1156,12 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
   c16_t scramb_data[nb_re_data] __attribute__((aligned(32)));
 
   uint32_t *sGold = gold_cache(x2, nb_symbols * nb_re_data / 2);
-  uint8_t *sGold8 = (uint8_t *)sGold;
-  for (int i = 0; i < nb_re_data; i += 4)
-    *(simde__m128i *)(scramb_data + i) = byte2m128i[*sGold8++];
-
   for (int symb = 0; symb < nb_symbols; symb++) {
+    // Each PRB carries 16 scrambling bits per symbol. Ignore SIMD padding when advancing to the next symbol.
+    const uint8_t *scrambling = (const uint8_t *)sGold + symb * 2 * pucch_pdu->prb_size;
+    for (int i = 0; i < nb_re_data; i += 4)
+      *(simde__m128i *)(scramb_data + i) = byte2m128i[*scrambling++];
+
     c16_t rdmrs_ext[Prx][nb_re_dmrs] __attribute__((aligned(32)));
 
     // extract DMRS
