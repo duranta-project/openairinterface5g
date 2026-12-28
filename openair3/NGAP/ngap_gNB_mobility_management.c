@@ -511,7 +511,7 @@ int decode_ng_handover_command(ngap_handover_command_t *msg, NGAP_NGAP_PDU_t *pd
 
       // Handover Command Transfer (M)
       NGAP_HandoverCommandTransfer_t *hoCommandTransfer = NULL;
-      asn_dec_rval_t dec_rval = uper_decode_complete(NULL,
+      asn_dec_rval_t dec_rval = aper_decode_complete(NULL,
                                                      &asn_DEF_NGAP_HandoverCommandTransfer,
                                                      (void **)&hoCommandTransfer,
                                                      item->handoverCommandTransfer.buf,
@@ -889,7 +889,7 @@ int decode_ng_path_switch_request_acknowledge(ngap_path_switch_req_ack_t *msg, N
     switched->pdusession_id = item->pDUSessionID;
     // Path Switch Request Acknowledge Transfer (M)
     NGAP_PathSwitchRequestAcknowledgeTransfer_t *psrAckTransfer = NULL;
-    asn_dec_rval_t dec_rval = uper_decode_complete(NULL,
+    asn_dec_rval_t dec_rval = aper_decode_complete(NULL,
                                                    &asn_DEF_NGAP_PathSwitchRequestAcknowledgeTransfer,
                                                    (void **)&psrAckTransfer,
                                                    item->pathSwitchRequestAcknowledgeTransfer.buf,
