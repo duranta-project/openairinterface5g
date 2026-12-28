@@ -474,6 +474,19 @@ static uint16_t nr_pucch_output_sequence_length(uint8_t format_type,
   return M_bit;
 }
 
+// The configuration may leave fewer coded bits than the polar code needs (TS 38.212 6.3.1.2.1, 6.3.1.3.1)
+static bool pucch_uci_fits(const fapi_nr_ul_config_pucch_pdu *pucch_pdu, int E)
+{
+  const int K = pucch_pdu->n_bit;
+  if (K < 12)
+    return true;
+  const int min_E = K < 20 ? K + 6 + 3 : K + 11; // CRC, and parity check bits for K < 20
+  if (E >= min_E)
+    return true;
+  LOG_E(PHY, "PUCCH format %d: %d UCI bits do not fit in %d coded bits, not sent\n", pucch_pdu->format_type, K, E);
+  return false;
+}
+
 static inline void nr_pucch2_3_4_scrambling(uint16_t M_bit, uint16_t rnti, uint16_t n_id, uint64_t *B64, uint8_t *btilde)
 {
   // c_init=nRNTI*2^15+n_id according to TS 38.211 Subclause 6.3.2.6.1
@@ -531,7 +544,7 @@ static inline void fill_pattern(uint64_t *b, uint32_t pattern, int N, uint16_t E
   }
 }
 
-void nr_uci_encoding(uint64_t payload, uint8_t nr_bit, uint8_t aggregation_level, uint16_t E, uint8_t Qm, uint64_t *b, bool onPUSCH)
+void nr_uci_encoding(uint64_t payload, uint8_t nr_bit, uint16_t E, uint8_t Qm, uint64_t *b, bool onPUSCH)
 {
   /*
    * Implementing TS 38.212 Subclause 6.3.1.2 and 6.3.2
@@ -554,7 +567,7 @@ void nr_uci_encoding(uint64_t payload, uint8_t nr_bit, uint8_t aggregation_level
   printf("\t\t [nr_uci_encoding] start function with encoding A=%d bits into M_bit=%d\n", A, E);
 #endif
 
-  memset(b, 0, 8 * sizeof(uint64_t));
+  memset(b, 0, ((E + 63) / 64) * sizeof(*b));
   if (A < 12) {
     uint32_t pattern = encodeSmallBlock(payload, A, Qm);
     int N = A == 1 ? Qm : A == 2 ? 3 * Qm : 32;
@@ -563,8 +576,7 @@ void nr_uci_encoding(uint64_t payload, uint8_t nr_bit, uint8_t aggregation_level
     // Polar encoder handles encoding and rate matching internally
     payload = reverse_bits(payload, A);
     int type = onPUSCH ? NR_POLAR_UCI_PUSCH_MESSAGE_TYPE : NR_POLAR_UCI_PUCCH_MESSAGE_TYPE;
-    // on PUSCH the polar code is rate matched to E (38.212 6.3.2.4), not to 16 times the aggregation level of PUCCH
-    polar_encoder_fast(&payload, b, 0, 0, type, A, onPUSCH ? E : aggregation_level);
+    polar_encoder_fast(&payload, b, 0, 0, type, A, E);
   }
 }
 
@@ -581,7 +593,9 @@ void nr_generate_pucch2(c16_t **txdataF,
   uint64_t b[16] = {0}; // limit to 1024-bit encoded length
   // M_bit is the number of bits of block b (payload after encoding)
   uint16_t M_bit = nr_pucch_output_sequence_length(pucch_pdu->format_type, pucch_pdu->nr_of_symbols, pucch_pdu->prb_size, 0, 0, 0);
-  nr_uci_encoding(pucch_pdu->payload, pucch_pdu->n_bit, pucch_pdu->prb_size, M_bit, 0, &b[0], false);
+  if (!pucch_uci_fits(pucch_pdu, M_bit))
+    return;
+  nr_uci_encoding(pucch_pdu->payload, pucch_pdu->n_bit, M_bit, 0, &b[0], false);
   /*
    * Implementing TS 38.211
    * Subclauses 6.3.2.5.1 Scrambling (PUCCH format 2)
@@ -737,8 +751,9 @@ void nr_generate_pucch3_4(c16_t **txdataF,
 #ifdef DEBUG_NR_PUCCH_TX
   printf("\t [nr_generate_pucch3_4] start function at slot(nr_slot_tx)=%d with payload=%lu and nr_bit=%d\n", nr_slot_tx, pucch_pdu->payload, pucch_pdu->n_bit);
 #endif
-  // b is the block of bits transmitted on the physical channel after payload coding
-  uint64_t b[16];
+  // b is the block of bits transmitted on the physical channel after payload coding,
+  // at most 16 PRB x 12 UCI symbols x 12 subcarriers x 2 bits (TS 38.212 Table 6.3.1.4-1)
+  uint64_t b[(16 * 12 * NR_NB_SC_PER_RB * 2 + 63) / 64];
   // M_bit is the number of bits of block b (payload after encoding)
   uint16_t M_bit = 0;
   // parameter PUCCH-F4-preDFT-OCC-length set of {2,4} -> to use table -1 or -2
@@ -774,7 +789,9 @@ void nr_generate_pucch3_4(c16_t **txdataF,
                                           is_pi_over_2_bpsk_enabled,
                                           add_dmrs);
 
-  nr_uci_encoding(pucch_pdu->payload, pucch_pdu->n_bit, nrofPRB, M_bit, 0, b, false);
+  if (!pucch_uci_fits(pucch_pdu, M_bit))
+    return;
+  nr_uci_encoding(pucch_pdu->payload, pucch_pdu->n_bit, M_bit, 0, b, false);
   /*
    * Implementing TS 38.211
    * Subclauses 6.3.2.6.1 Scrambling (PUCCH formats 3 and 4)

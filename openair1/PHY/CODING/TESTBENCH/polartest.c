@@ -35,7 +35,8 @@ int main(int argc, char *argv[])
   uint32_t decoderState = 0, blockErrorState = 0; // 0 = Success, -1 = Decoding failed, 1 = Block Error.
   uint16_t testLength = NR_POLAR_PBCH_PAYLOAD_BITS, coderLength = NR_POLAR_PBCH_E;
   uint16_t blockErrorCumulative = 0, bitErrorCumulative = 0;
-  uint8_t aggregation_level = 8, decoderListSize = 8, logFlag = 0;
+  int aggregation_level = 8;
+  uint8_t decoderListSize = 8, logFlag = 0;
   uint16_t rnti = 0;
 
   if ((uniqCfg = load_configmodule(argc, argv, CONFIG_ENABLECMDLINEONLY)) == 0) {
@@ -139,8 +140,9 @@ int main(int argc, char *argv[])
     coderLength = 108 * aggregation_level;
   } else if (polarMessageType == 2) { // UCI
     // pucch2 parameters, 1 symbol, aggregation_level = NPRB
-    AssertFatal(aggregation_level > 2, "For UCI formats, aggregation (N_RB) should be > 2\n");
+    AssertFatal(aggregation_level >= 2, "For one-symbol PUCCH 2, polar coding needs at least 2 PRBs\n");
     coderLength = 16 * aggregation_level;
+    aggregation_level = coderLength;
   }
 
   // Logging
@@ -178,7 +180,7 @@ int main(int argc, char *argv[])
   }
 
   const uint8_t testArrayLength = ceil(testLength / 32.0);
-  const uint8_t coderArrayLength = ceil(coderLength / 32.0);
+  const uint8_t coderArrayLength = 2 * ((coderLength + 63) / 64);
   // in the polar code, often uint64_t arrays are used, but we work with
   // uint32_t arrays below, so realArrayLength is the length that always
   // satisfies uint64_t array length
