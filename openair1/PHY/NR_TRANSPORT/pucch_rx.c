@@ -1326,17 +1326,19 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
       uint64_t corr_tmp_even = 0;
       uint64_t corr_tmp_odd = 0;
       for (int symb = 0; symb < nb_symbols; symb++) {
+        // A PRB carries 16 of the 32 codeword bits: after an odd number of PRBs, the second symbol starts at bit 16
+        const int half = (symb * pucch_pdu->prb_size) & 1;
         for (int group = 0; group < ngroup; group++) {
-          // do complex correlation
+          // do complex correlation, one group is 2 PRBs of 8 data REs
           for (int aa = 0; aa < Prx; aa++) {
             c64_t d;
 #if defined(__AVX2__)
             const simde__m256i *rext = (simde__m256i *)r_ext[aa][symb];
             const simde__m256i *rext2 = (simde__m256i *)r_ext2[aa][symb];
-            simde__m256i re = simde_mm256_madd_epi16(coeff[0], rext[group]);
-            simde__m256i im = simde_mm256_madd_epi16(coeff[0], rext2[group]);
-            simde__m256i re2 = simde_mm256_madd_epi16(coeff[1], rext[group + 1]);
-            simde__m256i im2 = simde_mm256_madd_epi16(coeff[1], rext2[group + 1]);
+            simde__m256i re = simde_mm256_madd_epi16(coeff[half], rext[2 * group]);
+            simde__m256i im = simde_mm256_madd_epi16(coeff[half], rext2[2 * group]);
+            simde__m256i re2 = simde_mm256_madd_epi16(coeff[half ^ 1], rext[2 * group + 1]);
+            simde__m256i im2 = simde_mm256_madd_epi16(coeff[half ^ 1], rext2[2 * group + 1]);
             re = simde_mm256_add_epi32(re, re2);
             im = simde_mm256_add_epi32(im, im2);
             simde__m256i ri = simde_mm256_hadd_epi32(re, im);
@@ -1344,7 +1346,7 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
             int32_t *v = (int32_t *)&ri;
             d = (c64_t){v[0] + v[4], v[1] + v[5]};
 #else
-            // Each AVX2 256-bit "group"/"group+1" chunk is, byte-for-byte, two
+            // Each AVX2 256-bit chunk (one PRB) is, byte-for-byte, two
             // consecutive 128-bit chunks here: coeff[0]/coeff[1] correspond to
             // the low/high halves of AVX2's coeff[0], coeff[2]/coeff[3] to
             // AVX2's coeff[1]. Same mapping for rext/rext2. All reductions
@@ -1352,16 +1354,18 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
             // combine except a final plain scalar add.
             const simde__m128i *rext = (simde__m128i *)r_ext[aa][symb];
             const simde__m128i *rext2 = (simde__m128i *)r_ext2[aa][symb];
-            int g0 = group * 2, g1 = group * 2 + 1;
-            int g2 = (group + 1) * 2, g3 = (group + 1) * 2 + 1;
-            simde__m128i re_lo = simde_mm_madd_epi16(coeff[0], rext[g0]);
-            simde__m128i im_lo = simde_mm_madd_epi16(coeff[0], rext2[g0]);
-            simde__m128i re_hi = simde_mm_madd_epi16(coeff[1], rext[g1]);
-            simde__m128i im_hi = simde_mm_madd_epi16(coeff[1], rext2[g1]);
-            simde__m128i re2_lo = simde_mm_madd_epi16(coeff[2], rext[g2]);
-            simde__m128i im2_lo = simde_mm_madd_epi16(coeff[2], rext2[g2]);
-            simde__m128i re2_hi = simde_mm_madd_epi16(coeff[3], rext[g3]);
-            simde__m128i im2_hi = simde_mm_madd_epi16(coeff[3], rext2[g3]);
+            const simde__m128i *coeff_a = coeff + 2 * half;
+            const simde__m128i *coeff_b = coeff + 2 * (half ^ 1);
+            int g0 = group * 4, g1 = group * 4 + 1;
+            int g2 = group * 4 + 2, g3 = group * 4 + 3;
+            simde__m128i re_lo = simde_mm_madd_epi16(coeff_a[0], rext[g0]);
+            simde__m128i im_lo = simde_mm_madd_epi16(coeff_a[0], rext2[g0]);
+            simde__m128i re_hi = simde_mm_madd_epi16(coeff_a[1], rext[g1]);
+            simde__m128i im_hi = simde_mm_madd_epi16(coeff_a[1], rext2[g1]);
+            simde__m128i re2_lo = simde_mm_madd_epi16(coeff_b[0], rext[g2]);
+            simde__m128i im2_lo = simde_mm_madd_epi16(coeff_b[0], rext2[g2]);
+            simde__m128i re2_hi = simde_mm_madd_epi16(coeff_b[1], rext[g3]);
+            simde__m128i im2_hi = simde_mm_madd_epi16(coeff_b[1], rext2[g3]);
             re_lo = simde_mm_add_epi32(re_lo, re2_lo);
             im_lo = simde_mm_add_epi32(im_lo, im2_lo);
             re_hi = simde_mm_add_epi32(re_hi, re2_hi);

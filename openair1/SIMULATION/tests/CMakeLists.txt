@@ -237,6 +237,8 @@ add_physim_test(physim.5g.nr_pucchsim.test60 "Format 2 8-bit 2 symbols 2/106 PRB
 add_physim_test(physim.5g.nr_pucchsim.test61 "Format 2 19-bit 2 symbols 3/106 PRB" nr_pucchsim -R 106 -i 2 -P 2 -q3 -b 19 -s3 -S3 -n300)
 add_physim_test(physim.5g.nr_pucchsim.test62 "Format 2 64-bit 2 symbols 9/106 PRB" nr_pucchsim -R 106 -i 2 -P 2 -q9 -b 64 -s1 -S1 -n300)
 add_physim_test(physim.5g.nr_pucchsim.test63 "Format 2 12-bit 1 symbol 2/106 PRB" nr_pucchsim -R 106 -i 1 -P 2 -q2 -b 12 -s11 -S11 -n300)
+add_physim_test(physim.5g.nr_pucchsim.test64 "Format 2 8-bit 1 symbol 4/106 PRB" nr_pucchsim -R 106 -i 1 -P 2 -q4 -b 8 -s0 -S0 -n1000)
+add_physim_test(physim.5g.nr_pucchsim.test65 "Format 2 8-bit 2 symbols 1/106 PRB" nr_pucchsim -R 106 -i 2 -P 2 -q1 -b 8 -s6 -S6 -n300)
 
 ####################################################################################
 ######                           nr_ulsim unit test                           ######
@@ -601,6 +603,8 @@ if(ENABLE_PHYSIM_TESTS)
     physim.5g.nr_pucchsim.test61
     physim.5g.nr_pucchsim.test62
     physim.5g.nr_pucchsim.test63
+    physim.5g.nr_pucchsim.test64
+    physim.5g.nr_pucchsim.test65
     physim.5g.ldpctest.test1
     physim.5g.ldpctest.test5
     physim.5g.ldpctest.test11
