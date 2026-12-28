@@ -1105,10 +1105,6 @@ static f1ap_served_cell_info_t read_du_cell_info(int idx, const paramdef_t *gnb_
   info.plmn = p[0]; // primary PLMN of the NR CGI
   info.nr_cellid = *gnb_p[GNB_NRCELLID_IDX].u64ptr;
 
-  // compat bridge: keep populating the legacy slice list (first PLMN) for
-  // consumers not yet migrated (O1/telnet); removed once O1 migrates.
-  info.num_ssi = set_snssai_config(info.nssai, MAX_NUM_SLICES, 0, 0);
-
   info.nr_pci = *scc->physCellId;
   if (scc->tdd_UL_DL_ConfigurationCommon) {
     LOG_I(GNB_APP, "ngran_DU: Configuring Cell %d for TDD\n", 0);
