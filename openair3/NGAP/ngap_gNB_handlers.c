@@ -486,6 +486,10 @@ static int ngap_gNB_handle_initial_context_request(sctp_assoc_t assoc_id, uint16
       bool ret = decodePDUSessionResourceSetup(&msg->pdusession[i].pdusessionTransfer, item_p->pDUSessionResourceSetupRequestTransfer);
       if (!ret) {
         NGAP_ERROR("Failed to decode pDUSessionResourceSetupRequestTransfer in NG Initial Context Setup Request\n");
+        for (int j = 0; j <= i; j++) {
+          free_byte_array(msg->pdusession[j].nas_pdu);
+        }
+        itti_free(ITTI_MSG_ORIGIN_ID(message_p), message_p);
         return -1;
       }
     }
@@ -724,6 +728,10 @@ static int ngap_gNB_handle_pdusession_setup_request(sctp_assoc_t assoc_id, uint1
     bool ret = decodePDUSessionResourceSetup(&msg->pdusession[i].pdusessionTransfer, item_p->pDUSessionResourceSetupRequestTransfer);
     if (!ret) {
       NGAP_ERROR("Failed to decode pDUSessionResourceSetupRequestTransfer in NG Setup Request\n");
+      for (int j = 0; j <= i; j++) {
+        free_byte_array(msg->pdusession[j].nas_pdu);
+      }
+      itti_free(ITTI_MSG_ORIGIN_ID(message_p), message_p);
       return -1;
     }
   }
