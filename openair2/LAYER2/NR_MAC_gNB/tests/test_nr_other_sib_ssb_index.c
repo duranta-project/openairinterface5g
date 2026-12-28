@@ -74,10 +74,10 @@ int test_other_sib_ssb_index(uint64_t ssb_bitmap)
   nr_cell_sched_t *cell = nr_mac_cell_alloc(mac, scc);
   nr_mac_cell_config_scc(cell, scc, &conf);
 
-  const plmn_id_t plmn = {.mcc = 1, .mnc = 1, .mnc_digit_length = 2};
+  const f1ap_served_plmn_info_t plmn = {.plmn = {.mcc = 1, .mnc = 1, .mnc_digit_length = 2}};
 
   // config SIB-1 and SIB-2
-  nr_mac_configure_sib1(cell, &plmn, 12345678, 1);
+  nr_mac_configure_sib1(cell, 12345678, 1, 1, &plmn);
   f1ap_sib_msg_t sib2 = encode_sib2();
   AssertFatal(nr_mac_configure_other_sib(cell, 1, &sib2), "could not configure SIB2\n");
   free(sib2.SI_container.buf);

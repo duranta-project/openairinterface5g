@@ -2094,7 +2094,7 @@ void RCconfig_nr_macrlc(configmodule_interface_t *cfg)
   if (IS_SA_MODE(get_softmodem_params())) {
     // in NSA we don't transmit SIB1, so cannot fill DU system information
     // so cannot send MIB either
-    nr_mac_configure_sib1(cell, &info.plmn, info.nr_cellid, *info.tac);
+    nr_mac_configure_sib1(cell, info.nr_cellid, *info.tac, info.num_plmn, info.served_plmn_list);
     req->cell[idx].sys_info = get_sys_info(cc->mib, cc->sib1, cc->du_SIBs);
   }
 
