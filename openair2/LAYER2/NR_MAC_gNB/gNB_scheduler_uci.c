@@ -14,12 +14,6 @@
 #include "common/utils/nr/nr_common.h"
 #include "nfapi/oai_integration/vendor_ext.h"
 
-const int default_pucch_fmt[]       = {0,0,0,1,1,1,1,1,1,1,1,1,1,1,1,1};
-const int default_pucch_firstsymb[] = {12,12,12,10,10,10,10,4,4,4,4,0,0,0,0,0};
-const int default_pucch_numbsymb[]  = {2,2,2,2,4,4,4,4,10,10,10,10,14,14,14,14,14};
-const int default_pucch_prboffset[] = {0,0,3,0,0,2,4,0,0,2,4,0,0,2,4,-1};
-const int default_pucch_csset[]     = {2,3,3,2,4,4,4,2,4,4,4,2,4,4,4,4};
-
 int nr_get_pucch_resource(NR_ControlResourceSet_t *coreset, NR_PUCCH_Config_t *pucch_Config, int CCEIndex)
 {
   int r_pucch = -1;
@@ -31,24 +25,6 @@ int nr_get_pucch_resource(NR_ControlResourceSet_t *coreset, NR_PUCCH_Config_t *p
     r_pucch = ((CCEIndex << 1) / N_cce) + (delta_PRI << 1);
   }
   return r_pucch;
-}
-
-static void set_r_pucch_parms(int rsetindex,
-                              int r_pucch,
-                              int bwp_size,
-                              int *prb_start,
-                              int *second_hop_prb,
-                              int *nr_of_symbols,
-                              int *start_symbol_index)
-{
-  // procedure described in 38.213 section 9.2.1
-  int prboffset = (r_pucch % 8) / default_pucch_csset[rsetindex];
-  int offset1 = default_pucch_prboffset[rsetindex] + prboffset;
-  int offset2 = bwp_size - 1 - default_pucch_prboffset[rsetindex] - prboffset;
-  *prb_start = (r_pucch >> 3) == 0 ? offset1 : offset2;
-  *second_hop_prb = (r_pucch >> 3) == 0 ? offset2 : offset1;
-  *nr_of_symbols = default_pucch_numbsymb[rsetindex];
-  *start_symbol_index = default_pucch_firstsymb[rsetindex];
 }
 
 // This function configures pucch pdu fapi structure
@@ -227,32 +203,17 @@ static void nr_configure_pucch(nfapi_nr_pucch_pdu_t *pucch_pdu,
           "pucch_acknak: Filling default PUCCH configuration from Tables (r_pucch %d, pucch_Config %p)\n",
           r_pucch,
           pucch_Config);
-    int rsetindex = *pucch_ConfigCommon->pucch_ResourceCommon;
-    int prb_start, second_hop_prb, nr_of_symb, start_symb;
-    set_r_pucch_parms(rsetindex,
-                      r_pucch,
-                      pucch_pdu->bwp_size,
-                      &prb_start,
-                      &second_hop_prb,
-                      &nr_of_symb,
-                      &start_symb);
-
-    pucch_pdu->prb_start = prb_start;
+    const nr_pucch_common_resource_t res =
+        nr_get_pucch_common_resource(*pucch_ConfigCommon->pucch_ResourceCommon, r_pucch, pucch_pdu->bwp_size);
+    pucch_pdu->prb_start = res.prb_start;
     pucch_pdu->rnti = UE->rnti;
     pucch_pdu->freq_hop_flag = 1;
-    pucch_pdu->second_hop_prb = second_hop_prb;
-    pucch_pdu->format_type = default_pucch_fmt[rsetindex];
-    int initial_cyclic_shift_idx = (r_pucch % 8) % default_pucch_csset[rsetindex];
-    if (rsetindex == 3 || rsetindex == 7 || rsetindex == 11)
-      pucch_pdu->initial_cyclic_shift = initial_cyclic_shift_idx * 6;
-    else if (rsetindex == 1 || rsetindex == 2)
-      pucch_pdu->initial_cyclic_shift = initial_cyclic_shift_idx * 4;
-    else
-      pucch_pdu->initial_cyclic_shift = initial_cyclic_shift_idx * 3;
-    pucch_pdu->nr_of_symbols = nr_of_symb;
-    pucch_pdu->start_symbol_index = start_symb;
-    if (pucch_pdu->format_type == 1)
-      pucch_pdu->time_domain_occ_idx = 0; // check this!!
+    pucch_pdu->second_hop_prb = res.second_hop_prb;
+    pucch_pdu->format_type = res.format;
+    pucch_pdu->initial_cyclic_shift = res.initial_cyclic_shift;
+    pucch_pdu->nr_of_symbols = res.nr_of_symbols;
+    pucch_pdu->start_symbol_index = res.start_symbol_index;
+    pucch_pdu->time_domain_occ_idx = 0; // TS 38.213 9.2.1: orthogonal cover code index 0 for format 1
     pucch_pdu->sr_flag = O_sr;
     pucch_pdu->prb_size=1;
   }
@@ -358,7 +319,7 @@ static const int diff_rsrp_ssb_csi_meas_10_1_6_1_2[16] = {
     -30 // 10 - 15
 };
 
-static int get_pucch_index(int frame, int slot, const frame_structure_t *fs, int sched_pucch_size)
+int get_pucch_index(int frame, int slot, const frame_structure_t *fs, int sched_pucch_size)
 {
   // PUCCH structures are indexed by slot in the PUCCH period determined by sched_pucch_size number of UL slots
   // this functions return the index to the structure for slot passed to the function
@@ -1496,8 +1457,8 @@ void handle_nr_uci_pucch_2_3_4(gNB_MAC_INST *nrmac,
   if ((uci_234->pduBitmap >> 1) & 0x01) {
     // iterate over received harq bits
     for (int harq_bit = 0; harq_bit < uci_234->harq.harq_bit_len; harq_bit++) {
-      int rev_bit = uci_234->harq.harq_bit_len - 1 - harq_bit;
-      const int acknack = ((uci_234->harq.harq_payload[rev_bit >> 3]) >> (rev_bit & 7)) & 0x01;
+      // HARQ-ACK codebook bit o_i is the UCI bit a_i (TS 38.212 6.3.1.1)
+      const int acknack = ((uci_234->harq.harq_payload[harq_bit >> 3]) >> (harq_bit & 7)) & 0x01;
       LOG_D(NR_MAC,"%4d.%2d bit %d pid %d ack/nack %d\n",frame, slot, harq_bit, sched_ctrl->feedback_dl_harq.head, acknack);
       // TCI state switch occurs at the first slot that is after slot n_+ T_HARQ + 3N_sf_slot (8.10.3 of 38.133)
       bool success = uci_234->harq.harq_crc != 1 && acknack;
@@ -1531,8 +1492,7 @@ void handle_nr_uci_pusch(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, frame_t fra
   if (IS_BIT_SET(pusch_pdu->pduBitmap, 1)) {
     const nfapi_nr_harq_pdu_2_3_4_t *harq_pdu = &pusch_pdu->harq;
     for (int harq_bit = 0; harq_bit < harq_pdu->harq_bit_len; harq_bit++) {
-      int rev_bit = harq_pdu->harq_bit_len - 1 - harq_bit;
-      const int acknack = ((harq_pdu->harq_payload[rev_bit >> 3]) >> (rev_bit & 7)) & 0x01;
+      const int acknack = ((harq_pdu->harq_payload[harq_bit >> 3]) >> (harq_bit & 7)) & 0x01;
       LOG_D(NR_MAC,"%4d.%2d bit %d pid %d ack/nack %d\n", frame, slot, harq_bit, sched_ctrl->feedback_dl_harq.head, acknack);
       bool success = harq_pdu->harq_crc != 1 && acknack;
       if (!process_harq(cell, UE, frame, slot, success))
@@ -1576,7 +1536,7 @@ static bool test_pucch0_vrb_occupation(const NR_PUCCH_Resource_t *resource,
 
 static void set_pucch_allocation(const NR_PUCCH_Resource_t *resource, NR_sched_pucch_t *pucch, int resource_ind, int id)
 {
-  pucch->second_hop_prb = resource->secondHopPRB != NULL ?  *resource->secondHopPRB : 0;
+  pucch->second_hop_prb = resource->secondHopPRB != NULL ? *resource->secondHopPRB : resource->startingPRB;
   if (resource->format.present == NR_PUCCH_Resource__format_PR_format0) {
     pucch->nr_of_symb = resource->format.choice.format0->nrofSymbols;
     pucch->start_symb = resource->format.choice.format0->startingSymbolIndex;
@@ -1588,6 +1548,21 @@ static void set_pucch_allocation(const NR_PUCCH_Resource_t *resource, NR_sched_p
   pucch->prb_start = resource->startingPRB;
   pucch->resource_indicator = resource_ind;
   pucch->resource_id = id;
+}
+
+// PRB of PUCCH symbol l: with intra-slot hopping, the first hop has floor(N/2) symbols (TS 38.211 6.3.2.1)
+static int get_pucch_symbol_prb(const NR_sched_pucch_t *pucch, int l)
+{
+  return pucch->nr_of_symb > 1 && l >= pucch->nr_of_symb / 2 ? pucch->second_hop_prb : pucch->prb_start;
+}
+
+static bool test_pucch1_vrb_occupation(const NR_sched_pucch_t *pucch, const uint16_t *vrb_map_UL, const int bwp_start)
+{
+  for (int l = 0; l < pucch->nr_of_symb; l++) {
+    if (vrb_map_UL[bwp_start + get_pucch_symbol_prb(pucch, l)] & SL_to_bitmap(pucch->start_symb + l, 1))
+      return false;
+  }
+  return true;
 }
 
 static bool find_pucch_allocation(const NR_UE_UL_BWP_t *ul_bwp,
@@ -1619,28 +1594,22 @@ static bool find_pucch_allocation(const NR_UE_UL_BWP_t *ul_bwp,
     }
     return false; // we couldn't find any valid occasion
   } else {
-    int rsetindex = *ul_bwp->pucch_ConfigCommon->pucch_ResourceCommon;
-    set_r_pucch_parms(rsetindex,
-                      r_pucch,
-                      bwp_size,
-                      &pucch->prb_start,
-                      &pucch->second_hop_prb,
-                      &pucch->nr_of_symb,
-                      &pucch->start_symb);
-    return true;
+    const nr_pucch_common_resource_t res =
+        nr_get_pucch_common_resource(*ul_bwp->pucch_ConfigCommon->pucch_ResourceCommon, r_pucch, bwp_size);
+    pucch->prb_start = res.prb_start;
+    pucch->second_hop_prb = res.second_hop_prb;
+    pucch->nr_of_symb = res.nr_of_symbols;
+    pucch->start_symb = res.start_symbol_index;
+    // format 1 has 4 to 14 symbols and can overlap a PUSCH that is already scheduled
+    return res.format == 0 || test_pucch1_vrb_occupation(pucch, vrb_map_UL, bwp_start);
   }
 }
 
-static void set_pucch0_vrb_occupation(const NR_sched_pucch_t *pucch, uint16_t *vrb_map_UL, const int bwp_start)
+static void set_pucch01_vrb_occupation(const NR_sched_pucch_t *pucch, uint16_t *vrb_map_UL, const int bwp_start)
 {
   for (int l = 0; l < pucch->nr_of_symb; l++) {
     uint16_t symb = SL_to_bitmap(pucch->start_symb + l, 1);
-    int prb;
-    if (l == 1 && pucch->second_hop_prb != 0)
-      prb = pucch->second_hop_prb;
-    else
-      prb = pucch->prb_start;
-    vrb_map_UL[bwp_start + prb] |= symb;
+    vrb_map_UL[bwp_start + get_pucch_symbol_prb(pucch, l)] |= symb;
   }
 }
 
@@ -1731,6 +1700,10 @@ int nr_acknack_scheduling(nr_cell_sched_t *cell,
    dci_format = UE->current_DL_BWP.dci_format;
   uint8_t pdsch_to_harq_feedback[8];
   int fb_size = get_pdsch_to_harq_feedback(pucch_Config, dci_format, pdsch_to_harq_feedback);
+  const int common_pucch_start =
+      r_pucch >= 0
+          ? nr_get_pucch_common_resource(*ul_bwp->pucch_ConfigCommon->pucch_ResourceCommon, r_pucch, bwp_size).start_symbol_index
+          : 0;
   for (int f = 0; f < fb_size; f++) {
     // can't schedule ACKNACK before minimum feedback time
     if((pdsch_to_harq_feedback[f] + NTN_gNB_Koffset) < minfbtime)
@@ -1741,8 +1714,10 @@ int nr_acknack_scheduling(nr_cell_sched_t *cell,
       int mod_slot = get_slot_idx_in_period(frame_slot.s, fs);
       if (!is_ul_slot(mod_slot, fs))
         continue;
+      // the common PUCCH resource has to fit in the UL symbols at the end of a mixed slot
       const tdd_period_config_t *pc = &fs->period_cfg;
-      if (r_pucch >= 0 && is_mixed_slot(mod_slot, fs) && pc->tdd_slot_bitmap[mod_slot].num_ul_symbols < 2)
+      if (r_pucch >= 0 && is_mixed_slot(mod_slot, fs)
+          && common_pucch_start < NR_SYMBOLS_PER_SLOT - pc->tdd_slot_bitmap[mod_slot].num_ul_symbols)
         continue;
     }
     // we store PUCCH resources according to slot, TDD configuration and size of the vector containing PUCCH structures
@@ -1799,7 +1774,7 @@ int nr_acknack_scheduling(nr_cell_sched_t *cell,
       if (switch_resource) {
         *curr_pucch = new_pucch;
         if (is_short_pucch) {
-          set_pucch0_vrb_occupation(curr_pucch, vrb_map_UL, bwp_start);
+          set_pucch01_vrb_occupation(curr_pucch, vrb_map_UL, bwp_start);
         } else {
           const NR_PUCCH_ResourceId_t res_id = curr_pucch->resource_id;
           NR_PUCCH_Resource_t *resource = get_pucch_resource(pucch_Config, &res_id);
@@ -1883,7 +1858,7 @@ int nr_acknack_scheduling(nr_cell_sched_t *cell,
             f,
             curr_pucch->dai_c);
       // blocking resources for current PUCCH in VRB map
-      set_pucch0_vrb_occupation(curr_pucch, vrb_map_UL, bwp_start);
+      set_pucch01_vrb_occupation(curr_pucch, vrb_map_UL, bwp_start);
       return pucch_index; // index of current PUCCH structure
     }
   }
@@ -1962,7 +1937,7 @@ void nr_sr_reporting(gNB_MAC_INST *nrmac, nr_cell_sched_t *cell, frame_t SFN, sl
         curr_pucch->sr_flag = true;
         curr_pucch->r_pucch = -1;
         curr_pucch->active = true;
-        set_pucch0_vrb_occupation(curr_pucch, vrb_map_UL, bwp_start);
+        set_pucch01_vrb_occupation(curr_pucch, vrb_map_UL, bwp_start);
       }
     }
   }

@@ -695,14 +695,11 @@ Key tables used in the implementation:
 `nr_decode_pucch3` logs an error and reports a failed CRC (no `AssertFatal`)
 for:
 
-- **12 or more bits (polar code).**  Format 3 polar has never worked end to
-  end: the UE encodes with $`E = 16 \cdot N_\text{PRB}`$ instead of the
-  format 3 coded length $`M_\text{bit}`$, and a receiver would need DMRS-based
-  LLRs over the data symbols rather than the per-group correlations of the
-  format 2 polar path (Section 4.7).  This is left for a follow-up; note that
-  periodic CSI on PUCCH above 11 bits requires it.
-- **More than 1 PRB.**  The UE rate matching across a multi-PRB DFT-precoded
-  allocation has not been reconciled with this receiver.
+- **12 or more bits (polar code).**  The receiver would need DMRS-based LLRs
+  over the data symbols rather than the per-group correlations of the format 2
+  polar path (Section 4.7).  Periodic CSI on PUCCH above 11 bits requires it.
+- **More than 1 PRB.**  The receiver processes the 12 REs of a single PRB; the
+  UE transmits up to 16 PRBs.
 
 ### 8.2 Timing
 

@@ -192,7 +192,6 @@ void set_precoding_information_parameters(nfapi_nr_ue_pusch_pdu_t *pusch_config_
                                           NR_PUSCH_Config_t *pusch_Config);
 
 bool get_downlink_ack(NR_UE_MAC_INST_t *mac, frame_t frame, int slot, PUCCH_sched_t *pucch);
-initial_pucch_resource_t get_initial_pucch_resource(const int idx);
 void multiplex_pucch_resource(NR_UE_MAC_INST_t *mac, PUCCH_sched_t *pucch, int num_res);
 int16_t get_pucch_tx_power_ue(NR_UE_MAC_INST_t *mac,
                               int scs,

@@ -293,6 +293,19 @@ uint8_t get_pdsch_mcs_table(long *mcs_Table, int dci_format, int rnti_type, int 
 
 uint16_t get_NCS(uint8_t index, uint16_t format, uint8_t restricted_set_config);
 int compute_pucch_crc_size(int O_uci);
+
+#define NR_NB_PUCCH_RESOURCE_COMMON 16
+/* PUCCH resource before dedicated PUCCH configuration (TS 38.213 9.2.1) */
+typedef struct {
+  int format;
+  int start_symbol_index;
+  int nr_of_symbols;
+  int prb_start; // BWP-relative, first hop
+  int second_hop_prb; // BWP-relative
+  int initial_cyclic_shift;
+} nr_pucch_common_resource_t;
+nr_pucch_common_resource_t nr_get_pucch_common_resource(int pucch_ResourceCommon, int r_pucch, int bwp_size);
+
 uint8_t get_l0_ul(uint8_t mapping_type, uint8_t dmrs_typeA_position);
 int32_t get_l_prime(uint8_t duration_in_symbols, uint8_t mapping_type, pusch_dmrs_AdditionalPosition_t additional_pos, pusch_maxLength_t pusch_maxLength, uint8_t start_symbolt, uint8_t dmrs_typeA_position);
 

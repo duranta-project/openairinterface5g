@@ -426,17 +426,14 @@ void nr_decode_pucch0(PHY_VARS_gNB *gNB,
   }
 }
 
-static void addIt(const c16_t *in1, cd_t *out1, const c16_t *in2, cd_t *out2)
+static void addIt(const c16_t *in, cd_t *out)
 {
-  cd_t tmp1 = {0}, tmp2 = {0};
+  cd_t tmp = {0};
   for (int n = 0; n < NR_NB_SC_PER_RB; n++) {
-    csum(tmp1, tmp1, in1[n]);
-    csum(tmp2, tmp2, in2[n]);
+    csum(tmp, tmp, in[n]);
   }
-  out1->r += tmp1.r / NR_NB_SC_PER_RB;
-  out1->i += tmp1.i / NR_NB_SC_PER_RB;
-  out2->r += tmp2.r / NR_NB_SC_PER_RB;
-  out2->i += tmp2.i / NR_NB_SC_PER_RB;
+  out->r += tmp.r / NR_NB_SC_PER_RB;
+  out->i += tmp.i / NR_NB_SC_PER_RB;
 }
 
 //*****************************************************************//
@@ -763,8 +760,8 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
 
         else {
           for (int m = 0; m < N_SF_mprime_PUCCH_DMRS_1; m++) {
-            c16_t table = {table_6_3_2_4_1_2_Wi_Re[N_SF_mprime_PUCCH_1][w_index][m],
-                           table_6_3_2_4_1_2_Wi_Im[N_SF_mprime_PUCCH_1][w_index][m]};
+            c16_t table = {table_6_3_2_4_1_2_Wi_Re[N_SF_mprime_PUCCH_DMRS_1][w_index][m],
+                           table_6_3_2_4_1_2_Wi_Im[N_SF_mprime_PUCCH_DMRS_1][w_index][m]};
             if (floor(l / 2) * 12 == (mprime * 12 * N_SF_mprime0_PUCCH_DMRS_1) + (m * 12)) {
               for (int r = 0; r < n_rx; r++) {
                 for (int n = 0; n < 12; n++) {
@@ -790,19 +787,16 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
   cd_t H[16] = {0}, H1[16] = {0};
   cd_t y[16] = {0}, y1[16] = {0};
   const int half_nb_symbols = nb_symbols / 2;
+  // DMRS on even symbols, data on odd symbols; the first hop has floor(nb_symbols / 2) symbols
+  const int nb_dmrs = (nb_symbols + 1) / 2;
+  const int nb_data = nb_symbols / 2;
+  const int nb_dmrs_hop0 = intraSlotFrequencyHopping ? (half_nb_symbols + 1) / 2 : nb_dmrs;
+  const int nb_data_hop0 = intraSlotFrequencyHopping ? half_nb_symbols / 2 : nb_data;
   for (int r = 0; r < n_rx; r++) {
-    for (int l = 0; l <= half_nb_symbols; l++) {
-      const c16_t *dmrs = z_dmrs_rx[r] + l * NR_NB_SC_PER_RB;
-      const c16_t *z = z_rx[r] + l * NR_NB_SC_PER_RB;
-      if (intraSlotFrequencyHopping) { // with Frequency-hopping
-        if (l < nb_symbols / 4)
-          addIt(dmrs, H + r, z, y + r);
-        else
-          addIt(dmrs, H1 + r, z, y1 + r);
-      } else {
-        addIt(dmrs, H + r, z, y + r);
-      }
-    }
+    for (int i = 0; i < nb_dmrs; i++)
+      addIt(z_dmrs_rx[r] + i * NR_NB_SC_PER_RB, i < nb_dmrs_hop0 ? H + r : H1 + r);
+    for (int i = 0; i < nb_data; i++)
+      addIt(z_rx[r] + i * NR_NB_SC_PER_RB, i < nb_data_hop0 ? y + r : y1 + r);
     H[r].r /= half_nb_symbols;
     H[r].i /= half_nb_symbols;
     H1[r].r /= half_nb_symbols;
@@ -880,12 +874,12 @@ void nr_decode_pucch1(PHY_VARS_gNB *gNB,
         uci_pdu->harq.harq_list[1].harq_value = 1;
         xrtmag_dBtimes10 = 10 * (int)dB_fixed64(d0mag / (NR_NB_SC_PER_RB * nb_symbols));
       } else if (d1mag >= d0mag && d1mag >= d2mag && d1mag >= d3mag) {
-        uci_pdu->harq.harq_list[0].harq_value = 1;
-        uci_pdu->harq.harq_list[1].harq_value = 0;
-        xrtmag_dBtimes10 = 10 * (int)dB_fixed64(d1mag / (NR_NB_SC_PER_RB * nb_symbols));
-      } else if (d2mag >= d0mag && d2mag >= d1mag && d2mag >= d3mag) {
         uci_pdu->harq.harq_list[0].harq_value = 0;
         uci_pdu->harq.harq_list[1].harq_value = 1;
+        xrtmag_dBtimes10 = 10 * (int)dB_fixed64(d1mag / (NR_NB_SC_PER_RB * nb_symbols));
+      } else if (d2mag >= d0mag && d2mag >= d1mag && d2mag >= d3mag) {
+        uci_pdu->harq.harq_list[0].harq_value = 1;
+        uci_pdu->harq.harq_list[1].harq_value = 0;
         xrtmag_dBtimes10 = 10 * (int)dB_fixed64(d2mag / (NR_NB_SC_PER_RB * nb_symbols));
       } else {
         uci_pdu->harq.harq_list[0].harq_value = 0;
@@ -1056,22 +1050,14 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
 
   AssertFatal(nb_symbols == 1 || nb_symbols == 2, "Illegal number of symbols  for PUCCH 2 %d\n", nb_symbols);
 
-  AssertFatal((pucch_pdu->prb_start - ((pucch_pdu->prb_start >> 2) << 2)) == 0,
-              "Current pucch2 receiver implementation requires a PRB offset multiple of 4. The one selected is %d",
-              pucch_pdu->prb_start);
-
   // extract pucch and dmrs first
 
   int l2 = pucch_pdu->start_symbol_index;
   int soffset = (slot % RU_RX_SLOT_DEPTH) * frame_parms->symbols_per_slot * symb_sz;
-  uint16_t starting_prb = pucch_pdu->prb_start + pucch_pdu->bwp_start;
-  int re_offset[nb_symbols];
-  re_offset[0] = NR_NB_SC_PER_RB * starting_prb;
-  if (nb_symbols == 2) {
-    if (pucch_pdu->freq_hop_flag)
-      re_offset[1] = NR_NB_SC_PER_RB * (pucch_pdu->second_hop_prb + pucch_pdu->bwp_start);
-    else
-      re_offset[1] = re_offset[0];
+  int starting_prb[nb_symbols];
+  for (int symb = 0; symb < nb_symbols; symb++) {
+    const bool second_hop = symb == 1 && pucch_pdu->freq_hop_flag;
+    starting_prb[symb] = pucch_pdu->bwp_start + (second_hop ? pucch_pdu->second_hop_prb : pucch_pdu->prb_start);
   }
   AssertFatal(pucch_pdu->prb_size * nb_symbols > 1, "number of PRB*SYMB (%d,%d)< 2", pucch_pdu->prb_size, nb_symbols);
 
@@ -1086,7 +1072,7 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
   for (int aa = 0; aa < Prx; aa++) {
     for (int symb = 0; symb < nb_symbols; symb++) {
       c16_t *tmp_rp = &rxdataF[aa][soffset + (l2 + symb) * symb_sz];
-      memcpy(rp[aa][symb], &tmp_rp[re_offset[symb]], nb_re_pucch * sizeof(c16_t));
+      memcpy(rp[aa][symb], &tmp_rp[NR_NB_SC_PER_RB * starting_prb[symb]], nb_re_pucch * sizeof(c16_t));
       pucch2_lev += signal_energy_nodc(rp[aa][symb], nb_re_pucch);
     }
   }
@@ -1156,11 +1142,12 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
   c16_t scramb_data[nb_re_data] __attribute__((aligned(32)));
 
   uint32_t *sGold = gold_cache(x2, nb_symbols * nb_re_data / 2);
-  uint8_t *sGold8 = (uint8_t *)sGold;
-  for (int i = 0; i < nb_re_data; i += 4)
-    *(simde__m128i *)(scramb_data + i) = byte2m128i[*sGold8++];
-
   for (int symb = 0; symb < nb_symbols; symb++) {
+    // Each PRB carries 16 scrambling bits per symbol. Ignore SIMD padding when advancing to the next symbol.
+    const uint8_t *scrambling = (const uint8_t *)sGold + symb * 2 * pucch_pdu->prb_size;
+    for (int i = 0; i < nb_re_data; i += 4)
+      *(simde__m128i *)(scramb_data + i) = byte2m128i[*scrambling++];
+
     c16_t rdmrs_ext[Prx][nb_re_dmrs] __attribute__((aligned(32)));
 
     // extract DMRS
@@ -1198,10 +1185,11 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
            symb,
            pucch_pdu->dmrs_scrambling_id);
 #endif
-    uint32_t *sGold = gold_cache(x2, starting_prb / 4 + (ngroup + 1) / 2);
+    // the sequence starts at PRB 0 of the carrier, a PRB takes 8 bits of it
+    uint32_t *sGold = gold_cache(x2, (starting_prb[symb] + prb_size_ext + 3) / 4);
     // Compute pilot conjugate
     c16_t pil_dmrs[nb_re_dmrs] __attribute__((aligned(32)));
-    uint8_t *sGold8 = (uint8_t *)(sGold + starting_prb / 4);
+    uint8_t *sGold8 = (uint8_t *)sGold + starting_prb[symb];
     for (int group = 0; group < nb_re_dmrs; group += 4)
       *(simde__m128i *)(pil_dmrs + group) = oai_mm_conj(byte2m128i[*sGold8++]);
 
@@ -1301,9 +1289,10 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
   memset(decodedPayload, 0, sizeof(decodedPayload));
   uint8_t corr_dB;
   int decoderState = 2;
-  int max_n0 = gNB->measurements.n0_subband_power_tot_dB[pucch_pdu->bwp_start + pucch_pdu->prb_start];
-  for (int p = 1; p < pucch_pdu->prb_size; p++)
-    max_n0 = max(max_n0, gNB->measurements.n0_subband_power_tot_dB[pucch_pdu->bwp_start + pucch_pdu->prb_start + p]);
+  int max_n0 = gNB->measurements.n0_subband_power_tot_dB[starting_prb[0]];
+  for (int symb = 0; symb < nb_symbols; symb++)
+    for (int p = 0; p < pucch_pdu->prb_size; p++)
+      max_n0 = max(max_n0, gNB->measurements.n0_subband_power_tot_dB[starting_prb[symb] + p]);
   if (pucch2_levdB < max_n0 + (gNB->pucch0_thres / 10))
     decoderState = 1; // assuming missed detection, only attempt to decode for polar case (with CRC)
   LOG_D(NR_PHY,
@@ -1331,17 +1320,19 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
       uint64_t corr_tmp_even = 0;
       uint64_t corr_tmp_odd = 0;
       for (int symb = 0; symb < nb_symbols; symb++) {
+        // A PRB carries 16 of the 32 codeword bits: after an odd number of PRBs, the second symbol starts at bit 16
+        const int half = (symb * pucch_pdu->prb_size) & 1;
         for (int group = 0; group < ngroup; group++) {
-          // do complex correlation
+          // do complex correlation, one group is 2 PRBs of 8 data REs
           for (int aa = 0; aa < Prx; aa++) {
             c64_t d;
 #if defined(__AVX2__)
             const simde__m256i *rext = (simde__m256i *)r_ext[aa][symb];
             const simde__m256i *rext2 = (simde__m256i *)r_ext2[aa][symb];
-            simde__m256i re = simde_mm256_madd_epi16(coeff[0], rext[group]);
-            simde__m256i im = simde_mm256_madd_epi16(coeff[0], rext2[group]);
-            simde__m256i re2 = simde_mm256_madd_epi16(coeff[1], rext[group + 1]);
-            simde__m256i im2 = simde_mm256_madd_epi16(coeff[1], rext2[group + 1]);
+            simde__m256i re = simde_mm256_madd_epi16(coeff[half], rext[2 * group]);
+            simde__m256i im = simde_mm256_madd_epi16(coeff[half], rext2[2 * group]);
+            simde__m256i re2 = simde_mm256_madd_epi16(coeff[half ^ 1], rext[2 * group + 1]);
+            simde__m256i im2 = simde_mm256_madd_epi16(coeff[half ^ 1], rext2[2 * group + 1]);
             re = simde_mm256_add_epi32(re, re2);
             im = simde_mm256_add_epi32(im, im2);
             simde__m256i ri = simde_mm256_hadd_epi32(re, im);
@@ -1349,7 +1340,7 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
             int32_t *v = (int32_t *)&ri;
             d = (c64_t){v[0] + v[4], v[1] + v[5]};
 #else
-            // Each AVX2 256-bit "group"/"group+1" chunk is, byte-for-byte, two
+            // Each AVX2 256-bit chunk (one PRB) is, byte-for-byte, two
             // consecutive 128-bit chunks here: coeff[0]/coeff[1] correspond to
             // the low/high halves of AVX2's coeff[0], coeff[2]/coeff[3] to
             // AVX2's coeff[1]. Same mapping for rext/rext2. All reductions
@@ -1357,16 +1348,18 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
             // combine except a final plain scalar add.
             const simde__m128i *rext = (simde__m128i *)r_ext[aa][symb];
             const simde__m128i *rext2 = (simde__m128i *)r_ext2[aa][symb];
-            int g0 = group * 2, g1 = group * 2 + 1;
-            int g2 = (group + 1) * 2, g3 = (group + 1) * 2 + 1;
-            simde__m128i re_lo = simde_mm_madd_epi16(coeff[0], rext[g0]);
-            simde__m128i im_lo = simde_mm_madd_epi16(coeff[0], rext2[g0]);
-            simde__m128i re_hi = simde_mm_madd_epi16(coeff[1], rext[g1]);
-            simde__m128i im_hi = simde_mm_madd_epi16(coeff[1], rext2[g1]);
-            simde__m128i re2_lo = simde_mm_madd_epi16(coeff[2], rext[g2]);
-            simde__m128i im2_lo = simde_mm_madd_epi16(coeff[2], rext2[g2]);
-            simde__m128i re2_hi = simde_mm_madd_epi16(coeff[3], rext[g3]);
-            simde__m128i im2_hi = simde_mm_madd_epi16(coeff[3], rext2[g3]);
+            const simde__m128i *coeff_a = coeff + 2 * half;
+            const simde__m128i *coeff_b = coeff + 2 * (half ^ 1);
+            int g0 = group * 4, g1 = group * 4 + 1;
+            int g2 = group * 4 + 2, g3 = group * 4 + 3;
+            simde__m128i re_lo = simde_mm_madd_epi16(coeff_a[0], rext[g0]);
+            simde__m128i im_lo = simde_mm_madd_epi16(coeff_a[0], rext2[g0]);
+            simde__m128i re_hi = simde_mm_madd_epi16(coeff_a[1], rext[g1]);
+            simde__m128i im_hi = simde_mm_madd_epi16(coeff_a[1], rext2[g1]);
+            simde__m128i re2_lo = simde_mm_madd_epi16(coeff_b[0], rext[g2]);
+            simde__m128i im2_lo = simde_mm_madd_epi16(coeff_b[0], rext2[g2]);
+            simde__m128i re2_hi = simde_mm_madd_epi16(coeff_b[1], rext[g3]);
+            simde__m128i im2_hi = simde_mm_madd_epi16(coeff_b[1], rext2[g3]);
             re_lo = simde_mm_add_epi32(re_lo, re2_lo);
             im_lo = simde_mm_add_epi32(im_lo, im2_lo);
             re_hi = simde_mm_add_epi32(re_hi, re2_hi);
@@ -1465,8 +1458,8 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
     } // symb
 
     // run polar decoder on llrs
-    decoderState =
-        polar_decoder_int16((int16_t *)llrs, decodedPayload, 0, NR_POLAR_UCI_PUCCH_MESSAGE_TYPE, nb_bit, pucch_pdu->prb_size);
+    const int E = 16 * pucch_pdu->prb_size * nb_symbols;
+    decoderState = polar_decoder_int16((int16_t *)llrs, decodedPayload, 0, NR_POLAR_UCI_PUCCH_MESSAGE_TYPE, nb_bit, E);
 
     // Decoder reversal
     decodedPayload[0] = reverse_bits(decodedPayload[0], nb_bit);
@@ -1669,7 +1662,7 @@ void nr_decode_pucch3(PHY_VARS_gNB *gNB,
         pucch_pdu->bit_len_csi_part2,
         pucch3_levdB);
 
-  // noise reference of the first hop, like format 2
+  // noise reference of the first hop
   int max_n0 = gNB->measurements.n0_subband_power_tot_dB[prb_start[0]];
   for (int p = 1; p < pucch_pdu->prb_size; p++)
     max_n0 = max(max_n0, gNB->measurements.n0_subband_power_tot_dB[prb_start[0] + p]);

@@ -78,7 +78,7 @@ int main(int argc, char **argv)
   uint64_t SSB_positions = 0x01;
   channel_desc_t *UE2gNB;
   int format = 0;
-  bool format0_freq_hop = false;
+  bool freq_hop = false;
   FILE *input_fd = NULL;
   int16_t amp = 0x7FFF;
   int nr_slot_tx = 0;
@@ -120,7 +120,7 @@ int main(int argc, char **argv)
 
   int c;
   int nrofSymbols_set = 0;
-  while ((c = getopt(argc, argv, "--:O:f:hA:f:g:i:I:P:B:b:t:T:m:n:r:o:s:S:x:y:z:N:F:GR:IL:q:cd:CeH")) != -1) {
+  while ((c = getopt(argc, argv, "--:O:f:hA:f:g:i:I:P:B:b:t:T:m:n:r:o:s:S:x:y:z:N:F:GR:IL:q:cd:CeHw:")) != -1) {
     /* ignore long options starting with '--', option '-O' and their arguments that are handled by configmodule */
     /* with this opstring getopt returns 1 for non-option arguments, refer to 'man 3 getopt' */
     if (c == 1 || c == '-' || c == 'O')
@@ -260,8 +260,12 @@ int main(int argc, char **argv)
       case 'L':
         loglvl = atoi(optarg);
         break;
+      case 'w':
+        timeDomainOCC = atoi(optarg);
+        break;
+
       case 'H':
-        format0_freq_hop = true;
+        freq_hop = true;
         break;
       case 'i':
         nrofSymbols = (uint8_t)atoi(optarg);
@@ -327,7 +331,7 @@ int main(int argc, char **argv)
             "-g [A,B,C,D,E,F,G] Use 3GPP SCM (A,B,C,D) or 36-101 (E-EPA,F-EVA,G-ETU) models (ignores delay spread and Ricean "
             "factor)\n");
         printf("-h This message\n");
-        printf("-H Enable frequency hopping for two-symbol PUCCH format 0\n");
+        printf("-H Enable frequency hopping for two-symbol PUCCH formats 0 and 2\n");
         printf("-i Enter number of ofdm symbols for pucch\n");
         printf("-I Starting symbol index for pucch\n");
         printf("-m initial cyclic shift m0\n");
@@ -344,6 +348,7 @@ int main(int argc, char **argv)
         printf("-S Ending SNR, runs from SNR0 to SNR1\n");
         printf("-t Delay spread for multipath channel\n");
         printf("-T to check nacktoack miss for format 1\n");
+        printf("-w Index of the orthogonal sequence of format 1 (timeDomainOCC)\n");
         printf("-x Transmission mode (1,2,6 for the moment)\n");
         printf("-y Number of TX antennas used in eNB\n");
         printf("-z Number of RX antennas used in UE\n");
@@ -371,7 +376,8 @@ int main(int argc, char **argv)
               "illegal combination format %d, nr_bit %d\n",
               format,
               nr_bit);
-  AssertFatal(!format0_freq_hop || (format == 0 && nrofSymbols == 2), "-H requires PUCCH format 0 with two symbols\n");
+  AssertFatal(!freq_hop || ((format == 0 || format == 2) && nrofSymbols == 2),
+              "-H requires PUCCH format 0 or 2 with two symbols\n");
   int do_DTX = 0;
   if ((format < 2) && (actual_payload == 4))
     do_DTX = 1;
@@ -451,8 +457,8 @@ int main(int argc, char **argv)
 
   startingPRB_intraSlotHopping = N_RB_DL - 1;
   uint32_t hopping_id = Nid_cell;
-  uint32_t dmrs_scrambling_id = 0;
-  uint32_t data_scrambling_id = 0;
+  uint32_t dmrs_scrambling_id = 0x155;
+  uint32_t data_scrambling_id = 0x2aa;
 
   // configure UE
   PHY_VARS_NR_UE *UE = calloc_or_fail(1, sizeof(PHY_VARS_NR_UE));
@@ -474,7 +480,7 @@ int main(int argc, char **argv)
     pucch_tx_pdu.hopping_id = hopping_id;
     pucch_tx_pdu.group_hop_flag = 0;
     pucch_tx_pdu.sequence_hop_flag = 0;
-    pucch_tx_pdu.freq_hop_flag = format0_freq_hop;
+    pucch_tx_pdu.freq_hop_flag = freq_hop;
     pucch_tx_pdu.mcs = mcs;
     pucch_tx_pdu.initial_cyclic_shift = 0;
     pucch_tx_pdu.second_hop_prb = startingPRB_intraSlotHopping;
@@ -507,10 +513,10 @@ int main(int argc, char **argv)
     pucch_tx_pdu.hopping_id = hopping_id;
     pucch_tx_pdu.group_hop_flag = 0;
     pucch_tx_pdu.sequence_hop_flag = 0;
-    pucch_tx_pdu.freq_hop_flag = 0;
+    pucch_tx_pdu.freq_hop_flag = freq_hop;
     pucch_tx_pdu.dmrs_scrambling_id = dmrs_scrambling_id;
     pucch_tx_pdu.data_scrambling_id = data_scrambling_id;
-    pucch_tx_pdu.second_hop_prb = startingPRB_intraSlotHopping;
+    pucch_tx_pdu.second_hop_prb = N_RB_DL - nrofPRB;
   } else if (format == 3) {
     pucch_tx_pdu.format_type = 3;
     pucch_tx_pdu.rnti = 0x1234;
@@ -587,11 +593,13 @@ int main(int argc, char **argv)
       allocCast3D(chF, struct complexd, UE2gNB->chF, UE2gNB->nb_tx, UE2gNB->nb_rx, UE2gNB->channelF_len, false);
       for (int symb = 0; symb < nrofSymbols; symb++) {
         int i0 = (startingSymbolIndex + symb) * gNB->frame_parms.ofdm_symbol_size;
+        // The hops are on different PRBs: give them opposite phases, so that they cannot be combined coherently
+        const double hop_phase = pucch_tx_pdu.freq_hop_flag && symb >= nrofSymbols / 2 ? 0.5 : 0;
         for (int re = 0; re < N_RB_DL * 12; re++) {
           i = i0 + re;
           struct complexd phasor;
-          phasor.r = cos(2 * M_PI * phase * re);
-          phasor.i = sin(2 * M_PI * phase * re);
+          phasor.r = cos(2 * M_PI * (phase * re + hop_phase));
+          phasor.i = sin(2 * M_PI * (phase * re + hop_phase));
           for (int aarx = 0; aarx < n_rx; aarx++) {
             double txr = txdataF[0][i].r;
             double txi = txdataF[0][i].i;
@@ -653,9 +661,10 @@ int main(int argc, char **argv)
         }
       } else {
         for (int s = 0; s < frame_parms->symbols_per_slot; s++) {
+          const bool second_hop = pucch_tx_pdu.freq_hop_flag && s >= startingSymbolIndex + nrofSymbols / 2;
           if (s >= startingSymbolIndex && s < (startingSymbolIndex + nrofSymbols))
             for (int rb = 0; rb < N_RB; rb++) {
-              rb_mask_ul[s][rb + startingPRB] = 1;
+              rb_mask_ul[s][rb + (second_hop ? pucch_tx_pdu.second_hop_prb : startingPRB)] = 1;
             }
         }
       }
@@ -752,7 +761,8 @@ int main(int argc, char **argv)
             ack_nack_errors += (actual_payload ^ (!harq_list[0].harq_value));
           else if (do_DTX == 0)
             ack_nack_errors +=
-                (((actual_payload & 1) ^ (!harq_list[1].harq_value)) + ((actual_payload >> 1) ^ (!harq_list[0].harq_value)));
+                // payload bit i is HARQ-ACK bit o_i, b(i) of the QPSK symbol
+                (((actual_payload & 1) ^ (!harq_list[0].harq_value)) + ((actual_payload >> 1) ^ (!harq_list[1].harq_value)));
           else if ((!confidence_lvl && !harq_list[0].harq_value) || (!confidence_lvl && nr_bit == 2 && !harq_list[1].harq_value))
             ack_nack_errors++;
         }
@@ -776,14 +786,8 @@ int main(int argc, char **argv)
         pucch_pdu.prb_start = startingPRB;
         pucch_pdu.dmrs_scrambling_id = dmrs_scrambling_id;
         pucch_pdu.data_scrambling_id = data_scrambling_id;
-        if (format == 3) {
-          pucch_pdu.freq_hop_flag = pucch_tx_pdu.freq_hop_flag;
-          pucch_pdu.second_hop_prb = pucch_tx_pdu.second_hop_prb;
-        } else if (nrofSymbols > 1) {
-          pucch_pdu.freq_hop_flag = 1;
-          pucch_pdu.second_hop_prb = N_RB_DL - 1;
-        } else
-          pucch_pdu.freq_hop_flag = 0;
+        pucch_pdu.freq_hop_flag = pucch_tx_pdu.freq_hop_flag;
+        pucch_pdu.second_hop_prb = pucch_tx_pdu.second_hop_prb;
         start_meas(&gNB->pucch23_proc_rx);
         if (format == 3)
           nr_decode_pucch3(gNB, rxdataF, nr_frame_tx, nr_slot_tx, &uci_pdu, &pucch_pdu);

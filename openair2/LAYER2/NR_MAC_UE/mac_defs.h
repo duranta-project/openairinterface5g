@@ -170,23 +170,6 @@ typedef enum {
 #undef UE_STATE
 } NR_UE_L2_STATE_t;
 
-#define MAX_NB_CYCLIC_SHIFT (4)
-typedef enum {
-  pucch_format0_nr  = 1,
-  pucch_format1_nr  = 2,
-  pucch_format2_nr  = 3,
-  pucch_format3_nr  = 4,
-  pucch_format4_nr  = 5
-} pucch_format_nr_t;
-typedef struct {
-  pucch_format_nr_t format;
-  uint8_t startingSymbolIndex;
-  uint8_t nrofSymbols;
-  uint16_t PRB_offset;
-  uint8_t nb_CS_indexes;
-  uint8_t initial_CS_indexes[MAX_NB_CYCLIC_SHIFT];
-} initial_pucch_resource_t;
-
 typedef enum {
   GO_TO_IDLE,
   GO_TO_IDLE_KEEP_CAMPED,

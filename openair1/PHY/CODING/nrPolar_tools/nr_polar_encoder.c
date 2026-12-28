@@ -247,7 +247,8 @@ void nr_polar_rm_interleaving_cb(void *in, void *out, uint16_t E)
 
   k = 0;
   uint64_t *out64 = (uint64_t *)out;
-  memset(out64, 0, E >> 3);
+  // in and out can alias: clear the partial last byte too, the loop above read all of it
+  memset(out64, 0, (E + 7) >> 3);
   for (int j = 0; j < T; j++) {
     for (int i = 0; i < T - j; i++) {
       if (v[i][j] != -1) {
@@ -337,9 +338,7 @@ void build_polar_tables(t_nrPolar_params *polarParams)
     }
   }
 
-  AssertFatal(polarParams->N == 512 || polarParams->N == 256 || polarParams->N == 128 || polarParams->N == 64,
-              "N = %d, not done yet\n",
-              polarParams->N);
+  AssertFatal(polarParams->N >= 32 && polarParams->N <= 1024, "N = %d, not done yet\n", polarParams->N);
 
   // whole groups of 16 or 8 bits when all of them are consecutive and aligned in the input (the shortest run
   // is not enough: the runs can start anywhere), else bit by bit. The last encoderLength % g bits go bit by bit
@@ -559,7 +558,7 @@ void polar_encoder_fast(uint64_t *A,
   printf("\n");
 #endif
 
-  uint64_t D[8];
+  uint64_t D[Nmax / 64];
   nr_polar_uxG((uint8_t *)u, polarParams->N, (uint8_t *)D);
 
 #ifdef POLAR_CODING_DEBUG

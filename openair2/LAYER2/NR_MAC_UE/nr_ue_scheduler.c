@@ -1885,9 +1885,10 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
       int start_symbol_index = 0;
       if (pucch->initial_pucch_id > -1 && pucch->pucch_resource == NULL) {
         // Common HARQ: symbols from Table 9.2.1-1 row on the occasion (frozen at DCI)
-        const initial_pucch_resource_t pucch_resourcecommon = get_initial_pucch_resource(pucch->pucch_ResourceCommon);
-        start_symbol_index = pucch_resourcecommon.startingSymbolIndex;
-        nr_of_symbols = pucch_resourcecommon.nrofSymbols;
+        const nr_pucch_common_resource_t res =
+            nr_get_pucch_common_resource(pucch->pucch_ResourceCommon, pucch->initial_pucch_id, current_UL_BWP->BWPSize);
+        start_symbol_index = res.start_symbol_index;
+        nr_of_symbols = res.nr_of_symbols;
       }
       else {
         switch(pucchres->format.present) {

@@ -435,11 +435,11 @@ void nr_generate_pucch1(c16_t **txdataF,
   }
 }
 
-// Calculate number of DMRS symbols for PUCCH formats 3 and 4
-static uint8_t nr_pucch_get_dmrs_symbols(uint8_t nrofSymbols, uint8_t add_dmrs)
+// Calculate number of DMRS symbols for PUCCH formats 3 and 4, TS 38.211 Table 6.4.1.3.3.2-1
+static uint8_t nr_pucch_get_dmrs_symbols(uint8_t nrofSymbols, uint8_t add_dmrs, bool freq_hop)
 {
   if (nrofSymbols == 4) {
-    return 1;
+    return freq_hop ? 2 : 1;
   } else if (nrofSymbols > 4 && nrofSymbols <= 9) {
     return 2;
   } else if (nrofSymbols > 9) {
@@ -454,7 +454,8 @@ static uint16_t nr_pucch_output_sequence_length(uint8_t format_type,
                                                 uint16_t nrofPRB,
                                                 uint8_t n_SF_PUCCH_s,
                                                 uint8_t is_pi_over_2_bpsk_enabled,
-                                                uint8_t add_dmrs)
+                                                uint8_t add_dmrs,
+                                                bool freq_hop)
 {
   uint16_t M_bit = 0;
 
@@ -462,16 +463,29 @@ static uint16_t nr_pucch_output_sequence_length(uint8_t format_type,
     M_bit = 16 * nrofSymbols * nrofPRB;
   } else if (format_type == 3) {
     uint16_t E_init = (is_pi_over_2_bpsk_enabled == 0) ? 24 : 12;
-    uint8_t num_dmrs_symbols = nr_pucch_get_dmrs_symbols(nrofSymbols, add_dmrs);
+    uint8_t num_dmrs_symbols = nr_pucch_get_dmrs_symbols(nrofSymbols, add_dmrs, freq_hop);
     M_bit = E_init * (nrofSymbols - num_dmrs_symbols) * nrofPRB / n_SF_PUCCH_s;
   } else if (format_type == 4) {
     nrofPRB = 1;
     uint16_t E_init = (is_pi_over_2_bpsk_enabled == 0) ? 24 : 12;
-    uint8_t num_dmrs_symbols = nr_pucch_get_dmrs_symbols(nrofSymbols, add_dmrs);
+    uint8_t num_dmrs_symbols = nr_pucch_get_dmrs_symbols(nrofSymbols, add_dmrs, freq_hop);
     M_bit = E_init * (nrofSymbols - num_dmrs_symbols) * nrofPRB / n_SF_PUCCH_s;
   }
 
   return M_bit;
+}
+
+// The configuration may leave fewer coded bits than the polar code needs (TS 38.212 6.3.1.2.1, 6.3.1.3.1)
+static bool pucch_uci_fits(const fapi_nr_ul_config_pucch_pdu *pucch_pdu, int E)
+{
+  const int K = pucch_pdu->n_bit;
+  if (K < 12)
+    return true;
+  const int min_E = K < 20 ? K + 6 + 3 : K + 11; // CRC, and parity check bits for K < 20
+  if (E >= min_E)
+    return true;
+  LOG_E(PHY, "PUCCH format %d: %d UCI bits do not fit in %d coded bits, not sent\n", pucch_pdu->format_type, K, E);
+  return false;
 }
 
 static inline void nr_pucch2_3_4_scrambling(uint16_t M_bit, uint16_t rnti, uint16_t n_id, uint64_t *B64, uint8_t *btilde)
@@ -531,7 +545,7 @@ static inline void fill_pattern(uint64_t *b, uint32_t pattern, int N, uint16_t E
   }
 }
 
-void nr_uci_encoding(uint64_t payload, uint8_t nr_bit, uint8_t aggregation_level, uint16_t E, uint8_t Qm, uint64_t *b, bool onPUSCH)
+void nr_uci_encoding(uint64_t payload, uint8_t nr_bit, uint16_t E, uint8_t Qm, uint64_t *b, bool onPUSCH)
 {
   /*
    * Implementing TS 38.212 Subclause 6.3.1.2 and 6.3.2
@@ -554,7 +568,7 @@ void nr_uci_encoding(uint64_t payload, uint8_t nr_bit, uint8_t aggregation_level
   printf("\t\t [nr_uci_encoding] start function with encoding A=%d bits into M_bit=%d\n", A, E);
 #endif
 
-  memset(b, 0, 8 * sizeof(uint64_t));
+  memset(b, 0, ((E + 63) / 64) * sizeof(*b));
   if (A < 12) {
     uint32_t pattern = encodeSmallBlock(payload, A, Qm);
     int N = A == 1 ? Qm : A == 2 ? 3 * Qm : 32;
@@ -563,8 +577,7 @@ void nr_uci_encoding(uint64_t payload, uint8_t nr_bit, uint8_t aggregation_level
     // Polar encoder handles encoding and rate matching internally
     payload = reverse_bits(payload, A);
     int type = onPUSCH ? NR_POLAR_UCI_PUSCH_MESSAGE_TYPE : NR_POLAR_UCI_PUCCH_MESSAGE_TYPE;
-    // on PUSCH the polar code is rate matched to E (38.212 6.3.2.4), not to 16 times the aggregation level of PUCCH
-    polar_encoder_fast(&payload, b, 0, 0, type, A, onPUSCH ? E : aggregation_level);
+    polar_encoder_fast(&payload, b, 0, 0, type, A, E);
   }
 }
 
@@ -580,8 +593,12 @@ void nr_generate_pucch2(c16_t **txdataF,
   // b is the block of bits transmitted on the physical channel after payload coding
   uint64_t b[16] = {0}; // limit to 1024-bit encoded length
   // M_bit is the number of bits of block b (payload after encoding)
-  uint16_t M_bit = nr_pucch_output_sequence_length(pucch_pdu->format_type, pucch_pdu->nr_of_symbols, pucch_pdu->prb_size, 0, 0, 0);
-  nr_uci_encoding(pucch_pdu->payload, pucch_pdu->n_bit, pucch_pdu->prb_size, M_bit, 0, &b[0], false);
+  uint16_t M_bit =
+      nr_pucch_output_sequence_length(pucch_pdu->format_type, pucch_pdu->nr_of_symbols, pucch_pdu->prb_size, 0, 0, 0, false);
+  if (!pucch_uci_fits(pucch_pdu, M_bit))
+    return;
+  // QPSK (TS 38.211 6.3.2.5.2)
+  nr_uci_encoding(pucch_pdu->payload, pucch_pdu->n_bit, M_bit, 2, &b[0], false);
   /*
    * Implementing TS 38.211
    * Subclauses 6.3.2.5.1 Scrambling (PUCCH format 2)
@@ -651,9 +668,11 @@ void nr_generate_pucch2(c16_t **txdataF,
   // int32_t *txptr;
   int outSample = 0;
   uint8_t  startingSymbolIndex = pucch_pdu->start_symbol_index;
-  uint16_t startingPRB = pucch_pdu->prb_start + pucch_pdu->bwp_start;
 
   for (int l = 0; l < pucch_pdu->nr_of_symbols; l++) {
+    // the second hop is the second symbol (TS 38.213 9.2.1)
+    const bool second_hop = l == 1 && pucch_pdu->freq_hop_flag;
+    const uint16_t startingPRB = pucch_pdu->bwp_start + (second_hop ? pucch_pdu->second_hop_prb : pucch_pdu->prb_start);
     // c_init calculation according to TS38.211 subclause
     uint64_t temp_x2 = 1ll << 17;
     temp_x2 *= 14UL * nr_slot_tx + l + startingSymbolIndex + 1;
@@ -737,8 +756,9 @@ void nr_generate_pucch3_4(c16_t **txdataF,
 #ifdef DEBUG_NR_PUCCH_TX
   printf("\t [nr_generate_pucch3_4] start function at slot(nr_slot_tx)=%d with payload=%lu and nr_bit=%d\n", nr_slot_tx, pucch_pdu->payload, pucch_pdu->n_bit);
 #endif
-  // b is the block of bits transmitted on the physical channel after payload coding
-  uint64_t b[16];
+  // b is the block of bits transmitted on the physical channel after payload coding,
+  // at most 16 PRB x 12 UCI symbols x 12 subcarriers x 2 bits (TS 38.212 Table 6.3.1.4-1)
+  uint64_t b[(16 * 12 * NR_NB_SC_PER_RB * 2 + 63) / 64];
   // M_bit is the number of bits of block b (payload after encoding)
   uint16_t M_bit = 0;
   // parameter PUCCH-F4-preDFT-OCC-length set of {2,4} -> to use table -1 or -2
@@ -772,9 +792,14 @@ void nr_generate_pucch3_4(c16_t **txdataF,
                                           nrofPRB,
                                           n_SF_PUCCH_s,
                                           is_pi_over_2_bpsk_enabled,
-                                          add_dmrs);
+                                          add_dmrs,
+                                          intraSlotFrequencyHopping);
 
-  nr_uci_encoding(pucch_pdu->payload, pucch_pdu->n_bit, nrofPRB, M_bit, 0, b, false);
+  AssertFatal(M_bit <= sizeof(b) * 8, "PUCCH format %d with %d coded bits\n", pucch_pdu->format_type, M_bit);
+  if (!pucch_uci_fits(pucch_pdu, M_bit))
+    return;
+  const uint8_t Qm = is_pi_over_2_bpsk_enabled ? 1 : 2;
+  nr_uci_encoding(pucch_pdu->payload, pucch_pdu->n_bit, M_bit, Qm, b, false);
   /*
    * Implementing TS 38.211
    * Subclauses 6.3.2.6.1 Scrambling (PUCCH formats 3 and 4)
@@ -791,7 +816,7 @@ void nr_generate_pucch3_4(c16_t **txdataF,
   memset(btilde, 0, sizeof(btilde));
   
   // rnti is given by the C-RNTI
-  uint16_t rnti=pucch_pdu->rnti, n_id=0;
+  uint16_t rnti = pucch_pdu->rnti, n_id = pucch_pdu->data_scrambling_id;
 #ifdef DEBUG_NR_PUCCH_TX
   printf("\t [nr_generate_pucch3_4] rnti = %d ,\n",rnti);
 #endif
@@ -799,6 +824,10 @@ void nr_generate_pucch3_4(c16_t **txdataF,
    * Implementing TS 38.211 Subclause 6.3.2.6.1 scrambling formats 3 and 4
    */
   nr_pucch2_3_4_scrambling(M_bit,rnti,n_id,&b[0],btilde);
+  // 1 bit on QPSK is coded [c0 y] (TS 38.212 Table 5.3.3.1-1): the placeholder y repeats the scrambled bit before it
+  if (pucch_pdu->n_bit == 1 && !is_pi_over_2_bpsk_enabled)
+    for (int i = 1; i < M_bit; i += 2)
+      btilde[i] = btilde[i - 1];
   /*
    * Implementing TS 38.211 Subclause 6.3.2.6.2 modulation formats 3 and 4
    *
@@ -912,7 +941,7 @@ void nr_generate_pucch3_4(c16_t **txdataF,
         c16_t *yPtr = y_n + l * 12 * nrofPRB + k;
         if (n_SF_PUCCH_s == 2) {
           c16_t table = {table_6_3_2_6_3_1_Wn_Re[occ_Index][k], table_6_3_2_6_3_1_Wn_Im[occ_Index][k]};
-          *yPtr = c16mulShift(table, dVal, 15);
+          *yPtr = c16mulShift(table, dVal, 0); // w_n(k) is 1, -1, j or -j
 #ifdef DEBUG_NR_PUCCH_TX
           printf(
               "\t [nr_generate_pucch3_4] block-wise spreading for format 4 (n_SF_PUCCH_s 2) (occ_Index=%d): (l,k)=(%d,%d)\ty_n(%d) "
@@ -928,7 +957,7 @@ void nr_generate_pucch3_4(c16_t **txdataF,
 
         if (n_SF_PUCCH_s == 4) {
           c16_t table = {table_6_3_2_6_3_2_Wn_Re[occ_Index][k], table_6_3_2_6_3_2_Wn_Im[occ_Index][k]};
-          *yPtr = c16mulShift(table, dVal, 15);
+          *yPtr = c16mulShift(table, dVal, 0); // w_n(k) is 1, -1, j or -j
 #ifdef DEBUG_NR_PUCCH_TX
           printf(
               "\t [nr_generate_pucch3_4] block-wise spreading for format 4 (n_SF_PUCCH_s 4) (occ_Index=%d): (l,k)=(%d,%d)\ty_n(%d) "
@@ -1043,6 +1072,9 @@ void nr_generate_pucch3_4(c16_t **txdataF,
 
     pucch_GroupHopping_t pucch_GroupHopping = pucch_pdu->group_hop_flag + (pucch_pdu->sequence_hop_flag<<1);
     nr_group_sequence_hopping(pucch_GroupHopping,pucch_pdu->hopping_id,n_hop,nr_slot_tx,&u,&v); // calculating u and v value
+    // TS 38.211 6.3.2.2.1: sequence hopping applies from M_ZC = 6 * 12 only, shorter groups have a single base sequence
+    if (nrofPRB < 6)
+      v = 0;
 
     // (u,v) depend on n_hop only, so the base sequence changes at most at the hop boundary
     const bool regen_base = l == 0 || (intraSlotFrequencyHopping && l == nrofSymbols / 2);
@@ -1138,7 +1170,8 @@ void nr_generate_pucch3_4(c16_t **txdataF,
 #endif
         }
         if (table_6_4_1_3_3_2_1_dmrs_positions[nrofSymbols-4][l] == 1) { // mapping DM-RS signal according to TS38.211 subclause 6.4.1.3.2
-          const c16_t angle = {lround(32767 * cos(alpha * ((n + j) % N_ZC))), lround(32767 * sin(alpha * ((n + j) % N_ZC)))};
+          // the cyclic shift applies to the sequence index, not to the Zadoff-Chu index n mod N_ZC
+          const c16_t angle = {lround(32767 * cos(alpha * (n + j))), lround(32767 * sin(alpha * (n + j)))};
           txdataF[0][re_offset] = c16mulShift(angle, r_u_v_base[n + j], 15);
 #ifdef DEBUG_NR_PUCCH_TX
           printf(

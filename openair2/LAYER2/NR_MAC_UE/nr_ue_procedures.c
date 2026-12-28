@@ -83,45 +83,26 @@ static const int sequence_cyclic_shift_2_harq_ack_bits[4]
 
 static int get_pucch0_mcs(const int O_ACK, const int O_SR, const int ack_payload, const int sr_payload)
 {
+  // ack_payload holds o_0 at bit 0, the tables are indexed by (o_0, o_1) with o_0 as the most significant bit
+  const int ack2 = ((ack_payload & 1) << 1) | ((ack_payload >> 1) & 1);
   int mcs = 0;
   if (O_SR == 0 || sr_payload == 0) { /* only ack is transmitted TS 36.213 9.2.3 UE procedure for reporting HARQ-ACK */
     if (O_ACK == 1)
       mcs = sequence_cyclic_shift_1_harq_ack_bit[ack_payload & 0x1]; /* only harq of 1 bit */
     else
-      mcs = sequence_cyclic_shift_2_harq_ack_bits[ack_payload & 0x3]; /* only harq with 2 bits */
+      mcs = sequence_cyclic_shift_2_harq_ack_bits[ack2]; /* only harq with 2 bits */
   } else { /* SR + eventually ack are transmitted TS 36.213 9.2.5.1 UE procedure for multiplexing HARQ-ACK or CSI and SR */
     if (sr_payload == 1) { /* positive scheduling request */
       if (O_ACK == 1)
         mcs = sequence_cyclic_shift_1_harq_ack_bit_positive_sr[ack_payload & 0x1]; /* positive SR and harq of 1 bit */
       else if (O_ACK == 2)
-        mcs = sequence_cyclic_shift_2_harq_ack_bits_positive_sr[ack_payload & 0x3]; /* positive SR and harq with 2 bits */
+        mcs = sequence_cyclic_shift_2_harq_ack_bits_positive_sr[ack2]; /* positive SR and harq with 2 bits */
       else
         mcs = 0; /* only positive SR */
     }
   }
   return mcs;
 }
-
-/* TS 36.213 Table 9.2.1-1: PUCCH resource sets before dedicated PUCCH resource configuration */
-const initial_pucch_resource_t initial_pucch_resource[16] = {
-/*              format           first symbol     Number of symbols        PRB offset    nb index for       set of initial CS */
-/*  0  */ {  0,      12,                  2,                   0,            2,       {    0,   3,    0,    0  }   },
-/*  1  */ {  0,      12,                  2,                   0,            3,       {    0,   4,    8,    0  }   },
-/*  2  */ {  0,      12,                  2,                   3,            3,       {    0,   4,    8,    0  }   },
-/*  3  */ {  1,      10,                  4,                   0,            2,       {    0,   6,    0,    0  }   },
-/*  4  */ {  1,      10,                  4,                   0,            4,       {    0,   3,    6,    9  }   },
-/*  5  */ {  1,      10,                  4,                   2,            4,       {    0,   3,    6,    9  }   },
-/*  6  */ {  1,      10,                  4,                   4,            4,       {    0,   3,    6,    9  }   },
-/*  7  */ {  1,       4,                 10,                   0,            2,       {    0,   6,    0,    0  }   },
-/*  8  */ {  1,       4,                 10,                   0,            4,       {    0,   3,    6,    9  }   },
-/*  9  */ {  1,       4,                 10,                   2,            4,       {    0,   3,    6,    9  }   },
-/* 10  */ {  1,       4,                 10,                   4,            4,       {    0,   3,    6,    9  }   },
-/* 11  */ {  1,       0,                 14,                   0,            2,       {    0,   6,    0,    0  }   },
-/* 12  */ {  1,       0,                 14,                   0,            4,       {    0,   3,    6,    9  }   },
-/* 13  */ {  1,       0,                 14,                   2,            4,       {    0,   3,    6,    9  }   },
-/* 14  */ {  1,       0,                 14,                   4,            4,       {    0,   3,    6,    9  }   },
-/* 15  */ {  1,       0,                 14,                   0,            4,       {    0,   3,    6,    9  }   },
-};
 
 int get_rnti_type(const NR_UE_MAC_INST_t *mac, const uint16_t rnti)
 {
@@ -1740,11 +1721,6 @@ void nr_ue_process_l1_measurements(NR_UE_MAC_INST_t *mac, frame_t frame, int slo
                          l1_measurements->rsrp_dBm);
 }
 
-initial_pucch_resource_t get_initial_pucch_resource(const int idx)
-{
-  return initial_pucch_resource[idx];
-}
-
 int nr_ue_configure_pucch(NR_UE_MAC_INST_t *mac,
                            int slot,
                            frame_t frame,
@@ -1765,34 +1741,17 @@ int nr_ue_configure_pucch(NR_UE_MAC_INST_t *mac,
   // configure pucch from Table 9.2.1-1
   // only for ack/nack
   if (pucch->initial_pucch_id > -1 && pucch->pucch_resource == NULL) {
-    const initial_pucch_resource_t pucch_resourcecommon = get_initial_pucch_resource(pucch->pucch_ResourceCommon);
-    pucch_pdu->format_type = pucch_resourcecommon.format;
-    pucch_pdu->start_symbol_index = pucch_resourcecommon.startingSymbolIndex;
-    pucch_pdu->nr_of_symbols = pucch_resourcecommon.nrofSymbols;
-
     pucch_pdu->bwp_size = current_UL_BWP->BWPSize;
     pucch_pdu->bwp_start = current_UL_BWP->BWPStart;
-
+    const nr_pucch_common_resource_t res =
+        nr_get_pucch_common_resource(pucch->pucch_ResourceCommon, pucch->initial_pucch_id, pucch_pdu->bwp_size);
+    pucch_pdu->format_type = res.format;
+    pucch_pdu->start_symbol_index = res.start_symbol_index;
+    pucch_pdu->nr_of_symbols = res.nr_of_symbols;
     pucch_pdu->prb_size = 1; // format 0 or 1
-    int RB_BWP_offset;
-    if (pucch->pucch_ResourceCommon == 15)
-      RB_BWP_offset = pucch_pdu->bwp_size >> 2;
-    else
-      RB_BWP_offset = pucch_resourcecommon.PRB_offset;
-
-    int N_CS = pucch_resourcecommon.nb_CS_indexes;
-
-    if (pucch->initial_pucch_id >> 3 == 0) {
-      const int tmp = pucch->initial_pucch_id / N_CS;
-      pucch_pdu->prb_start = RB_BWP_offset + tmp;
-      pucch_pdu->second_hop_prb = pucch_pdu->bwp_size - 1 - RB_BWP_offset - tmp;
-      pucch_pdu->initial_cyclic_shift = pucch_resourcecommon.initial_CS_indexes[pucch->initial_pucch_id % N_CS];
-    } else {
-      const int tmp = (pucch->initial_pucch_id - 8) / N_CS;
-      pucch_pdu->prb_start = pucch_pdu->bwp_size - 1 - RB_BWP_offset - tmp;
-      pucch_pdu->second_hop_prb = RB_BWP_offset + tmp;
-      pucch_pdu->initial_cyclic_shift = pucch_resourcecommon.initial_CS_indexes[(pucch->initial_pucch_id - 8) % N_CS];
-    }
+    pucch_pdu->prb_start = res.prb_start;
+    pucch_pdu->second_hop_prb = res.second_hop_prb;
+    pucch_pdu->initial_cyclic_shift = res.initial_cyclic_shift;
     pucch_pdu->freq_hop_flag = 1;
     pucch_pdu->time_domain_occ_idx = 0;
     // Only HARQ transmitted in default PUCCH
@@ -1923,17 +1882,19 @@ int nr_ue_configure_pucch(NR_UE_MAC_INST_t *mac,
         break;
       case NR_PUCCH_Resource__format_PR_format4 :
         pucch_pdu->format_type = 4;
+        pucch_pdu->prb_size = 1; // TS 38.211 6.3.2.6.3
         pucch_pdu->nr_of_symbols = pucchres->format.choice.format4->nrofSymbols;
         pucch_pdu->start_symbol_index = pucchres->format.choice.format4->startingSymbolIndex;
-        pucch_pdu->pre_dft_occ_len = pucchres->format.choice.format4->occ_Length;
+        pucch_pdu->n_bit = n_uci;
+        pucch_pdu->pre_dft_occ_len = pucchres->format.choice.format4->occ_Length == NR_PUCCH_format4__occ_Length_n2 ? 2 : 4;
         pucch_pdu->pre_dft_occ_idx = pucchres->format.choice.format4->occ_Index;
         pucch_pdu->data_scrambling_id = pusch_id!= NULL ? *pusch_id : mac->physCellId;
-        if (pucch_Config->format3 == NULL) {
+        if (pucch_Config->format4 == NULL) {
           pucch_pdu->pi_2bpsk = 0;
           pucch_pdu->add_dmrs_flag = 0;
         }
         else {
-          pucchfmt = pucch_Config->format3->choice.setup;
+          pucchfmt = pucch_Config->format4->choice.setup;
           pucch_pdu->pi_2bpsk = pucchfmt->pi2BPSK!= NULL ?  1 : 0;
           pucch_pdu->add_dmrs_flag = pucchfmt->additionalDMRS!= NULL ?  1 : 0;
         }
@@ -2429,7 +2390,7 @@ void configure_initial_pucch(PUCCH_sched_t *pucch, int res_ind, int pucch_Resour
   int r_PUCCH = ((2 * n_CCE_0) / N_CCE_0) + (2 * delta_PRI);
   pucch->initial_pucch_id = r_PUCCH;
   pucch->pucch_resource = NULL; // not a dedicated PUCCH-Resource
-  AssertFatal(pucch_ResourceCommon >= 0 && pucch_ResourceCommon < sizeofArray(initial_pucch_resource),
+  AssertFatal(pucch_ResourceCommon >= 0 && pucch_ResourceCommon < NR_NB_PUCCH_RESOURCE_COMMON,
               "invalid pucch_ResourceCommon %d\n",
               pucch_ResourceCommon);
   pucch->pucch_ResourceCommon = pucch_ResourceCommon; // Table 9.2.1-1 row index
@@ -2649,7 +2610,9 @@ bool get_downlink_ack(NR_UE_MAC_INST_t *mac, frame_t frame, int slot, PUCCH_sche
     pucch->pucch_resource = acknack_resource;
     LOG_D(MAC, "frame %d slot %d pucch acknack payload %d\n", frame, slot, o_ACK);
   }
-  pucch->ack_payload = reverse_bits(o_ACK, number_harq_feedback);
+  // HARQ-ACK codebook bit o_i at bit i: the first UCI bit a_0 of PUCCH formats 2-4 and PUSCH (TS 38.212 6.3.1.1),
+  // b(0) of PUCCH format 1 (TS 38.211 6.3.2.4.1)
+  pucch->ack_payload = o_ACK;
   pucch->n_harq = number_harq_feedback;
 
   return (number_harq_feedback > 0);

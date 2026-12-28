@@ -123,7 +123,6 @@ t_nrPolar_params *nr_polar_params(int8_t messageType, uint16_t messageLength, in
     // %d)\n",newPolarInitNode->payloadBits,newPolarInitNode->encoderLength,aggregation_level);
 
   } else if (messageType == NR_POLAR_UCI_PUCCH_MESSAGE_TYPE || messageType == NR_POLAR_UCI_PUSCH_MESSAGE_TYPE) {
-    AssertFatal(aggregation_level > 2, "Aggregation level %d for PUCCH 2 encoding is NPRB and should be > 2\n", aggregation_level);
     AssertFatal(messageLength > 11, "Message length %d is too short for polar encoding of UCI\n", messageLength);
 
     // TS 38.212 - Section 6.3.1.2.1 UCI encoded by Polar code
@@ -136,8 +135,11 @@ t_nrPolar_params *nr_polar_params(int8_t messageType, uint16_t messageLength, in
       AssertFatal(1 == 0, "L = %i is an invalid value\n", L);
     }
 
-    // For UCI on PUSCH the encoder length (value E at rate matching output) is computed outside and passed as aggregation level
-    newPolarInitNode->encoderLength = messageType == NR_POLAR_UCI_PUCCH_MESSAGE_TYPE ? aggregation_level * 16 : aggregation_level;
+    // Both UCI callers supply the rate matching output length E in bits.
+    AssertFatal(aggregation_level >= messageLength + L + (L == 6 ? 3 : 0) && aggregation_level <= UINT16_MAX,
+                "Invalid UCI length E = %d\n",
+                aggregation_level);
+    newPolarInitNode->encoderLength = aggregation_level;
     newPolarInitNode->i_seg = 0;
     if ((messageLength >= 360 && newPolarInitNode->encoderLength >= 1088) || (messageLength >= 1013)) {
       newPolarInitNode->i_seg = 1;
