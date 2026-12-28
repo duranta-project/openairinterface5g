@@ -377,11 +377,11 @@ static void RU_write(nr_rxtx_thread_data_t *rxtxD, c16_t **txp)
   }
 
   openair0_timestamp_t writeTimestamp = proc->timestamp_tx;
-  // if writeBlockSize gets longer that slot size, fill with dummy
+  // Fill the gap before the scheduled slot with silence instead of repeating its waveform.
   const int maxWriteBlockSize = get_samples_per_slot(proc->nr_slot_tx, fp);
   while (writeBlockSize > maxWriteBlockSize) {
     const int dummyBlockSize = min(writeBlockSize - maxWriteBlockSize, maxWriteBlockSize);
-    int tmp = nrue_ru_write_reorder(UE, writeTimestamp, (void **)txp, dummyBlockSize, fp->nb_antennas_tx, flags);
+    int tmp = nrue_ru_write_reorder(UE, writeTimestamp, NULL, dummyBlockSize, fp->nb_antennas_tx, flags);
     AssertFatal(tmp == dummyBlockSize, "write samples to reorder function failed %d", tmp);
 
     writeTimestamp += dummyBlockSize;
