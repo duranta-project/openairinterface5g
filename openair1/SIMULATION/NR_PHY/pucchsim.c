@@ -78,7 +78,7 @@ int main(int argc, char **argv)
   uint64_t SSB_positions = 0x01;
   channel_desc_t *UE2gNB;
   int format = 0;
-  bool format0_freq_hop = false;
+  bool freq_hop = false;
   FILE *input_fd = NULL;
   int16_t amp = 0x7FFF;
   int nr_slot_tx = 0;
@@ -265,7 +265,7 @@ int main(int argc, char **argv)
         break;
 
       case 'H':
-        format0_freq_hop = true;
+        freq_hop = true;
         break;
       case 'i':
         nrofSymbols = (uint8_t)atoi(optarg);
@@ -331,7 +331,7 @@ int main(int argc, char **argv)
             "-g [A,B,C,D,E,F,G] Use 3GPP SCM (A,B,C,D) or 36-101 (E-EPA,F-EVA,G-ETU) models (ignores delay spread and Ricean "
             "factor)\n");
         printf("-h This message\n");
-        printf("-H Enable frequency hopping for two-symbol PUCCH format 0\n");
+        printf("-H Enable frequency hopping for two-symbol PUCCH formats 0 and 2\n");
         printf("-i Enter number of ofdm symbols for pucch\n");
         printf("-I Starting symbol index for pucch\n");
         printf("-m initial cyclic shift m0\n");
@@ -376,7 +376,8 @@ int main(int argc, char **argv)
               "illegal combination format %d, nr_bit %d\n",
               format,
               nr_bit);
-  AssertFatal(!format0_freq_hop || (format == 0 && nrofSymbols == 2), "-H requires PUCCH format 0 with two symbols\n");
+  AssertFatal(!freq_hop || ((format == 0 || format == 2) && nrofSymbols == 2),
+              "-H requires PUCCH format 0 or 2 with two symbols\n");
   int do_DTX = 0;
   if ((format < 2) && (actual_payload == 4))
     do_DTX = 1;
@@ -479,7 +480,7 @@ int main(int argc, char **argv)
     pucch_tx_pdu.hopping_id = hopping_id;
     pucch_tx_pdu.group_hop_flag = 0;
     pucch_tx_pdu.sequence_hop_flag = 0;
-    pucch_tx_pdu.freq_hop_flag = format0_freq_hop;
+    pucch_tx_pdu.freq_hop_flag = freq_hop;
     pucch_tx_pdu.mcs = mcs;
     pucch_tx_pdu.initial_cyclic_shift = 0;
     pucch_tx_pdu.second_hop_prb = startingPRB_intraSlotHopping;
@@ -512,10 +513,10 @@ int main(int argc, char **argv)
     pucch_tx_pdu.hopping_id = hopping_id;
     pucch_tx_pdu.group_hop_flag = 0;
     pucch_tx_pdu.sequence_hop_flag = 0;
-    pucch_tx_pdu.freq_hop_flag = 0;
+    pucch_tx_pdu.freq_hop_flag = freq_hop;
     pucch_tx_pdu.dmrs_scrambling_id = dmrs_scrambling_id;
     pucch_tx_pdu.data_scrambling_id = data_scrambling_id;
-    pucch_tx_pdu.second_hop_prb = startingPRB_intraSlotHopping;
+    pucch_tx_pdu.second_hop_prb = N_RB_DL - nrofPRB;
   } else if (format == 3) {
     pucch_tx_pdu.format_type = 3;
     pucch_tx_pdu.rnti = 0x1234;
@@ -660,9 +661,10 @@ int main(int argc, char **argv)
         }
       } else {
         for (int s = 0; s < frame_parms->symbols_per_slot; s++) {
+          const bool second_hop = pucch_tx_pdu.freq_hop_flag && s >= startingSymbolIndex + nrofSymbols / 2;
           if (s >= startingSymbolIndex && s < (startingSymbolIndex + nrofSymbols))
             for (int rb = 0; rb < N_RB; rb++) {
-              rb_mask_ul[s][rb + startingPRB] = 1;
+              rb_mask_ul[s][rb + (second_hop ? pucch_tx_pdu.second_hop_prb : startingPRB)] = 1;
             }
         }
       }

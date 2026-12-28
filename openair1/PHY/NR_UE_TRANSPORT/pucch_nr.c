@@ -668,9 +668,11 @@ void nr_generate_pucch2(c16_t **txdataF,
   // int32_t *txptr;
   int outSample = 0;
   uint8_t  startingSymbolIndex = pucch_pdu->start_symbol_index;
-  uint16_t startingPRB = pucch_pdu->prb_start + pucch_pdu->bwp_start;
 
   for (int l = 0; l < pucch_pdu->nr_of_symbols; l++) {
+    // the second hop is the second symbol (TS 38.213 9.2.1)
+    const bool second_hop = l == 1 && pucch_pdu->freq_hop_flag;
+    const uint16_t startingPRB = pucch_pdu->bwp_start + (second_hop ? pucch_pdu->second_hop_prb : pucch_pdu->prb_start);
     // c_init calculation according to TS38.211 subclause
     uint64_t temp_x2 = 1ll << 17;
     temp_x2 *= 14UL * nr_slot_tx + l + startingSymbolIndex + 1;

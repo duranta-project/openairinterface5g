@@ -1050,22 +1050,14 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
 
   AssertFatal(nb_symbols == 1 || nb_symbols == 2, "Illegal number of symbols  for PUCCH 2 %d\n", nb_symbols);
 
-  AssertFatal((pucch_pdu->prb_start - ((pucch_pdu->prb_start >> 2) << 2)) == 0,
-              "Current pucch2 receiver implementation requires a PRB offset multiple of 4. The one selected is %d",
-              pucch_pdu->prb_start);
-
   // extract pucch and dmrs first
 
   int l2 = pucch_pdu->start_symbol_index;
   int soffset = (slot % RU_RX_SLOT_DEPTH) * frame_parms->symbols_per_slot * symb_sz;
-  uint16_t starting_prb = pucch_pdu->prb_start + pucch_pdu->bwp_start;
-  int re_offset[nb_symbols];
-  re_offset[0] = NR_NB_SC_PER_RB * starting_prb;
-  if (nb_symbols == 2) {
-    if (pucch_pdu->freq_hop_flag)
-      re_offset[1] = NR_NB_SC_PER_RB * (pucch_pdu->second_hop_prb + pucch_pdu->bwp_start);
-    else
-      re_offset[1] = re_offset[0];
+  int starting_prb[nb_symbols];
+  for (int symb = 0; symb < nb_symbols; symb++) {
+    const bool second_hop = symb == 1 && pucch_pdu->freq_hop_flag;
+    starting_prb[symb] = pucch_pdu->bwp_start + (second_hop ? pucch_pdu->second_hop_prb : pucch_pdu->prb_start);
   }
   AssertFatal(pucch_pdu->prb_size * nb_symbols > 1, "number of PRB*SYMB (%d,%d)< 2", pucch_pdu->prb_size, nb_symbols);
 
@@ -1080,7 +1072,7 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
   for (int aa = 0; aa < Prx; aa++) {
     for (int symb = 0; symb < nb_symbols; symb++) {
       c16_t *tmp_rp = &rxdataF[aa][soffset + (l2 + symb) * symb_sz];
-      memcpy(rp[aa][symb], &tmp_rp[re_offset[symb]], nb_re_pucch * sizeof(c16_t));
+      memcpy(rp[aa][symb], &tmp_rp[NR_NB_SC_PER_RB * starting_prb[symb]], nb_re_pucch * sizeof(c16_t));
       pucch2_lev += signal_energy_nodc(rp[aa][symb], nb_re_pucch);
     }
   }
@@ -1193,10 +1185,11 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
            symb,
            pucch_pdu->dmrs_scrambling_id);
 #endif
-    uint32_t *sGold = gold_cache(x2, starting_prb / 4 + (ngroup + 1) / 2);
+    // the sequence starts at PRB 0 of the carrier, a PRB takes 8 bits of it
+    uint32_t *sGold = gold_cache(x2, (starting_prb[symb] + prb_size_ext + 3) / 4);
     // Compute pilot conjugate
     c16_t pil_dmrs[nb_re_dmrs] __attribute__((aligned(32)));
-    uint8_t *sGold8 = (uint8_t *)(sGold + starting_prb / 4);
+    uint8_t *sGold8 = (uint8_t *)sGold + starting_prb[symb];
     for (int group = 0; group < nb_re_dmrs; group += 4)
       *(simde__m128i *)(pil_dmrs + group) = oai_mm_conj(byte2m128i[*sGold8++]);
 
@@ -1296,9 +1289,10 @@ void nr_decode_pucch2(PHY_VARS_gNB *gNB,
   memset(decodedPayload, 0, sizeof(decodedPayload));
   uint8_t corr_dB;
   int decoderState = 2;
-  int max_n0 = gNB->measurements.n0_subband_power_tot_dB[pucch_pdu->bwp_start + pucch_pdu->prb_start];
-  for (int p = 1; p < pucch_pdu->prb_size; p++)
-    max_n0 = max(max_n0, gNB->measurements.n0_subband_power_tot_dB[pucch_pdu->bwp_start + pucch_pdu->prb_start + p]);
+  int max_n0 = gNB->measurements.n0_subband_power_tot_dB[starting_prb[0]];
+  for (int symb = 0; symb < nb_symbols; symb++)
+    for (int p = 0; p < pucch_pdu->prb_size; p++)
+      max_n0 = max(max_n0, gNB->measurements.n0_subband_power_tot_dB[starting_prb[symb] + p]);
   if (pucch2_levdB < max_n0 + (gNB->pucch0_thres / 10))
     decoderState = 1; // assuming missed detection, only attempt to decode for polar case (with CRC)
   LOG_D(NR_PHY,
@@ -1668,7 +1662,7 @@ void nr_decode_pucch3(PHY_VARS_gNB *gNB,
         pucch_pdu->bit_len_csi_part2,
         pucch3_levdB);
 
-  // noise reference of the first hop, like format 2
+  // noise reference of the first hop
   int max_n0 = gNB->measurements.n0_subband_power_tot_dB[prb_start[0]];
   for (int p = 1; p < pucch_pdu->prb_size; p++)
     max_n0 = max(max_n0, gNB->measurements.n0_subband_power_tot_dB[prb_start[0] + p]);
