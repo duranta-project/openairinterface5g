@@ -29,6 +29,7 @@ typedef struct {
   int num_ru_mac_addrs;
   fh_dpdk_config_t dpdk_conf;
   int worker_core;
+  int worker_rt_priority; // SCHED_FIFO priority of the worker, 0 for normal scheduling
   bool fdd_mode;
   fh_tdd_pattern_t tdd_pattern;
   uint32_t T1a_cp_dl_min_uS;

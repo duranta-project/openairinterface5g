@@ -47,6 +47,9 @@ typedef struct {
   // Keep the packets the NIC refuses and retry them from the poll loop, in order, instead of
   // freeing them. For a sender that runs only on the symbol tick.
   bool retry_refused;
+  // SCHED_FIFO priority of the worker while it polls, on a core of its own; 0 keeps the lcore's
+  // scheduling. EAL lcores have normal priority, so kernel threads of the core preempt them.
+  int worker_rt_priority;
   // Mbuf pool configuration
   uint16_t mbuf_data_room;
   uint32_t mbuf_count;

@@ -48,7 +48,8 @@ graph TD
 
 ## Threading
 
-A single worker core (`worker_core`) polls the NIC and runs `fh_timer`. On every symbol tick it
+A single worker core (`worker_core`) polls the NIC and runs `fh_timer`, at SCHED_FIFO priority
+`worker_rt_priority` if it is set; the core must then be used by nothing else. On every symbol tick it
 closes the UL receive windows that have expired and transmits the TX packets queued for that
 symbol. The application threads that queue TX work build those packets themselves and hand them
 to the worker through one intake ring; the worker files them on a calendar wheel of send symbols

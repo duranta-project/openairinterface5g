@@ -3,6 +3,9 @@
  */
 
 #include "fh_io.h"
+#include <pthread.h>
+#include <sched.h>
+#include <string.h>
 #include <rte_ether.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -309,11 +312,23 @@ int fh_io_send(fh_io_t *io, struct rte_mbuf **mbufs, uint32_t num_mbufs)
   return taken;
 }
 
+static int run_worker(void *arg)
+{
+  fh_io_t *io = arg;
+  if (io->conf.worker_rt_priority > 0) {
+    const struct sched_param param = {.sched_priority = io->conf.worker_rt_priority};
+    int ret = pthread_setschedparam(pthread_self(), SCHED_FIFO, &param);
+    if (ret != 0)
+      fprintf(stderr, "Warning: fronthaul worker keeps normal priority, SCHED_FIFO %d refused: %s\n", param.sched_priority, strerror(ret));
+  }
+  return fh_recv_run(&io->recv);
+}
+
 int fh_io_run(fh_io_t *io, unsigned int worker_lcore)
 {
   // Tick from now, not from fh_io_init()
   fh_timer_restart(&io->timer);
-  return rte_eal_remote_launch(fh_recv_run, &io->recv, worker_lcore);
+  return rte_eal_remote_launch(run_worker, io, worker_lcore);
 }
 
 void fh_io_stop(fh_io_t *io)

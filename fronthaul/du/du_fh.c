@@ -131,6 +131,7 @@ void *du_fh_init(du_fh_config_t *cfg)
   fh->io_config.mbuf_count = 8192;
   fh->io_config.mtu = cfg->mtu;
   fh->io_config.retry_refused = true;
+  fh->io_config.worker_rt_priority = cfg->worker_rt_priority;
 
   if (fh_io_init(&fh->io, &fh->io_config) < 0) {
     fh_io_cleanup(&fh->io); // frees the pools of a partial setup, so that a retry can create them
