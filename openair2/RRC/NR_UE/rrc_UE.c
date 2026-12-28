@@ -779,8 +779,9 @@ static void nr_rrc_ue_tun_start_idle_listeners(ue_id_t ue_id)
   nr_ue_nas_t *nas = get_ue_nas_info(ue_id);
   for (int psi = 1; psi < MAX_NUM_PSI; psi++) {
     nas_ue_pdu_tun_t *t = &nas->pdu_tun[psi];
-    if (nas->psi_status[psi] != PDU_SESSION_INACTIVE && t->sock >= 0)
-      nr_sdap_tun_start_idle_listener(ue_id, psi, t->sock, &t->reader_thread);
+    const int sock = __atomic_load_n(&t->sock, __ATOMIC_ACQUIRE);
+    if (sock >= 0)
+      nr_sdap_tun_start_idle_listener(ue_id, psi, sock, &t->reader_thread);
   }
 }
 
@@ -803,10 +804,25 @@ static void nr_rrc_ue_tun_start_user_plane(ue_id_t ue_id, int pdusession_id, int
     return;
   }
   nr_sdap_tun_stop_reader(reader_thread);
+  nr_pdcp_ue_manager_t *manager = nr_pdcp_sdap_get_ue_manager();
+  nr_pdcp_manager_lock(manager);
   nr_sdap_tun_bind(entity, sock, qfi);
+  nr_pdcp_manager_unlock(manager);
   char name[64];
   snprintf(name, sizeof(name), "ue_tun_read_%ld_p%d", ue_id, pdusession_id);
   nr_sdap_tun_start_reader(entity, reader_thread, name);
+}
+
+// Stop the affected readers before taking the lock. Other DRBs may still traverse the same SDAP list.
+static void nr_rrc_ue_delete_sdap(ue_id_t ue_id, int psi)
+{
+  nr_pdcp_ue_manager_t *manager = nr_pdcp_sdap_get_ue_manager();
+  nr_pdcp_manager_lock(manager);
+  if (psi == 0)
+    nr_sdap_delete_ue_entities(ue_id);
+  else if (nr_sdap_get_entity(ue_id, psi))
+    nr_sdap_delete_entity(ue_id, psi);
+  nr_pdcp_manager_unlock(manager);
 }
 
 /** @brief Release the user plane of one PDU session released by NAS
@@ -816,9 +832,7 @@ static void nr_rrc_ue_tun_release_pdu_session(ue_id_t ue_id, const nas_tun_psi_t
 {
   DevAssert(p->pdusession_id > 0 && p->pdusession_id < MAX_NUM_PSI);
   nr_sdap_tun_stop_reader(p->reader_thread);
-  // no entity if the network released the bearers first, or if the session had no user plane
-  if (nr_sdap_get_entity(ue_id, p->pdusession_id))
-    nr_sdap_delete_entity(ue_id, p->pdusession_id);
+  nr_rrc_ue_delete_sdap(ue_id, p->pdusession_id);
   if (p->sock >= 0)
     close(p->sock);
   LOG_I(NR_RRC, "[UE %ld] PDU session %d: user plane released\n", ue_id, p->pdusession_id);
@@ -2508,7 +2522,7 @@ static void nr_rrc_rrcsetup_fallback(NR_UE_RRC_INST_t *rrc)
   }
   // stop UE TUN readers before SDAP delete (connected reader holds entity pointer)
   nr_rrc_ue_tun_stop_readers(rrc->ue_id);
-  nr_sdap_delete_ue_entities(rrc->ue_id);
+  nr_rrc_ue_delete_sdap(rrc->ue_id, 0);
 
   // indicate to upper layers fallback of the RRC connection
   // TODO
@@ -3993,7 +4007,7 @@ void nr_rrc_going_to_IDLE(NR_UE_RRC_INST_t *rrc,
   // Stop UE TUN readers before deleting SDAP entities,
   // then start idle listeners so MO UL can trigger Service Request while CM-IDLE
   nr_rrc_ue_tun_stop_readers(rrc->ue_id);
-  nr_sdap_delete_ue_entities(rrc->ue_id);
+  nr_rrc_ue_delete_sdap(rrc->ue_id, 0);
   if (rrc->nrRrcState != RRC_STATE_DETACH_NR)
     nr_rrc_ue_tun_start_idle_listeners(rrc->ue_id);
 

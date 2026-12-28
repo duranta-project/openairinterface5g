@@ -669,8 +669,13 @@ static void nr_sdap_add_entity(const int is_gnb, const ue_id_t ue_id, const sdap
   nr_sdap_add_qos_flows_to_drb(sdap_entity, sdap);
 
   // update SDAP entity list pointers
+  nr_pdcp_ue_manager_t *manager = is_gnb ? NULL : nr_pdcp_sdap_get_ue_manager();
+  if (manager)
+    nr_pdcp_manager_lock(manager);
   sdap_entity->next_entity = sdap_info.sdap_entity_llist;
   sdap_info.sdap_entity_llist = sdap_entity;
+  if (manager)
+    nr_pdcp_manager_unlock(manager);
 
   if (IS_SOFTMODEM_NOS1 && is_gnb) {
     // In NOS1 mode, terminate SDAP for the first UE on the gNB. This allows injecting/receiving

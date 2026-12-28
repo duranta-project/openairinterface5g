@@ -2271,12 +2271,12 @@ static void release_pdu_session(nr_ue_nas_t *nas, int pdu_session_id)
   req->action = NAS_TUN_RELEASE_PDU_SESSION;
   req->n_psi = 1;
   nas_tun_psi_set(&req->psi[0], pdu_session_id, t);
-  itti_send_msg_to_task(TASK_RRC_NRUE, nas->UE_id, msg);
-  // RRC now owns the fd
-  t->sock = -1;
+  // Withdraw the fd from idle listener selection before RRC can close it.
+  __atomic_store_n(&t->sock, -1, __ATOMIC_RELEASE);
   t->qfi = -1;
   memset(t->ifname, 0, sizeof(t->ifname));
   nas->psi_status[pdu_session_id] = PDU_SESSION_INACTIVE;
+  itti_send_msg_to_task(TASK_RRC_NRUE, nas->UE_id, msg);
 }
 
 /**
