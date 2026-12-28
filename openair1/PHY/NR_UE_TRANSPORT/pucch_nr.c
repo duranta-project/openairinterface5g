@@ -939,7 +939,7 @@ void nr_generate_pucch3_4(c16_t **txdataF,
         c16_t *yPtr = y_n + l * 12 * nrofPRB + k;
         if (n_SF_PUCCH_s == 2) {
           c16_t table = {table_6_3_2_6_3_1_Wn_Re[occ_Index][k], table_6_3_2_6_3_1_Wn_Im[occ_Index][k]};
-          *yPtr = c16mulShift(table, dVal, 15);
+          *yPtr = c16mulShift(table, dVal, 0); // w_n(k) is 1, -1, j or -j
 #ifdef DEBUG_NR_PUCCH_TX
           printf(
               "\t [nr_generate_pucch3_4] block-wise spreading for format 4 (n_SF_PUCCH_s 2) (occ_Index=%d): (l,k)=(%d,%d)\ty_n(%d) "
@@ -955,7 +955,7 @@ void nr_generate_pucch3_4(c16_t **txdataF,
 
         if (n_SF_PUCCH_s == 4) {
           c16_t table = {table_6_3_2_6_3_2_Wn_Re[occ_Index][k], table_6_3_2_6_3_2_Wn_Im[occ_Index][k]};
-          *yPtr = c16mulShift(table, dVal, 15);
+          *yPtr = c16mulShift(table, dVal, 0); // w_n(k) is 1, -1, j or -j
 #ifdef DEBUG_NR_PUCCH_TX
           printf(
               "\t [nr_generate_pucch3_4] block-wise spreading for format 4 (n_SF_PUCCH_s 4) (occ_Index=%d): (l,k)=(%d,%d)\ty_n(%d) "

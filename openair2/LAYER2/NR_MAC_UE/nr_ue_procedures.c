@@ -1882,6 +1882,7 @@ int nr_ue_configure_pucch(NR_UE_MAC_INST_t *mac,
         break;
       case NR_PUCCH_Resource__format_PR_format4 :
         pucch_pdu->format_type = 4;
+        pucch_pdu->prb_size = 1; // TS 38.211 6.3.2.6.3
         pucch_pdu->nr_of_symbols = pucchres->format.choice.format4->nrofSymbols;
         pucch_pdu->start_symbol_index = pucchres->format.choice.format4->startingSymbolIndex;
         pucch_pdu->n_bit = n_uci;
