@@ -234,7 +234,12 @@ void nr_channel_level(const int size_est,
 void nr_fo_compensation(double fo_Hz, int samples_per_ms, int sample_offset, const c16_t *rxdata_in, c16_t *rxdata_out, int size)
 {
   const double phase_inc = -fo_Hz / (samples_per_ms * 1000);
-  double phase = sample_offset * phase_inc;
+  nr_fo_compensation_phase(fo_Hz, samples_per_ms, sample_offset * phase_inc, rxdata_in, rxdata_out, size);
+}
+
+void nr_fo_compensation_phase(double fo_Hz, int samples_per_ms, double phase, const c16_t *rxdata_in, c16_t *rxdata_out, int size)
+{
+  const double phase_inc = -fo_Hz / (samples_per_ms * 1000);
   phase -= (int)phase;
 #if 1
   // The bottleneck is the calculation of the complex rotation values using get_sin_cos().

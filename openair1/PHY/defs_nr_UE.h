@@ -662,6 +662,12 @@ static inline void nr_ue_reset_phy_data_rx(nr_phy_data_t *phy_data)
 }
 
 enum stream_status_e { STREAM_STATUS_UNSYNC, STREAM_STATUS_SYNCING, STREAM_STATUS_SYNCED};
+
+typedef struct {
+  double fo_Hz;
+  double phase; ///< Uplink compensation phase at proc.timestamp_tx, in turns
+} nr_ue_ul_fo_t;
+
 /* this structure is used to pass both UE phy vars and
  * proc to the function UE_thread_rxn_txnp4
  */
@@ -669,6 +675,7 @@ typedef struct nr_rxtx_thread_data_s {
   UE_nr_rxtx_proc_t proc;
   PHY_VARS_NR_UE *UE;
   int writeBlockSize;
+  nr_ue_ul_fo_t ul_fo;
   nr_phy_data_t phy_data;
   dynamic_barrier_t* next_barrier;
   uint64_t absolute_deadline_us;

@@ -310,6 +310,19 @@ static nr_slot_type_t sl_tx_window_slot_type(const sl_nr_phy_config_request_t *c
              ? NR_MIXED_SLOT : NR_UPLINK_SLOT;
 }
 
+static double get_ul_freq_offset(const PHY_VARS_NR_UE *UE, const NR_DL_FRAME_PARMS *fp, int mode)
+{
+  if (mode == 3)
+    return UE->ul_Doppler_shift;
+  const double residual = UE->freq_offset * ((double)fp->ul_CarrierFreq / fp->dl_CarrierFreq);
+  return UE->ul_Doppler_shift + (mode == 2 ? residual : -residual);
+}
+
+static double advance_ul_phase(const nr_ue_ul_fo_t *fo, const NR_DL_FRAME_PARMS *fp, openair0_timestamp_t samples)
+{
+  return remainder(fo->phase - fo->fo_Hz * samples / (fp->samples_per_subframe * 1000), 1.0);
+}
+
 /* txp NULL: nothing is transmitted in the slot, the reorder ring counts the write without adding samples */
 static void RU_write(nr_rxtx_thread_data_t *rxtxD, c16_t **txp)
 {
@@ -406,18 +419,10 @@ static void RU_write(nr_rxtx_thread_data_t *rxtxD, c16_t **txp)
 
   // pre-compensate UL frequency offset
   if (txp && flags != TX_BURST_INVALID && get_nrUE_params()->cont_fo_comp) {
-    double ul_freq_offset = -UE->freq_offset * ((double)fp->ul_CarrierFreq / (double)fp->dl_CarrierFreq);
-    if (get_nrUE_params()->cont_fo_comp == 2) // different from LO frequency error compensation, Doppler UL pre-compensation has to be negative
-      ul_freq_offset = -ul_freq_offset;
-    else if (get_nrUE_params()->cont_fo_comp == 3) // do not consider residual DL FO for UL pre-compensation at all
-      ul_freq_offset = 0;
+    // TDD guard symbols and leading padding can move the first transmitted sample.
+    const double phase = advance_ul_phase(&rxtxD->ul_fo, fp, writeTimestamp - proc->timestamp_tx);
     for (int i = 0; i < fp->nb_antennas_tx; i++)
-      nr_fo_compensation(UE->ul_Doppler_shift + ul_freq_offset,
-                         fp->samples_per_subframe,
-                         writeTimestamp,
-                         txp[i],
-                         txp[i],
-                         writeBlockSize);
+      nr_fo_compensation_phase(rxtxD->ul_fo.fo_Hz, fp->samples_per_subframe, phase, txp[i], txp[i], writeBlockSize);
   }
 
   int tmp = nrue_ru_write_reorder(UE, writeTimestamp, (void **)txp, writeBlockSize, fp->nb_antennas_tx, flags);
@@ -974,6 +979,8 @@ void *UE_thread(void *arg)
   int ntn_koffset = 0;
   int duration_rx_to_tx = get_nrUE_params()->ue_capability_rx2tx;
   int timing_advance = UE->timing_advance + UE->timing_advance_ntn;
+  nr_ue_ul_fo_t ul_fo = {0};
+  openair0_timestamp_t prev_tx_timestamp = 0;
   UE->N_TA_offset = determine_N_TA_offset(UE);
   NR_UE_MAC_INST_t *mac = get_mac_inst(UE->Mod_id);
 
@@ -1371,6 +1378,14 @@ void *UE_thread(void *arg)
     curMsgTx->proc = curMsg.proc;
     curMsgTx->writeBlockSize = writeBlockSize;
     curMsgTx->proc.timestamp_tx = writeTimestamp;
+    const int mode = get_nrUE_params()->cont_fo_comp;
+    if (mode) {
+      // Only the main thread sees slots in order. Advance with the previous offset before applying the new one.
+      ul_fo.phase = advance_ul_phase(&ul_fo, fp, writeTimestamp - prev_tx_timestamp);
+      ul_fo.fo_Hz = get_ul_freq_offset(UE, fp, mode);
+      prev_tx_timestamp = writeTimestamp;
+      curMsgTx->ul_fo = ul_fo;
+    }
     curMsgTx->UE = UE;
     curMsgTx->ul_actors = ul_actors;
     curMsgTx->absolute_deadline_us = absolute_deadline_us;
