@@ -377,11 +377,11 @@ static void RU_write(nr_rxtx_thread_data_t *rxtxD, c16_t **txp)
   }
 
   openair0_timestamp_t writeTimestamp = proc->timestamp_tx;
-  // if writeBlockSize gets longer that slot size, fill with dummy
+  // Fill the gap before the scheduled slot with silence instead of repeating its waveform.
   const int maxWriteBlockSize = get_samples_per_slot(proc->nr_slot_tx, fp);
   while (writeBlockSize > maxWriteBlockSize) {
     const int dummyBlockSize = min(writeBlockSize - maxWriteBlockSize, maxWriteBlockSize);
-    int tmp = nrue_ru_write_reorder(UE, writeTimestamp, (void **)txp, dummyBlockSize, fp->nb_antennas_tx, flags);
+    int tmp = nrue_ru_write_reorder(UE, writeTimestamp, NULL, dummyBlockSize, fp->nb_antennas_tx, flags);
     AssertFatal(tmp == dummyBlockSize, "write samples to reorder function failed %d", tmp);
 
     writeTimestamp += dummyBlockSize;
@@ -483,7 +483,9 @@ void processSlotTX(void *arg)
                                                 .frame = proc->frame_tx,
                                                 .slot = proc->nr_slot_tx,
                                                 .phy_data = &phy_data,
-                                                .empty_tx_slot = !UE->fd_ifdevice && rxtxD->writeBlockSize == 0};
+                                                .empty_tx_slot = !UE->fd_ifdevice && rxtxD->writeBlockSize == 0,
+                                                .has_tx_timestamp = !UE->fd_ifdevice,
+                                                .sib19_version = rxtxD->sib19_version};
 
         UE->if_inst->ul_indication(&ul_indication);
         stop_meas(&UE->ue_ul_indication_stats);
@@ -972,6 +974,7 @@ void *UE_thread(void *arg)
 
   bool ntn_targetcell = false;
   int ntn_koffset = 0;
+  uint32_t tx_sib19_version = 0;
   int duration_rx_to_tx = get_nrUE_params()->ue_capability_rx2tx;
   int timing_advance = UE->timing_advance + UE->timing_advance_ntn;
   UE->N_TA_offset = determine_N_TA_offset(UE);
@@ -1306,7 +1309,8 @@ void *UE_thread(void *arg)
     const uint64_t absolute_deadline_us = current_time.tv_sec * 1e6 + current_time.tv_nsec * 1e-3 + deadline_us;
 
     // but use current UE->timing_advance value to compute writeBlockSize
-    int writeBlockSize = get_samples_per_slot((slot_nr + duration_rx_to_tx) % nb_slot_frame, fp) - iq_shift_to_apply;
+    const int slot_samples = get_samples_per_slot(curMsg.proc.nr_slot_tx, fp);
+    int writeBlockSize = slot_samples - iq_shift_to_apply;
     int new_timing_advance = UE->timing_advance + UE->timing_advance_ntn;
     if (new_timing_advance != timing_advance) {
       writeBlockSize -= new_timing_advance - timing_advance;
@@ -1323,6 +1327,12 @@ void *UE_thread(void *arg)
       LOG_I(PHY, "writeBlockSize is %d, setting it to 0 and changing timing_advance to %d\n", writeBlockSize, timing_advance);
       writeBlockSize = 0;
     }
+
+    // A shortened write still starts at the old time. RU_write() puts any padding before the scheduled slot.
+    // Save the version before DL processing can deliver a new SIB19, even if the TX worker runs later.
+    const uint32_t slot_sib19_version = writeBlockSize < slot_samples ? tx_sib19_version : mac->sib19_version;
+    if (timing_advance == new_timing_advance)
+      tx_sib19_version = mac->sib19_version;
 
     if (curMsg.proc.nr_slot_rx == 0)
       nr_ue_rrc_timer_trigger(UE->Mod_id, curMsg.proc.hfn_rx, curMsg.proc.frame_rx, curMsg.proc.gNB_id);
@@ -1370,6 +1380,7 @@ void *UE_thread(void *arg)
     memset(curMsgTx, 0, sizeof(*curMsgTx));
     curMsgTx->proc = curMsg.proc;
     curMsgTx->writeBlockSize = writeBlockSize;
+    curMsgTx->sib19_version = slot_sib19_version;
     curMsgTx->proc.timestamp_tx = writeTimestamp;
     curMsgTx->UE = UE;
     curMsgTx->ul_actors = ul_actors;

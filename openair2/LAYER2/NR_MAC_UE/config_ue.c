@@ -2306,6 +2306,8 @@ void nr_rrc_mac_config_other_sib(module_id_t module_id, NR_SIB19_r17_t *sib19, i
     // update ntn_Config_r17 with received values
     UPDATE_IE(mac->sc_info.ntn_Config_r17, sib19->ntn_Config_r17, NR_NTN_Config_r17_t);
     configure_ntn_ta(&mac->phy_config.config_req.ntn_config, mac->sc_info.ntn_Config_r17, hfn, frame, false);
+    if (mac->phy_config.config_req.ntn_config.params_changed)
+      mac->sib19_version++;
     mac->if_module->phy_config_request(&mac->phy_config);
     mac->phy_config.config_req.ntn_config.params_changed = false;
   }

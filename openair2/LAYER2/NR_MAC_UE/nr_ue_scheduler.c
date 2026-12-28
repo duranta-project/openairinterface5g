@@ -2737,7 +2737,8 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
     ra_resource_selection(mac);
   }
 
-  if (mac->state == UE_PERFORMING_RA && ra->ra_state == nrRA_GENERATE_PREAMBLE && !ul_info->empty_tx_slot)
+  const bool stale_timing = ul_info->has_tx_timestamp && ul_info->sib19_version != mac->sib19_version;
+  if (mac->state == UE_PERFORMING_RA && ra->ra_state == nrRA_GENERATE_PREAMBLE && !ul_info->empty_tx_slot && !stale_timing)
     nr_ue_prach_scheduler(mac, frame_tx, slot_tx);
 
   bool BSRsent = false;
