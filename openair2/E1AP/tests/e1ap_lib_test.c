@@ -714,6 +714,13 @@ static void test_bearer_context_modification_request(void)
       .DRBnGRanList[0] = drb_to_setup_3,
   };
 
+  // PDU session to modify with a new NG UL UP Transport Layer Information only (e.g. on a Path Switch)
+  pdu_session_to_mod_t pdusession_mod_item_4 = {
+      .sessionId = 7,
+      .UP_TL_information = malloc_or_fail(sizeof(*pdusession_mod_item_4.UP_TL_information)),
+  };
+  *pdusession_mod_item_4.UP_TL_information = create_up_tl_info(0xabcdef);
+
   // Initialize the Bearer Context Modification Request
   e1ap_bearer_mod_req_t orig = {
       .gNB_cu_cp_ue_id = 0x1234,
@@ -723,16 +730,17 @@ static void test_bearer_context_modification_request(void)
       .bearerContextStatus = malloc_or_fail(sizeof(*orig.bearerContextStatus)),
       .inactivityTimer = malloc_or_fail(sizeof(*orig.inactivityTimer)),
       .numPDUSessions = 2,
-      .numPDUSessionsMod = 3,
+      .numPDUSessionsMod = 4,
       .numPDUSessionsRem = 2,
   };
   orig.pduSession = calloc_or_fail(2, sizeof(*orig.pduSession));
   orig.pduSession[0] = pdusession_setup_item;
   orig.pduSession[1] = pdusession_setup_item_2;
-  orig.pduSessionMod = calloc_or_fail(3, sizeof(*orig.pduSessionMod));
+  orig.pduSessionMod = calloc_or_fail(4, sizeof(*orig.pduSessionMod));
   orig.pduSessionMod[0] = pdusession_mod_item;
   orig.pduSessionMod[1] = pdusession_mod_item_2;
   orig.pduSessionMod[2] = pdusession_mod_item_3;
+  orig.pduSessionMod[3] = pdusession_mod_item_4;
   orig.pduSessionRem = calloc_or_fail(2, sizeof(*orig.pduSessionRem));
   orig.pduSessionRem[0] = pdu_session_to_remove;
   orig.pduSessionRem[1] = pdu_session_to_remove_2;

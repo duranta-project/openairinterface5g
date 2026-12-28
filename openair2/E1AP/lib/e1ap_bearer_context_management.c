@@ -1513,6 +1513,11 @@ static E1AP_PDU_Session_Resource_To_Modify_Item_t e1_encode_pdu_session_to_mod_i
 {
   E1AP_PDU_Session_Resource_To_Modify_Item_t out = {0};
   out.pDU_Session_ID = in->sessionId;
+  // NG UL UP Transport Layer Information (O)
+  if (in->UP_TL_information) {
+    asn1cCalloc(out.nG_UL_UP_TNL_Information, ul_tnl);
+    *ul_tnl = e1_encode_up_tnl_info(in->UP_TL_information);
+  }
   // DRB To Setup List (O)
   if (in->numDRB2Setup > 0) {
     asn1cCalloc(out.dRB_To_Setup_List_NG_RAN, drb2Setup_List);
@@ -1905,6 +1910,12 @@ static bool e1_decode_pdu_session_to_mod_item(const E1AP_PDU_Session_Resource_To
 {
   // PDU Session ID
   out->sessionId = in->pDU_Session_ID;
+  // NG UL UP Transport Layer Information (O)
+  if (in->nG_UL_UP_TNL_Information) {
+    _EQ_CHECK_INT(in->nG_UL_UP_TNL_Information->present, E1AP_UP_TNL_Information_PR_gTPTunnel);
+    out->UP_TL_information = calloc_or_fail(1, sizeof(*out->UP_TL_information));
+    CHECK_E1AP_DEC(e1_decode_up_tnl_info(in->nG_UL_UP_TNL_Information, out->UP_TL_information));
+  }
   // DRB To Setup List (O)
   if (in->dRB_To_Setup_List_NG_RAN)
     CHECK_E1AP_DEC(e1_decode_drb_to_setup_list(in->dRB_To_Setup_List_NG_RAN, &out->numDRB2Setup, out->DRBnGRanList));

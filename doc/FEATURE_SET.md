@@ -268,7 +268,7 @@ These modes of operation are supported:
     * NGAP Handover Cancel Acknowledge
     * NGAP Uplink RAN Status Transfer
     * NGAP Downlink RAN Status Transfer
-    * NGAP Path Switch Request/Acknowledge
+    * NGAP Path Switch Request/Acknowledge/Failure
   - NGAP NRPPa Transport Procedures:
     * Downlink UE Associated NRPPa Transport
     * Uplink UE Associated NRPPa Transport
