@@ -37,16 +37,84 @@ static int ssb_sort(const void *a, const void *b)
   return ((NR_UE_SSB *)b)->metric - ((NR_UE_SSB *)a)->metric;
 }
 
-bool nr_pbch_detection(const UE_nr_rxtx_proc_t *proc,
-                              const NR_DL_FRAME_PARMS *frame_parms,
-                              int Nid_cell,
-                              int pbch_initial_symbol,
-                              int ssb_start_subcarrier,
-                              int *half_frame_bit,
-                              int *ssb_index,
-                              int *symbol_offset,
-                              fapiPbch_t *result,
-                              const c16_t rxdataF[NR_N_SYMBOLS_SSB][frame_parms->nb_antennas_rx][frame_parms->ofdm_symbol_size])
+// During initial sync use one channel estimate per group of four tones, each containing one DM-RS.
+// Weight nearby pilots more heavily. Do not average across the SSS in the middle PBCH symbol.
+static void estimate_pbch_channel(int symbol, int nid, const uint32_t *gold, const c16_t *rx, c16_t *ch)
+{
+  c16_t pilot[3 * NR_PBCH_NUM_RB];
+  nr_pbch_dmrs_rx(symbol, gold, pilot, false);
+  const int groups = symbol == 1 ? 2 : 1;
+  const int count = 3 * (symbol == 1 ? 4 : NR_PBCH_NUM_RB);
+  const int shift = nid % 4;
+  for (int g = 0; g < groups; g++) {
+    const int start = g * (NR_PBCH_NUM_RB - 4) * NR_NB_SC_PER_RB;
+    c32_t ls[3 * NR_PBCH_NUM_RB];
+    for (int i = 0; i < count; i++)
+      ls[i] = c32x16maddShift(pilot[g * count + i], rx[start + 4 * i + shift], (c32_t){}, 6);
+
+    // The triangular weights fall to zero four pilot spacings away. Their sum is at most 64,
+    // so the weighted sum of the Q15 products shifted by six fits in a signed 32-bit component.
+    for (int i = 0; i < count; i++) {
+      c32_t sum = {};
+      int scale = 0;
+      for (int j = cmax(0, i - 4); j <= cmin(count - 1, i + 4); j++) {
+        const int weight = cmax(0, 16 - abs(4 * (j - i) + shift - 2));
+        sum.r += weight * ls[j].r;
+        sum.i += weight * ls[j].i;
+        scale += weight << 9;
+      }
+      const c16_t h = {saturate_int16((sum.r + (sum.r < 0 ? -scale / 2 : scale / 2)) / scale),
+                       saturate_int16((sum.i + (sum.i < 0 ? -scale / 2 : scale / 2)) / scale)};
+      for (int k = 0; k < 4; k++)
+        ch[start + 4 * i + k] = h;
+    }
+  }
+}
+
+// PSS and SSS are two symbols apart. Two possible phase increments differ by pi.
+// Only change the estimate when both odd PBCH symbols support the other increment.
+static int resolve_sss_offset(const NR_DL_FRAME_PARMS *fp,
+                              int nid,
+                              int start,
+                              const c16_t rx[][fp->ofdm_symbol_size],
+                              const c16_t h[2][fp->nb_antennas_rx][3 * NR_PBCH_NUM_RB],
+                              int offset)
+{
+  int16_t pss[LENGTH_PSS_NR];
+  generate_pss_nr(nid % NUMBER_PSS_SEQUENCE, pss);
+  c64_t cross[2] = {};
+  for (int a = 0; a < fp->nb_antennas_rx; a++) {
+    for (int i = 0; i < LENGTH_PSS_NR; i++) {
+      const int k = PSS_SSS_SUB_CARRIER_START + i;
+      for (int j = 0; j < 2; j++) {
+        const c64_t z = c64x16maddConjShift(rx[a][start + k], h[j][a][k / 4], (c64_t){}, 0);
+        cross[j].r += pss[i] * z.r;
+        cross[j].i += pss[i] * z.i;
+      }
+    }
+  }
+
+  const double symbol_time = (fp->ofdm_symbol_size + fp->nb_prefix_samples) / (fp->samples_per_subframe * 1000.0);
+  const double phase = 2 * M_PI * offset * symbol_time;
+  if ((!cross[0].r && !cross[0].i) || cross[1].r * cos(3 * phase) + cross[1].i * sin(3 * phase) >= 0)
+    return offset;
+  const double delta = atan2(cross[0].i, cross[0].r) - phase;
+  if (fabs(delta) <= M_PI / 2 || fabs(delta) >= 3 * M_PI / 2)
+    return offset;
+  return offset + lround(copysign(0.5 / symbol_time, delta));
+}
+
+static bool detect_pbch(int *sss_offset,
+                        const UE_nr_rxtx_proc_t *proc,
+                        const NR_DL_FRAME_PARMS *frame_parms,
+                        int Nid_cell,
+                        int pbch_initial_symbol,
+                        int ssb_start_subcarrier,
+                        int *half_frame_bit,
+                        int *ssb_index,
+                        int *symbol_offset,
+                        fapiPbch_t *result,
+                        const c16_t rxdataF[NR_N_SYMBOLS_SSB][frame_parms->nb_antennas_rx][frame_parms->ofdm_symbol_size])
 {
   const int N_L = (frame_parms->Lmax == 4) ? 4 : 8;
   const int N_hf = (frame_parms->Lmax == 4) ? 2 : 1;
@@ -78,11 +146,27 @@ bool nr_pbch_detection(const UE_nr_rxtx_proc_t *proc,
   for (NR_UE_SSB *ssb = best_ssb; ssb < best_ssb + N_L * N_hf; ssb++) {
     // computing channel estimation for selected best ssb
     int16_t pbch_e_rx[NR_POLAR_PBCH_E];
+    c16_t h[2][nb_ant][3 * NR_PBCH_NUM_RB];
 
     uint8_t log2_maxh = 0;
     for (int i = pbch_initial_symbol; i < pbch_initial_symbol + 3; i++) {
       __attribute__((aligned(32))) c16_t dl_ch_estimates[nb_ant][estimateSz];
+      if (sss_offset)
+        memset(dl_ch_estimates, 0, sizeof(dl_ch_estimates));
       for (int aarx = 0; aarx < nb_ant; aarx++) {
+        if (sss_offset) {
+          const uint32_t *gold = nr_gold_pbch(frame_parms->Lmax, Nid_cell, ssb->n_hf, ssb->i_ssb);
+          estimate_pbch_channel(i - pbch_initial_symbol,
+                                Nid_cell,
+                                gold,
+                                rxdataF[i][aarx] + ssb_start_subcarrier,
+                                dl_ch_estimates[aarx]);
+          if (i != pbch_initial_symbol + 1) {
+            for (int k = 0; k < 3 * NR_PBCH_NUM_RB; k++)
+              h[(i - pbch_initial_symbol) / 2][aarx][k] = dl_ch_estimates[aarx][4 * k];
+          }
+          continue;
+        }
         nr_pbch_channel_estimation(frame_parms,
                                    NULL,
                                    dl_ch_estimates[aarx],
@@ -124,6 +208,8 @@ bool nr_pbch_detection(const UE_nr_rxtx_proc_t *proc,
                           ssb_index,
                           symbol_offset,
                           result)) {
+      if (sss_offset)
+        *sss_offset = resolve_sss_offset(frame_parms, Nid_cell, ssb_start_subcarrier, rxdataF[0], h, *sss_offset);
       LOG_A(PHY, "Initial sync: pbch decoded sucessfully, ssb index %d\n", *ssb_index);
       return true;
     }
@@ -131,6 +217,30 @@ bool nr_pbch_detection(const UE_nr_rxtx_proc_t *proc,
 
   LOG_W(PHY, "Initial sync: pbch not decoded, ssb index %d\n", frame_parms->ssb_index);
   return false;
+}
+
+bool nr_pbch_detection(const UE_nr_rxtx_proc_t *proc,
+                       const NR_DL_FRAME_PARMS *frame_parms,
+                       int Nid_cell,
+                       int pbch_initial_symbol,
+                       int ssb_start_subcarrier,
+                       int *half_frame_bit,
+                       int *ssb_index,
+                       int *symbol_offset,
+                       fapiPbch_t *result,
+                       const c16_t rxdataF[NR_N_SYMBOLS_SSB][frame_parms->nb_antennas_rx][frame_parms->ofdm_symbol_size])
+{
+  return detect_pbch(NULL,
+                     proc,
+                     frame_parms,
+                     Nid_cell,
+                     pbch_initial_symbol,
+                     ssb_start_subcarrier,
+                     half_frame_bit,
+                     ssb_index,
+                     symbol_offset,
+                     result,
+                     rxdataF);
 }
 
 static void compensate_freq_offset(c16_t **x, const int nb_antennas_rx, const int x_len, const int offset, const int sampling_rate)
@@ -365,20 +475,21 @@ static void nr_scan_ssb(void *arg)
         sss_phase,
         ssbInfo->syncRes.rx_offset);
 #endif
-  ssbInfo->freqOffset += search_params.pss_res.freq_offset + search_params.sss_res.freq_offset;
 
   if (ssbInfo->syncRes.cell_detected) { // we got sss channel
-    ssbInfo->syncRes.cell_detected = nr_pbch_detection(ssbInfo->proc,
-                                                       ssbInfo->fp,
-                                                       ssbInfo->nidCell,
-                                                       1,
-                                                       ssbInfo->gscnInfo.ssbFirstSC,
-                                                       &ssbInfo->halfFrameBit,
-                                                       &ssbInfo->ssbIndex,
-                                                       &ssbInfo->symbolOffset,
-                                                       &ssbInfo->pbchResult,
-                                                       rxdataF); // start pbch detection at first symbol after pss
+    ssbInfo->syncRes.cell_detected = detect_pbch(ssbInfo->foFlag ? &search_params.sss_res.freq_offset : NULL,
+                                                 ssbInfo->proc,
+                                                 ssbInfo->fp,
+                                                 ssbInfo->nidCell,
+                                                 1,
+                                                 ssbInfo->gscnInfo.ssbFirstSC,
+                                                 &ssbInfo->halfFrameBit,
+                                                 &ssbInfo->ssbIndex,
+                                                 &ssbInfo->symbolOffset,
+                                                 &ssbInfo->pbchResult,
+                                                 rxdataF); // start pbch detection at first symbol after pss
     if (ssbInfo->syncRes.cell_detected) {
+      ssbInfo->freqOffset += search_params.pss_res.freq_offset + search_params.sss_res.freq_offset;
       uint32_t rsrp_avg = nr_ue_calculate_ssb_rsrp(ssbInfo->fp, rxdataF[2], ssbInfo->gscnInfo.ssbFirstSC);
       int rsrp_db_per_re = 10 * log10(rsrp_avg);
       ssbInfo->adjust_rxgain = TARGET_RX_POWER - rsrp_db_per_re;
