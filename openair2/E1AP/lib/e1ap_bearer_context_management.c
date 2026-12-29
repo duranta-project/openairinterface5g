@@ -1714,12 +1714,13 @@ E1AP_E1AP_PDU_t *encode_E1_bearer_context_mod_request(const e1ap_bearer_mod_req_
   }
 
   // Bearer Context Status Change (O)
-  if (in->bearerContextStatus && *in->bearerContextStatus == BEARER_SUSPEND) {
+  if (in->bearerContextStatus && (*in->bearerContextStatus == BEARER_SUSPEND || *in->bearerContextStatus == BEARER_RESUME)) {
     asn1cSequenceAdd(out->protocolIEs.list, E1AP_BearerContextModificationRequestIEs_t, ie6);
     ie6->id = E1AP_ProtocolIE_ID_id_BearerContextStatusChange;
     ie6->criticality = E1AP_Criticality_reject;
     ie6->value.present = E1AP_BearerContextModificationRequestIEs__value_PR_BearerContextStatusChange;
-    ie6->value.choice.BearerContextStatusChange = E1AP_BearerContextStatusChange_suspend;
+    ie6->value.choice.BearerContextStatusChange =
+        *in->bearerContextStatus == BEARER_SUSPEND ? E1AP_BearerContextStatusChange_suspend : E1AP_BearerContextStatusChange_resume;
   }
 
   // UE Inactivity Timer (O)
@@ -1983,6 +1984,9 @@ bool decode_E1_bearer_context_mod_request(const E1AP_E1AP_PDU_t *pdu, e1ap_beare
         if (ie->value.choice.BearerContextStatusChange == E1AP_BearerContextStatusChange_suspend) {
           out->bearerContextStatus = malloc_or_fail(sizeof(*out->bearerContextStatus));
           *out->bearerContextStatus = BEARER_SUSPEND;
+        } else if (ie->value.choice.BearerContextStatusChange == E1AP_BearerContextStatusChange_resume) {
+          out->bearerContextStatus = malloc_or_fail(sizeof(*out->bearerContextStatus));
+          *out->bearerContextStatus = BEARER_RESUME;
         }
         break;
 
