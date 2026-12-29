@@ -47,6 +47,23 @@ static void xnap_msg_free(XNAP_XnAP_PDU_t *pdu)
   ASN_STRUCT_FREE(asn_DEF_XNAP_XnAP_PDU, pdu);
 }
 
+/* TS 38.423 9.2.3.49: the first bit is not used, NEA1/NIA1 is the second bit */
+static void check_ho_req_security_capabilities(const XNAP_XnAP_PDU_t *pdu)
+{
+  const XNAP_HandoverRequest_t *ho_req = &pdu->choice.initiatingMessage->value.choice.HandoverRequest;
+  XNAP_HandoverRequest_IEs_t *ie = NULL;
+  for (int i = 0; i < ho_req->protocolIEs.list.count; i++)
+    if (ho_req->protocolIEs.list.array[i]->id == XNAP_ProtocolIE_ID_id_UEContextInfoHORequest)
+      ie = ho_req->protocolIEs.list.array[i];
+  AssertFatal(ie != NULL, "no UE Context Information in Handover Request\n");
+  const XNAP_UESecurityCapabilities_t *cap = &ie->value.choice.UEContextInfoHORequest.ueSecurityCapabilities;
+  // orig: NEA1+NEA2, NIA2, EEA1, EIA1+EIA3 in NGAP layout
+  AssertFatal(BIT_STRING_to_uint16(&cap->nr_EncyptionAlgorithms) == 0x6000, "wrong NR encryption algorithms\n");
+  AssertFatal(BIT_STRING_to_uint16(&cap->nr_IntegrityProtectionAlgorithms) == 0x2000, "wrong NR integrity algorithms\n");
+  AssertFatal(BIT_STRING_to_uint16(&cap->e_utra_EncyptionAlgorithms) == 0x4000, "wrong E-UTRA encryption algorithms\n");
+  AssertFatal(BIT_STRING_to_uint16(&cap->e_utra_IntegrityProtectionAlgorithms) == 0x5000, "wrong E-UTRA integrity algorithms\n");
+}
+
 /**
  * 1. Xn Setup Request
  */
@@ -327,9 +344,9 @@ static void test_xn_handover_request(void)
 
   /* ---------- UE Security Capabilities ---------- */
   xnap_security_capabilities_t security_cap = {.nRencryption_algorithms = 0xC000,
-                                               .nRintegrity_algorithms = 0xC000,
-                                               .eUTRAencryption_algorithms = 0xC000,
-                                               .eUTRAintegrity_algorithms = 0xC000};
+                                               .nRintegrity_algorithms = 0x4000,
+                                               .eUTRAencryption_algorithms = 0x8000,
+                                               .eUTRAintegrity_algorithms = 0xA000};
 
   /* ---------- AS Security Key ---------- */
   uint8_t as_key[32];
@@ -383,6 +400,7 @@ static void test_xn_handover_request(void)
   /* ---------- Encode ---------- */
   XNAP_XnAP_PDU_t *xnenc = encode_xnap_handover_request(&orig);
   XNAP_XnAP_PDU_t *xndec = xnap_encode_decode(xnenc);
+  check_ho_req_security_capabilities(xndec);
   xnap_msg_free(xnenc);
 
   /* ---------- Decode ---------- */
