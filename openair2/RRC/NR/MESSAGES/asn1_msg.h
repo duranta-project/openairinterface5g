@@ -52,7 +52,7 @@ typedef struct {
   int n_drb_rel;
   NR_SecurityConfig_t *security_config;
   NR_MeasConfig_t *meas_config;
-  byte_array_t dedicated_NAS_msg_list[MAX_DRBS_PER_UE];
+  byte_array_t dedicated_NAS_msg_list[NR_MAX_DEDICATED_NAS_MSG];
   int num_nas_msg;
   byte_array_t *cgc;
   bool fullConfig;

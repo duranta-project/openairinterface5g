@@ -28,6 +28,7 @@ configmodule_interface_t *uniqCfg = NULL;
 static void test_rrc_pdu_session(void)
 {
   const int pdu_session_id = 3;
+  const uint8_t nas[] = {0x7e, 0x00, 0x68};
   gNB_RRC_UE_t ue = {0};
   seq_arr_init(&ue.pduSessions, sizeof(rrc_pdu_session_param_t));
 
@@ -36,11 +37,14 @@ static void test_rrc_pdu_session(void)
   seq_arr_init(&p1.qos, sizeof(nr_rrc_qos_t));
   p1.pdusession_id = pdu_session_id;
   p1.n3_incoming.teid = 2002;
+  p1.nas_pdu = create_byte_array(sizeof(nas), nas);
   LOG_I(NR_RRC, "Adding first PDU Session with ID %d\n", p1.pdusession_id);
   rrc_pdu_session_param_t *s1 = add_pduSession(&ue.pduSessions, &p1); // add 1st PDU Session
   AssertFatal(s1 != NULL, "Could not add PDU Session\n");
   AssertFatal(s1->param.pdusession_id == p1.pdusession_id, "PDU Session ID mismatch in added PDU Session\n");
   AssertFatal(s1->param.n3_incoming.teid == p1.n3_incoming.teid, "teid mismatch in added PDU Session\n");
+  AssertFatal(s1->param.qos.data && !p1.qos.data, "QoS list not taken over by the added PDU Session\n");
+  AssertFatal(s1->param.nas_pdu.buf && !p1.nas_pdu.buf, "NAS PDU not taken over by the added PDU Session\n");
   LOG_A(NR_RRC, "First PDU Session added successfully\n");
 
   /* test find */
@@ -54,10 +58,22 @@ static void test_rrc_pdu_session(void)
   seq_arr_init(&input2.qos, sizeof(nr_rrc_qos_t));
   input2.pdusession_id = pdu_session_id;
   input2.n3_incoming.teid = 9999;
+  input2.nas_pdu = create_byte_array(sizeof(nas), nas);
   rrc_pdu_session_param_t *s2 = add_pduSession(&ue.pduSessions, &input2); // add 2nd PDU Session
   AssertFatal(s2 == NULL, "Duplicated PDU session was added!\n");
+  AssertFatal(input2.qos.data && input2.nas_pdu.buf, "Rejected PDU session lost its buffers\n");
   LOG_A(NR_RRC, "Duplicated PDU session test passed\n");
-  seq_arr_free(&input2.qos, NULL);
+
+  /* add both again as initial PDU sessions: the buffers of the second one are freed only once */
+  gNB_RRC_INST rrc = {0};
+  ue.n_initial_pdu = 2;
+  ue.initial_pdus = calloc_or_fail(ue.n_initial_pdu, sizeof(*ue.initial_pdus));
+  memcpy(&ue.initial_pdus[0], &p1, sizeof(p1));
+  memcpy(&ue.initial_pdus[1], &input2, sizeof(input2));
+  nr_rrc_add_bearers(&rrc, &ue, ue.n_initial_pdu, ue.initial_pdus);
+  AssertFatal(!ue.initial_pdus[1].qos.data && !ue.initial_pdus[1].nas_pdu.buf, "Rejected PDU session not freed\n");
+  free_initial_pdus(&ue);
+  AssertFatal(!ue.initial_pdus && ue.n_initial_pdu == 0, "Initial PDU sessions not reset\n");
 
   /* add DRB and fetch PDU Session */
   seq_arr_init(&ue.drbs, sizeof(drb_t));

@@ -473,6 +473,14 @@ static void send_ngap_initial_context_setup_resp_fail(instance_t instance,
   itti_send_msg_to_task(TASK_NGAP, instance, msg_p);
 }
 
+/** @brief Free the NAS PDUs of PDU sessions that are not set up: they must not be sent to the UE
+ * (TS 38.413 §8.2.1.2) */
+static void free_pdusession_items_nas(const pdusession_resource_item_t *items, int n)
+{
+  for (int i = 0; i < n; i++)
+    free_byte_array(items[i].nas_pdu);
+}
+
 //------------------------------------------------------------------------------
 int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t instance)
 //------------------------------------------------------------------------------
@@ -486,6 +494,8 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
     LOG_W(NR_RRC, "[gNB %ld] In NGAP_INITIAL_CONTEXT_SETUP_REQ: unknown UE from NGAP ids (%u)\n", instance, req->gNB_ue_ngap_id);
     ngap_cause_t cause = { .type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_UNKNOWN_LOCAL_UE_NGAP_ID};
     rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_FAIL(req->gNB_ue_ngap_id, cause);
+    free_pdusession_items_nas(req->pdusession, req->nb_of_pdusessions);
+    free_byte_array(req->nas_pdu);
     return (-1);
   }
   gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
@@ -506,10 +516,6 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
 
   UE->ue_identity_index = req->has_ue_identity_index ? (req->ue_identity_index & 0x3FF) : UINT16_MAX;
   UE->ue_specific_drx_rf = req->has_ue_specific_drx ? req->ue_specific_drx_rf : 0;
-
-  /* NAS PDU */
-  // this is malloced pointers, we pass it for later free()
-  UE->nas_pdu = req->nas_pdu;
 
   /* TS 38.413 8.3.1.2: store the UE Aggregate Maximum Bit Rate when received, even without PDU session to set up:
    * the AMF does not repeat it in a later PDU Session Resource Setup Request */
@@ -534,21 +540,27 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
       rrc_pdu_session_param_t *existing = find_pduSession(&UE->pduSessions, src->pdusession_id);
       if (existing != NULL && existing->status == PDU_SESSION_STATUS_ESTABLISHED) {
         LOG_W(NR_RRC, "UE %d: InitialContextSetup contains already active PDU session ID %d\n", UE->rrc_ue_id, src->pdusession_id);
+        free_byte_array(src->nas_pdu);
         continue;
       }
 
       /* This is a PDU session that is not yet active for this UE: add it to the list */
       DevAssert(ps_count < req->nb_of_pdusessions);
-      cp_pdusession_resource_item_to_pdusession(&psessions[ps_count++], src, UE->rrc_ue_id);
+      cp_pdusession_resource_item_to_pdusession(&psessions[ps_count], src, UE->rrc_ue_id);
+      psessions[ps_count++].nas_seq = UE->nas_seq++;
     }
 
-    UE->n_initial_pdu = 0;
+    free_initial_pdus(UE);
     if (ps_count > 0) {
       UE->initial_pdus = calloc_or_fail(ps_count, sizeof(*UE->initial_pdus));
       memcpy(UE->initial_pdus, psessions, ps_count * sizeof(*UE->initial_pdus));
       UE->n_initial_pdu = ps_count;
     }
   }
+
+  /* The NAS PDU waits in the queue until this procedure sends it, or a Downlink NAS Transport before that.
+   * In the NGAP message, it follows the ones of the PDU sessions */
+  rrc_gNB_enqueue_nas(UE, req->nas_pdu);
 
   /* security */
   set_UE_security_algos(rrc, UE, &req->security_capabilities);
@@ -714,7 +726,7 @@ int rrc_gNB_process_NGAP_DOWNLINK_NAS(MessageDef *msg_p, instance_t instance)
     UE->ambr.dl_br = req->ue_ambr.br_dl;
     UE->ambr.ul_br = req->ue_ambr.br_ul;
   }
-  UE->nas_pdu = req->nas_pdu;
+  rrc_gNB_enqueue_nas(UE, req->nas_pdu);
   rrc_forward_ue_nas_message(rrc, UE);
   return 0;
 }
@@ -791,7 +803,7 @@ void rrc_gNB_send_NGAP_PDUSESSION_SETUP_RESP(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE
 
 /**
  * @brief Fill PDU Session Resource Setup Response with a list of PDU Session Resources Failed to Setup
- *        and send ITTI message to TASK_NGAP
+ *        and send ITTI message to TASK_NGAP. Frees the NAS PDUs of the PDU sessions
  */
 static void send_ngap_pdu_session_setup_resp_fail(instance_t instance, ngap_pdusession_setup_req_t *msg, ngap_cause_t cause)
 {
@@ -804,6 +816,7 @@ static void send_ngap_pdu_session_setup_resp_fail(instance_t instance, ngap_pdus
     fill_pdu_session_resource_failed_to_setup_item(&resp->pdusessions_failed[i], msg->pdusession[i].pdusession_id, cause);
   }
   itti_send_msg_to_task(TASK_NGAP, instance, msg_resp);
+  free_pdusession_items_nas(msg->pdusession, msg->nb_pdusessions_tosetup);
 }
 
 void rrc_gNB_process_NGAP_PDUSESSION_SETUP_REQ(MessageDef *msg_p, instance_t instance)
@@ -819,11 +832,16 @@ void rrc_gNB_process_NGAP_PDUSESSION_SETUP_REQ(MessageDef *msg_p, instance_t ins
           msg->gNB_ue_ngap_id);
     ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_UNKNOWN_LOCAL_UE_NGAP_ID};
     send_ngap_pdu_session_setup_resp_fail(instance, msg, cause);
+    free_byte_array(msg->nas_pdu);
     return;
   }
 
   gNB_RRC_UE_t *UE = &ue_context_p->ue_context;
   LOG_I(NR_RRC, "UE %d: received PDU Session Resource Setup Request\n", UE->rrc_ue_id);
+
+  /* Passed to the UE even if the setup is rejected (TS 38.413 §8.2.1.2). In the NGAP message, it precedes
+   * the ones of the PDU sessions */
+  rrc_gNB_enqueue_nas(UE, msg->nas_pdu);
 
   // Reject PDU Session Resource setup if gNB_ue_ngap_id is not matching
   if (UE->rrc_ue_id != msg->gNB_ue_ngap_id) {
@@ -860,10 +878,6 @@ void rrc_gNB_process_NGAP_PDUSESSION_SETUP_REQ(MessageDef *msg_p, instance_t ins
 
   UE->amf_ue_ngap_id = msg->amf_ue_ngap_id;
 
-  pdusession_t to_setup[NR_MAX_NB_PDU_SESSIONS] = {0};
-  for (int i = 0; i < msg->nb_pdusessions_tosetup; ++i)
-    cp_pdusession_resource_item_to_pdusession(&to_setup[i], &msg->pdusession[i], UE->rrc_ue_id);
-
   /** Set AMBR if provided (optional) */
   if (msg->has_ue_ambr) {
     UE->ambr.dl_br = msg->ueAggMaxBitRate.br_dl;
@@ -877,6 +891,12 @@ void rrc_gNB_process_NGAP_PDUSESSION_SETUP_REQ(MessageDef *msg_p, instance_t ins
     send_ngap_pdu_session_setup_resp_fail(instance, msg, cause);
     rrc_forward_ue_nas_message(rrc, UE);
     return;
+  }
+
+  pdusession_t to_setup[NR_MAX_NB_PDU_SESSIONS] = {0};
+  for (int i = 0; i < msg->nb_pdusessions_tosetup; ++i) {
+    cp_pdusession_resource_item_to_pdusession(&to_setup[i], &msg->pdusession[i], UE->rrc_ue_id);
+    to_setup[i].nas_seq = UE->nas_seq++;
   }
   // Add to UE context lists
   nr_rrc_add_bearers(rrc, UE, msg->nb_pdusessions_tosetup, to_setup);
@@ -1139,6 +1159,7 @@ static void nr_rrc_update_pdusession(gNB_RRC_INST *rrc,
   pdusession_t *dst = &session->param;
   dst->pdusession_id = sessMod->pdusession_id;
   dst->nas_pdu = sessMod->nas_pdu;
+  dst->nas_seq = UE->nas_seq++;
   dst->nssai = sessMod->nssai;
   DevAssert(dst->qos.data);
 
@@ -1172,7 +1193,8 @@ static void nr_rrc_update_pdusession(gNB_RRC_INST *rrc,
 
 //------------------------------------------------------------------------------
 /** @brief Handle abnormal conditions in PDU Session Modify procedure.
- * Send a response with failed of PDU sessions only, for all PDU Sessions in the request */
+ * Send a response with failed of PDU sessions only, for all PDU Sessions in the request, and free their NAS PDUs:
+ * they must not be sent to the UE (TS 38.413 §8.2.3.2) */
 static int rrc_gNB_ngap_pdusession_mod_failure(int module_id, const ngap_pdusession_modify_req_t *req, const ngap_cause_t cause)
 {
   MessageDef *msg_p = itti_alloc_new_message (TASK_RRC_GNB, module_id, NGAP_PDUSESSION_MODIFY_RESP);
@@ -1188,6 +1210,8 @@ static int rrc_gNB_ngap_pdusession_mod_failure(int module_id, const ngap_pdusess
   for (int i = 0; i < req->nb_pdusessions_tomodify; i++)
     resp->pdusessions_failed[i].pdusession_id = req->pdusession[i].pdusession_id;
   itti_send_msg_to_task(TASK_NGAP, module_id, msg_p);
+  for (int i = 0; i < req->nb_pdusessions_tomodify; i++)
+    free_byte_array(req->pdusession[i].nas_pdu);
   return 0;
 }
 
@@ -1245,6 +1269,7 @@ int rrc_gNB_process_NGAP_PDUSESSION_MODIFY_REQ(const ngap_pdusession_modify_req_
       rrc_pdu_session_param_t *added = add_pduSession(&UE->pduSessions, &session);
       added->status = PDU_SESSION_STATUS_FAILED;
       added->cause = cause;
+      free_byte_array(sessMod->nas_pdu);
     } else {
       all_failed = false;
       session->status = PDU_SESSION_STATUS_TOMODIFY;
@@ -1905,6 +1930,7 @@ int rrc_gNB_process_NGAP_PDUSESSION_RELEASE_COMMAND(ngap_pdusession_release_comm
 
   if (!ue_context_p) {
     LOG_E(NR_RRC, "[gNB %d] UE context not found for gNB_ue_ngap_id %u \n", rrc->module_id, gNB_ue_ngap_id);
+    free_byte_array(cmd->nas_pdu);
     return -1;
   }
 
@@ -1913,6 +1939,10 @@ int rrc_gNB_process_NGAP_PDUSESSION_RELEASE_COMMAND(ngap_pdusession_release_comm
         cmd->amf_ue_ngap_id,
         gNB_ue_ngap_id,
         cmd->nb_pdusessions_torelease);
+
+  /* Passed to the UE even if there is nothing to release (TS 38.413 §8.2.2.2) */
+  rrc_gNB_enqueue_nas(UE, cmd->nas_pdu);
+
   e1ap_bearer_mod_req_t req = {0};
   if (cmd->nb_pdusessions_torelease > 0) {
     req.pduSessionRem = calloc_or_fail(cmd->nb_pdusessions_torelease, sizeof(*req.pduSessionRem));
@@ -1939,15 +1969,13 @@ int rrc_gNB_process_NGAP_PDUSESSION_RELEASE_COMMAND(ngap_pdusession_release_comm
   if (req.numPDUSessionsRem == 0) {
     LOG_E(NR_RRC, "Received NG PDU Session Release Command but no PDU Sessions to release\n");
     free_e1ap_context_mod_request(&req);
+    rrc_forward_ue_nas_message(rrc, UE);
     return -1;
   } else if (!ue_associated_to_cuup(UE)) {
     LOG_E(NR_RRC, "UE %d is not associated to CU-UP\n", UE->rrc_ue_id);
     // TODO handle, e.g., only trigger F1 release
+    rrc_forward_ue_nas_message(rrc, UE);
   } else {
-    /* If present, store NAS-PDU in the UE context for later inclusion in RRCReconfiguration */
-    if (cmd->nas_pdu.len > 0) {
-      UE->nas_pdu = copy_byte_array(cmd->nas_pdu);
-    }
     LOG_I(NR_RRC, "Send F1 Bearer Context Modification Request with PDU Session release \n");
     req.gNB_cu_cp_ue_id = UE->rrc_ue_id;
     req.gNB_cu_up_ue_id = UE->rrc_ue_id;

@@ -161,12 +161,30 @@ static bool eq_pdu_session_id(const void *vval, const void *vit)
   return elem->param.pdusession_id == id;
 }
 
+/** @brief Free the buffers owned by a pdusession_t */
+static void free_pdusession_data(pdusession_t *session)
+{
+  /* no QoS list if add_pduSession() took it over, or in a failed PDU Session Modify of an unknown session */
+  if (session->qos.data)
+    free_rrc_qos_list(&session->qos);
+  session->qos.data = NULL;
+  FREE_AND_ZERO_BYTE_ARRAY(session->nas_pdu);
+}
+
 /** @brief Free pdusession_t */
 void free_pdusession(void *ptr)
 {
   rrc_pdu_session_param_t *elem = ptr;
-  free_rrc_qos_list(&elem->param.qos);
-  free_byte_array(elem->param.nas_pdu);
+  free_pdusession_data(&elem->param);
+}
+
+void free_initial_pdus(gNB_RRC_UE_t *UE)
+{
+  for (int i = 0; i < UE->n_initial_pdu; i++)
+    free_pdusession_data(&UE->initial_pdus[i]);
+  free(UE->initial_pdus);
+  UE->initial_pdus = NULL;
+  UE->n_initial_pdu = 0;
 }
 
 /** @brief Retrieves PDU Session for the input ID
@@ -181,8 +199,9 @@ rrc_pdu_session_param_t *find_pduSession(seq_arr_t *seq, int id)
 }
 
 /** @brief Adds a new PDU Session to the list
- *  @return pointer to the new PDU Session */
-rrc_pdu_session_param_t *add_pduSession(seq_arr_t *sessions_ptr, const pdusession_t *in)
+ *  @param in on success, the list takes over its NAS PDU and QoS list
+ *  @return pointer to the new PDU Session, NULL on failure */
+rrc_pdu_session_param_t *add_pduSession(seq_arr_t *sessions_ptr, pdusession_t *in)
 {
   DevAssert(sessions_ptr);
   DevAssert(in);
@@ -200,6 +219,8 @@ rrc_pdu_session_param_t *add_pduSession(seq_arr_t *sessions_ptr, const pdusessio
 
   rrc_pdu_session_param_t new = {.param = *in, .status = PDU_SESSION_STATUS_NEW, .xid = -1};
   seq_arr_push_back(sessions_ptr, &new, sizeof(rrc_pdu_session_param_t));
+  in->nas_pdu.buf = NULL;
+  in->qos.data = NULL;
   rrc_pdu_session_param_t *added = find_pduSession(sessions_ptr, in->pdusession_id);
   DevAssert(added);
   LOG_I(NR_RRC, "Added PDU Session %d, (total nb of sessions = %ld)\n", in->pdusession_id, seq_arr_size(sessions_ptr));
@@ -647,7 +668,8 @@ bool nr_rrc_assign_drb_to_qos_flow(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const pd
   return is_new_drb;
 }
 
-/** @brief Add PDU Sessions and DRBs to UE context list. For each QoS flow in the setup list, adds a DRB */
+/** @brief Add PDU Sessions and DRBs to UE context list. For each QoS flow in the setup list, adds a DRB
+ *  @param sessions their NAS PDUs and QoS lists are taken over, or freed if the PDU Session is not added */
 void nr_rrc_add_bearers(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, int n, pdusession_t *sessions)
 {
   for (int i = 0; i < n; i++) {
@@ -657,6 +679,7 @@ void nr_rrc_add_bearers(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, int n, pdusession_t
     rrc_pdu_session_param_t *pduSession = add_pduSession(&UE->pduSessions, &sessions[i]);
     if (!pduSession) {
       LOG_E(NR_RRC, "Could not add PDU Session %d for UE %d\n", sessions[i].pdusession_id, UE->rrc_ue_id);
+      free_pdusession_data(&sessions[i]);
       continue;
     }
     pdusession_t *session = &pduSession->param;

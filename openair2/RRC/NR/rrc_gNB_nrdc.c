@@ -1187,7 +1187,6 @@ void nrdc_rrc_CU_process_ue_context_modification_response(gNB_RRC_UE_t *ue, gNB_
     return nrdc_scg_failure_context_modification_response(ue, rrc, resp);
 
   DevAssert(nrdc->state == DEACTIVATE_NRDC_WAIT_FOR_F1_CONTEXT_MODIFICATION_RESPONSE);
-  DevAssert(ue->nas_pdu.buf && ue->nas_pdu.len);
 
   /* only works for deactivation, where we need du_to_cu_rrc_info, but no drbs and no srbs to setup */
   if (resp->drbs_len || resp->srbs_len || resp->du_to_cu_rrc_info == NULL
@@ -1201,60 +1200,17 @@ void nrdc_rrc_CU_process_ue_context_modification_response(gNB_RRC_UE_t *ue, gNB_
   nrdc->xid = xid;
   ue->xids[xid] = RRC_F1_NRDC_IN_PROGRESS;
 
-  NR_DL_DCCH_Message_t dl_dcch_msg = {
-    .message = {
-      .present = NR_DL_DCCH_MessageType_PR_c1,
-      .choice = { .c1 = &(struct NR_DL_DCCH_MessageType__c1) {
-          .present = NR_DL_DCCH_MessageType__c1_PR_rrcReconfiguration,
-          .choice = {
-            .rrcReconfiguration = &(struct NR_RRCReconfiguration) {
-              .rrc_TransactionIdentifier = xid,
-              .criticalExtensions = {
-                .present = NR_RRCReconfiguration__criticalExtensions_PR_rrcReconfiguration,
-                .choice = {
-                  .rrcReconfiguration = &(struct NR_RRCReconfiguration_IEs) {
-                    .nonCriticalExtension = &(struct NR_RRCReconfiguration_v1530_IEs) {
-                      .dedicatedNAS_MessageList = &(struct NR_RRCReconfiguration_v1530_IEs__dedicatedNAS_MessageList) {
-                        .list = {
-                          .array = (NR_DedicatedNAS_Message_t *[]) {
-                            &(NR_DedicatedNAS_Message_t) {
-                              .buf = ue->nas_pdu.buf,
-                              .size = ue->nas_pdu.len
-                            }
-                          },
-                          .count = 1
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  };
-
-  /* encode and send */
-  unsigned char *buf = NULL;
-
-  int len = uper_encode_to_new_buffer(&asn_DEF_NR_DL_DCCH_Message, NULL, &dl_dcch_msg, (void **)&buf);
-  if (len <= 0) {
-    AssertFatal(len > 0, "Failed to encode DL-DCCH message\n");
-    LOG_E(NR_RRC, "NR-DC Failed to encode DL-DCCH message\n");
-    return;
-  }
-
-  /* free the nas_pdu */
-  free(ue->nas_pdu.buf);
-  ue->nas_pdu.buf = NULL;
-  ue->nas_pdu.len = 0;
+  /* The NAS-PDU IE is optional in PDU Session Resource Release Command (TS 38.413 §8.2.2). Send the
+   * RRCReconfiguration in any case: the release continues on RRCReconfigurationComplete. */
+  nr_rrc_reconfig_param_t params = {.transaction_id = xid};
+  rrc_gNB_add_nas_to_reconfig(ue, &params);
+  byte_array_t msg = rrc_gNB_encode_RRCReconfiguration(ue, params);
+  free_RRCReconfiguration_params(params);
+  AssertFatal(msg.len > 0, "Failed to encode DL-DCCH message\n");
 
   const uint32_t msg_id = NR_DL_DCCH_MessageType__c1_PR_rrcReconfiguration;
-  nr_rrc_transfer_protected_rrc_message(rrc, ue, DL_SCH_LCID_DCCH, msg_id, buf, len);
-
-  free(buf);
+  nr_rrc_transfer_protected_rrc_message(rrc, ue, DL_SCH_LCID_DCCH, msg_id, msg.buf, msg.len);
+  free_byte_array(msg);
 
   nrdc->state = DEACTIVATE_NRDC_WAIT_FOR_PDU_SESSION_RELEASE_RECONFIGURATION_COMPLETE;
   nrdc->drb_id = -1;

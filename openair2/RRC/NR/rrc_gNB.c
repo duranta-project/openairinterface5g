@@ -841,8 +841,6 @@ void free_RRCReconfiguration_params(nr_rrc_reconfig_param_t params)
   ASN_STRUCT_FREE(asn_DEF_NR_SRB_ToAddModList, params.srb_config_list);
   ASN_STRUCT_FREE(asn_DEF_NR_SecurityConfig, params.security_config);
   free(params.drb_rel);
-  for (int i = 0; i < params.num_nas_msg; i++)
-    FREE_AND_ZERO_BYTE_ARRAY(params.dedicated_NAS_msg_list[i]);
 }
 
 NR_MeasConfig_t *nr_rrc_get_measconfig(const gNB_RRC_INST *rrc, uint64_t nr_cellid, gNB_RRC_UE_t *ue)
@@ -931,6 +929,79 @@ NR_MeasConfig_t *nr_rrc_get_measconfig(const gNB_RRC_INST *rrc, uint64_t nr_cell
   return NULL;
 }
 
+/** @brief Queue a downlink NAS PDU, if there is one. Takes ownership of nas.buf */
+void rrc_gNB_enqueue_nas(gNB_RRC_UE_t *UE, byte_array_t nas)
+{
+  if (nas.len == 0) // the NAS-PDU IE is optional in some NGAP messages
+    return;
+  rrc_nas_entry_t *e = calloc_or_fail(1, sizeof(*e));
+  e->nas = nas;
+  e->seq = UE->nas_seq++;
+  STAILQ_INSERT_TAIL(&UE->nas_queue, e, next);
+}
+
+/** @brief Remove the oldest NAS PDU of a non-empty queue. The caller owns the returned buffer */
+byte_array_t rrc_gNB_dequeue_nas(gNB_RRC_UE_t *UE)
+{
+  rrc_nas_entry_t *e = STAILQ_FIRST(&UE->nas_queue);
+  DevAssert(e != NULL);
+  STAILQ_REMOVE_HEAD(&UE->nas_queue, next);
+  byte_array_t nas = e->nas;
+  free(e);
+  return nas;
+}
+
+/** @brief Queue the NAS PDUs of the PDU sessions in the order of reception (TS 38.300 §7.6), but after the
+ * PDUs already sent */
+static void rrc_gNB_queue_session_nas(gNB_RRC_UE_t *UE)
+{
+  FOR_EACH_SEQ_ARR (rrc_pdu_session_param_t *, session, &UE->pduSessions) {
+    if (session->param.nas_pdu.len == 0)
+      continue;
+    rrc_nas_entry_t *e = calloc_or_fail(1, sizeof(*e));
+    e->nas = session->param.nas_pdu;
+    e->seq = session->param.nas_seq;
+    session->param.nas_pdu = (byte_array_t){0};
+
+    rrc_nas_entry_t *prev = NULL;
+    rrc_nas_entry_t *it;
+    int pos = 0;
+    STAILQ_FOREACH (it, &UE->nas_queue, next) {
+      if (pos++ >= UE->n_nas_sent && it->seq > e->seq)
+        break;
+      prev = it;
+    }
+    if (prev)
+      STAILQ_INSERT_AFTER(&UE->nas_queue, prev, e, next);
+    else
+      STAILQ_INSERT_HEAD(&UE->nas_queue, e, next);
+  }
+}
+
+/** @brief Add the NAS PDUs of the UE to an RRCReconfiguration. They stay queued until the UE completes it.
+ * If another RRCReconfiguration with NAS PDUs is outstanding, they wait for its completion instead.
+ * Not for reconfiguration with sync: dedicatedNAS-MessageList is absent there (TS 38.331 §6.2.2, condition nonHO) */
+void rrc_gNB_add_nas_to_reconfig(gNB_RRC_UE_t *UE, nr_rrc_reconfig_param_t *params)
+{
+  rrc_gNB_queue_session_nas(UE);
+  if (UE->n_nas_sent > 0)
+    return;
+
+  const rrc_nas_entry_t *e;
+  STAILQ_FOREACH (e, &UE->nas_queue, next) {
+    if (params->num_nas_msg == NR_MAX_DEDICATED_NAS_MSG) // the others wait for the RRCReconfigurationComplete
+      break;
+    params->dedicated_NAS_msg_list[params->num_nas_msg++] = e->nas;
+  }
+}
+
+/** @brief The UE has the NAS PDUs of the outstanding RRCReconfiguration, if any: free them */
+static void rrc_gNB_free_sent_nas(gNB_RRC_UE_t *UE)
+{
+  for (; UE->n_nas_sent > 0; UE->n_nas_sent--)
+    free_byte_array(rrc_gNB_dequeue_nas(UE));
+}
+
 /** @brief Prepare the instance of RRCReconfigurationParams to be pass to RRC encoding */
 nr_rrc_reconfig_param_t get_RRCReconfiguration_params(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, uint8_t srb_reest_bitmap, bool drb_reestablish)
 {
@@ -950,13 +1021,6 @@ nr_rrc_reconfig_param_t get_RRCReconfiguration_params(gNB_RRC_INST *rrc, gNB_RRC
 
   FOR_EACH_SEQ_ARR(rrc_pdu_session_param_t *, item, &UE->pduSessions) {
     pdusession_t *session = &item->param;
-    // Collect NAS PDUs
-    if (session->nas_pdu.len > 0) {
-      params.dedicated_NAS_msg_list[params.num_nas_msg++] = session->nas_pdu;
-      session->nas_pdu.buf = NULL;
-      session->nas_pdu.len = 0;
-      LOG_D(NR_RRC, "Transfer NAS info with size %ld to RRCReconfiguration params\n", session->nas_pdu.len);
-    }
     // Collect DRBs to release for PDU sessions marked for release
     if (item->status == PDU_SESSION_STATUS_TORELEASE || item->status == PDU_SESSION_STATUS_NOTIFYONRELEASE) {
       if (!params.drb_rel)
@@ -978,16 +1042,10 @@ nr_rrc_reconfig_param_t get_RRCReconfiguration_params(gNB_RRC_INST *rrc, gNB_RRC
     }
   }
 
-  if (UE->nas_pdu.len > 0) {
-    params.dedicated_NAS_msg_list[params.num_nas_msg++] = UE->nas_pdu;
-    UE->nas_pdu.buf = NULL;
-    UE->nas_pdu.len = 0;
-    LOG_D(NR_RRC, "Transfer NAS info with size %ld to RRCReconfiguration params\n", UE->nas_pdu.len);
-  }
-
   return params;
 }
 
+/** @brief Encode an RRCReconfiguration. On success, its NAS PDUs count as sent: the UE has to complete it */
 byte_array_t rrc_gNB_encode_RRCReconfiguration(gNB_RRC_UE_t *UE, nr_rrc_reconfig_param_t params)
 {
   byte_array_t msg = do_RRCReconfiguration(&params);
@@ -996,6 +1054,10 @@ byte_array_t rrc_gNB_encode_RRCReconfiguration(gNB_RRC_UE_t *UE, nr_rrc_reconfig
     return msg;
   }
   LOG_DUMPMSG(NR_RRC, DEBUG_RRC, msg.buf, msg.len, "[MSG] RRC Reconfiguration\n");
+  if (params.num_nas_msg > 0) {
+    UE->nas_xid = params.transaction_id;
+    UE->n_nas_sent = params.num_nas_msg;
+  }
   return msg;
 }
 
@@ -1073,6 +1135,7 @@ static void rrc_gNB_generate_dedicatedRRCReconfiguration(gNB_RRC_INST *rrc, gNB_
   uint8_t srb_reest_bitmap = is_reestablishment ? (1 << SRB2) : 0;
   bool drb_reestablish = is_reestablishment;
   nr_rrc_reconfig_param_t params = get_RRCReconfiguration_params(rrc, ue_p, srb_reest_bitmap, drb_reestablish);
+  rrc_gNB_add_nas_to_reconfig(ue_p, &params);
 
   ue_p->xids[params.transaction_id] = rrc_gNB_action_from_pdusession_status(ue_p, &params, is_reestablishment);
 
@@ -1774,6 +1837,10 @@ static void rrc_handle_RRCReestablishmentRequest(gNB_RRC_INST *rrc,
       UE->xids[xid] = RRC_ACTION_NONE;
     }
   }
+  /* The UE might not have received the NAS PDUs of the outstanding RRCReconfiguration: repeat them in the
+   * first RRCReconfiguration after reestablishment, which also resumes SRB2 */
+  UE->n_nas_sent = 0;
+  UE->srb2_suspended = true;
   rrc_gNB_generate_RRCReestablishment(ue_context_p, old_rnti, current_cell);
   return;
 
@@ -2060,26 +2127,23 @@ static void handle_rrcReestablishmentComplete(gNB_RRC_INST *rrc,
   UE->ue_reestablishment_counter++;
 }
 
-/**
- * @brief Forward stored NAS PDU to UE (3GPP TS 38.413)
- *        - 8.2.1.2: If the NAS-PDU IE is included in the PDU SESSION RESOURCE SETUP REQUEST message,
- *        the NG-RAN node shall pass it to the UE.
- *        - 8.3.1.2: If the NAS-PDU IE is included in the INITIAL CONTEXT SETUP REQUEST message,
- *        the NG-RAN node shall pass it transparently towards the UE.
- *        - 8.6.2: The NAS-PDU IE contains an AMF–UE message that is transferred without interpretation in the NG-RAN node.
- */
-void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
+static bool rrc_gNB_is_security_mode_pending(const gNB_RRC_UE_t *UE)
 {
-  if (UE->nas_pdu.buf == NULL || UE->nas_pdu.len == 0)
-    return; // no problem: the UE will re-request a NAS PDU
+  for (int i = 0; i < NR_RRC_TRANSACTION_IDENTIFIER_NUMBER; ++i) {
+    if (UE->xids[i] == RRC_SECURITY_MODE_COMMAND)
+      return true;
+  }
+  return false;
+}
 
-  LOG_UE_DL_EVENT(UE, "Send DL Information Transfer [%ld bytes]\n", UE->nas_pdu.len);
+/** @brief Send a NAS PDU in DLInformationTransfer (TS 38.331 §5.7.1). Takes ownership of nas.buf */
+static void rrc_gNB_send_dl_information_transfer(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, byte_array_t nas)
+{
+  LOG_UE_DL_EVENT(UE, "Send DL Information Transfer [%ld bytes]\n", nas.len);
 
   unsigned int xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
-  byte_array_t msg = do_NR_DLInformationTransfer(xid, UE->nas_pdu.len, UE->nas_pdu.buf);
   /* do_NR_DLInformationTransfer() takes ownership of the NAS buffer */
-  UE->nas_pdu.buf = NULL;
-  UE->nas_pdu.len = 0;
+  byte_array_t msg = do_NR_DLInformationTransfer(xid, nas.len, nas.buf);
   if (msg.buf == NULL || msg.len <= 0) {
     LOG_E(NR_RRC, "UE %d: failed to encode DLInformationTransfer\n", UE->rrc_ue_id);
     return;
@@ -2089,6 +2153,34 @@ void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
   const uint32_t msg_id = NR_DL_DCCH_MessageType__c1_PR_dlInformationTransfer;
   nr_rrc_transfer_protected_rrc_message(rrc, UE, srb_id, msg_id, msg.buf, msg.len);
   free_byte_array(msg);
+}
+
+/**
+ * @brief Forward the queued NAS PDUs to the UE in order (3GPP TS 38.413)
+ *        - 8.2.1.2: If the NAS-PDU IE is included in the PDU SESSION RESOURCE SETUP REQUEST message,
+ *        the NG-RAN node shall pass it to the UE.
+ *        - 8.3.1.2: If the NAS-PDU IE is included in the INITIAL CONTEXT SETUP REQUEST message,
+ *        the NG-RAN node shall pass it transparently towards the UE.
+ *        - 8.6.2: The NAS-PDU IE contains an AMF–UE message that is transferred without interpretation in the NG-RAN node.
+ */
+void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
+{
+  /* The UE deciphers all messages after SecurityModeCommand (TS 38.331 §5.3.4.3, TS 33.501 §6.7.4),
+   * but the gNB PDCP starts ciphering only at SecurityModeComplete */
+  if (rrc_gNB_is_security_mode_pending(UE))
+    return;
+
+  /* No DLInformationTransfer while SRB2 is suspended (TS 38.331 §6.2.2) */
+  if (UE->srb2_suspended)
+    return;
+
+  /* The first n_nas_sent PDUs are in the outstanding RRCReconfiguration: do not send them again. The others
+   * wait, because RRCReconfiguration (SRB1) and DLInformationTransfer (SRB2) might be delivered in different order */
+  if (UE->n_nas_sent > 0)
+    return;
+
+  while (!STAILQ_EMPTY(&UE->nas_queue))
+    rrc_gNB_send_dl_information_transfer(rrc, UE, rrc_gNB_dequeue_nas(UE));
 }
 
 static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, const NR_UECapabilityInformation_t *ue_cap_info)
@@ -2222,7 +2314,6 @@ static void handle_ueCapabilityInformation(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, 
     trigger_bearer_setup(rrc, UE, UE->ambr.dl_br);
   } else {
     rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
-    rrc_forward_ue_nas_message(rrc, UE);
   }
 
   return;
@@ -2305,6 +2396,12 @@ static void handle_rrcReconfigurationComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *U
   uint8_t xid = reconfig_complete->rrc_TransactionIdentifier;
   UE->ue_reconfiguration_counter++;
   UE->ongoing_reconfiguration = false;
+  /* A handover command follows the outstanding NAS PDUs on SRB1: its completion confirms them, even if their
+   * own RRCReconfigurationComplete was lost */
+  if (UE->nas_xid == xid || UE->ho_context != NULL)
+    rrc_gNB_free_sent_nas(UE);
+  /* The first RRCReconfiguration after reestablishment resumes SRB2 (TS 38.331 §5.3.5.3) */
+  UE->srb2_suspended = false;
 
   bool start_nrdc = false;
 
@@ -2321,9 +2418,7 @@ static void handle_rrcReconfigurationComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *U
       if (UE->n_initial_pdu > 0) {
         /* PDU sessions through initial UE context setup */
         rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_RESP(rrc, UE);
-        UE->n_initial_pdu = 0;
-        free(UE->initial_pdus);
-        UE->initial_pdus = NULL;
+        free_initial_pdus(UE);
       } else if (seq_arr_size(&UE->pduSessions) > 0)
         rrc_gNB_send_NGAP_PDUSESSION_SETUP_RESP(rrc, UE);
       else
@@ -2380,6 +2475,10 @@ static void handle_rrcReconfigurationComplete(gNB_RRC_INST *rrc, gNB_RRC_UE_t *U
   rrc->mac_rrc.ue_context_modification_request(ue_data.du_assoc_id, &req);
   /* nothing to be freed */
 
+  /* Send the waiting NAS PDUs only now: after reestablishment, the request above makes the DU re-establish
+   * RLC for SRB2, which discards everything sent before */
+  rrc_forward_ue_nas_message(rrc, UE);
+
   if (start_nrdc)
     rrc_gnb_nrdc_start(rrc, UE);
 }
@@ -2403,6 +2502,26 @@ static void rrc_gNB_generate_UECapabilityEnquiry(gNB_RRC_INST *rrc, gNB_RRC_UE_t
 
   const uint32_t msg_id = NR_DL_DCCH_MessageType__c1_PR_ueCapabilityEnquiry;
   nr_rrc_transfer_protected_rrc_message(rrc, ue, DL_SCH_LCID_DCCH, msg_id, buffer, size);
+}
+
+/** @brief The UE rejected the SecurityModeCommand: the Initial Context Setup fails (TS 38.413 §8.3.1.3) */
+static void handle_securityModeFailure(gNB_RRC_UE_t *UE, const NR_SecurityModeFailure_t *failure)
+{
+  const long xid = failure->rrc_TransactionIdentifier;
+  if (UE->xids[xid] != RRC_SECURITY_MODE_COMMAND) {
+    LOG_E(NR_RRC, "UE %d: SecurityModeFailure with xid %ld without SecurityModeCommand, ignoring\n", UE->rrc_ue_id, xid);
+    return;
+  }
+  UE->xids[xid] = RRC_ACTION_NONE;
+  LOG_E(NR_RRC, "UE %d: received SecurityModeFailure, send Initial Context Setup Failure\n", UE->rrc_ue_id);
+
+  /* The AMF may consider the NAS PDUs of the request as not delivered: do not send them later */
+  free_initial_pdus(UE);
+  while (!STAILQ_EMPTY(&UE->nas_queue))
+    free_byte_array(rrc_gNB_dequeue_nas(UE));
+
+  ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_FAILURE_IN_RADIO_INTERFACE_PROCEDURE};
+  rrc_gNB_send_NGAP_INITIAL_CONTEXT_SETUP_FAIL(UE->rrc_ue_id, cause);
 }
 
 static int rrc_gNB_decode_dcch(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *msg)
@@ -2488,6 +2607,11 @@ static int rrc_gNB_decode_dcch(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *m
         if (UE->ue_cap_buffer.len == 0) {
           rrc_gNB_generate_UECapabilityEnquiry(rrc, UE);
           /* else blocks are executed after receiving UE capability info */
+          /* The NAS PDU of Initial Context Setup does not depend on the capabilities (TS 38.413 §8.3.1.2). With PDU
+           * sessions, it is sent in the RRCReconfiguration, otherwise now. The UE answers the enquiry first
+           * (TS 38.331 §5.1.2): the Initial Context Setup Response still precedes its NAS answer */
+          if (UE->n_initial_pdu == 0)
+            rrc_forward_ue_nas_message(rrc, UE);
         } else if (UE->n_initial_pdu > 0) {
           /* there were PDU sessions with the NG UE Context setup, but we had
            * to set up security, so trigger PDU sessions now. The UE NAS
@@ -2513,8 +2637,7 @@ static int rrc_gNB_decode_dcch(gNB_RRC_INST *rrc, const f1ap_ul_rrc_message_t *m
       }
 
       case NR_UL_DCCH_MessageType__c1_PR_securityModeFailure:
-        LOG_E(NR_RRC, "UE %d: received securityModeFailure\n", ue_context_p->ue_context.rrc_ue_id);
-        LOG_W(NR_RRC, "Cannot continue as no AS security is activated (implementation missing)\n");
+        handle_securityModeFailure(UE, ul_dcch_msg->message.choice.c1->choice.securityModeFailure);
         break;
 
       case NR_UL_DCCH_MessageType__c1_PR_ueCapabilityInformation:
@@ -2979,10 +3102,13 @@ static void rrc_delete_ue_data(gNB_RRC_UE_t *UE)
   free(UE->redcap_cap);
   UE->redcap_cap = NULL;
   seq_arr_free(&UE->pduSessions, free_pdusession);
+  free_initial_pdus(UE);
   seq_arr_free(&UE->drbs, free_drb);
   seq_arr_free(&UE->serving_cells, NULL);
   if (UE->nrdc)
     rrc_gnb_free_nrdc(UE);
+  while (!STAILQ_EMPTY(&UE->nas_queue))
+    free_byte_array(rrc_gNB_dequeue_nas(UE));
 }
 
 void rrc_remove_ue(gNB_RRC_INST *rrc, rrc_gNB_ue_context_t *ue_context_p)
@@ -4312,6 +4438,11 @@ void rrc_gNB_generate_SecurityModeCommand(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue_p)
 */
 void rrc_gNB_generate_RRCRelease(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
 {
+  /* Last chance to send the waiting NAS PDUs. RRCRelease follows the ones in an outstanding
+   * RRCReconfiguration on SRB1: do not wait for its completion */
+  rrc_gNB_free_sent_nas(UE);
+  rrc_forward_ue_nas_message(rrc, UE);
+
   uint8_t buffer[NR_RRC_BUF_SIZE] = {0};
   int size = do_NR_RRCRelease(buffer, NR_RRC_BUF_SIZE, rrc_gNB_get_next_transaction_identifier(rrc->module_id));
 

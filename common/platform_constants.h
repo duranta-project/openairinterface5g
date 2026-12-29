@@ -60,6 +60,9 @@
 /** Maximum number of Paging Occasions per Paging Frame (TS 38.331 PCCH-Config) */
 #define NR_PCCH_MAX_PO 4
 
+/** Maximum number of NAS PDUs in dedicatedNAS-MessageList of RRCReconfiguration (maxDRB in TS 38.331 §6.4) */
+#define NR_MAX_DEDICATED_NAS_MSG 29
+
 #define NR_PHYS_CELL_ID_MAX 1007 /* Maximum Physical Cell ID (0..1007) */
 
 #define NB_RB_MBMS_MAX (29 * 16) /* 29 = LTE_maxSessionPerPMCH + 16 = LTE_maxServiceCount from LTE_asn_constant.h */

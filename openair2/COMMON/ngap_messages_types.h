@@ -914,6 +914,9 @@ typedef struct ngap_pdusession_setup_req_s {
   // Fixme: illogical, nssai is part of each pdu session
   nssai_t allowed_nssai[8];
 
+  /* NAS PDU (optional) */
+  byte_array_t nas_pdu;
+
   /* Number of pdusession to be setup in the list */
   uint16_t nb_pdusessions_tosetup;
 
