@@ -101,6 +101,38 @@ static void pss_ch_est_nr(int nb_antennas_rx,
   }
 }
 
+// Average the PSS channel over the central tone and up to three neighbours on either side.
+// Use a common scale so that a weak antenna does not get the same weight as a strong one.
+static void combine_sss(int nb_antennas_rx,
+                        int nid2,
+                        const c16_t pss_ext[nb_antennas_rx][LENGTH_PSS_NR],
+                        const c16_t sss_ext[nb_antennas_rx][LENGTH_SSS_NR],
+                        c16_t sss_comp[LENGTH_SSS_NR])
+{
+  int16_t pss[LENGTH_PSS_NR];
+  generate_pss_nr(nid2, pss);
+  c64_t sum[LENGTH_SSS_NR] = {};
+  for (int a = 0; a < nb_antennas_rx; a++) {
+    for (int i = 0; i < LENGTH_SSS_NR; i++) {
+      c32_t h = {};
+      for (int k = cmax(0, i - 3); k <= cmin(LENGTH_PSS_NR - 1, i + 3); k++) {
+        h.r += pss[k] * pss_ext[a][k].r;
+        h.i += pss[k] * pss_ext[a][k].i;
+      }
+      const c16_t y = sss_ext[a][i];
+      sum[i].r += (int64_t)h.r * y.r + (int64_t)h.i * y.i;
+      sum[i].i += (int64_t)h.r * y.i - (int64_t)h.i * y.r;
+    }
+  }
+
+  int64_t peak = 0;
+  for (int i = 0; i < LENGTH_SSS_NR; i++)
+    peak = cmax(peak, cmax(llabs(sum[i].r), llabs(sum[i].i)));
+  const int shift = cmax(0, log2_approx64(peak) - 14);
+  for (int i = 0; i < LENGTH_SSS_NR; i++)
+    sss_comp[i] = (c16_t){sum[i].r >> shift, sum[i].i >> shift};
+}
+
 /*******************************************************************
  *
  * NAME :         pss_sss_extract_nr
@@ -176,7 +208,10 @@ sss_detection_result_t rx_sss_nr(nr_sss_params_t *params,
   // get conjugated channel estimate from PSS, H* = R* \cdot PSS
   // and do channel estimation and compensation based on PSS
   c16_t sss_comp[LENGTH_SSS_NR] = {};
-  pss_ch_est_nr(params->nb_antennas_rx, Nid2, pss_ext, sss_ext, sss_comp);
+  if (params->symbol_duration)
+    combine_sss(params->nb_antennas_rx, Nid2, pss_ext, sss_ext, sss_comp);
+  else
+    pss_ch_est_nr(params->nb_antennas_rx, Nid2, pss_ext, sss_ext, sss_comp);
 
   int nid1_start = 0;
   int nb_nid1 = NUMBER_SSS_SEQUENCE;
@@ -210,30 +245,35 @@ sss_detection_result_t rx_sss_nr(nr_sss_params_t *params,
     base_power = INT64_MAX;
   }
 
+  // Correlate each real SSS sequence once. Each component sums 127 signed 16-bit samples.
+  c32_t corr[nb_nid1];
+  for (int n = 0; n < nb_nid1; n++) {
+    c32_t sum = {};
+    if (!skip_pci(nid1_start + n, Nid2, params->exclude_nid_cells, params->num_exclude_nid_cells)) {
+      for (int i = 0; i < LENGTH_SSS_NR; i++) {
+        sum.r += d_sss[n][i] * sss_comp[i].r;
+        sum.i += d_sss[n][i] * sss_comp[i].i;
+      }
+    }
+    corr[n] = sum;
+  }
+
   for (int idx = 0; idx < sizeofArray(phase_to_try); idx++) { // phase offset between PSS and SSS
 
     const float angle = M_PI / 3 / 15 * phase_to_try[idx];
     const c64_t rot = (c64_t){round(cos(angle) * INT16_MAX), round(sin(angle) * INT16_MAX)};
     for (int n = 0; n < nb_nid1; n++) { // all possible Nid1 values
-      int n1 = nid1_start + n;
-      if (skip_pci(n1, Nid2, params->exclude_nid_cells, params->num_exclude_nid_cells))
-        continue;
-      int64_t metric = 0;
-      for (int i = 0; i < LENGTH_SSS_NR; i++) {
-        // d_sss is only real part because sss is a pure real signal (imaginary is 0)
-        metric += d_sss[n][i] * (rot.r * sss_comp[i].r - rot.i * sss_comp[i].i);
-      }
-      // if the current metric is better than the last save it
+      const int64_t metric = rot.r * corr[n].r - rot.i * corr[n].i;
       if (metric > max_metric) {
         max_metric = metric;
-        Nid1 = n1;
+        Nid1 = nid1_start + n;
         res.phase = idx;
       }
 #ifdef DEBUG_SSS_NR
       LOG_I(PHY,
             "(phase,Nid1) (%.02f,%d), metric  %ld/%ld = %ld, max %ld, phase_max %d \n",
             angle,
-            n1,
+            nid1_start + n,
             metric,
             base_power,
             metric / base_power,
@@ -241,10 +281,8 @@ sss_detection_result_t rx_sss_nr(nr_sss_params_t *params,
             res.phase);
 #endif
     }
-    // we try progressively rotation between pss and sss
-    // pss and sss are in phase at emission
-    // rotation means doppler variation, or very noisy pss detection
-    if (max_metric / base_power >= SSS_METRIC_FLOOR_NR)
+    // A residual frequency offset can rotate the correct cell's SSS away from the first projection.
+    if (!params->symbol_duration && max_metric / base_power >= SSS_METRIC_FLOOR_NR)
       break;
   }
 
@@ -262,14 +300,14 @@ sss_detection_result_t rx_sss_nr(nr_sss_params_t *params,
   }
 
   LOG_D(PHY, "Nid2 %d Nid1 %d metric %ld, phase_max %d \n", Nid2, Nid1, max_metric, res.phase);
-  int16_t *d = d_sss[Nid1-nid1_start];
-  c32_t sig_sum = {};
-  for (int i = 0; i < LENGTH_SSS_NR; i++) {
-    sig_sum.r += d[i] * sss_comp[i].r;
-    sig_sum.i += d[i] * sss_comp[i].i;
-  }
-  double ffo_sss = atan2(sig_sum.i, sig_sum.r) / M_PI / 4.3;
-  res.freq_offset = (int)(ffo_sss * params->subcarrier_spacing);
+  const c32_t sig_sum = corr[Nid1 - nid1_start];
+  const double phase = atan2(sig_sum.i, sig_sum.r);
+  // PSS and SSS are separated by two ordinary OFDM symbols, including their cyclic prefixes.
+  if (params->symbol_duration)
+    res.freq_offset = lround(phase / (4 * M_PI * params->symbol_duration));
+  else
+    res.freq_offset = (int)(phase / M_PI / 4.3 * params->subcarrier_spacing);
+  const double ffo_sss = (double)res.freq_offset / params->subcarrier_spacing;
 
   double ffo_pss = (double)pss->freq_offset / params->subcarrier_spacing;
   LOG_D(NR_PHY,

@@ -33,6 +33,7 @@ typedef struct {
   int subcarrier_spacing;
   const uint16_t *exclude_nid_cells;
   int num_exclude_nid_cells;
+  double symbol_duration; // Seconds per OFDM symbol for frequency compensation, zero when disabled
 } nr_sss_params_t;
 sss_detection_result_t rx_sss_nr(nr_sss_params_t *params,
                                  pss_detection_result_t *pss,

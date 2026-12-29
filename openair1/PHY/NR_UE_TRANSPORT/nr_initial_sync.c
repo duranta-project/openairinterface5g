@@ -208,6 +208,9 @@ static void do_time_to_freq(nr_ssb_search_params_t *params, uint32_t sample_offs
  */
 bool nr_search_ssb_common(nr_ssb_search_params_t *params)
 {
+  if (params->target_nid_cell < -1 || params->target_nid_cell >= NUMBER_PSS_SEQUENCE * NUMBER_SSS_SEQUENCE)
+    return false;
+
   const uint32_t pssTime_sz = params->ofdm_symbol_size;
   c16_t(*pssTime)[pssTime_sz] = (c16_t(*)[pssTime_sz])params->pssTime;
 
@@ -263,17 +266,19 @@ bool nr_search_ssb_common(nr_ssb_search_params_t *params)
     do_time_to_freq(params, ssb_time_offset);
 
     // Perform SSS detection
-    nr_sss_params_t p_sss = (nr_sss_params_t){.nb_antennas_rx = params->nb_antennas_rx,
-                                              .samples_per_slot_wCP = params->samples_per_slot_wCP,
-                                              .ofdm_symbol_size = params->ofdm_symbol_size,
-                                              .ssb_start_subcarrier = params->ssb_start_subcarrier,
-                                              .subcarrier_spacing = params->subcarrier_spacing,
-                                              .exclude_nid_cells = params->exclude_nid_cells,
-                                              .num_exclude_nid_cells = params->num_exclude_nid_cells};
+    const int symbol_samples = params->ofdm_symbol_size + params->nb_prefix_samples;
+    nr_sss_params_t p_sss = {.nb_antennas_rx = params->nb_antennas_rx,
+                             .samples_per_slot_wCP = params->samples_per_slot_wCP,
+                             .ofdm_symbol_size = params->ofdm_symbol_size,
+                             .ssb_start_subcarrier = params->ssb_start_subcarrier,
+                             .subcarrier_spacing = params->subcarrier_spacing,
+                             .exclude_nid_cells = params->exclude_nid_cells,
+                             .num_exclude_nid_cells = params->num_exclude_nid_cells,
+                             .symbol_duration = params->apply_freq_offset ? symbol_samples / (double)params->sampling_rate : 0};
 
     c16_t(*rxdataF)[params->nb_antennas_rx][params->ofdm_symbol_size] =
         (c16_t(*)[params->nb_antennas_rx][params->ofdm_symbol_size])params->rxdataF;
-    params->sss_res = rx_sss_nr(&p_sss, pss_res, -1, rxdataF);
+    params->sss_res = rx_sss_nr(&p_sss, pss_res, params->apply_freq_offset ? params->target_nid_cell : -1, rxdataF);
 
     if (!params->sss_res.success || params->sss_res.nid_cell < 0) {
       continue;
