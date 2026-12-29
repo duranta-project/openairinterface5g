@@ -371,6 +371,7 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
   // Common configuration
   pusch_config_pdu->dmrs_config_type = pusch_dmrs_type1;
   pusch_config_pdu->pdu_bit_map = PUSCH_PDU_BITMAP_PUSCH_DATA;
+  pusch_config_pdu->ulsch_indicator = 1; // default value, can be overwritten by DCI01
   pusch_config_pdu->nrOfLayers = 1;
   pusch_config_pdu->Tpmi = 0;
   pusch_config_pdu->rnti = rnti;
@@ -555,7 +556,8 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
 
   } else if (dci) {
     pusch_config_pdu->subcarrier_spacing = scs;
-    pusch_config_pdu->ulsch_indicator = dci->ulsch_indicator;
+    if (dci_format == NR_UL_DCI_FORMAT_0_1)
+      pusch_config_pdu->ulsch_indicator = dci->ulsch_indicator;
     if (dci->csi_request.nbits > 0 && dci->csi_request.val > 0) {
       AssertFatal(csi_report, "CSI report needs to be present in case of CSI request\n");
       fill_pusch_uci_struct(pusch_Config, csi_report, pusch_config_pdu);
@@ -851,7 +853,7 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
   pusch_config_pdu->ldpcBaseGraph = get_BG(pusch_config_pdu->pusch_data.tb_size << 3, pusch_config_pdu->target_code_rate);
 
   // The MAC entity shall restart retxBSR-Timer upon reception of a grant for transmission of new data on any UL-SCH
-  if (pusch_config_pdu->pusch_data.new_data_indicator && dci && dci->ulsch_indicator)
+  if (pusch_config_pdu->pusch_data.new_data_indicator && dci && pusch_config_pdu->ulsch_indicator)
     nr_timer_start(&mac->scheduling_info.retxBSR_Timer);
 
   if (pusch_config_pdu->pusch_data.tb_size == 0) {
