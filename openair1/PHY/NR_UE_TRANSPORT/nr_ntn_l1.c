@@ -32,6 +32,11 @@ void fix_ntn_epoch_hfn(PHY_VARS_NR_UE *UE, int hfn, int frame)
   LOG_I(PHY, "setting epoch_hfn = %d\n", *epoch_hfn);
 }
 
+static int ntn_rx_to_tx_slots(int koffset, int mu)
+{
+  return get_nrUE_params()->ue_capability_rx2tx + (koffset << mu);
+}
+
 // calculate TA and Doppler based on the NTN-Config, if abs_subframe_tx < 0 then apply only Doppler
 void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_PARMS *fp, int abs_subframe_tx)
 {
@@ -87,7 +92,8 @@ void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_
   const double distance = sqrt(dir_sat_ue.X * dir_sat_ue.X + dir_sat_ue.Y * dir_sat_ue.Y + dir_sat_ue.Z * dir_sat_ue.Z);
 
   // calculate projected velocity from SAT towards UE
-  const double vel_sat_ue = (vel_sat.X * dir_sat_ue.X + vel_sat.Y * dir_sat_ue.Y + vel_sat.Z * dir_sat_ue.Z) / distance;
+  const double vel_sat_ue =
+      distance > 0 ? (vel_sat.X * dir_sat_ue.X + vel_sat.Y * dir_sat_ue.Y + vel_sat.Z * dir_sat_ue.Z) / distance : 0;
 
   // calculate DL Doppler shift (moving source)
   const double dl_Doppler_shift = (vel_sat_ue / (SPEED_OF_LIGHT - vel_sat_ue)) * fp->dl_CarrierFreq;
@@ -103,8 +109,14 @@ void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_
   const double N_common_ta_drift_variant = ntn_config_params->N_common_ta_drift_variant;
 
   if (abs_subframe_tx >= 0) {
+    // The TX timestamp is relative to the earlier RX slot. Account for the change in one-way delay since then.
+    const int mu = fp->numerology_index;
+    const double lead_ms = ntn_rx_to_tx_slots(ntn_config_params->cell_specific_k_offset, mu) / (double)(1 << mu);
+    // The one-way common delay is half the common TA polynomial (TS 38.213 clause 4.2).
+    const double common_rate = N_common_ta_drift / 1e6 + N_common_ta_drift_variant * (2.0 * ms_since_epoch - lead_ms) / 1e9;
+    const double dl_delay_change = (common_rate / 2 - vel_sat_ue / SPEED_OF_LIGHT) * lead_ms;
     UE->timing_advance_ntn = (N_UE_TA_adj + N_common_ta_adj + N_common_ta_drift * ms_since_epoch / 1e6
-                              + N_common_ta_drift_variant * ((int64_t)ms_since_epoch * ms_since_epoch) / 1e9)
+                              + N_common_ta_drift_variant * ((int64_t)ms_since_epoch * ms_since_epoch) / 1e9 - dl_delay_change)
                              * fp->samples_per_subframe;
   }
 
@@ -149,7 +161,7 @@ void apply_ntn_config(PHY_VARS_NR_UE *UE,
   const int mu = fp->numerology_index;
   const int koffset = ntn_config_params->cell_specific_k_offset;
 
-  *duration_rx_to_tx = get_nrUE_params()->ue_capability_rx2tx + (koffset << mu);
+  *duration_rx_to_tx = ntn_rx_to_tx_slots(koffset, mu);
   if (koffset > *ntn_koffset)
     *timing_advance += get_samples_slot_duration(fp, slot_rx, (koffset - *ntn_koffset) << mu);
   else if (koffset < *ntn_koffset)
