@@ -1738,6 +1738,9 @@ static int generate_tx_pdu(nr_rlc_entity_am_t *entity, char *buffer, int size)
   }
   int ret_size = serialize_sdu(entity, sdu, buffer, size, p);
 
+  if (sdu->is_last && entity->common.sdu_transmitted != NULL)
+    entity->common.sdu_transmitted(entity->common.sdu_transmitted_data, (nr_rlc_entity_t *)entity, sdu->sdu->upper_layer_id);
+
   entity->common.stats.txpdu_pkts++;
   entity->common.stats.txpdu_bytes += ret_size;
 

@@ -14,3 +14,8 @@ target_link_libraries(nrup_test PRIVATE nr_up_cu f1ap GTPV1U GTest::gtest minima
 target_link_libraries(nrup_test PRIVATE ITTI asn1_lte_rrc_hdrs asn1_nr_rrc_hdrs)
 add_dependencies(tests nrup_test)
 add_test(NAME nrup_test COMMAND ./nrup_test)
+
+add_executable(nr_up_du_ddds_test nr_up_du_ddds_test.cpp ../nr_up_du_ddds.c)
+target_link_libraries(nr_up_du_ddds_test PRIVATE ds GTest::gtest minimal_lib)
+add_dependencies(tests nr_up_du_ddds_test)
+add_test(NAME nr_up_du_ddds_test COMMAND ./nr_up_du_ddds_test)

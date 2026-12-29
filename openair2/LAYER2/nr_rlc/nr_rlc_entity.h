@@ -110,6 +110,10 @@ typedef struct nr_rlc_entity_s {
 
   void (*max_retx_reached)(void *max_retx_reached_data, struct nr_rlc_entity_s *entity);
   void *max_retx_reached_data;
+
+  /* optional, NULL if unused: last segment of an SDU sent for the first time (no retransmission) */
+  void (*sdu_transmitted)(void *sdu_transmitted_data, struct nr_rlc_entity_s *entity, int sdu_id);
+  void *sdu_transmitted_data;
   /* buffer status computation */
   nr_rlc_entity_buffer_status_t bstatus;
 

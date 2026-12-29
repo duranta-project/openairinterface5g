@@ -47,6 +47,8 @@ typedef struct nr_up_if_s {
   nr_up_data_delivery_status_fn_t data_delivery_status;
   /** RLC to PDCP DRB delivery (backend set at init) */
   nr_up_dds_user_data_fn_t dds_user_data;
+  /** DU: called every managed millisecond with the current time (NULL if unused) */
+  void (*periodic)(uint64_t now);
 } nr_up_if_t;
 
 /** Last DDS reported toward the peer (mono sync or F1 DU TX). */

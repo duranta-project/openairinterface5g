@@ -238,7 +238,7 @@ instance_t legacyInstanceMapping = 0;
 
 #define HDR_MAX 256 // 256 is supposed to be larger than any gtp header
 
-static void fillDlDeliveryStatusReport(gtpu_extension_header_t *ext, uint32_t RLC_buffer_availability);
+static void fillDlDeliveryStatusReport(gtpu_extension_header_t *ext, const nrup_dl_data_delivery_status_t *ddds);
 
 static int gtpv1uCreateAndSendMsg(gtpv1u_bearer_t *bearer,
                                   int msgType,
@@ -328,8 +328,7 @@ static void _gtpv1uSendDirect(instance_t instance,
                               int32_t nru_seqnum,
                               bool report_polling,
                               uint32_t pdcp_sn,
-                              bool send_ddds,
-                              uint32_t desired_buffer_size)
+                              const nrup_dl_data_delivery_status_t *ddds)
 {
   pthread_mutex_lock(&globGtp.gtp_lock);
   getInstRetVoid(compatInst(instance));
@@ -411,15 +410,18 @@ static void _gtpv1uSendDirect(instance_t instance,
     extension_count++;
   }
 
-  if (send_ddds) {
-    fillDlDeliveryStatusReport(&ext[extension_count], desired_buffer_size);
+  if (ddds != NULL) {
+    fillDlDeliveryStatusReport(&ext[extension_count], ddds);
     extension_count++;
-    LOG_D(GTPU,
-          "DL DATA DELIVERY STATUS TX: ue %lx bearer %d desired_buffer_size %u teid 0x%x\n",
-          ue_id,
-          bearer_id,
-          desired_buffer_size,
-          bearer.teid_outgoing);
+    LOG_D(
+        GTPU,
+        "DL DATA DELIVERY STATUS TX: ue %lx bearer %d desired_buffer_size %u highest_tx_sn %d highest_delivered_sn %d teid 0x%x\n",
+        ue_id,
+        bearer_id,
+        ddds->desired_buffer_size,
+        ddds->highest_transmitted_nr_pdcp_sn_present ? (int)ddds->highest_transmitted_nr_pdcp_sn : -1,
+        ddds->highest_delivered_nr_pdcp_sn_present ? (int)ddds->highest_delivered_nr_pdcp_sn : -1,
+        bearer.teid_outgoing);
   }
 
   DevAssert(compatInst(instance) == bearer.sock_fd);
@@ -443,7 +445,7 @@ void gtpv1uSendDirectWithQFI(instance_t instance, ue_id_t ue_id, int bearer_id, 
               "Invalid QFI %d for gtpv1uSendDirectWithQFI (expected 0..%d)\n",
               qfi,
               MAX_QOS_FLOWS - 1);
-  _gtpv1uSendDirect(instance, ue_id, bearer_id, qfi, buf, len, false, false, -1, false, 0, false, 0);
+  _gtpv1uSendDirect(instance, ue_id, bearer_id, qfi, buf, len, false, false, -1, false, 0, NULL);
 }
 
 /** Send GTP-U packet with no QFI marking for F1-U tunnel
@@ -459,19 +461,28 @@ void gtpv1uSendDirect(instance_t instance,
                       bool send_ddds,
                       uint32_t desired_buffer_size)
 {
-  _gtpv1uSendDirect(instance,
-                    ue_id,
-                    bearer_id,
-                    NO_QFI,
-                    buf,
-                    len,
-                    seqNumFlag,
-                    npduNumFlag,
-                    -1,
-                    false,
-                    0,
-                    send_ddds,
-                    desired_buffer_size);
+  const nrup_dl_data_delivery_status_t ddds = {.desired_buffer_size = desired_buffer_size};
+  _gtpv1uSendDirect(instance, ue_id, bearer_id, NO_QFI, buf, len, seqNumFlag, npduNumFlag, -1, false, 0, send_ddds ? &ddds : NULL);
+}
+
+void gtpv1uSendDirectWithDdds(instance_t instance,
+                              ue_id_t ue_id,
+                              int bearer_id,
+                              uint8_t *buf,
+                              size_t len,
+                              bool send_ddds,
+                              uint32_t desired_buffer_size,
+                              int32_t highest_transmitted_sn,
+                              int32_t highest_delivered_sn)
+{
+  const nrup_dl_data_delivery_status_t ddds = {
+      .desired_buffer_size = desired_buffer_size,
+      .highest_delivered_nr_pdcp_sn_present = highest_delivered_sn >= 0,
+      .highest_delivered_nr_pdcp_sn = highest_delivered_sn >= 0 ? (uint32_t)highest_delivered_sn : 0,
+      .highest_transmitted_nr_pdcp_sn_present = highest_transmitted_sn >= 0,
+      .highest_transmitted_nr_pdcp_sn = highest_transmitted_sn >= 0 ? (uint32_t)highest_transmitted_sn : 0,
+  };
+  _gtpv1uSendDirect(instance, ue_id, bearer_id, NO_QFI, buf, len, false, false, -1, false, 0, send_ddds ? &ddds : NULL);
 }
 
 /** @brief Send GTP-U G-PDU with NR-U DL USER DATA */
@@ -500,16 +511,14 @@ void gtpv1uSendDirectWithNRUSeqNum(instance_t instance,
 
   pthread_mutex_unlock(&globGtp.gtp_lock);
 
-  _gtpv1uSendDirect(instance, ue_id, bearer_id, NO_QFI, buf, len, false, false, nru_seqnum, report_polling, pdcp_sn, false, 0);
+  _gtpv1uSendDirect(instance, ue_id, bearer_id, NO_QFI, buf, len, false, false, nru_seqnum, report_polling, pdcp_sn, NULL);
 }
 
-static void fillDlDeliveryStatusReport(gtpu_extension_header_t *ext, uint32_t RLC_buffer_availability)
+static void fillDlDeliveryStatusReport(gtpu_extension_header_t *ext, const nrup_dl_data_delivery_status_t *ddds)
 {
   *ext = {
-    .type = GTPU_EXT_DL_DATA_DELIVERY_STATUS,
-    .dl_data_delivery_status = {
-      .desired_buffer_size = RLC_buffer_availability,
-    }
+      .type = GTPU_EXT_DL_DATA_DELIVERY_STATUS,
+      .dl_data_delivery_status = *ddds,
   };
 }
 
@@ -1454,6 +1463,8 @@ static int Gtpv1uHandleGpdu(int h, uint8_t *msgBuf, uint32_t msgBufLen, const st
   int8_t qfi = -1;
   bool rqi = false;
   bool report_polling = false;
+  bool report_delivered = false;
+  uint32_t report_delivered_sn = 0;
 
   if (msgHdr->E) {
     int next_extension_header_type = msgBuf[offset - 1];
@@ -1509,6 +1520,8 @@ static int Gtpv1uHandleGpdu(int h, uint8_t *msgBuf, uint32_t msgBufLen, const st
                   dl_user_data.report_delivered ? dl_user_data.nr_pdcp_pdu_sn : 0u,
                   dl_user_data.report_polling);
             report_polling = dl_user_data.report_polling;
+            report_delivered = dl_user_data.report_delivered;
+            report_delivered_sn = dl_user_data.nr_pdcp_pdu_sn;
           } else if (PDU_type == NRUP_PDU_DL_DATA_DELIVERY_STATUS) {
             /* TS 38.425 Figure 5.5.2.2-1: NR-UP payload in NR RAN Container (29.281) */
             const int container_len = GTPU_EXT_HDR_CONTENT_LEN(extension_header_length);
@@ -1552,7 +1565,7 @@ static int Gtpv1uHandleGpdu(int h, uint8_t *msgBuf, uint32_t msgBufLen, const st
   protocol_ctxt_t ctxt = { .enb_flag = 1, .rntiMaybeUEid = uedata.ue_id, };
   const srb_flag_t srb_flag = SRB_FLAG_NO;
   uint16_t rb_id = uedata.incoming_rb_id;
-  const mui_t mui = RLC_MUI_UNDEFINED;
+  const mui_t mui = report_delivered ? (report_delivered_sn | GTPU_MUI_REPORT_DELIVERED) : RLC_MUI_UNDEFINED;
   const confirm_t confirm = RLC_SDU_CONFIRM_NO;
   const sdu_size_t sdu_buffer_size = msgBufLen - offset;
   unsigned char *const sdu_buffer = msgBuf + offset;

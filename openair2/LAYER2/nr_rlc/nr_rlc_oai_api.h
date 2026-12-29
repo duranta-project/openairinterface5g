@@ -65,6 +65,11 @@ void nr_rlc_add_drb_sl(int srcid, int drb_id, const NR_SL_RLC_BearerConfig_r16_t
 
 void nr_rlc_set_rlf_handler(int ue_id, rlf_handler_t rlf_h);
 
+/** DRB SDU event hook: sdu_id is the id given to nr_rlc_data_req() (muiP) */
+typedef void (*nr_rlc_drb_sdu_hook_t)(int ue_id, int drb_id, int sdu_id);
+/** Set the DRB SDU hooks: first transmission of an SDU, and RLC AM successful delivery. NULL disables. */
+void nr_rlc_set_drb_sdu_hooks(nr_rlc_drb_sdu_hook_t transmitted, nr_rlc_drb_sdu_hook_t delivered);
+
 logical_chan_id_t nr_rlc_get_lcid_from_rb(int ue_id, bool is_srb, int rb_id);
 void nr_rlc_reestablish_entity(int ue_id, int lc_id);
 void nr_rlc_remove_ue(int ue_id);
