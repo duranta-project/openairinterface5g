@@ -255,6 +255,23 @@ static const int SINRx10_MCS_mapping[4][29] = {
   },
 };
 
+// PDSCH 1024QAM table (TS 38.214 Table 5.1.3.1-4, mcs_table == 3 in DL):
+// MCS 0..22 match entries of Table 5.1.3.1-2 above; MCS 23..26 measured with
+// nr_dlsim -n 2000 -m 0 -q 3 -R 25 -b 25; MCS 27..28 are reserved.
+static const int SINRx10_MCS_mapping_dl_1024qam[29] = {
+  -12,   6,  42,  92, 102, 122, 146, 156, 160, 166, //  0..9
+  178, 184, 194, 200, 212, 230, 238, 246, 254, 264, // 10..19
+  274, 282, 298, 316, 332, 344, 374, INT_MAX, INT_MAX, // 20..28
+};
+
+static const int *get_sinrx10_mcs_table(int mcs_table, bool is_dl)
+{
+  AssertFatal(mcs_table == 0 || mcs_table == 1 || mcs_table == 3,
+              "mcs_table = %d, but only supports MCS tables 0&1&3 (TS 38.214 - Table 5.1.3.1-X)\n",
+              mcs_table);
+  return (is_dl && mcs_table == 3) ? SINRx10_MCS_mapping_dl_1024qam : SINRx10_MCS_mapping[mcs_table];
+}
+
 static int get_snrx10_term_nl(int Nl)
 {
   if (Nl == 2)
@@ -267,17 +284,14 @@ static int get_snrx10_term_nl(int Nl)
     return 0;
 }
 
-int get_mcs_from_SINRx10(int mcs_table, int SINRx10, int Nl)
+int get_mcs_from_SINRx10(int mcs_table, int SINRx10, int Nl, bool is_dl)
 {
-  AssertFatal(mcs_table == 0 || mcs_table == 1 || mcs_table == 3,
-              "mcs_table = %d, but %s() only supports MCS tables 0&1&3 (TS 38.214 - Table 5.1.3.1-X)\n",
-              mcs_table,
-              __func__);
+  const int *table = get_sinrx10_mcs_table(mcs_table, is_dl);
 
   int MIMO_SNRx10 = get_snrx10_term_nl(Nl);
   AssertFatal(SINRx10 < INT_MAX, "SINRx10 is impossible %d dB\n", SINRx10);
   for (int i = 28; i >= 0; i--) {
-    if (SINRx10 - MIMO_SNRx10 >= SINRx10_MCS_mapping[mcs_table][i])
+    if (SINRx10 - MIMO_SNRx10 >= table[i])
       return i;
   }
 
@@ -286,16 +300,13 @@ int get_mcs_from_SINRx10(int mcs_table, int SINRx10, int Nl)
   return 0;
 }
 
-int get_snrx10_from_mcs(int mcs_table, int mcs, int Nl)
+int get_snrx10_from_mcs(int mcs_table, int mcs, int Nl, bool is_dl)
 {
-  AssertFatal(mcs_table == 0 || mcs_table == 1 || mcs_table == 3,
-              "mcs_table = %d, but %s() only supports MCS tables 0&1&3 (TS 38.214 - Table 5.1.3.1-X)\n",
-              mcs_table,
-              __func__);
+  const int *table = get_sinrx10_mcs_table(mcs_table, is_dl);
 
-  int snrx10 = SINRx10_MCS_mapping[mcs_table][mcs];
-  if (snrx10 == INT_MAX) // reserved value
-    snrx10 = SINRx10_MCS_mapping[mcs_table][mcs - 1];
+  int snrx10 = table[mcs];
+  while (snrx10 == INT_MAX && mcs > 0) // reserved value
+    snrx10 = table[--mcs];
   // if MCS X is used at Y layers, the SNR must be correspondingly better
   snrx10 += get_snrx10_term_nl(Nl);
   return snrx10;
@@ -308,7 +319,8 @@ uint8_t get_mcs_from_cqi(int mcs_table, int cqi_table, int cqi_idx)
     return 9;
   }
 
-  if (mcs_table != cqi_table) {
+  // A UE using PDSCH MCS table 4 still reports CQI table 2 (TS 38.214 Tables 5.1.3.1-4 and 5.2.2.1-3).
+  if (mcs_table != cqi_table && !(mcs_table == 3 && cqi_table == 1)) {
     LOG_E(NR_MAC, "indices of CQI (%d) and MCS (%d) tables don't correspond yet\n", cqi_table, mcs_table);
     return 9;
   }
@@ -330,7 +342,7 @@ uint8_t get_mcs_from_cqi(int mcs_table, int cqi_table, int cqi_idx)
     default:
       AssertFatal(1==0,"Invalid cqi table index %d\n",cqi_table);
   }
-  const int max_mcs = mcs_table == 1 ? 27 : 28;
+  const int max_mcs = mcs_table == 1 ? 27 : mcs_table == 3 ? 26 : 28;
   for (int i = 0; i <= max_mcs; i++) {
     const int R = nr_get_code_rate_dl(i, mcs_table);
     const int Qm = nr_get_Qm_dl(i, mcs_table);
@@ -921,18 +933,18 @@ olla_stats_t olla_init(int est_snrx10)
 }
 
 #define OLLA_MAX_DIV_SNRx10 30
-void olla_update(olla_stats_t *s, int mcs_table, int Nl)
+void olla_update(olla_stats_t *s, int mcs_table, int Nl, bool is_dl)
 {
   // clamp delta_olla in min/max
   int snrx10 = olla_get_snrx10(s);
-  if (snrx10 >= 350 + get_snrx10_term_nl(Nl)) {
+  int max_snrx10 = get_snrx10_from_mcs(mcs_table, 28, Nl, is_dl); // clamps to allowed MCS
+  if (snrx10 >= max(350 + get_snrx10_term_nl(Nl), max_snrx10 + OLLA_MAX_DIV_SNRx10)) {
     /* limit delta_olla to 3dB above current maximum, considering snrx10_equiv  */
-    int max_snrx10 = get_snrx10_from_mcs(mcs_table, 28, Nl); // clamps to allowed MCS
-    s->delta_olla = (float) (max_snrx10 - s->snrx10_equiv) / 10.0f;
+    s->delta_olla = (float)(max_snrx10 - s->snrx10_equiv) / 10.0f;
   }
   if (snrx10 <= -40 + get_snrx10_term_nl(Nl)) {
-    int min_snrx10 = get_snrx10_from_mcs(mcs_table, 0, Nl);
-    s->delta_olla = (float) (min_snrx10 - s->snrx10_equiv) / 10.0f;
+    int min_snrx10 = get_snrx10_from_mcs(mcs_table, 0, Nl, is_dl);
+    s->delta_olla = (float)(min_snrx10 - s->snrx10_equiv) / 10.0f;
   }
   /* "trim" acks/nacks to have "windowed" BLER/SNR display if channel
    * changes fundamentally, even in long-lived connections */
@@ -2440,13 +2452,23 @@ void reset_sched_ctrl(NR_UE_sched_ctrl_t *sched_ctrl)
   sched_ctrl->srs_feedback.sri = 0;
 }
 
-int get_dlbw_tbslbrm(int scc_bwpsize, const NR_ServingCellConfig_t *servingCellConfig)
+static uint8_t bwp_qm_lbrm(const NR_BWP_DownlinkDedicated_t *bwp)
 {
-  int bw = scc_bwpsize;
+  const NR_PDSCH_Config_t *cfg = bwp && bwp->pdsch_Config && bwp->pdsch_Config->present == NR_SetupRelease_PDSCH_Config_PR_setup
+                                     ? bwp->pdsch_Config->choice.setup
+                                     : NULL;
+  return nr_pdsch_qm_lbrm(cfg);
+}
+
+static void set_dl_lbrm(NR_UE_ServingCell_Info_t *sc_info, const NR_ServingCellConfig_t *servingCellConfig)
+{
+  int bw = sc_info->initial_dl_BWPSize;
+  uint8_t qm = bwp_qm_lbrm(servingCellConfig ? servingCellConfig->initialDownlinkBWP : NULL);
   if (servingCellConfig) {
     if (servingCellConfig->downlinkBWP_ToAddModList) {
       const struct NR_ServingCellConfig__downlinkBWP_ToAddModList *BWP_list = servingCellConfig->downlinkBWP_ToAddModList;
       for (int i = 0; i < BWP_list->list.count; i++) {
+        qm = max(qm, bwp_qm_lbrm(BWP_list->list.array[i]->bwp_Dedicated));
         NR_BWP_t genericParameters = BWP_list->list.array[i]->bwp_Common->genericParameters;
         int curr_bw = NRRIV2BW(genericParameters.locationAndBandwidth, MAX_BWP_SIZE);
         if (curr_bw > bw)
@@ -2454,7 +2476,8 @@ int get_dlbw_tbslbrm(int scc_bwpsize, const NR_ServingCellConfig_t *servingCellC
       }
     }
   }
-  return bw;
+  sc_info->dl_bw_tbslbrm = bw;
+  sc_info->dl_qm_tbslbrm = qm;
 }
 
 int get_ulbw_tbslbrm(int scc_bwpsize, const NR_ServingCellConfig_t *servingCellConfig)
@@ -2758,7 +2781,7 @@ void configure_UE_BWP(nr_cell_sched_t *cell,
   sc_info->initial_ul_BWPStart =
       NRRIV2PRBOFFSET(scc->uplinkConfigCommon->initialUplinkBWP->genericParameters.locationAndBandwidth, MAX_BWP_SIZE);
 
-  sc_info->dl_bw_tbslbrm = get_dlbw_tbslbrm(sc_info->initial_dl_BWPSize, servingCellConfig);
+  set_dl_lbrm(sc_info, servingCellConfig);
   sc_info->ul_bw_tbslbrm = get_ulbw_tbslbrm(sc_info->initial_ul_BWPSize, servingCellConfig);
 
   if (UL_BWP->bwp_id > 0) {
@@ -2897,7 +2920,8 @@ void configure_UE_BWP(nr_cell_sched_t *cell,
 
   // Set MCS tables
   long *dl_mcs_Table = DL_BWP->pdsch_Config ? DL_BWP->pdsch_Config->mcs_Table : NULL;
-  DL_BWP->mcsTableIdx = get_pdsch_mcs_table(dl_mcs_Table, DL_BWP->dci_format, TYPE_C_RNTI_, target_ss);
+  long *dl_mcs_Table_r17 = DL_BWP->pdsch_Config && DL_BWP->pdsch_Config->ext3 ? DL_BWP->pdsch_Config->ext3->mcs_Table_r17 : NULL;
+  DL_BWP->mcsTableIdx = get_pdsch_mcs_table(dl_mcs_Table, dl_mcs_Table_r17, DL_BWP->dci_format, TYPE_C_RNTI_, target_ss);
 
   // 0 precoding enabled 1 precoding disabled
   UL_BWP->transform_precoding = get_transformPrecoding(UL_BWP, UL_BWP->dci_format, 0);

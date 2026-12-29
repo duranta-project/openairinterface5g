@@ -11,6 +11,8 @@
 #include "common/config/config_paramdesc.h"
 #include "common/config/config_userapi.h"
 #include "common/utils/LOG/log.h"
+#include "common/utils/assertions.h"
+#include "PHY/nr_phy_common/inc/nr_phy_common.h"
 
 #define OPT_WAIT_MODE "wait_mode"
 #define OPT_NUM_CONTEXTS "num_contexts"
@@ -23,6 +25,8 @@
 #define HLP_CRC_CHECK "where the code block CRCs are checked during decoding: gpu or host"
 
 #define CRC_CHECK_INTERVAL_MAX 64
+// PRBs of the largest carrier (100 MHz at 30 kHz SCS)
+#define LDPC_CUDA_MAX_PRB 273
 
 // names and values of the enums, in the same order
 #define WAIT_MODE_NAMES "spin", "yield", "block"
@@ -83,4 +87,21 @@ const ldpc_cuda_config_t *ldpc_cuda_get_config(void)
   cfg.wait_mode = processed_or_default(params, nparams, OPT_WAIT_MODE, def->wait_mode);
   cfg.crc_check = processed_or_default(params, nparams, OPT_CRC_CHECK, def->crc_check);
   return &cfg;
+}
+
+static ldpc_cuda_limits_t ldpc_cuda_limits;
+
+void ldpc_cuda_set_limits(int max_qm)
+{
+  AssertFatal(max_qm >= 2 && max_qm <= NR_MAX_QM_1024QAM && max_qm % 2 == 0, "invalid maximum modulation order %d\n", max_qm);
+  ldpc_cuda_limits.max_cb = nr_max_dlsch_segments_per_layer(max_qm) * NR_MAX_NB_LAYERS;
+  // all REs of the slot over NR_MAX_NB_LAYERS layers
+  ldpc_cuda_limits.max_llrs = nr_max_coded_bits(LDPC_CUDA_MAX_PRB, NR_SYMBOLS_PER_SLOT, NR_MAX_NB_LAYERS, max_qm);
+}
+
+const ldpc_cuda_limits_t *ldpc_cuda_get_limits(void)
+{
+  if (!ldpc_cuda_limits.max_llrs)
+    ldpc_cuda_set_limits(NR_MAX_QM);
+  return &ldpc_cuda_limits;
 }

@@ -92,7 +92,6 @@ int main(int argc, char **argv)
   uint8_t mcs_table = 0;
   double DS_TDL = .03;
   char gNBthreads[128]="n";
-  int Tbslbrm = 950984;
 
   if ((uniqCfg = load_configmodule(argc, argv, CONFIG_ENABLECMDLINEONLY)) == 0) {
     fprintf(stderr, "configuration module init failed\n");
@@ -102,7 +101,7 @@ int main(int argc, char **argv)
   randominit();
 
   int c;
-  while ((c = getopt(argc, argv, "--:O:df:hpg:i:j:n:l:m:r:s:S:y:z:M:N:F:R:P:L:X:")) != -1) {
+  while ((c = getopt(argc, argv, "--:O:df:hpg:i:j:n:l:m:q:r:s:S:y:z:M:N:F:R:P:L:X:")) != -1) {
 
     /* ignore long options starting with '--' and their arguments that are handled by configmodule */
     /* with this opstring getopt returns 1 for non-option arguments, refer to 'man 3 getopt' */
@@ -238,6 +237,10 @@ int main(int argc, char **argv)
 			nb_symb_sch = atoi(optarg);
 			break;
 
+    case 'q':
+      mcs_table = atoi(optarg);
+      break;
+
 		case 'r':
 			nb_rb = atoi(optarg);
 			break;
@@ -268,6 +271,7 @@ int main(int argc, char **argv)
       printf("-N Nid_cell\n");
       printf("-O oversampling factor (1,2,4,8,16)\n");
       printf("-p Use extended prefix mode\n");
+      printf("-q MCS Table index (0: 64QAM, 1: 256QAM, 2: 64QAM low SE, 3: 1024QAM)\n");
       printf("-R N_RB_DL\n");
       printf("-s Starting SNR, runs from SNR0 to SNR0 + 5 dB.  If n_frames is 1 then just SNR is simulated\n");
       printf("-S Ending SNR, runs from SNR0 to SNR1\n");
@@ -319,6 +323,7 @@ int main(int argc, char **argv)
     // TDD configuration
     gNB->gNB_config.tdd_table.tdd_period.value = 6;
     do_tdd_config_sim(gNB, mu);
+  gNB->enable_1024qam = mcs_table == 3; // size the DLSCH buffers for it
 	phy_init_nr_gNB(gNB);
 	frame_length_complex_samples = frame_parms->samples_per_subframe;
 	s_re = malloc_or_fail(2 * sizeof(double *));
@@ -363,7 +368,8 @@ int main(int argc, char **argv)
   nr_ue_dlsch_init(dlsch_ue, num_codeword, 6);
   for (int i=0; i < num_codeword; i++)
     dlsch_ue[0].rnti = n_rnti;
-  nr_init_dl_harq_processes(UE->dl_harq_processes, 8, nb_rb, NR_MAX_NB_LAYERS);
+  UE->enable_1024qam = mcs_table == 3;
+  nr_init_dl_harq_processes(UE->dl_harq_processes, 8, nb_rb, NR_MAX_NB_LAYERS, nr_max_dl_qm(UE->enable_1024qam));
 
   unsigned char harq_pid = 0; //dlsch->harq_ids[subframe];
   NR_gNB_DLSCH_t *dlsch = &gNB->dlsch[0];
@@ -378,6 +384,8 @@ int main(int argc, char **argv)
 	unsigned int available_bits = nr_get_G(nb_rb, nb_symb_sch, nb_re_dmrs, length_dmrs, 0, mod_order, Nl);
 	TBS = nr_compute_tbs(mod_order,rate, nb_rb, nb_symb_sch, nb_re_dmrs*length_dmrs, 0, 0, Nl);
 	printf("available bits %u TBS %u mod_order %d\n", available_bits, TBS, mod_order);
+  // largest limited buffer: 273 PRBs, 4 layers, highest modulation order of the MCS table
+  const uint32_t Tbslbrm = nr_compute_tbslbrm(nr_get_max_Qm_dl(mcs_table), 273, 4);
   nfapi_nr_dl_tti_pdsch_pdu pdsch_pdu = {
       .pdsch_pdu_rel15 = {
         .rbSize = nb_rb,
@@ -396,18 +404,20 @@ int main(int argc, char **argv)
       },
   };
   dlsch->pdsch_pdu = &pdsch_pdu;
-	double modulated_input[16 * 68 * 384]; // [hna] 16 segments, 68*Zc
-	short channel_output_fixed[16 * 68 * 384];
+  // sized for the scheduled TB: up to a 1024QAM TB over 273 PRBs, too large for the stack
+  double *modulated_input = calloc_or_fail(available_bits, sizeof(*modulated_input));
+  short *channel_output_fixed = calloc_or_fail(available_bits, sizeof(*channel_output_fixed));
 	unsigned int errors_bit = 0;
-	unsigned char test_input_bit[16 * 68 * 384];
-	unsigned char estimated_output_bit[16 * 68 * 384];
+  unsigned char *test_input_bit = calloc_or_fail(TBS, sizeof(*test_input_bit));
+  unsigned char *estimated_output_bit = calloc_or_fail(TBS, sizeof(*estimated_output_bit));
 	NR_UE_DLSCH_t *dlsch0_ue = &dlsch_ue[0];
   NR_DL_UE_HARQ_t *harq_process = &UE->dl_harq_processes[0][harq_pid];
-  harq_process->first_rx = 1;
   harq_process->activated_frame = proc.frame_rx;
   harq_process->activated_slot = proc.nr_slot_rx;
-  fapi_nr_dl_config_dlsch_pdu_rel15_t dlsch_config;
+  fapi_nr_dl_config_dlsch_pdu_rel15_t dlsch_config = {0};
   dlsch_config.cw_info[0].tb_idx = 0;
+  dlsch_config.harq_process_nbr = harq_pid;
+  dlsch_config.number_symbols = nb_symb_sch;
   dlsch_config.cw_info[0].mcs = Imcs;
   dlsch_config.mcs_table = mcs_table;
   dlsch_config.number_rbs = nb_rb;
@@ -434,15 +444,19 @@ int main(int argc, char **argv)
 #endif
 
 	// generate signal
-  unsigned char output[nb_rb * NR_SYMBOLS_PER_SLOT * NR_NB_SC_PER_RB * NR_MAX_NB_LAYERS] __attribute__((aligned(64)));
+  unsigned char output[nr_max_coded_bits(nb_rb, NR_SYMBOLS_PER_SLOT, Nl, nr_max_dl_qm(gNB->enable_1024qam)) / 8 + 8]
+      __attribute__((aligned(64)));
   bzero(output, sizeof(output));
-        if (input_fd == NULL) {
-          nr_dlsch_encoding(gNB, 1, dlsch, frame, slot, output);
-	}
+  if (input_fd == NULL && nr_dlsch_encoding(gNB, 1, dlsch, frame, slot, output) < 0) {
+    n_errors = 1;
+    goto cleanup;
+  }
 
-	for (SNR = snr0; SNR < snr1 && !stop; SNR += snr_step) {
+  for (SNR = snr0; SNR < snr1 && !stop; SNR += snr_step) {
 		n_errors = 0;
 		n_false_positive = 0;
+    SNR_lin = pow(10, SNR / 10.0);
+    sigma = 1.0 / sqrt(2 * SNR_lin);
 
 		for (trial = 0; trial < n_trials && !stop; trial++) {
 			for (i = 0; i < available_bits; i++) {
@@ -456,8 +470,6 @@ int main(int argc, char **argv)
 				else
 					modulated_input[i] = -1.0;        ///sqrt(2);
 
-				SNR_lin = pow(10, SNR / 10.0);
-				sigma = 1.0 / sqrt(2 * SNR_lin);
 				channel_output_fixed[i] = (short) quantize(sigma / 4.0 / 4.0,
 						modulated_input[i] + sigma * gaussdouble(0.0, 1.0),
 						qbits);
@@ -469,28 +481,18 @@ int main(int argc, char **argv)
 			exit(-1);
 #endif
 
-      int a_segments = MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER * Nl; // number of segments to be allocated
-      int num_rb = dlsch_config.number_rbs;
-      if (num_rb != 273) {
-        a_segments = a_segments * num_rb;
-        a_segments = (a_segments / 273) + 1;
+      uint8_t b[sizeof(test_input)] __attribute__((aligned(32)));
+      // Each trial sends a new block. Do not combine it with the preceding trial.
+      harq_process->first_rx = 1;
+      harq_process->decodeResult = false;
+      nr_dlsch_decoding(UE, &proc, dlsch0_ue, 0, &dlsch_config, channel_output_fixed, b, dlsch_config.number_rbs, available_bits);
+
+      if (!harq_process->decodeResult) {
+        n_errors++;
+        continue;
       }
-      uint32_t dlsch_bytes = a_segments * 1056;  // allocated bytes per segment
-      __attribute__ ((aligned(32))) uint8_t b[dlsch_bytes];
-      nr_dlsch_decoding(UE,
-                        &proc,
-                        dlsch0_ue,
-                        0,
-                        &dlsch_config,
-                        channel_output_fixed,
-                        b,
-                        num_rb,
-                        available_bits);
 
-      if (dlsch0_ue->last_iteration_cnt > dlsch0_ue->max_ldpc_iterations)
-				n_errors++;
-
-			//count errors
+      //count errors
 			errors_bit = 0;
 
 			for (i = 0; i < TBS; i++) {
@@ -503,7 +505,8 @@ int main(int argc, char **argv)
 			}
 
 			if (errors_bit > 0) {
-				n_false_positive++;
+        n_errors++;
+        n_false_positive++;
 				if (n_trials == 1)
 					printf("errors_bit %u (trial %d)\n", errors_bit, trial);
 			}
@@ -519,6 +522,7 @@ int main(int argc, char **argv)
 		}
 	}
 
+cleanup:
   free_channel_desc_scm(gNB2UE);
 
   free_config_request(&gNB->gNB_config);
@@ -541,6 +545,10 @@ int main(int argc, char **argv)
 		free(txdata[i]);
 	}
 
+  free(modulated_input);
+  free(channel_output_fixed);
+  free(test_input_bit);
+  free(estimated_output_bit);
 	free(s_re);
 	free(s_im);
 	free(r_re);
@@ -557,5 +565,5 @@ int main(int argc, char **argv)
   loader_reset();
   logTerm();
 
-  return (n_errors);
+  return n_errors != 0;
 }

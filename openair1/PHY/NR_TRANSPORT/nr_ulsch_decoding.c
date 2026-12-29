@@ -96,6 +96,8 @@ int nr_ulsch_decoding(PHY_VARS_gNB *phy_vars_gNB,
 {
   nrLDPC_TB_decoding_parameters_t TBs[nb_pusch];
   memset(TBs, 0, sizeof(TBs));
+  bool decode_success[nb_pusch][NR_LDPC_MAX_NUM_CB];
+  time_single_t ts_ldpc_decode[nb_pusch][NR_LDPC_MAX_NUM_CB];
   nrLDPC_slot_decoding_parameters_t slot_parameters = {.frame = frame,
                                                        .slot = nr_tti_rx,
                                                        .nb_TBs = nb_pusch,
@@ -116,6 +118,8 @@ int nr_ulsch_decoding(PHY_VARS_gNB *phy_vars_gNB,
     if (!(pusch_pdu->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_DATA))
       continue;
     nrLDPC_TB_decoding_parameters_t *TB_parameters = &TBs[pusch_id];
+    TB_parameters->decodeSuccess = decode_success[pusch_id];
+    TB_parameters->ts_ldpc_decode = ts_ldpc_decode[pusch_id];
 
     if (!harq_process) {
       LOG_E(PHY, "ulsch_decoding.c: NULL harq_process pointer\n");
@@ -268,11 +272,12 @@ int nr_ulsch_decoding(PHY_VARS_gNB *phy_vars_gNB,
                                              TB_parameters->Z,
                                              &harq_process->llrLen,
                                              harq_process->round);
-    for (int r = 0; r < TB_parameters->C; r++)
+    for (int r = 0; r < TB_parameters->C; r++) {
       TB_parameters->decodeSuccess[r] = false;
+      reset_single_meas(&TB_parameters->ts_ldpc_decode[r]);
+    }
     TB_parameters->d_to_be_cleared = harq_process->harq_to_be_cleared;
     for (int r = 0; r < TB_parameters->C; r++) {
-      reset_single_meas(&TB_parameters->ts_ldpc_decode[r]);
       int Etmp = nr_get_E(TB_parameters->G, TB_parameters->C, TB_parameters->Qm, TB_parameters->nb_layers, r);
       if (TB_parameters->E != Etmp) {
         TB_parameters->E2 = Etmp;

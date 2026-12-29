@@ -1506,6 +1506,13 @@ static void setup_pdschconfig(NR_PDSCH_Config_t *source, NR_PDSCH_Config_t *targ
   UPDATE_IE(target->rateMatchPatternGroup2, source->rateMatchPatternGroup2, NR_RateMatchPatternGroup_t);
   target->rbg_Size = source->rbg_Size;
   UPDATE_IE(target->mcs_Table, source->mcs_Table, long);
+  if (source->ext1 && source->ext1->mcs_TableDCI_1_2_r16) {
+    if (!target->ext1)
+      target->ext1 = calloc(1, sizeof(*target->ext1));
+    UPDATE_IE(target->ext1->mcs_TableDCI_1_2_r16, source->ext1->mcs_TableDCI_1_2_r16, long);
+  } else if (target->ext1) {
+    free_and_zero(target->ext1->mcs_TableDCI_1_2_r16);
+  }
   UPDATE_IE(target->maxNrofCodeWordsScheduledByDCI, source->maxNrofCodeWordsScheduledByDCI, long);
   UPDATE_NP_IE(target->prb_BundlingType, source->prb_BundlingType, struct NR_PDSCH_Config__prb_BundlingType);
   if (source->zp_CSI_RS_ResourceToAddModList) {
@@ -1533,8 +1540,12 @@ static void setup_pdschconfig(NR_PDSCH_Config_t *source, NR_PDSCH_Config_t *targ
     if (!target->ext3)
       target->ext3 = calloc(1, sizeof(*target->ext3));
     UPDATE_IE(target->ext3->harq_ProcessNumberSizeDCI_1_1_r17, source->ext3->harq_ProcessNumberSizeDCI_1_1_r17, long);
+    UPDATE_IE(target->ext3->mcs_Table_r17, source->ext3->mcs_Table_r17, long);
+    UPDATE_IE(target->ext3->mcs_TableDCI_1_2_r17, source->ext3->mcs_TableDCI_1_2_r17, long);
   } else if (target->ext3) {
     free_and_zero(target->ext3->harq_ProcessNumberSizeDCI_1_1_r17);
+    free_and_zero(target->ext3->mcs_Table_r17);
+    free_and_zero(target->ext3->mcs_TableDCI_1_2_r17);
   }
 }
 
@@ -3096,6 +3107,12 @@ static void configure_BWPs(NR_UE_MAC_INST_t *mac, NR_ServingCellConfig_t *scd)
       configure_common_BWP_dl(mac, bwp->bwp_Id, bwp->bwp_Common);
       configure_dedicated_BWP_dl(mac, bwp->bwp_Id, bwp->bwp_Dedicated);
     }
+  }
+  // An inactive BWP can also determine the LBRM limit.
+  mac->sc_info.dl_qm_tbslbrm = 6;
+  for (int i = 0; i < mac->dl_BWPs.count; i++) {
+    uint8_t qm = nr_pdsch_qm_lbrm(mac->dl_BWPs.array[i]->pdsch_Config);
+    mac->sc_info.dl_qm_tbslbrm = max(mac->sc_info.dl_qm_tbslbrm, qm);
   }
   if (scd->firstActiveDownlinkBWP_Id) {
     mac->current_DL_BWP = get_dl_bwp_structure(mac, *scd->firstActiveDownlinkBWP_Id, false);

@@ -29,6 +29,8 @@
 #define NR_MAX_NUM_LCID 32
 #define NR_MAX_NUM_QFI 64
 #define MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER 36
+// code blocks of a 1024QAM MCS 26 TB over 273 PRBs of 156 REs (TS 38.214 5.1.3.2): TBS 393272 bits
+#define MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER_1024QAM 47
 #define NR_MAX_SLOTS_PER_FRAME 160
 #define RNTI_NAMES /* see 38.321  Table 7.1-2  RNTI usage */      \
   R(TYPE_C_RNTI_) /* Cell RNTI */                                  \
@@ -68,7 +70,8 @@ static inline const char *rnti_types(nr_rnti_type_t rr)
 #define NR_SYMBOLS_PER_SLOT 14
 #define NR_SYMBOLS_PER_SLOT_EXTENDED_CP 12
 #define NR_MAX_NB_LAYERS 4
-#define NR_MAX_QM 8
+#define NR_MAX_QM 8 // without 1024QAM
+#define NR_MAX_QM_1024QAM 10 // PDSCH only (TS 38.214 Table 5.1.3.1-4)
 #define NR_MAX_CSI_PORTS 12
 
 // Since the IQ samples are represented by SQ15 R+I (see https://en.wikipedia.org/wiki/Q_(number_format)) we need to compensate when
@@ -281,6 +284,29 @@ int set_default_nta_offset(frequency_range_t freq_range, uint32_t samples_per_su
 static inline int get_num_dmrs(uint16_t dmrs_mask)
 {
   return __builtin_popcount(dmrs_mask);
+}
+
+// maximum PDSCH modulation order the buffers are sized for
+static inline int nr_max_dl_qm(bool enable_1024qam)
+{
+  return enable_1024qam ? NR_MAX_QM_1024QAM : NR_MAX_QM;
+}
+
+/* Upper bound of the LDPC code blocks of a TB on num_rb PRB and layers, from TS 38.214 5.1.3.2 and 38.212 5.2.2, without
+ * the MAC TBS tables: at most 156 RE per PRB, modulation order max_qm and code rate 948/1024 (the highest of every MCS
+ * table) give N_info; the quantized N' exceeds N_info by less than N_info / 64, and the TBS with its CRC fits in
+ * ceil((N' + 24) / 8424) code blocks of BG1. */
+static inline int nr_max_ldpc_segments(int num_rb, int layers, int max_qm)
+{
+  int64_t n_info = (int64_t)156 * num_rb * max_qm * layers * 948 / 1024;
+  n_info += n_info / 64;
+  return (n_info + 24 + 8423) / 8424;
+}
+
+// maximum number of code blocks per layer of a PDSCH TB of modulation order at most max_qm
+static inline int nr_max_dlsch_segments_per_layer(int max_qm)
+{
+  return max_qm > NR_MAX_QM ? MAX_NUM_NR_DLSCH_SEGMENTS_PER_LAYER_1024QAM : MAX_NUM_NR_XLSCH_SEGMENTS_PER_LAYER;
 }
 
 void warn_higher_threequarter_fs(const int n_rb, const int mu);

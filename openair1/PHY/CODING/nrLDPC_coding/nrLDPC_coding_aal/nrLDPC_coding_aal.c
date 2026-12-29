@@ -13,6 +13,7 @@
 
 #include "PHY/CODING/nrLDPC_decoder/nrLDPCdecoder_defs.h"
 #include "PHY/CODING/coding_defs.h"
+#include "common/utils/nr/nr_common.h"
 
 #include <stdint.h>
 #include <getopt.h>
@@ -60,6 +61,7 @@ struct active_device {
   struct rte_bbdev_info info;
   bool is_t2;
   uint32_t num_harq_codeblock;
+  uint32_t harq_cb_stride; // code blocks of a TB: stride of the HARQ buffers of a HARQ process (unique PID)
   /* Persistent data structure to keep track of HARQ-related information */
   // Note: This is used to store/keep track of the combined output information across iterations
   struct rte_bbdev_op_data *harq_buffers;
@@ -651,7 +653,7 @@ static void set_ldpc_dec_op(struct rte_bbdev_dec_op **ops,
       }
       // Calculate offset in the HARQ combined buffers
       // Unique segment offset
-      uint32_t segment_offset = (p->harq_unique_pid * NR_LDPC_MAX_NUM_CB) + i;
+      uint32_t segment_offset = (p->harq_unique_pid * active_dev.harq_cb_stride) + i;
       // Prune to avoid shooting above maximum id
       uint32_t pruned_segment_offset = segment_offset % active_dev.num_harq_codeblock;
       // Segment offset to byte offset
@@ -739,7 +741,7 @@ static int retrieve_ldpc_dec_op(struct rte_bbdev_dec_op **ops, nrLDPC_slot_decod
       uint8_t *data = rte_pktmbuf_mtod_offset(m, uint8_t *, hard_output->offset);
       memcpy(p->c + data_off, data, data_len);
 
-      uint32_t segment_offset = (p->harq_unique_pid * NR_LDPC_MAX_NUM_CB) + i;
+      uint32_t segment_offset = (p->harq_unique_pid * active_dev.harq_cb_stride) + i;
       uint32_t pruned_segment_offset = segment_offset % active_dev.num_harq_codeblock;
       struct rte_bbdev_op_data *harq_output = &ops[j]->ldpc_dec.harq_combined_output;
       if (!active_dev.support_internal_harq_memory) {
@@ -1056,7 +1058,7 @@ static int normalize_dpdk_dev(const char *input, char *output, size_t out_len)
 }
 
 // OAI CODE
-int32_t nrLDPC_coding_init(int max_num_pxsch)
+int32_t nrLDPC_coding_init(int max_num_pxsch, int max_qm)
 {
   pthread_mutex_init(&encode_mutex, NULL);
   pthread_mutex_init(&decode_mutex, NULL);
@@ -1134,6 +1136,7 @@ int32_t nrLDPC_coding_init(int max_num_pxsch)
   AssertFatal(dev_id != -1, "bbdev %s not found.", dpdk_dev_full);
 
   AssertFatal(add_dev(dev_id, is_t2, num_harq_codeblock) == 0, "Failed to setup bbdev");
+  active_dev.harq_cb_stride = nr_max_dlsch_segments_per_layer(max_qm) * NR_MAX_NB_LAYERS;
   AssertFatal(rte_bbdev_stats_reset(dev_id) == 0, "Failed to reset stats of bbdev %u", dev_id);
   AssertFatal(rte_bbdev_start(dev_id) == 0, "Failed to start bbdev %u", dev_id);
 

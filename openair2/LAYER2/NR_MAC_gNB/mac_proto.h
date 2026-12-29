@@ -414,8 +414,8 @@ uint16_t get_pm_index(const nr_cell_sched_t *cell,
                       int layers,
                       int xp_pdsch_antenna_ports);
 
-int get_mcs_from_SINRx10(int mcs_table, int SINRx10, int Nl);
-int get_snrx10_from_mcs(int mcs_table, int mcs, int Nl);
+int get_mcs_from_SINRx10(int mcs_table, int SINRx10, int Nl, bool is_dl);
+int get_snrx10_from_mcs(int mcs_table, int mcs, int Nl, bool is_dl);
 uint8_t get_mcs_from_cqi(int mcs_table, int cqi_table, int cqi_idx);
 
 uint8_t get_dl_nrOfLayers(const NR_UE_sched_ctrl_t *sched_ctrl, const nr_dci_format_t dci_format);
@@ -478,7 +478,7 @@ bool get_rb_alloc(int rbSize_min,
                   int *rbSize_ptr);
 
 olla_stats_t olla_init(int est_snrx10);
-void olla_update(olla_stats_t *bler_stats, int mcs_table, int Nl);
+void olla_update(olla_stats_t *bler_stats, int mcs_table, int Nl, bool is_dl);
 float olla_get_current_bler(const olla_stats_t *s);
 void olla_ack(const NR_bler_options_t *o, olla_stats_t *s);
 void olla_nack(const NR_bler_options_t *o, olla_stats_t *s);

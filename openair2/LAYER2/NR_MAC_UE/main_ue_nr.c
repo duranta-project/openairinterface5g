@@ -399,6 +399,7 @@ void release_mac_configuration(NR_UE_MAC_INST_t *mac, NR_UE_MAC_reset_cause_t ca
     for (int i = mac->ul_BWPs.count - 1; i >= 1; i--)
       release_ul_BWP(mac, i);
     release_dedicated_bwp0_config(mac);
+    sc->dl_qm_tbslbrm = 0;
     return;
   }
 

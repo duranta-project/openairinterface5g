@@ -255,7 +255,8 @@ int main(int argc, char **argv)
 
   init_opt();
 
-  int ret_loader = load_nrLDPC_coding_interface(NULL, &nrLDPC_coding_interface, 32);
+  const bool enable_1024qam = get_nrUE_params()->enable_1024qam != 0;
+  int ret_loader = load_nrLDPC_coding_interface(NULL, &nrLDPC_coding_interface, 32, nr_max_dl_qm(enable_1024qam));
   AssertFatal(ret_loader == 0, "error loading LDPC library\n");
 
   // strdup to put the sring in the core file for post mortem identification
@@ -362,6 +363,7 @@ int main(int argc, char **argv)
       mac->dl_frequency = ru->cell[0].rf_frequency;
 
       UE_CC->sl_mode = get_softmodem_params()->sl_mode;
+      UE_CC->enable_1024qam = enable_1024qam;
       init_nr_ue_vars(UE_CC, inst);
 
       if (UE_CC->sl_mode) {
