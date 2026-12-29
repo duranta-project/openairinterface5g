@@ -116,14 +116,14 @@ static prach_ru_params_t get_prach_ru_params(prach_item_t *p,
         break;
     }
     par.dftlen = 2048 >> mu;
-  }
 
-  if (p->numerology_index == 0) {
-    if (prachStartSymbol == 0 || prachStartSymbol == 7)
+    // TS 38.211 clause 5.3.2 limits the half-subframe CP extension to short preambles.
+    if (mu == 0) {
+      if (prachStartSymbol == 0 || prachStartSymbol == 7)
+        par.Ncp += 16;
+    } else if (p->slot % (fp->slots_per_subframe / 2) == 0 && prachStartSymbol == 0) {
       par.Ncp += 16;
-  } else {
-    if (p->slot % (fp->slots_per_subframe / 2) == 0 && prachStartSymbol == 0)
-      par.Ncp += 16;
+    }
   }
 
   switch(fp->samples_per_subframe) {
