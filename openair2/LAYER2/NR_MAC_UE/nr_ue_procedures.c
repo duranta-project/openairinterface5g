@@ -1157,7 +1157,10 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
   dlsch_pdu->n_codewords = 1;
 
   int bw_tbslbrm = current_DL_BWP ? mac->sc_info.dl_bw_tbslbrm : dlsch_pdu->BWPSize;
-  dlsch_pdu->tbslbrm = nr_compute_tbslbrm(nr_get_max_Qm_dl(dlsch_pdu->mcs_table), bw_tbslbrm, 1);
+  uint8_t qm = nr_get_max_Qm_dl(dlsch_pdu->mcs_table);
+  if (rnti_type == TYPE_C_RNTI_)
+    qm = max(qm, mac->sc_info.dl_qm_tbslbrm);
+  dlsch_pdu->tbslbrm = nr_compute_tbslbrm(qm, bw_tbslbrm, 1);
 
   /* HARQ_PROCESS_NUMBER (only if CRC scrambled by C-RNTI or CS-RNTI or new-RNTI or TC-RNTI)*/
   dlsch_pdu->harq_process_nbr = dci->harq_pid.val;
@@ -1649,7 +1652,8 @@ static int nr_ue_process_dci_dl_11(NR_UE_MAC_INST_t *mac,
     max_mimo_layers = mac->uecap_maxMIMO_PDSCH_layers;
   AssertFatal(max_mimo_layers > 0, "Invalid number of max MIMO layers for PDSCH\n");
   int nl_tbslbrm = max_mimo_layers < 4 ? max_mimo_layers : 4;
-  dlsch_pdu->tbslbrm = nr_compute_tbslbrm(nr_get_max_Qm_dl(dlsch_pdu->mcs_table), sc_info->dl_bw_tbslbrm, nl_tbslbrm);
+  uint8_t qm = max(nr_get_max_Qm_dl(dlsch_pdu->mcs_table), sc_info->dl_qm_tbslbrm);
+  dlsch_pdu->tbslbrm = nr_compute_tbslbrm(qm, sc_info->dl_bw_tbslbrm, nl_tbslbrm);
   /*PTRS configuration */
   dlsch_pdu->pduBitmap = 0;
   if (dl_dmrs_config->phaseTrackingRS != NULL) {

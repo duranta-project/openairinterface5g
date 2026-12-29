@@ -29,15 +29,12 @@
 // #define DEBUG_DLSCH_CODING
 // #define DEBUG_DLSCH_FREE 1
 
-/* Number of code blocks the DLSCH buffers hold for a grid of N_RB PRBs and modulation orders up to max_qm: the maximum
- * per layer is reached over 273 PRBs, smaller grids are scaled down */
+// Use the same TBS rounding allowance as the UE, even for grids smaller than 273 PRBs.
 static uint16_t gNB_dlsch_max_segments(const NR_DL_FRAME_PARMS *frame_parms, uint16_t N_RB, int max_qm)
 {
   const int max_layers = min(frame_parms->nb_antennas_tx, NR_MAX_NB_LAYERS);
   const int max_segments = nr_max_dlsch_segments_per_layer(max_qm) * max_layers;
-  if (N_RB == 273)
-    return max_segments;
-  return max_segments * N_RB / 273 + 1;
+  return min(nr_max_ldpc_segments(N_RB, max_layers, max_qm), max_segments);
 }
 
 void free_gNB_dlsch(NR_gNB_DLSCH_t *dlsch, uint16_t N_RB, const NR_DL_FRAME_PARMS *frame_parms, int max_qm)
@@ -144,11 +141,14 @@ int nr_dlsch_encoding(PHY_VARS_gNB *gNB,
       return -1;
     }
 
-    start_meas(dlsch_crc_stats);
     const uint16_t grid_size = gNB->gNB_config.carrier_config.dl_grid_size[gNB->frame_parms.numerology_index].value;
     const int max_segments = min(gNB_dlsch_max_segments(&gNB->frame_parms, grid_size, max_qm),
                                  nr_max_dlsch_segments_per_layer(max_qm) * rel15->nrOfLayers);
-    int max_bytes = max_segments * 1056; // as allocated in new_gNB_dlsch()
+    if ((A >> 3) + 4 > max_segments * 1056) {
+      LOG_E(PHY, "TBS %u exceeds DLSCH capacity of %d segments\n", A, max_segments);
+      return -1;
+    }
+    start_meas(dlsch_crc_stats);
     int B;
     if (A > NR_MAX_PDSCH_TBS) {
       // Add 24-bit crc (polynomial A) to payload
@@ -159,7 +159,6 @@ int nr_dlsch_encoding(PHY_VARS_gNB *gNB,
       // printf("CRC %x (A %d)\n",crc,A);
       // printf("a0 %d a1 %d a2 %d\n", a[A>>3], a[1+(A>>3)], a[2+(A>>3)]);
       B = A + 24;
-      AssertFatal((A / 8) + 4 <= max_bytes, "A %d is too big (A/8+4 = %d > %d)\n", A, (A / 8) + 4, max_bytes);
     } else {
       // Add 16-bit crc (polynomial A) to payload
       crc = crc16(a, A) >> 16;
@@ -168,7 +167,6 @@ int nr_dlsch_encoding(PHY_VARS_gNB *gNB,
       // printf("CRC %x (A %d)\n",crc,A);
       // printf("a0 %d a1 %d \n", a[A>>3], a[1+(A>>3)]);
       B = A + 16;
-      AssertFatal((A / 8) + 3 <= max_bytes, "A %d is too big (A/8+3 = %d > %d)\n", A, (A / 8) + 3, max_bytes);
     }
 
     stop_meas(dlsch_crc_stats);

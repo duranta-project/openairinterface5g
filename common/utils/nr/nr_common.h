@@ -292,6 +292,17 @@ static inline int nr_max_dl_qm(bool enable_1024qam)
   return enable_1024qam ? NR_MAX_QM_1024QAM : NR_MAX_QM;
 }
 
+/* Upper bound of the LDPC code blocks of a TB on num_rb PRB and layers, from TS 38.214 5.1.3.2 and 38.212 5.2.2, without
+ * the MAC TBS tables: at most 156 RE per PRB, modulation order max_qm and code rate 948/1024 (the highest of every MCS
+ * table) give N_info; the quantized N' exceeds N_info by less than N_info / 64, and the TBS with its CRC fits in
+ * ceil((N' + 24) / 8424) code blocks of BG1. */
+static inline int nr_max_ldpc_segments(int num_rb, int layers, int max_qm)
+{
+  int64_t n_info = (int64_t)156 * num_rb * max_qm * layers * 948 / 1024;
+  n_info += n_info / 64;
+  return (n_info + 24 + 8423) / 8424;
+}
+
 // maximum number of code blocks per layer of a PDSCH TB of modulation order at most max_qm
 static inline int nr_max_dlsch_segments_per_layer(int max_qm)
 {

@@ -272,11 +272,12 @@ int nr_ulsch_decoding(PHY_VARS_gNB *phy_vars_gNB,
                                              TB_parameters->Z,
                                              &harq_process->llrLen,
                                              harq_process->round);
-    for (int r = 0; r < TB_parameters->C; r++)
+    for (int r = 0; r < TB_parameters->C; r++) {
       TB_parameters->decodeSuccess[r] = false;
+      reset_single_meas(&TB_parameters->ts_ldpc_decode[r]);
+    }
     TB_parameters->d_to_be_cleared = harq_process->harq_to_be_cleared;
     for (int r = 0; r < TB_parameters->C; r++) {
-      reset_single_meas(&TB_parameters->ts_ldpc_decode[r]);
       int Etmp = nr_get_E(TB_parameters->G, TB_parameters->C, TB_parameters->Qm, TB_parameters->nb_layers, r);
       if (TB_parameters->E != Etmp) {
         TB_parameters->E2 = Etmp;

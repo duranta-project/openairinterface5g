@@ -4476,7 +4476,7 @@ bool set_ul_ptrs_values(NR_PTRS_UplinkConfig_t *ul_ptrs_config,
     *L_ptrs = 0;
   }
   else {
-    const uint8_t mcs4 = mcsTable == 0 ? 29 : 28; // ptrs-MCS4 (TS 38.214 6.2.3.1)
+    const uint8_t mcs4 = mcsTable == 1 ? 28 : 29; // ptrs-MCS4 (TS 38.214 6.2.3.1)
     *L_ptrs = get_L_ptrs(*ul_ptrs_config->transformPrecoderDisabled->timeDensity->list.array[0],
                          *ul_ptrs_config->transformPrecoderDisabled->timeDensity->list.array[1],
                          *ul_ptrs_config->transformPrecoderDisabled->timeDensity->list.array[2],

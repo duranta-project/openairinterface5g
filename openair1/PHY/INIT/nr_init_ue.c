@@ -343,17 +343,6 @@ void term_nr_ue_sl_transport(PHY_VARS_NR_UE *ue)
   free_nr_ue_ul_harq(ue->sl_harq_processes, NR_MAX_HARQ_PROCESSES, sl_fp->N_RB_SL, sl_fp->nb_antennas_tx);
 }
 
-/* Upper bound of the LDPC code blocks of a TB on num_rb PRB and layers, from TS 38.214 5.1.3.2 and 38.212 5.2.2, without
- * the MAC TBS tables: at most 156 RE per PRB, modulation order max_qm and code rate 948/1024 (the highest of every MCS
- * table) give N_info; the quantized N' exceeds N_info by less than N_info / 64, and the TBS with its CRC fits in
- * ceil((N' + 24) / 8424) code blocks of BG1. */
-static int nr_max_ldpc_segments(int num_rb, int layers, int max_qm)
-{
-  int64_t n_info = (int64_t)156 * num_rb * max_qm * layers * 948 / 1024;
-  n_info += n_info / 64;
-  return (n_info + 24 + 8423) / 8424;
-}
-
 void nr_init_dl_harq_processes(NR_DL_UE_HARQ_t harq_list[2][NR_MAX_HARQ_PROCESSES],
                                int number_of_processes,
                                int num_rb,

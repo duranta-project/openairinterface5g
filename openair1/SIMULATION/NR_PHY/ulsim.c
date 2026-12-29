@@ -927,7 +927,7 @@ int main(int argc, char *argv[])
     ulsch_input_buffer[i] = (uint8_t)(floor(uniformrandom() * 256));
   }
 
-  uint8_t ptrs_time_density = get_L_ptrs(ptrs_mcs1, ptrs_mcs2, ptrs_mcs3, mcs_table == 0 ? 29 : 28, Imcs);
+  uint8_t ptrs_time_density = get_L_ptrs(ptrs_mcs1, ptrs_mcs2, ptrs_mcs3, mcs_table == 1 ? 28 : 29, Imcs);
   uint8_t ptrs_freq_density = get_K_ptrs(n_rb0, n_rb1, nb_rb);
 
   double ts = 1.0 / (gNB->frame_parms.subcarrier_spacing * gNB->frame_parms.ofdm_symbol_size);

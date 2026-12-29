@@ -412,7 +412,6 @@ int main(int argc, char **argv)
   unsigned char *estimated_output_bit = calloc_or_fail(TBS, sizeof(*estimated_output_bit));
 	NR_UE_DLSCH_t *dlsch0_ue = &dlsch_ue[0];
   NR_DL_UE_HARQ_t *harq_process = &UE->dl_harq_processes[0][harq_pid];
-  harq_process->first_rx = 1;
   harq_process->activated_frame = proc.frame_rx;
   harq_process->activated_slot = proc.nr_slot_rx;
   fapi_nr_dl_config_dlsch_pdu_rel15_t dlsch_config = {0};
@@ -448,11 +447,12 @@ int main(int argc, char **argv)
   unsigned char output[nr_max_coded_bits(nb_rb, NR_SYMBOLS_PER_SLOT, Nl, nr_max_dl_qm(gNB->enable_1024qam)) / 8 + 8]
       __attribute__((aligned(64)));
   bzero(output, sizeof(output));
-        if (input_fd == NULL) {
-          nr_dlsch_encoding(gNB, 1, dlsch, frame, slot, output);
-	}
+  if (input_fd == NULL && nr_dlsch_encoding(gNB, 1, dlsch, frame, slot, output) < 0) {
+    n_errors = 1;
+    goto cleanup;
+  }
 
-	for (SNR = snr0; SNR < snr1 && !stop; SNR += snr_step) {
+  for (SNR = snr0; SNR < snr1 && !stop; SNR += snr_step) {
 		n_errors = 0;
 		n_false_positive = 0;
     SNR_lin = pow(10, SNR / 10.0);
@@ -481,29 +481,18 @@ int main(int argc, char **argv)
 			exit(-1);
 #endif
 
-      // number of segments to be allocated, as in the UE DL HARQ buffers
-      int a_segments = nr_max_dlsch_segments_per_layer(nr_max_dl_qm(UE->enable_1024qam)) * Nl;
-      int num_rb = dlsch_config.number_rbs;
-      if (num_rb != 273) {
-        a_segments = a_segments * num_rb;
-        a_segments = (a_segments / 273) + 1;
+      uint8_t b[sizeof(test_input)] __attribute__((aligned(32)));
+      // Each trial sends a new block. Do not combine it with the preceding trial.
+      harq_process->first_rx = 1;
+      harq_process->decodeResult = false;
+      nr_dlsch_decoding(UE, &proc, dlsch0_ue, 0, &dlsch_config, channel_output_fixed, b, dlsch_config.number_rbs, available_bits);
+
+      if (!harq_process->decodeResult) {
+        n_errors++;
+        continue;
       }
-      uint32_t dlsch_bytes = a_segments * 1056;  // allocated bytes per segment
-      __attribute__ ((aligned(32))) uint8_t b[dlsch_bytes];
-      nr_dlsch_decoding(UE,
-                        &proc,
-                        dlsch0_ue,
-                        0,
-                        &dlsch_config,
-                        channel_output_fixed,
-                        b,
-                        num_rb,
-                        available_bits);
 
-      if (dlsch0_ue->last_iteration_cnt > dlsch0_ue->max_ldpc_iterations)
-				n_errors++;
-
-			//count errors
+      //count errors
 			errors_bit = 0;
 
 			for (i = 0; i < TBS; i++) {
@@ -516,7 +505,8 @@ int main(int argc, char **argv)
 			}
 
 			if (errors_bit > 0) {
-				n_false_positive++;
+        n_errors++;
+        n_false_positive++;
 				if (n_trials == 1)
 					printf("errors_bit %u (trial %d)\n", errors_bit, trial);
 			}
@@ -532,6 +522,7 @@ int main(int argc, char **argv)
 		}
 	}
 
+cleanup:
   free_channel_desc_scm(gNB2UE);
 
   free_config_request(&gNB->gNB_config);
@@ -574,5 +565,5 @@ int main(int argc, char **argv)
   loader_reset();
   logTerm();
 
-  return (n_errors);
+  return n_errors != 0;
 }

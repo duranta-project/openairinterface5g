@@ -979,8 +979,10 @@ nfapi_nr_dl_tti_pdsch_pdu_rel15_t *prepare_pdsch_pdu(nfapi_nr_dl_tti_request_pdu
       pdsch_pdu->pduBitmap |= 0x1; // Bit 0: pdschPtrs - Indicates PTRS included (FR2)
   }
   int dl_bw_tbslbrm = UE ? UE->sc_info.dl_bw_tbslbrm : sched_pdsch->bwp_info.bwpSize;
-  pdsch_pdu->maintenance_parms_v3.tbSizeLbrmBytes =
-      nr_compute_tbslbrm(nr_get_max_Qm_dl(pdsch_pdu->mcsTable[0]), dl_bw_tbslbrm, nl_tbslbrm);
+  uint8_t qm = nr_get_max_Qm_dl(pdsch_pdu->mcsTable[0]);
+  if (UE)
+    qm = max(qm, UE->sc_info.dl_qm_tbslbrm);
+  pdsch_pdu->maintenance_parms_v3.tbSizeLbrmBytes = nr_compute_tbslbrm(qm, dl_bw_tbslbrm, nl_tbslbrm);
   pdsch_pdu->maintenance_parms_v3.ldpcBaseGraph = get_BG(sched_pdsch->tb_size << 3, sched_pdsch->R);
   // MU-MIMO port mapping info
   pdsch_pdu->param_v4.numberCodewords = pdsch_pdu->NrOfCodewords;

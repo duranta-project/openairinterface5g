@@ -319,7 +319,8 @@ uint8_t get_mcs_from_cqi(int mcs_table, int cqi_table, int cqi_idx)
     return 9;
   }
 
-  if (mcs_table != cqi_table) {
+  // A UE using PDSCH MCS table 4 still reports CQI table 2 (TS 38.214 Tables 5.1.3.1-4 and 5.2.2.1-3).
+  if (mcs_table != cqi_table && !(mcs_table == 3 && cqi_table == 1)) {
     LOG_E(NR_MAC, "indices of CQI (%d) and MCS (%d) tables don't correspond yet\n", cqi_table, mcs_table);
     return 9;
   }
@@ -2451,13 +2452,23 @@ void reset_sched_ctrl(NR_UE_sched_ctrl_t *sched_ctrl)
   sched_ctrl->srs_feedback.sri = 0;
 }
 
-int get_dlbw_tbslbrm(int scc_bwpsize, const NR_ServingCellConfig_t *servingCellConfig)
+static uint8_t bwp_qm_lbrm(const NR_BWP_DownlinkDedicated_t *bwp)
 {
-  int bw = scc_bwpsize;
+  const NR_PDSCH_Config_t *cfg = bwp && bwp->pdsch_Config && bwp->pdsch_Config->present == NR_SetupRelease_PDSCH_Config_PR_setup
+                                     ? bwp->pdsch_Config->choice.setup
+                                     : NULL;
+  return nr_pdsch_qm_lbrm(cfg);
+}
+
+static void set_dl_lbrm(NR_UE_ServingCell_Info_t *sc_info, const NR_ServingCellConfig_t *servingCellConfig)
+{
+  int bw = sc_info->initial_dl_BWPSize;
+  uint8_t qm = bwp_qm_lbrm(servingCellConfig ? servingCellConfig->initialDownlinkBWP : NULL);
   if (servingCellConfig) {
     if (servingCellConfig->downlinkBWP_ToAddModList) {
       const struct NR_ServingCellConfig__downlinkBWP_ToAddModList *BWP_list = servingCellConfig->downlinkBWP_ToAddModList;
       for (int i = 0; i < BWP_list->list.count; i++) {
+        qm = max(qm, bwp_qm_lbrm(BWP_list->list.array[i]->bwp_Dedicated));
         NR_BWP_t genericParameters = BWP_list->list.array[i]->bwp_Common->genericParameters;
         int curr_bw = NRRIV2BW(genericParameters.locationAndBandwidth, MAX_BWP_SIZE);
         if (curr_bw > bw)
@@ -2465,7 +2476,8 @@ int get_dlbw_tbslbrm(int scc_bwpsize, const NR_ServingCellConfig_t *servingCellC
       }
     }
   }
-  return bw;
+  sc_info->dl_bw_tbslbrm = bw;
+  sc_info->dl_qm_tbslbrm = qm;
 }
 
 int get_ulbw_tbslbrm(int scc_bwpsize, const NR_ServingCellConfig_t *servingCellConfig)
@@ -2769,7 +2781,7 @@ void configure_UE_BWP(nr_cell_sched_t *cell,
   sc_info->initial_ul_BWPStart =
       NRRIV2PRBOFFSET(scc->uplinkConfigCommon->initialUplinkBWP->genericParameters.locationAndBandwidth, MAX_BWP_SIZE);
 
-  sc_info->dl_bw_tbslbrm = get_dlbw_tbslbrm(sc_info->initial_dl_BWPSize, servingCellConfig);
+  set_dl_lbrm(sc_info, servingCellConfig);
   sc_info->ul_bw_tbslbrm = get_ulbw_tbslbrm(sc_info->initial_ul_BWPSize, servingCellConfig);
 
   if (UL_BWP->bwp_id > 0) {

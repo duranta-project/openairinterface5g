@@ -196,11 +196,12 @@ void nr_dlsch_decoding(PHY_VARS_NR_UE *phy_vars_ue,
                                           TB_parameters.Z,
                                           &harq_process->llrLen,
                                           llr_round);
-  for (int r = 0; r < TB_parameters.C; r++)
+  for (int r = 0; r < TB_parameters.C; r++) {
     TB_parameters.decodeSuccess[r] = false;
+    reset_single_meas(&TB_parameters.ts_ldpc_decode[r]);
+  }
 
   for (int r = 0; r < TB_parameters.C; r++) {
-    reset_single_meas(&TB_parameters.ts_ldpc_decode[r]);
     int Etmp = nr_get_E(TB_parameters.G, TB_parameters.C, TB_parameters.Qm, TB_parameters.nb_layers, r);
     if (Etmp != TB_parameters.E) {
       TB_parameters.E2 = Etmp;
