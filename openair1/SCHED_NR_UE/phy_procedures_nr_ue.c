@@ -476,6 +476,15 @@ static int nr_ue_pdsch_procedures(PHY_VARS_NR_UE *ue,
     LOG_E(NR_PHY, "PDSCH with %d layers, more than the %d RX antennas: not received\n", dlsch->cw_info.Nl, max_layers);
     return -1;
   }
+  // the same buffers hold the LLRs of the modulation orders they were sized for: 1024QAM only if the UE capability has it
+  const int max_qm = nr_max_dl_qm(ue->enable_1024qam);
+  if (dlsch->cw_info.qamModOrder > max_qm) {
+    LOG_E(NR_PHY,
+          "PDSCH with modulation order %d, the buffers are sized for at most %d: not received\n",
+          dlsch->cw_info.qamModOrder,
+          max_qm);
+    return -1;
+  }
 
   int harq_pid = dlschCfg->harq_process_nbr;
   const uint32_t dmrs_symb_bitmap = dlschCfg->dlDmrsSymbPos;
@@ -1375,13 +1384,14 @@ void pdsch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
     int ret_pdsch = nr_ue_pdsch_procedures(ue, proc, dlsch, harq, dlsch_config, llr[c], rxdataF, &freq_alloc);
     TracyCPlot("pdsch mcs", dlsch->cw_info.mcs);
 
-    UEscopeCopy(ue, pdschLlr, llr[c], sizeof(int16_t), 1, G, 0);
-
     LOG_D(PHY, "DLSCH data reception at nr_slot_rx: %d\n", nr_slot_rx);
     start_meas_nr_ue_phy(ue, DLSCH_PROCEDURES_STATS);
 
     if (ret_pdsch >= 0) {
+      UEscopeCopy(ue, pdschLlr, llr[c], sizeof(int16_t), 1, G, 0);
       nr_ue_dlsch_procedures(ue, proc, dlsch, c, G, &freq_alloc, dlsch_config, llr[c]);
+      if (ue->phy_sim_pdsch_llr)
+        memcpy(ue->phy_sim_pdsch_llr, llr[c], sizeof(int16_t) * rx_llr_buf_sz);
     } else {
       LOG_E(NR_PHY, "Demodulation impossible, internal error\n");
       if (dlsch_config->k1_feedback) {
@@ -1401,8 +1411,6 @@ void pdsch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_
       memcpy(ue->phy_sim_rxdataF + start_symb_sch * ue->frame_parms.ofdm_symbol_size * sizeof(c16_t),
              &rxdataF[0][start_symb_sch * ue->frame_parms.ofdm_symbol_size],
              sizeof(int32_t) * nb_symb_sch * ue->frame_parms.ofdm_symbol_size);
-    if (ue->phy_sim_pdsch_llr)
-      memcpy(ue->phy_sim_pdsch_llr, llr[c], sizeof(int16_t) * rx_llr_buf_sz);
 
   }
 

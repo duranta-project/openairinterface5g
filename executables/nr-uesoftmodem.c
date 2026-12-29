@@ -362,6 +362,7 @@ int main(int argc, char **argv)
       mac->dl_frequency = ru->cell[0].rf_frequency;
 
       UE_CC->sl_mode = get_softmodem_params()->sl_mode;
+      UE_CC->enable_1024qam = get_nrUE_params()->enable_1024qam != 0;
       init_nr_ue_vars(UE_CC, inst);
 
       if (UE_CC->sl_mode) {

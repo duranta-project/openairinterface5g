@@ -1101,7 +1101,8 @@ int main(int argc, char **argv)
     NR_gNB_DLSCH_t *gNB_dlsch = &gNB->dlsch[0];
     // encoder output copy, freed by free_gNB_dlsch()
     if (!gNB_dlsch->f)
-      gNB_dlsch->f = calloc_or_fail(1, N_RB_DL * NR_SYMBOLS_PER_SLOT * NR_NB_SC_PER_RB * NR_MAX_NB_LAYERS);
+      gNB_dlsch->f = calloc_or_fail(
+          1, nr_max_coded_bits(N_RB_DL, NR_SYMBOLS_PER_SLOT, NR_MAX_NB_LAYERS, nr_max_dl_qm(gNB->enable_1024qam)) / 8 + 8);
     memset(Sched_INFO, 0, sizeof(*Sched_INFO));
     nfapi_nr_dl_tti_request_body_t *dl_req = &Sched_INFO->DL_req.dl_tti_request_body;
     // scheduler will place PDSCH after PDCCH and potentially after CSI-RS, verification below
