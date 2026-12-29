@@ -437,6 +437,8 @@ typedef struct PHY_VARS_NR_UE_s {
   int timing_advance; /// corresponds to N_TA
   int timing_advance_ntn; /// corresponds to N_common_TA_adj + N_UE_TA_adj
   position_t position; /// configured UE position in ECEF coordinates, in metres
+  ue_motion_t motion;
+  openair0_timestamp_t dl_time_origin; /// radio timestamp corresponding to downlink subframe zero
   int N_TA_offset; ///timing offset used in TDD
   int ta_frame;
   int ta_slot;

@@ -37,25 +37,16 @@ static int ntn_rx_to_tx_slots(int koffset, int mu)
   return get_nrUE_params()->ue_capability_rx2tx + (koffset << mu);
 }
 
-// calculate TA and Doppler based on the NTN-Config, if abs_subframe_tx < 0 then apply only Doppler
-void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_PARMS *fp, int abs_subframe_tx)
+typedef struct {
+  double distance; // metres
+  double sat_speed; // satellite towards UE, m/s
+  double ue_speed; // UE towards satellite, m/s
+} ntn_link_t;
+
+// The ephemeris is relative to the SIB19 epoch. The UE reports its position on the radio clock.
+static ntn_link_t ntn_link(const PHY_VARS_NR_UE *UE, double ms_since_epoch, double ue_elapsed_s)
 {
   const fapi_nr_ntn_config_t *ntn_config_params = &UE->nrUE_config.ntn_config;
-
-  // Handle terrestrial networks
-  if (ntn_config_params->cell_specific_k_offset == 0) {
-    if (abs_subframe_tx >= 0)
-      UE->timing_advance_ntn = 0;
-    UE->dl_Doppler_shift = 0;
-    UE->ul_Doppler_shift = 0;
-    return;
-  }
-
-  const int abs_subframe_epoch = ntn_config_params->epoch_subframe
-                               + ntn_config_params->epoch_sfn * 10
-                               + ntn_config_params->epoch_hfn * 10240;
-  const int ms_since_epoch = abs_subframe_tx < 0 ? 0 : abs_subframe_tx - abs_subframe_epoch;
-
   const position_t pos_sat_0 = ntn_config_params->pos_sat_0;
   const position_t vel_sat_0 = ntn_config_params->vel_sat_0;
 
@@ -83,7 +74,14 @@ void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_
     vel_sat = vel_sat_0;
   }
 
-  const position_t pos_ue = UE->position;
+  const position_t p = UE->position;
+  const position_t v = UE->motion.velocity;
+  const double w = UE->motion.omega;
+  const double a = w ? cos(w * ue_elapsed_s) : 1;
+  const double b = w ? sin(w * ue_elapsed_s) / w : ue_elapsed_s;
+  const position_t pos_ue = {p.X * a + v.X * b, p.Y * a + v.Y * b, p.Z * a + v.Z * b};
+  const double dv = -w * w * b;
+  const position_t vel_ue = {v.X * a + p.X * dv, v.Y * a + p.Y * dv, v.Z * a + p.Z * dv};
 
   // calculate directional vector from SAT to UE
   const position_t dir_sat_ue = {pos_ue.X - pos_sat.X, pos_ue.Y - pos_sat.Y, pos_ue.Z - pos_sat.Z};
@@ -91,34 +89,95 @@ void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_
   // calculate distance between SAT and UE
   const double distance = sqrt(dir_sat_ue.X * dir_sat_ue.X + dir_sat_ue.Y * dir_sat_ue.Y + dir_sat_ue.Z * dir_sat_ue.Z);
 
-  // calculate projected velocity from SAT towards UE
-  const double vel_sat_ue =
-      distance > 0 ? (vel_sat.X * dir_sat_ue.X + vel_sat.Y * dir_sat_ue.Y + vel_sat.Z * dir_sat_ue.Z) / distance : 0;
+  if (distance == 0)
+    return (ntn_link_t){0};
 
-  // calculate DL Doppler shift (moving source)
-  const double dl_Doppler_shift = (vel_sat_ue / (SPEED_OF_LIGHT - vel_sat_ue)) * fp->dl_CarrierFreq;
+  return (ntn_link_t){
+      .distance = distance,
+      .sat_speed = (vel_sat.X * dir_sat_ue.X + vel_sat.Y * dir_sat_ue.Y + vel_sat.Z * dir_sat_ue.Z) / distance,
+      .ue_speed = -(vel_ue.X * dir_sat_ue.X + vel_ue.Y * dir_sat_ue.Y + vel_ue.Z * dir_sat_ue.Z) / distance,
+  };
+}
 
-  // calculate UL Doppler shift (moving target)
-  const double ul_Doppler_shift = (vel_sat_ue / SPEED_OF_LIGHT) * fp->ul_CarrierFreq;
+// calculate TA and Doppler based on the NTN-Config, if abs_subframe_tx < 0 then apply only Doppler
+void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_PARMS *fp, int abs_subframe_tx)
+{
+  const fapi_nr_ntn_config_t *ntn_config_params = &UE->nrUE_config.ntn_config;
 
-  // calculate round-trip-time (factor 2) between SAT and UE in ms (factor 1000)
-  const double N_UE_TA_adj = 2000 * distance / SPEED_OF_LIGHT;
-
-  const double N_common_ta_adj = ntn_config_params->N_common_ta_adj;
-  const double N_common_ta_drift = ntn_config_params->N_common_ta_drift;
-  const double N_common_ta_drift_variant = ntn_config_params->N_common_ta_drift_variant;
-
-  if (abs_subframe_tx >= 0) {
-    // The TX timestamp is relative to the earlier RX slot. Account for the change in one-way delay since then.
-    const int mu = fp->numerology_index;
-    const double lead_ms = ntn_rx_to_tx_slots(ntn_config_params->cell_specific_k_offset, mu) / (double)(1 << mu);
-    // The one-way common delay is half the common TA polynomial (TS 38.213 clause 4.2).
-    const double common_rate = N_common_ta_drift / 1e6 + N_common_ta_drift_variant * (2.0 * ms_since_epoch - lead_ms) / 1e9;
-    const double dl_delay_change = (common_rate / 2 - vel_sat_ue / SPEED_OF_LIGHT) * lead_ms;
-    UE->timing_advance_ntn = (N_UE_TA_adj + N_common_ta_adj + N_common_ta_drift * ms_since_epoch / 1e6
-                              + N_common_ta_drift_variant * ((int64_t)ms_since_epoch * ms_since_epoch) / 1e9 - dl_delay_change)
-                             * fp->samples_per_subframe;
+  // Handle terrestrial networks
+  if (ntn_config_params->cell_specific_k_offset == 0) {
+    if (abs_subframe_tx >= 0)
+      UE->timing_advance_ntn = 0;
+    UE->dl_Doppler_shift = 0;
+    UE->ul_Doppler_shift = 0;
+    return;
   }
+
+  const int abs_subframe_epoch =
+      ntn_config_params->epoch_subframe + ntn_config_params->epoch_sfn * 10 + ntn_config_params->epoch_hfn * 10240;
+  const int ms_since_epoch = abs_subframe_tx < 0 ? 0 : abs_subframe_tx - abs_subframe_epoch;
+
+  const position_t v = UE->motion.velocity;
+  const bool moving = v.X != 0 || v.Y != 0 || v.Z != 0;
+  // MAC clears the satellite state when SIB19 omits the ephemeris. Do not track motion relative to the Earth's centre.
+  const position_t sat = ntn_config_params->pos_sat_0;
+  const bool common_only = moving && sat.X == 0 && sat.Y == 0 && sat.Z == 0;
+  const int samples_per_ms = fp->samples_per_subframe;
+  const int mu = fp->numerology_index;
+  const double lead_ms =
+      abs_subframe_tx < 0 ? 0 : ntn_rx_to_tx_slots(ntn_config_params->cell_specific_k_offset, mu) / (double)(1 << mu);
+  double rx_time = 0;
+  if (moving) {
+    int64_t timestamp = UE->proc.timestamp_rx;
+    if (abs_subframe_tx >= 0)
+      timestamp = UE->dl_time_origin + (int64_t)abs_subframe_tx * samples_per_ms - llrint(lead_ms * samples_per_ms);
+    const int64_t rate = 1000LL * samples_per_ms;
+    // Subtract whole seconds first to retain sample precision on radios using a Unix epoch.
+    rx_time = (timestamp / rate - UE->motion.time) + (timestamp % rate) / (double)rate;
+  }
+
+  const double drift = ntn_config_params->N_common_ta_drift;
+  const double variant = ntn_config_params->N_common_ta_drift_variant;
+  const double common_rate = drift / 1e6 + variant * (2.0 * ms_since_epoch - lead_ms) / 1e9;
+  // One-way common delay at each end of the scheduling interval (TS 38.213 clause 4.2).
+  const double common_drift = drift * ms_since_epoch / 1e6;
+  const double common_variant = variant * ((int64_t)ms_since_epoch * ms_since_epoch) / 1e9;
+  const double feeder_ul = (ntn_config_params->N_common_ta_adj + common_drift + common_variant) / 2;
+  const double feeder_dl = feeder_ul - common_rate * lead_ms / 2;
+  const double dl_epoch = moving && abs_subframe_tx >= 0 ? ms_since_epoch - lead_ms + feeder_dl : ms_since_epoch;
+  const ntn_link_t dl = common_only ? (ntn_link_t){0} : ntn_link(UE, dl_epoch, rx_time);
+  ntn_link_t ul = dl;
+  if (abs_subframe_tx >= 0) {
+    double ta_ms;
+    if (moving && !common_only) {
+      // The downlink reaches the UE at the measured RX time. The uplink leaves it before the target slot by the total TA.
+      ta_ms = feeder_dl + feeder_ul + 2000 * dl.distance / SPEED_OF_LIGHT;
+      const double tx_offset_ms = (UE->N_TA_offset + UE->timing_advance) / (double)samples_per_ms;
+      // Refine the transmit position without relying on a previous cell's timing advance.
+      for (int i = 0; i < 2; i++) {
+        const double tx_time = rx_time + (lead_ms - ta_ms - tx_offset_ms) / 1000;
+        ul = ntn_link(UE, ms_since_epoch - feeder_ul, tx_time);
+        ta_ms = feeder_dl + feeder_ul + 1000 * (dl.distance + ul.distance) / SPEED_OF_LIGHT;
+      }
+    } else {
+      const double dl_delay_change = (common_rate / 2 - dl.sat_speed / SPEED_OF_LIGHT) * lead_ms;
+      ta_ms = 2000 * dl.distance / SPEED_OF_LIGHT + ntn_config_params->N_common_ta_adj + common_drift + common_variant
+              - dl_delay_change;
+    }
+    // A mismatched radio epoch can put the predicted transmission before its downlink reference.
+    if (!(ta_ms >= 0 && ta_ms * samples_per_ms <= INT_MAX) || (moving && ta_ms >= lead_ms)) {
+      if (abs_subframe_tx % 1000 == 0)
+        LOG_E(PHY,
+              "Ignoring NTN timing advance %.3f ms for a %.3f ms scheduling interval. Check the UE position and time\n",
+              ta_ms,
+              lead_ms);
+      return;
+    }
+    UE->timing_advance_ntn = ta_ms * samples_per_ms;
+  }
+
+  const double dl_Doppler_shift = (dl.sat_speed + dl.ue_speed) / (SPEED_OF_LIGHT - dl.sat_speed) * fp->dl_CarrierFreq;
+  const double ul_Doppler_shift = (ul.sat_speed + ul.ue_speed) / (SPEED_OF_LIGHT - ul.ue_speed) * fp->ul_CarrierFreq;
 
   UE->freq_offset -= dl_Doppler_shift - UE->dl_Doppler_shift;
   UE->dl_Doppler_shift = dl_Doppler_shift;
@@ -127,7 +186,7 @@ void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_
   if (abs_subframe_tx < 0) {
     LOG_I(PHY,
           "satellite velocity towards UE = %f m/s, DL Doppler shift = %f kHz, UL Doppler shift = %f kHz\n",
-          vel_sat_ue,
+          dl.sat_speed,
           dl_Doppler_shift / 1000,
           ul_Doppler_shift / 1000);
   }

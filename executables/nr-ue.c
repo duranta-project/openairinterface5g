@@ -1163,6 +1163,8 @@ void *UE_thread(void *arg)
       int decoded_hfn_rx = prev_hfn_rx;
       if (decoded_frame_rx <= prev_frame_rx)
         decoded_hfn_rx++;
+      const int64_t frame = (int64_t)decoded_hfn_rx * MAX_FRAME_NUMBER + decoded_frame_rx;
+      UE->dl_time_origin = UE->proc.timestamp_rx - frame * fp->samples_per_frame;
       // we do ++ first in the regular processing, so it will be begin of frame;
       absolute_slot = (decoded_hfn_rx * MAX_FRAME_NUMBER + decoded_frame_rx) * nb_slot_frame - 1;
       if (UE->sl_mode == SL_MODE2_SUPPORTED) {
@@ -1170,6 +1172,7 @@ void *UE_thread(void *arg)
         absolute_slot += UE->SL_UE_PHY_PARAMS.sync_params.slot_offset;
       }
       // With the correct frame and slot numbers, we can now fix the UL timing
+      UE->timing_advance = 0;
       fix_ntn_epoch_hfn(UE, decoded_hfn_rx, decoded_frame_rx);
       if (UE->nrUE_config.ntn_config.params_changed) {
         apply_ntn_config(UE,
@@ -1186,7 +1189,6 @@ void *UE_thread(void *arg)
         apply_ntn_timing_advance_and_doppler(UE, fp, abs_subframe_tx);
         ntn_targetcell = false;
       }
-      UE->timing_advance = 0;
       // We have resynchronized, maybe after RF loss so we need to purge any existing context
       memset(tx_wait_for_dlsch, 0, sizeof(tx_wait_for_dlsch));
       for (int i = 0; i < NUM_PROCESS_SLOT_TX_BARRIERS; i++) {
@@ -1291,7 +1293,8 @@ void *UE_thread(void *arg)
         openair0_timestamp_t ignore_timestamp;
         int tmp = nrue_ru_read(UE, &ignore_timestamp, (void **)UE->common_vars.rxdata, first_symbols, fp->nb_antennas_rx);
         AssertFatal(first_symbols == tmp, "read to rf board failed %d", tmp);
-
+        // The extra read starts at the next frame boundary, including the clock drift correction.
+        UE->dl_time_origin = UE->proc.timestamp_rx - (int64_t)(absolute_slot / nb_slot_frame + 1) * fp->samples_per_frame;
       } else
         LOG_E(PHY,"can't compensate: diff =%d\n", first_symbols);
     }
