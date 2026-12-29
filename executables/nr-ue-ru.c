@@ -529,7 +529,7 @@ int nrue_ru_read(PHY_VARS_NR_UE *UE, openair0_timestamp_t *ptimestamp, void **bu
       pthread_cond_broadcast(&rd->cread);
     ret = pthread_mutex_unlock(&rd->mread);
     AssertFatal(!ret, "errno: %s\n", strerror(ret));
-    return nsamps;
+    ret = nsamps;
   } else {
     // rfsim: as above, the gNB sends the samples we read only after receiving our TX up to about the same time, and the
     // write reorder keeps the end of a burst until it reaches the smallest write size: send our TX up to the end of this read first
@@ -552,6 +552,7 @@ int nrue_ru_read(PHY_VARS_NR_UE *UE, openair0_timestamp_t *ptimestamp, void **bu
     *ptimestamp = tmp_timestamp - dev->firstTS;
   }
 
+  UE->proc.timestamp_rx = dev->firstTS + *ptimestamp;
   return ret;
 }
 

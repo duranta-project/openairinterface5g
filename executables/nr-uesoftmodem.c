@@ -325,12 +325,15 @@ int main(int argc, char **argv)
     // FD-UE instances always share one device (see nr-ue-fd.c)
     const int ru_id = !get_nrUE_params()->use_ue_fd && nrue_get_ru_count() >= NB_UE_INST ? inst : 0;
     position_t position = {0};
-    get_position_coordinates(inst, &position);
+    ue_motion_t motion = {0};
+    if (!get_position_coordinates(inst, &position, &motion))
+      return 1;
 
     NR_UE_MAC_INST_t *mac = get_mac_inst(inst);
     for (int CC_id = 0; CC_id < MAX_NUM_CCs; CC_id++) {
       PHY_VARS_NR_UE *UE_CC = nrPHY_vars_UE_g[inst][CC_id];
       UE_CC->position = position;
+      UE_CC->motion = motion;
 
       set_UE_options(CC_id, UE_CC, ru_id);
       init_nr_ue_phy_cpu_stats(&UE_CC->phy_cpu_stats);

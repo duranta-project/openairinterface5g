@@ -8,6 +8,12 @@
 #include "openair2/LAYER2/NR_MAC_gNB/mac_config.h"
 #include "rfsimulator.h"
 
+// The UE and the gateway are both at the North Pole in the circular orbit model.
+static double satellite_range(double radius_earth, double radius_sat, double phase)
+{
+  return sqrt(radius_sat * radius_sat + radius_earth * radius_earth - 2 * radius_sat * radius_earth * cos(phase));
+}
+
 void update_channel_model(channel_desc_t *channelDesc, int nbSamples, uint64_t TS)
 {
   if ((channelDesc->sat_height > 0)
@@ -33,13 +39,19 @@ void update_channel_model(channel_desc_t *channelDesc, int nbSamples, uint64_t T
     const uint64_t duration_samples = (end_time - start_time) * channelDesc->sampling_rate;
     const double t = start_time + ((TS - channelDesc->start_TS) % duration_samples) / channelDesc->sampling_rate;
 
+    // TS is the reception time. Back up by the last hop to evaluate the orbit when the signal passed the satellite.
+    // A regenerative uplink ends at the satellite itself.
+    const bool onboard_rx = channelDesc->is_uplink && channelDesc->modelid == SAT_LEO_REGEN;
+    const double last_hop = onboard_rx ? 0 : satellite_range(radius_earth, radius_sat, w_sat * t);
+    const double t_sat = t - last_hop / SPEED_OF_LIGHT;
+
     const double pos_sat_x = 0;
-    const double pos_sat_y = radius_sat * sin(w_sat * t);
-    const double pos_sat_z = radius_sat * cos(w_sat * t);
+    const double pos_sat_y = radius_sat * sin(w_sat * t_sat);
+    const double pos_sat_z = radius_sat * cos(w_sat * t_sat);
 
     const double vel_sat_x = 0;
-    const double vel_sat_y = w_sat * radius_sat * cos(w_sat * t);
-    const double vel_sat_z = -w_sat * radius_sat * sin(w_sat * t);
+    const double vel_sat_y = w_sat * radius_sat * cos(w_sat * t_sat);
+    const double vel_sat_z = -w_sat * radius_sat * sin(w_sat * t_sat);
 
     const double pos_ue_x = 0;
     const double pos_ue_y = 0;
@@ -55,60 +67,7 @@ void update_channel_model(channel_desc_t *channelDesc, int nbSamples, uint64_t T
       const double dist_ue_sat = sqrt(dir_ue_sat_x * dir_ue_sat_x + dir_ue_sat_y * dir_ue_sat_y + dir_ue_sat_z * dir_ue_sat_z);
       const double vel_ue_sat = (vel_sat_x * dir_ue_sat_x + vel_sat_y * dir_ue_sat_y + vel_sat_z * dir_ue_sat_z) / dist_ue_sat;
 
-      double dist_sat_gnb = 0;
-      double vel_sat_gnb = 0;
-      double acc_sat_gnb = 0;
-      if (channelDesc->modelid == SAT_LEO_TRANS) {
-        const double t5 = t + 5;
-        const double t10 = t + 10;
-
-        const double pos_gnb_x = 0;
-        const double pos_gnb_y = 0;
-        const double pos_gnb_z = radius_earth;
-
-        const double pos_sat_x5 = 0;
-        const double pos_sat_y5 = radius_sat * sin(w_sat * t5);
-        const double pos_sat_z5 = radius_sat * cos(w_sat * t5);
-
-        const double pos_sat_x10 = 0;
-        const double pos_sat_y10 = radius_sat * sin(w_sat * t10);
-        const double pos_sat_z10 = radius_sat * cos(w_sat * t10);
-
-        const double dir_sat_gnb_x = pos_gnb_x - pos_sat_x;
-        const double dir_sat_gnb_y = pos_gnb_y - pos_sat_y;
-        const double dir_sat_gnb_z = pos_gnb_z - pos_sat_z;
-
-        const double dir_sat_gnb_x5 = pos_gnb_x - pos_sat_x5;
-        const double dir_sat_gnb_y5 = pos_gnb_y - pos_sat_y5;
-        const double dir_sat_gnb_z5 = pos_gnb_z - pos_sat_z5;
-
-        const double dir_sat_gnb_x10 = pos_gnb_x - pos_sat_x10;
-        const double dir_sat_gnb_y10 = pos_gnb_y - pos_sat_y10;
-        const double dir_sat_gnb_z10 = pos_gnb_z - pos_sat_z10;
-
-        dist_sat_gnb = sqrt(dir_sat_gnb_x * dir_sat_gnb_x + dir_sat_gnb_y * dir_sat_gnb_y + dir_sat_gnb_z * dir_sat_gnb_z);
-        const double dist_sat_gnb5 = sqrt(dir_sat_gnb_x5 * dir_sat_gnb_x5 + dir_sat_gnb_y5 * dir_sat_gnb_y5 + dir_sat_gnb_z5 * dir_sat_gnb_z5);
-        const double dist_sat_gnb10 = sqrt(dir_sat_gnb_x10 * dir_sat_gnb_x10 + dir_sat_gnb_y10 * dir_sat_gnb_y10 + dir_sat_gnb_z10 * dir_sat_gnb_z10);
-
-        // calculate vel_sat_gnb and acc_sat_gnb, so the delay is correct for epoch_time, epoch_time + 5 seconds and epoch_time + 10 seconds
-        //
-        // dist_sat_gnb   = dist_sat_gnb +  0 * vel_sat_gnb +   0 * acc_sat_gnb;
-        // dist_sat_gnb5  = dist_sat_gnb +  5 * vel_sat_gnb +  25 * acc_sat_gnb;
-        // dist_sat_gnb10 = dist_sat_gnb + 10 * vel_sat_gnb + 100 * acc_sat_gnb;
-        //
-        // vel_sat_gnb = (dist_sat_gnb5 - dist_sat_gnb) / 5 - 5 * acc_sat_gnb;
-        // acc_sat_gnb = (dist_sat_gnb10 - dist_sat_gnb) / 100 - vel_sat_gnb / 10;
-        //
-        // vel_sat_gnb = (dist_sat_gnb5 - dist_sat_gnb) / 5 - 5 * ((dist_sat_gnb10 - dist_sat_gnb) / 100 - vel_sat_gnb / 10);
-
-        vel_sat_gnb = 2 * (dist_sat_gnb5 - dist_sat_gnb) / 5 - (dist_sat_gnb10 - dist_sat_gnb) / 10;
-        acc_sat_gnb = (dist_sat_gnb10 - dist_sat_gnb) / 50 - (dist_sat_gnb5 - dist_sat_gnb) / 25;
-
-        // in the moment when the satellite disappears behind the horizon acc_sat_gnb might become negative, what is invalid
-        if (acc_sat_gnb < 0)
-          acc_sat_gnb = 0;
-      }
-
+      const double dist_sat_gnb = channelDesc->modelid == SAT_LEO_TRANS ? dist_ue_sat : 0;
       const double prop_delay = (dist_ue_sat + dist_sat_gnb) / c;
       if (channelDesc->enable_dynamic_delay)
         channelDesc->channel_offset = prop_delay * channelDesc->sampling_rate;
@@ -120,7 +79,7 @@ void update_channel_model(channel_desc_t *channelDesc, int nbSamples, uint64_t T
       if (TS / (unsigned int)channelDesc->sampling_rate != (TS + nbSamples) / (unsigned int)channelDesc->sampling_rate) {
         LOG_I(HW,
               "Satellite orbits: time %f s, Position = (%f, %f, %f), Velocity = (%f, %f, %f)\n",
-              t,
+              t_sat,
               pos_sat_x,
               pos_sat_y,
               pos_sat_z,
@@ -128,34 +87,50 @@ void update_channel_model(channel_desc_t *channelDesc, int nbSamples, uint64_t T
               vel_sat_y,
               vel_sat_z);
         LOG_I(HW, "Uplink delay %f ms, Doppler shift UE->SAT %f kHz\n", prop_delay * 1000, f_Doppler_shift_ue_sat / 1000);
-        LOG_I(HW, "Satellite velocity towards gNB: %f m/s, acceleration towards gNB: %f m/s²\n", -vel_sat_gnb, acc_sat_gnb);
       }
 
-      const int samples_per_subframe = channelDesc->sampling_rate / 1000;
-      const int abs_subframe = TS / samples_per_subframe;
-      if (abs_subframe % 10 == 0) { // update SIB19 information for the next frame
+      const uint64_t samples_per_subframe = channelDesc->sampling_rate / 1000;
+      const uint64_t abs_subframe = TS / samples_per_subframe;
+      if (abs_subframe % 10 == 0) {
+        // SIB19 signals the start of the next frame as its epoch, even for a read partway through subframe 0.
+        const uint64_t samples_per_frame = 10 * samples_per_subframe;
+        const uint64_t epoch_ts = TS + samples_per_frame - TS % samples_per_frame;
+        const double epoch = start_time + ((epoch_ts - channelDesc->start_TS) % duration_samples) / channelDesc->sampling_rate;
+        const double phase = w_sat * epoch;
+        const double y = radius_sat * sin(phase);
+        const double z = radius_sat * cos(phase);
+
+        double dist = 0, drift = 0, quadratic = 0;
+        if (channelDesc->modelid == SAT_LEO_TRANS) {
+          // Fit the common TA to the feeder link distance at the epoch and 5 and 10 seconds later.
+          dist = hypot(y, z - radius_earth);
+          const double d5 = satellite_range(radius_earth, radius_sat, w_sat * (epoch + 5)) - dist;
+          const double d10 = satellite_range(radius_earth, radius_sat, w_sat * (epoch + 10)) - dist;
+          drift = (4 * d5 - d10) / 10;
+          // SIB19 cannot signal a negative ta-CommonDriftVariant.
+          quadratic = fmax(0, (d10 - 2 * d5) / 50);
+        }
+        if (abs_subframe % 1000 == 0 && TS % samples_per_subframe < (unsigned int)nbSamples)
+          LOG_I(HW, "Feeder link range rate: %f m/s, quadratic coefficient: %f m/s²\n", drift, quadratic);
+
         gnb_sat_position_update_t sat_position = {
             .sfn = (abs_subframe / 10 + 1) % 1024,
             .subframe = 0,
-            .delay = 2 * dist_sat_gnb / (c * 4.072e-9),
-            .drift = 2 * vel_sat_gnb / (c * 0.2e-9),
-            .accel = 2 * acc_sat_gnb / (c * 0.2e-10),
-            .position.X = pos_sat_x / 1.3,
-            .position.Y = pos_sat_y / 1.3,
-            .position.Z = pos_sat_z / 1.3,
-            .velocity.X = vel_sat_x / 0.06,
-            .velocity.Y = vel_sat_y / 0.06,
-            .velocity.Z = vel_sat_z / 0.06,
-
-			// Initial Keplerian angles chosen so that the standard orbit-to-ECI
-			// transformation reduces to the Cartesian trajectory y = r*sin(M), z = r*cos(M).
+            .delay = 2 * dist / (c * 4.072e-9),
+            .drift = 2 * drift / (c * 0.2e-9),
+            .accel = 2 * quadratic / (c * 0.2e-10),
+            .position.Y = y / 1.3,
+            .position.Z = z / 1.3,
+            .velocity.Y = w_sat * z / 0.06,
+            .velocity.Z = -w_sat * y / 0.06,
+            // The chosen orbital angles give y = r*sin(M) and z = r*cos(M).
             .use_orbital = get_use_orbital(),
             .semi_major_axis = radius_sat,
             .eccentricity = 0.0,
             .periapsis = M_PI / 2.0,
             .longitude = 3.0 * M_PI / 2.0,
             .inclination = M_PI / 2.0,
-            .mean_anomaly = fmod(w_sat * t, 2.0 * M_PI),
+            .mean_anomaly = fmod(phase, 2.0 * M_PI),
         };
 
         // Here we update the SIB19 information directly in the gNB MAC layer.
@@ -173,18 +148,7 @@ void update_channel_model(channel_desc_t *channelDesc, int nbSamples, uint64_t T
       const double dist_sat_ue = sqrt(dir_sat_ue_x * dir_sat_ue_x + dir_sat_ue_y * dir_sat_ue_y + dir_sat_ue_z * dir_sat_ue_z);
       const double vel_sat_ue = (vel_sat_x * dir_sat_ue_x + vel_sat_y * dir_sat_ue_y + vel_sat_z * dir_sat_ue_z) / dist_sat_ue;
 
-      double dist_gnb_sat = 0;
-      if (channelDesc->modelid == SAT_LEO_TRANS) {
-        const double pos_gnb_x = 0;
-        const double pos_gnb_y = 0;
-        const double pos_gnb_z = radius_earth;
-
-        const double dir_gnb_sat_x = pos_sat_x - pos_gnb_x;
-        const double dir_gnb_sat_y = pos_sat_y - pos_gnb_y;
-        const double dir_gnb_sat_z = pos_sat_z - pos_gnb_z;
-
-        dist_gnb_sat = sqrt(dir_gnb_sat_x * dir_gnb_sat_x + dir_gnb_sat_y * dir_gnb_sat_y + dir_gnb_sat_z * dir_gnb_sat_z);
-      }
+      const double dist_gnb_sat = channelDesc->modelid == SAT_LEO_TRANS ? dist_sat_ue : 0;
 
       const double prop_delay = (dist_gnb_sat + dist_sat_ue) / c;
       if (channelDesc->enable_dynamic_delay)
@@ -197,7 +161,7 @@ void update_channel_model(channel_desc_t *channelDesc, int nbSamples, uint64_t T
       if (TS / (unsigned int)channelDesc->sampling_rate != (TS + nbSamples) / (unsigned int)channelDesc->sampling_rate) {
         LOG_I(HW,
               "Satellite orbit: time %f s, Position = (%f, %f, %f), Velocity = (%f, %f, %f)\n",
-              t,
+              t_sat,
               pos_sat_x,
               pos_sat_y,
               pos_sat_z,

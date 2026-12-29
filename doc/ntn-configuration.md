@@ -241,6 +241,18 @@ position0 = {
 @include "channelmod_rfsimu_LEO_satellite.conf"
 ```
 
+For a moving UE, set `vx`, `vy` and `vz` in the same `position0` section. These are Earth-centred, Earth-fixed (ECEF)
+velocity components in m/s. Set `time` to the radio timestamp in seconds when the configured position and velocity apply.
+The radio timestamp is the device sample count divided by its sample rate. The default reference time is zero.
+On a radio using absolute time, supply the matching absolute timestamp. Using zero can place the UE far along its trajectory.
+If SIB19 omits the satellite ephemeris, the moving UE applies only the common delay and no geometric Doppler correction.
+
+The UE follows a straight line at constant velocity by default. To model an ideal circular orbit around the Earth's centre,
+set `circular = 1;` and supply a velocity perpendicular to the position vector. For example, a UE at
+`(0, 0, 6977900)` m with velocity `(0, 7558, 0)` m/s starts above the North Pole and moves towards positive Y.
+These trajectories are for controlled experiments. The built-in RFsimulator satellite model still assumes a stationary UE.
+Use a channel that models the same terminal motion. Without velocity settings the UE stays at the configured position.
+
 So an example NR UE command for FDD, 5MHz BW, 15 kHz SCS, transparent GEO satellite 5G NR NTN is this:
 ```
 cd cmake_targets
