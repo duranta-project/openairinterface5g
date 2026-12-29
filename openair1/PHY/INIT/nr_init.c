@@ -209,7 +209,10 @@ void phy_init_nr_gNB(PHY_VARS_gNB *gNB)
   init_nr_transport(gNB);
 
   // Note: when probed, offload driver installs its own signal handlers, which are later overridden by itti_wait_tasks_end()
-  int ret_loader = load_nrLDPC_coding_interface(NULL, &gNB->nrLDPC_coding_interface, 16 * gNB->max_nb_pusch);
+  int ret_loader = load_nrLDPC_coding_interface(NULL,
+                                                &gNB->nrLDPC_coding_interface,
+                                                16 * gNB->max_nb_pusch,
+                                                nr_max_dl_qm(gNB->enable_1024qam));
   AssertFatal(ret_loader == 0, "error loading LDPC library\n");
 
   init_DLSCH_struct(gNB);

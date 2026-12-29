@@ -22,6 +22,7 @@
 #include "PHY/gpu_alloc.h"
 
 #include "nrLDPC_CUDA_shared_param.h"
+#include "nrLDPC_coding_cuda_config.h"
 #include "nrLDPC_coding_cuda_ctx.h"
 
 // #define gNB_DEBUG_TRACE
@@ -78,6 +79,11 @@ void nr_process_decode_segment_cuda(nrLDPC_TB_decoding_parameters_t *segs)
   int E1 = segs->E;
   int E2 = segs->E2;
   int r_firstE2 = segs->first_rE2;
+  const size_t G = (size_t)r_firstE2 * E1 + (size_t)(C - r_firstE2) * E2;
+  AssertFatal(G <= ldpc_cuda_get_limits()->max_llrs,
+              "%zu LLRs, but the device buffers hold %zu (modulation order above the one given to nrLDPC_coding_init())\n",
+              G,
+              ldpc_cuda_get_limits()->max_llrs);
 
   // one of several independent decoder contexts (buffers, stream, graphs): TBs of different slots decode concurrently
   const int ci = ldpc_cuda_ctx_acquire();
@@ -90,11 +96,7 @@ void nr_process_decode_segment_cuda(nrLDPC_TB_decoding_parameters_t *segs)
   // for PCIe GPU copy llrs to device memory
   if (!pageable && !integrated) {
     LOG_D(NR_PHY, "gpuMemcpyAsynch llr->f_dev\n");
-    gpuMemcpyAsync_or_fail(f_dev,
-                           segs->llr,
-                           ((r_firstE2 * E1) + (C - r_firstE2) * E2) * sizeof(int16_t),
-                           gpuMemcpyHostToDevice,
-                           decoderStreams[ci]);
+    gpuMemcpyAsync_or_fail(f_dev, segs->llr, G * sizeof(int16_t), gpuMemcpyHostToDevice, decoderStreams[ci]);
   }
 #if 0
   if (1/*segs->rv_index==2*/)
@@ -260,8 +262,9 @@ void LDPCint_rm_init(int max_num_pxsch)
 extern void LDPCinit_cuda(void);
 extern void cuda_support_init();
 
-int32_t nrLDPC_coding_init_cuda(int max_num_pxsch)
+int32_t nrLDPC_coding_init_cuda(int max_num_pxsch, int max_qm)
 {
+  ldpc_cuda_set_limits(max_qm);
   cuda_support_init();
 
   LDPCinit_cuda();
