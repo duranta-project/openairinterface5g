@@ -1957,21 +1957,29 @@ void process_nsa_message(NR_UE_RRC_INST_t *rrc, nsa_message_t nsa_message_type, 
  * @brief Verify UE capabilities parameters against CL-fed params
  *        (e.g. number of physical TX antennas)
  */
-static bool verify_ue_cap(NR_UE_NR_Capability_t *UE_NR_Capability, int nb_antennas_tx)
+static bool verify_ue_cap(NR_UE_NR_Capability_t *UE_NR_Capability, int nb_antennas_tx, bool enable_1024qam)
 {
   NR_FeatureSetUplink_t *ul_feature_setup = UE_NR_Capability->featureSets->featureSetsUplink->list.array[0];
   int srs_ant_ports = 1 << ul_feature_setup->supportedSRS_Resources->maxNumberSRS_Ports_PerResource;
   AssertFatal(srs_ant_ports <= nb_antennas_tx, "SRS antenna ports (%d) > nb_antennas_tx (%d)\n", srs_ant_ports, nb_antennas_tx);
+  if (!enable_1024qam) {
+    for (int i = 0; i < UE_NR_Capability->rf_Parameters.supportedBandListNR.list.count; i++) {
+      const NR_BandNR_t *band = UE_NR_Capability->rf_Parameters.supportedBandListNR.list.array[i];
+      AssertFatal(!(band->ext12 && band->ext12->pdsch_1024QAM_FR1_r17),
+                  "UE capability file advertises pdsch-1024QAM-FR1-r17, pass --enable-1024qam\n");
+    }
+  }
   return true;
 }
 
-NR_UE_RRC_INST_t* nr_rrc_init_ue(char* uecap_file, int instance_id, int num_ant_tx)
+NR_UE_RRC_INST_t *nr_rrc_init_ue(char *uecap_file, int instance_id, int num_ant_tx, bool enable_1024qam)
 {
   AssertFatal(instance_id < MAX_NUM_NR_UE_INST, "RRC instance %d out of bounds\n", instance_id);
   AssertFatal(NR_UE_rrc_inst[instance_id] == NULL, "RRC instance %d already initialized\n", instance_id);
   NR_UE_rrc_inst[instance_id] = calloc_or_fail(1, sizeof(NR_UE_RRC_INST_t));
   NR_UE_RRC_INST_t *rrc = NR_UE_rrc_inst[instance_id];
   rrc->ue_id = instance_id;
+  rrc->enable_1024qam = enable_1024qam;
   // fill UE-NR-Capability @ UE-CapabilityRAT-Container here.
   rrc->selected_plmn_identity = 1;
   rrc->ra_trigger = RA_NOT_RUNNING;
@@ -2003,8 +2011,8 @@ NR_UE_RRC_INST_t* nr_rrc_init_ue(char* uecap_file, int instance_id, int num_ant_
     DevAssert(dec_rval.code == RC_OK);
     free(UE_NR_Capability_xer);
     fclose(f);
-    /* Verify consistency of num PHY antennas vs UE Capabilities */
-    verify_ue_cap(rrc->UECap.UE_NR_Capability, num_ant_tx);
+    /* Verify consistency of CLI parameters vs UE Capabilities */
+    verify_ue_cap(rrc->UECap.UE_NR_Capability, num_ant_tx, enable_1024qam);
   }
   nr_rrc_ue_read_uecap_config(instance_id, &rrc->uecap_cfg);
 
@@ -2958,7 +2966,13 @@ static void nr_rrc_ue_process_ueCapabilityEnquiry(NR_UE_RRC_INST_t *rrc, NR_UECa
   const NR_FreqBandList_t *band_filter = nr_filter ? nr_filter->frequencyBandListFilter : NULL;
   const OCTET_STRING_t *enq_ext = ueCapabilityEnquiry_ie->ue_CapabilityEnquiryExt;
 
-  nr_rrc_ue_update_capability(&rrc->UECap, &rrc->uecap_cfg, rrc->cell_info.nr_band, rrc->cell_info.scs, band_filter, enq_ext);
+  nr_rrc_ue_update_capability(&rrc->UECap,
+                              &rrc->uecap_cfg,
+                              rrc->cell_info.nr_band,
+                              rrc->cell_info.scs,
+                              band_filter,
+                              enq_ext,
+                              rrc->enable_1024qam);
   ASN_STRUCT_FREE(asn_DEF_NR_UE_CapabilityRequestFilterNR, nr_filter); // nr_rrc_ue_update_capability() copied what it needs
 
   xer_fprint(stdout, &asn_DEF_NR_UE_NR_Capability, (void *)rrc->UECap.UE_NR_Capability);
