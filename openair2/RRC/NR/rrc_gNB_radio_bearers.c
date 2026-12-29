@@ -167,6 +167,7 @@ void free_pdusession(void *ptr)
   rrc_pdu_session_param_t *elem = ptr;
   free_rrc_qos_list(&elem->param.qos);
   free_byte_array(elem->param.nas_pdu);
+  free_byte_array(elem->unknown_release_ids);
 }
 
 /** @brief Retrieves PDU Session for the input ID

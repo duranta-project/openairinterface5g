@@ -42,6 +42,7 @@
 #include "RRC/NR/nr_rrc_defs.h"
 #include "RRC/NR/nr_rrc_proto.h"
 #include "RRC/NR/rrc_gNB_UE_context.h"
+#include "RRC/NR/rrc_gNB_nrdc.h"
 #include "RRC/NR/rrc_gNB_radio_bearers.h"
 #include "openair2/LAYER2/NR_MAC_COMMON/nr_mac.h"
 #include "T.h"
@@ -1882,8 +1883,22 @@ void rrc_gNB_send_NGAP_PDUSESSION_RELEASE_RESPONSE(gNB_RRC_INST *rrc, gNB_RRC_UE
     }
   }
 
-  for (int i = 0; i < resp->nb_of_pdusessions_released; ++i) {
-    rm_pduSession(&UE->pduSessions, &UE->drbs, resp->pdusession_release[i].pdusession_id);
+  bool listed[NR_MAX_NB_PDU_SESSIONS] = {0};
+  const int n_known = resp->nb_of_pdusessions_released;
+  for (int i = 0; i < n_known; ++i)
+    listed[resp->pdusession_release[i].pdusession_id] = true;
+  for (int i = 0; i < n_known; ++i) {
+    const int id = resp->pdusession_release[i].pdusession_id;
+    const rrc_pdu_session_param_t *session = find_pduSession(&UE->pduSessions, id);
+    DevAssert(session != NULL);
+    for (size_t j = 0; j < session->unknown_release_ids.len; ++j) {
+      const uint8_t unknown = session->unknown_release_ids.buf[j];
+      if (!listed[unknown]) {
+        listed[unknown] = true;
+        resp->pdusession_release[resp->nb_of_pdusessions_released++].pdusession_id = unknown;
+      }
+    }
+    rm_pduSession(&UE->pduSessions, &UE->drbs, id);
   }
 
   LOG_I(NR_RRC, "NGAP PDUSESSION RELEASE RESPONSE: rrc_ue_id %u release_pdu_sessions %d\n", resp->gNB_ue_ngap_id, resp->nb_of_pdusessions_released);
@@ -1892,6 +1907,28 @@ void rrc_gNB_send_NGAP_PDUSESSION_RELEASE_RESPONSE(gNB_RRC_INST *rrc, gNB_RRC_UE
   /* TS 38.331 §5.3.1.1: cannot keep SRB2 in RRC_CONNECTED after all DRBs are gone. */
   if (seq_arr_size(&UE->drbs) == 0 && UE->Srb[SRB2].Active)
     rrc_gNB_cleanup_srb2_only_connected(rrc, UE);
+}
+
+/** @brief Answer a PDU Session Resource Release Command at once, for sessions with no bearer to release
+ * (unknown PDU session IDs or sessions without a DRB): no RRC procedure follows, so list
+ * the sessions as released and remove them from the UE context */
+static void rrc_gNB_release_pdusessions_now(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, int n, const int *ids)
+{
+  MessageDef *msg_p = itti_alloc_new_message(TASK_RRC_GNB, rrc->module_id, NGAP_PDUSESSION_RELEASE_RESPONSE);
+  ngap_pdusession_release_resp_t *resp = &NGAP_PDUSESSION_RELEASE_RESPONSE(msg_p);
+  resp->gNB_ue_ngap_id = UE->rrc_ue_id;
+  DevAssert(n <= NR_MAX_NB_PDU_SESSIONS);
+  for (int i = 0; i < n; ++i) {
+    resp->pdusession_release[i].pdusession_id = ids[i];
+    if (find_pduSession(&UE->pduSessions, ids[i]))
+      rm_pduSession(&UE->pduSessions, &UE->drbs, ids[i]);
+  }
+  resp->nb_of_pdusessions_released = n;
+  LOG_I(NR_RRC,
+        "NGAP PDUSESSION RELEASE RESPONSE: rrc_ue_id %u release_pdu_sessions %d (no bearer to release)\n",
+        resp->gNB_ue_ngap_id,
+        n);
+  itti_send_msg_to_task(TASK_NGAP, rrc->module_id, msg_p);
 }
 
 /** @brief Process NG PDU Session Resource Release command (8.2.2 of 3GPP TS 38.413)
@@ -1917,10 +1954,23 @@ int rrc_gNB_process_NGAP_PDUSESSION_RELEASE_COMMAND(ngap_pdusession_release_comm
   if (cmd->nb_pdusessions_torelease > 0) {
     req.pduSessionRem = calloc_or_fail(cmd->nb_pdusessions_torelease, sizeof(*req.pduSessionRem));
   }
+  /* PDU session IDs that the gNB does not know: nothing to release, report them as released */
+  uint8_t unknown[NR_MAX_NB_PDU_SESSIONS];
+  bool seen[NR_MAX_NB_PDU_SESSIONS] = {0};
+  f1ap_drb_to_release_t drbs[MAX_DRBS_PER_UE] = {0};
+  int n_drbs = 0;
+  rrc_pdu_session_param_t *owner = NULL;
+  bool secondary_drb = false;
+  int n_unknown = 0;
   for (int pdusession = 0; pdusession < cmd->nb_pdusessions_torelease; pdusession++) {
-    rrc_pdu_session_param_t *pduSession = find_pduSession(&UE->pduSessions, cmd->pdusession_ids[pdusession]);
+    const uint16_t id = cmd->pdusession_ids[pdusession];
+    if (id >= NR_MAX_NB_PDU_SESSIONS || seen[id])
+      continue; // TS 38.413 section 8.2.2.4: ignore duplicate PDU session IDs
+    seen[id] = true;
+    rrc_pdu_session_param_t *pduSession = find_pduSession(&UE->pduSessions, id);
     if (!pduSession) {
-      LOG_E(NR_RRC, "Failed to release non-existing PDU Session %d\n", cmd->pdusession_ids[pdusession]);
+      LOG_W(NR_RRC, "PDU Session %d to release does not exist: report it as released\n", id);
+      unknown[n_unknown++] = id;
       continue;
     }
     if (pduSession->status == PDU_SESSION_STATUS_TORELEASE) {
@@ -1934,28 +1984,84 @@ int rrc_gNB_process_NGAP_PDUSESSION_RELEASE_COMMAND(ngap_pdusession_release_comm
     release->cause.type = E1AP_CAUSE_RADIO_NETWORK;
     release->cause.value = E1AP_RADIO_CAUSE_NORMAL_RELEASE;
     pduSession->status = PDU_SESSION_STATUS_TORELEASE;
+    FOR_EACH_SEQ_ARR (drb_t *, drb, &UE->drbs) {
+      if (drb->pdusession_id != id)
+        continue;
+      DevAssert(n_drbs < MAX_DRBS_PER_UE);
+      drbs[n_drbs++].id = drb->drb_id;
+      secondary_drb |= is_nrdc_bearer(UE, drb->drb_id);
+      if (!owner)
+        owner = pduSession;
+    }
   }
 
-  if (req.numPDUSessionsRem == 0) {
+  if (req.numPDUSessionsRem == 0 && n_unknown == 0) {
     LOG_E(NR_RRC, "Received NG PDU Session Release Command but no PDU Sessions to release\n");
     free_e1ap_context_mod_request(&req);
     return -1;
-  } else if (!ue_associated_to_cuup(UE)) {
-    LOG_E(NR_RRC, "UE %d is not associated to CU-UP\n", UE->rrc_ue_id);
-    // TODO handle, e.g., only trigger F1 release
-  } else {
-    /* If present, store NAS-PDU in the UE context for later inclusion in RRCReconfiguration */
-    if (cmd->nas_pdu.len > 0) {
-      UE->nas_pdu = copy_byte_array(cmd->nas_pdu);
-    }
-    LOG_I(NR_RRC, "Send F1 Bearer Context Modification Request with PDU Session release \n");
-    req.gNB_cu_cp_ue_id = UE->rrc_ue_id;
-    req.gNB_cu_up_ue_id = UE->rrc_ue_id;
-    sctp_assoc_t assoc_id = get_existing_cuup_for_ue(UE);
-    rrc->cucp_cuup.bearer_context_mod(assoc_id, &req);
   }
+
+  const bool mapped = cu_exists_f1_ue_data(UE->rrc_ue_id);
+  const bool cuup = mapped && ue_associated_to_cuup(UE);
+  if (!n_drbs) {
+    int ids[NR_MAX_NB_PDU_SESSIONS];
+    int n = 0;
+    for (int i = 0; i < n_unknown; i++)
+      ids[n++] = unknown[i];
+    for (int i = 0; i < req.numPDUSessionsRem; i++)
+      ids[n++] = req.pduSessionRem[i].sessionId;
+    rrc_gNB_release_pdusessions_now(rrc, UE, n, ids);
+    if (cmd->nas_pdu.len) {
+      byte_array_t nas = copy_byte_array(cmd->nas_pdu);
+      rrc_forward_nas_message(rrc, UE, &nas);
+    }
+    if (!cuup || req.numPDUSessionsRem == 0) {
+      free_e1ap_context_mod_request(&req);
+      return 0;
+    }
+    /* Still ask the CU-UP to remove these sessions, without waiting for RRC completion. */
+  } else {
+    /* The direct F1 release only handles bearers on the primary DU. */
+    const bool primary_live =
+        mapped && UE->f1_ue_context_active && UE->Srb[SRB1].Active && cu_get_f1_ue_data(UE->rrc_ue_id).du_assoc_id != 0;
+    if (!cuup && (!primary_live || !UE->Srb[SRB2].Active || secondary_drb)) {
+      if (primary_live && cmd->nas_pdu.len) {
+        byte_array_t nas = copy_byte_array(cmd->nas_pdu);
+        rrc_forward_nas_message(rrc, UE, &nas);
+      }
+      ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK,
+                            .value = secondary_drb ? NGAP_CAUSE_RADIO_NETWORK_RELEASE_DUE_TO_NGRAN_GENERATED_REASON
+                                                   : NGAP_CAUSE_RADIO_NETWORK_RADIO_CONNECTION_WITH_UE_LOST};
+      rrc_gNB_send_NGAP_UE_CONTEXT_RELEASE_REQ(rrc->module_id, ue_context_p, cause);
+      free_e1ap_context_mod_request(&req);
+      return 0;
+    }
+    /* Keep unknown IDs with a real session participating in this release. */
+    if (n_unknown)
+      owner->unknown_release_ids = create_byte_array(n_unknown, unknown);
+    if (cmd->nas_pdu.len) {
+      /* A DL NAS transport can use UE->nas_pdu while the direct F1 request is pending. */
+      byte_array_t *pending = cuup ? &UE->nas_pdu : &owner->param.nas_pdu;
+      byte_array_t nas = copy_byte_array(cmd->nas_pdu);
+      if (pending->len)
+        rrc_forward_nas_message(rrc, UE, &nas);
+      else
+        *pending = nas;
+    }
+    init_delayed_action(&UE->delayed_action);
+    if (!cuup) {
+      rrc_release_drbs_on_f1(rrc, UE, n_drbs, drbs);
+      free_e1ap_context_mod_request(&req);
+      return 0;
+    }
+  }
+
+  LOG_I(NR_RRC, "Send E1 Bearer Context Modification Request with PDU Session release \n");
+  req.gNB_cu_cp_ue_id = UE->rrc_ue_id;
+  req.gNB_cu_up_ue_id = UE->rrc_ue_id;
+  sctp_assoc_t assoc_id = get_existing_cuup_for_ue(UE);
+  rrc->cucp_cuup.bearer_context_mod(assoc_id, &req);
   free_e1ap_context_mod_request(&req);
-  init_delayed_action(&UE->delayed_action);
   return 0;
 }
 

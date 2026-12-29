@@ -94,6 +94,7 @@ typedef struct pdusession_s {
 typedef struct pdu_session_param_s {
   pdusession_t param;
   pdu_session_status_t status;
+  byte_array_t unknown_release_ids; // reported with this session, never established
   uint8_t xid; // transaction_id
   ngap_cause_t cause;
 } rrc_pdu_session_param_t;
