@@ -1860,13 +1860,14 @@ int nr_ue_configure_pucch(NR_UE_MAC_INST_t *mac,
           // resource selection handled in function multiplex_pucch_resource
           pucch_pdu->n_bit = pucch->n_harq;
           pucch_pdu->payload = pucch->ack_payload;
-        }
-        else {
+        } else {
           // For a positive SR transmission using PUCCH format 1,
           // the UE transmits the PUCCH as described in 38.211 by setting b(0) = 0
           pucch_pdu->n_bit = pucch->n_sr;
           pucch_pdu->payload = 0;
         }
+        // SR is conveyed by resource selection, count only the bits actually transmitted
+        n_uci = pucch_pdu->n_bit;
         break;
       case NR_PUCCH_Resource__format_PR_format2 :
         pucch_pdu->format_type = 2;
@@ -2202,13 +2203,14 @@ static void merge_sr_harq_into_harq_resource(PUCCH_sched_t *res, int i, PUCCH_sc
 
 /*
  * Positive-SR rule for F1+F1: HARQ goes into the SR resource.
+ * n_sr and sr_payload are kept: no SR bit is transmitted in F1, but the choice
+ * of the SR resource itself conveys a positive SR.
  */
 static void merge_f1_f1_positive_sr(PUCCH_sched_t *res, int i, PUCCH_sched_t *harq_sch, PUCCH_sched_t *sr_sch)
 {
   sr_sch->n_harq = harq_sch->n_harq;
   sr_sch->ack_payload = harq_sch->ack_payload;
-  sr_sch->n_sr = 0;
-  sr_sch->sr_payload = 0;
+  sr_sch->harq_ack_pucch_res_ind = harq_sch->harq_ack_pucch_res_ind;
   keep(res, i, sr_sch);
 }
 
