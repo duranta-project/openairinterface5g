@@ -52,6 +52,7 @@ typedef struct {
   int slot;
   int num_slots; // prach duration in slots
   nfapi_nr_prach_pdu_t pdu;
+  uint16_t prefix_mask; // Occasions with time-domain samples for resolving an early PRACH peak
   int rootSequenceIndex;
   int numrootSequenceIndex;
   int msg1_frequencystart;

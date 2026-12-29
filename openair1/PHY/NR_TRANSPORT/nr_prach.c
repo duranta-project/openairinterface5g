@@ -355,17 +355,29 @@ void nr_schedule_rx_prach(PHY_VARS_gNB *gNB, int SFN, int Slot, nfapi_nr_prach_p
     LOG_W(NR_PHY, "%4d.%2d PRACH occ queue is full: dropping PRACH request\n", SFN, Slot);
 }
 
-static void rx_nr_prach_ru_internal_rep(prach_item_t *p,
+static uint64_t prach_energy(const c16_t *samples, int len)
+{
+  uint64_t power = 0;
+  for (int i = 0; i < len; ++i) {
+    const c16_t x = samples[i];
+    power += (uint32_t)(x.r * x.r) + (uint32_t)(x.i * x.i);
+  }
+  return power;
+}
+
+static bool rx_nr_prach_ru_internal_rep(prach_item_t *p,
                                         int ant_offset,
                                         int32_t **rxdata,
                                         NR_DL_FRAME_PARMS *fp,
                                         int N_TA_offset,
                                         int rep,
                                         const prach_ru_params_t *params,
-                                        c16_t (*rxsigF)[NR_PRACH_SEQ_LEN_L])
+                                        c16_t (*rxsigF)[NR_PRACH_SEQ_LEN_L],
+                                        bool check_band)
 {
   AssertFatal(rep >= 0 && rep < params->reps, "rep %d is out of range (reps = %d)\n", rep, params->reps);
 
+  uint64_t band = 0, total = 0;
   int slot2 = p->prach_sequence_length ? p->slot : p->slot;
   int sample_offset = get_samples_slot_timestamp(fp, slot2) + params->sample_offset_slot - N_TA_offset + params->Ncp + rep * params->dftlen;
 
@@ -384,7 +396,146 @@ static void rx_nr_prach_ru_internal_rep(prach_item_t *p,
         k2 = 0;
       rxsigF[aa][j] = c16add(rxsigF[aa][j], tmp[k2]);
     }
+    if (check_band) {
+      // Sparse sampling can alias a stronger signal from another frequency into this PRACH.
+      band += prach_energy(rxsigF[aa], params->N_ZC);
+      total += prach_energy(tmp, params->dftlen);
+    }
   }
+  return 2 * band > total;
+}
+
+// A 2048-point IDFT resolves half a long or one eighth of a short correlation bin.
+enum { PRACH_REF_SIZE = 2048, PRACH_PREFIX_POINTS = 116 };
+
+// Sample the cyclic prefix and the signal at quarter-period intervals up to one period later.
+// All five observations are inside the existing receive window, even with one repetition.
+typedef struct {
+  int cp_bins;
+  int step;
+  int first_carrier;
+  c16_t samples[5][PRACH_PREFIX_POINTS];
+  c16_t previous[PRACH_PREFIX_POINTS];
+} prach_prefix_t;
+
+// Short sequences occupy 139 of 839 entries per occasion. Long sequences use a single occasion.
+static c16_t *prach_prefix_storage(const prach_item_t *p, int aa, int occasion)
+{
+  // The debug energy measurement reads one padding sample after either sequence.
+  static_assert(NUMBER_OF_NR_RU_PRACH_OCCASIONS_MAX >= 2, "Long PRACH needs a spare row");
+  static_assert(sizeof(prach_prefix_t) <= (NR_PRACH_SEQ_LEN_L - 140) * sizeof(c16_t), "PRACH prefix exceeds spare space");
+  return p->prach_sequence_length ? p->prach_buf[aa][occasion] + 140 : p->prach_buf[aa][1] + 1;
+}
+
+static void save_prach_prefix(prach_item_t *p, int oc, int ant, int32_t **rx, int offset, const prach_ru_params_t *s)
+{
+  // Keep the points common to the sample and correlation grids. The correlation size is a power of two.
+  const int bins = p->prach_sequence_length ? 256 : 1024;
+  const int points = min(bins, s->dftlen & -s->dftlen);
+  const int stride = s->dftlen / points;
+  const int step = bins / points;
+  prach_prefix_t prefix = {.cp_bins = s->Ncp / stride * step, .step = step, .first_carrier = s->k % PRACH_REF_SIZE};
+  const int count = min(s->Ncp / stride, (int)sizeofArray(prefix.samples[0]));
+  for (int aa = 0; aa < p->nb_rx; ++aa) {
+    const c16_t *x = (const c16_t *)(rx[ant + aa] + offset + s->Ncp % stride);
+    for (int b = 0; b < 5; ++b)
+      for (int j = 0; j < count; ++j)
+        prefix.samples[b][j] = x[j * stride + b * s->dftlen / 4];
+    // A previous occasion can spill across the slot boundary, even for occasion zero.
+    for (int j = 0; j < count; ++j)
+      prefix.previous[j] = x[j * stride - s->dftlen];
+    memcpy(prach_prefix_storage(p, aa, oc), &prefix, sizeof(prefix));
+  }
+  p->prefix_mask |= 1U << oc;
+}
+
+// A frequency error of one PRACH subcarrier spacing displaces a Zadoff-Chu peak by
+// p sequence samples, with u*p = +/-1 modulo N_ZC. Allow one bin for the two rounded peaks.
+static bool prach_frequency_image(int u, int nzc, int bins, int distance)
+{
+  const int d = distance * nzc;
+  for (int p = d / bins; p <= d / bins + 1; ++p) {
+    const int shift = (u * p) % nzc;
+    if (abs(p * bins - d) <= nzc && (shift == 1 || shift == nzc - 1))
+      return true;
+  }
+  return false;
+}
+
+// A late alias leaves the leading prefix empty. Check that the selected root is already
+// present there and that one complex gain with a constant phase increment fits all five blocks.
+static bool prach_arrived_early(const prach_item_t *p, int oc, int root, int peak, int advance, int width)
+{
+  const int bins = p->prach_sequence_length ? 256 : 1024;
+  const int nzc = p->prach_sequence_length ? NR_PRACH_SEQ_LEN_S : NR_PRACH_SEQ_LEN_L;
+  prach_prefix_t prefix;
+  memcpy(&prefix, prach_prefix_storage(p, 0, oc), sizeof(prefix));
+  if (prefix.step <= 0)
+    return false;
+  // Stay before either the end of the early prefix or the earliest competing start.
+  const int count = min((int)sizeofArray(prefix.samples[0]), (min(width, prefix.cp_bins) - advance - 1) / prefix.step);
+  if (count < 8)
+    return false;
+
+  c16_t grid[PRACH_REF_SIZE] __attribute__((aligned(32))) = {0};
+  c16_t ref[PRACH_REF_SIZE] __attribute__((aligned(32)));
+  for (int k = 0; k < nzc; ++k)
+    grid[(prefix.first_carrier + k) % PRACH_REF_SIZE] = c16Shift(p->Xu[root][k], 5);
+  idft(get_idft(PRACH_REF_SIZE), (int16_t *)grid, (int16_t *)ref, 1);
+
+  const int scale = PRACH_REF_SIZE / bins;
+  double matched = 0, power = 0, pair_power = 0, gain_power = 0;
+  cd_t prior = {0}, pair = {0}, rotation = {0};
+  for (int aa = 0; aa < p->nb_rx; ++aa) {
+    if (aa)
+      memcpy(&prefix, prach_prefix_storage(p, aa, oc), sizeof(prefix));
+    cd_t prev = {0};
+    for (int b = 0; b < 5; ++b) {
+      cd_t corr = {0};
+      double energy = 0;
+      const int start = b * PRACH_REF_SIZE / 4 - scale * prefix.cp_bins - peak;
+      for (int j = 0; j < count; ++j) {
+        const c16_t r = ref[(start + j * scale * prefix.step) & (PRACH_REF_SIZE - 1)];
+        const c16_t sample = prefix.samples[b][j];
+        const cd_t x = {sample.r, sample.i};
+        const cd_t z = {r.r, r.i};
+        const cd_t m = cdMulConj(z, x);
+        corr.r += m.r;
+        corr.i += m.i;
+        energy += squaredMod(z);
+        if (b == 0) {
+          const cd_t past = {prefix.previous[j].r, prefix.previous[j].i};
+          const cd_t v = cdMulConj(x, past);
+          prior.r += v.r;
+          prior.i += v.i;
+          const cd_t y = {prefix.samples[4][j].r, prefix.samples[4][j].i};
+          const cd_t w = cdMulConj(x, y);
+          pair.r += w.r;
+          pair.i += w.i;
+          power += squaredMod(x);
+          pair_power += squaredMod(x) + squaredMod(y);
+        }
+      }
+      if (!energy)
+        return false;
+      const cd_t gain = {corr.r / energy, corr.i / energy};
+      if (b == 0) {
+        matched += squaredMod(corr) / energy;
+      } else {
+        const cd_t v = cdMulConj(prev, gain);
+        rotation.r += v.r;
+        rotation.i += v.i;
+        gain_power += squaredMod(prev) + squaredMod(gain);
+      }
+      prev = gain;
+    }
+  }
+  // E - 2|correlation| is the minimum squared error over a common phase rotation.
+  // Require the root to explain over half the prefix power, a replica error below 1/4 of that
+  // matched power and a gain error below 1/64 of the adjacent pairs' energy (collision guard).
+  // Reject a prefix that already repeats one period earlier. It can be the tail of the preceding occasion.
+  return 2 * matched > power && 4 * squaredMod(prior) <= power * power && 4 * (pair_power - 2 * sqrt(squaredMod(pair))) < matched
+         && 64 * (gain_power - 2 * sqrt(squaredMod(rotation))) < gain_power;
 }
 
 static void rx_nr_prach_ru_internal(prach_item_t *p,
@@ -414,8 +565,13 @@ static void rx_nr_prach_ru_internal(prach_item_t *p,
                         p->pdu.beamforming.prgs_list[0].dig_bf_interface_list[0].beam_idx,
                         p->pdu.param_v4.numSpatialStreamIndices > 0 ? p->pdu.param_v4.spatialStreamIndices[ant_offset] : 0);
 
+  const int offset = get_samples_slot_timestamp(fp, p->slot) + params.sample_offset_slot - N_TA_offset;
+  // Never look behind the start of the available radio buffer.
+  const bool check_prefix =
+      !p->restricted_set && (p->prach_sequence_length || p->pdu.num_prach_ocas == 1) && offset >= params.dftlen;
   for (int rep = 0; rep < params.reps; rep++) {
-    rx_nr_prach_ru_internal_rep(p, ant_start, rxdata, fp, N_TA_offset, rep, &params, rxsigF_tmp);
+    if (rx_nr_prach_ru_internal_rep(p, ant_start, rxdata, fp, N_TA_offset, rep, &params, rxsigF_tmp, check_prefix && rep == 0))
+      save_prach_prefix(p, prachOccasion, ant_start, rxdata, offset, &params);
   }
 
   for (int aa = 0; aa < p->nb_rx; aa++) {
@@ -425,6 +581,7 @@ static void rx_nr_prach_ru_internal(prach_item_t *p,
 
 void rx_nr_prach_ru(prach_item_t *p, int32_t **rxdata, NR_DL_FRAME_PARMS *fp, int N_TA_offset, bool das)
 {
+  p->prefix_mask = 0;
   int N_dur = get_nr_prach_duration(p->pdu.prach_format);
   LOG_D(NR_PHY_RACH, "%d.%d try to decode %d occasions \n", p->frame, p->slot, p->pdu.num_prach_ocas);
   for (int prach_oc = 0; prach_oc < p->pdu.num_prach_ocas; prach_oc++) {
@@ -447,7 +604,7 @@ void rx_nr_prach_ru_rep(prach_item_t *p,
   int N_dur = get_nr_prach_duration(p->pdu.prach_format);
   int prachStartSymbol = p->pdu.prach_start_symbol + prachOccasion * N_dur;
   prach_ru_params_t params = get_prach_ru_params(p, prachStartSymbol, fp);
-  rx_nr_prach_ru_internal_rep(p, 0, rxdata, fp, N_TA_offset, rep, &params, rxsigF);
+  rx_nr_prach_ru_internal_rep(p, 0, rxdata, fp, N_TA_offset, rep, &params, rxsigF, false);
 }
 
 rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
@@ -484,6 +641,9 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
   if (NCS2 == 0)
     NCS2 = NCS == 0 && in->restricted_set == 0 ? dft_sz : N_ZC;
 
+  // One normal uplink CP is 144 / (30.72e6 * 2^mu) seconds. Never cross half a cyclic shift.
+  const int cp_bins = in->prach_sequence_length ? 18 : ((prach_fmt == 3 ? 24 : 6) >> in->numerology_index);
+  const int early_bins = (in->prefix_mask & (1U << occasion)) ? min(cp_bins, NCS2 / 2) : 0;
   int old_offset = INT_MIN;
   int preamble_offset = 0, preamble_offset_old = 99, preamble_shift = 0, preamble_index0 = 0, numshift = 0,
       first_nonzero_root_idx = 0;
@@ -494,7 +654,9 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
     uint64_t energy;
     uint distance;
     uint preamble;
-  } max = {0, UINT_MAX, 0};
+  } max = {0, UINT_MAX, 0}, early = {0};
+  int early_root = 0, early_bin = 0, max_root = 0, max_bin = 0;
+  uint64_t early_left = 0, early_right = 0;
 
   for (int preamble_index = 0; preamble_index < 64; preamble_index++) {
     if (LOG_DEBUGFLAG(DEBUG_PRACH)) {
@@ -594,13 +756,28 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
     }
 
     // Search window of this preamble: its cyclic shift converted to IFFT bins
-    uint64_t *search = prach_ifft + (preamble_shift * dft_sz) / N_ZC;
+    const int start = (preamble_shift * dft_sz) / N_ZC;
+    uint64_t *search = prach_ifft + start;
+
+    // A peak before this preamble can fall in the adjacent preamble's window or in a gap between windows.
+    for (int e = 1; e <= early_bins; ++e) {
+      const int j = (start - e) & (dft_sz - 1);
+      if (prach_ifft[j] > early.energy) {
+        early = (struct res){prach_ifft[j], e, preamble_index};
+        early_left = prach_ifft[(j - 1) & (dft_sz - 1)];
+        early_right = prach_ifft[(j + 1) & (dft_sz - 1)];
+        early_bin = j;
+        early_root = old_offset;
+      }
+    }
 
     for (int i = 0; i < NCS2; i++) {
       if (search[i] > max.energy || (search[i] == max.energy && max.distance > i)) {
         max.energy = search[i];
         max.distance = i;
         max.preamble = preamble_index;
+        max_root = old_offset;
+        max_bin = start + i;
         LOG_D(NR_PHY_RACH,
               "preamble_index %d, delay %d en %d dB/10\n",
               preamble_index,
@@ -609,6 +786,26 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
       }
     }
   } // preamble_index
+
+  bool arrived_early = false;
+  if (max.energy > 0 && max.distance != 0 && early.energy >= max.energy && early.energy >= max(early_left, early_right)) {
+    // Change the preamble only at the same peak or an adjacent bin at the window boundary.
+    const int delta = abs(early_bin - max_bin);
+    const bool wrapped =
+        early_root == max_root && (delta <= 1 || delta == dft_sz - 1) && max.distance + early.distance >= (unsigned)NCS2;
+    // At a gap on the same preamble, preserve an ordinary peak consistent with a frequency offset.
+    const int u = prach_root_sequence_map[(in->rootSequenceIndex + early_root) % (N_ZC - 1)];
+    const bool gap = max.preamble == early.preamble && !prach_frequency_image(u, N_ZC, dft_sz, delta);
+    // Interpolate the magnitude peak for the reference waveform only. The reported bin stays integral.
+    const double l = sqrt(early_left), r = sqrt(early_right), c = sqrt(early.energy);
+    const double d = c > min(l, r) ? 0.5 * (r - l) / ((c - l) + (c - r)) : 0;
+    const int peak = (int)lround((early_bin + d) * (PRACH_REF_SIZE / dft_sz));
+    arrived_early = (wrapped || gap) && prach_arrived_early(in, occasion, early_root, peak, early.distance, NCS2);
+  }
+  if (arrived_early) {
+    max = early;
+    max.distance = dft_sz - early.distance;
+  }
 
   // The conversion from raw PRACH delay to TA value is done here.
   // It is normalized to the 30.72 Ms/s, considering the numerology, N_RB and the sampling rate
@@ -631,7 +828,8 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
   if (max.energy > 0) {
     out.max_preamble = max.preamble;
     out.max_preamble_delay_raw = max.distance;
-    const uint32_t raw_delay = out.max_preamble_delay_raw;
+    // A RAR cannot signal a negative advance. Keep the circular bin for diagnostics.
+    const uint32_t raw_delay = arrived_early ? 0 : out.max_preamble_delay_raw;
     const int mu = in->numerology_index;
     if (in->prach_sequence_length == 0) {
       const uint32_t mu_scale = 1U << mu;
