@@ -463,7 +463,7 @@ static int collect_dl_candidates(nr_cell_sched_t *cell,
     if (frame == sched_ctrl->ta_frame)
       sched_ctrl->ta_apply = true;
 
-    int harq_pid = sched_ctrl->retrans_dl_harq.head;
+    int harq_pid = get_dl_harq_pid(current_BWP, &sched_ctrl->retrans_dl_harq);
     const NR_bler_options_t *bo = &cell->dl_bler;
     bwp_info_t bwp_info = get_pdsch_bwp_start_size(cell, UE);
     const int max_mcs_table = current_BWP->mcsTableIdx == 1 ? 27 : 28;
@@ -527,7 +527,8 @@ static int collect_dl_candidates(nr_cell_sched_t *cell,
       };
     } else {
       /* new transmission candidate */
-      if (sched_ctrl->available_dl_harq.head < 0)
+      harq_pid = get_dl_harq_pid(current_BWP, &sched_ctrl->available_dl_harq);
+      if (harq_pid < 0)
         continue;
 
       update_dlsch_buffer(frame, slot, UE);
@@ -559,8 +560,7 @@ static int collect_dl_candidates(nr_cell_sched_t *cell,
           .csi_pm_index = csi_pm_index,
           .beam_rsrp = UE->beam_rsrp,
           .beam_sinr = UE->beam_sinr,
-          /* alloc decisions — zeroed here, written by pipeline stages */
-          .sched_pdsch = {0},
+          .sched_pdsch = {.dl_harq_pid = harq_pid},
           .alloc_beam_dir = UE->UE_beam_index,
           .alloc_beam_idx = 0,
           .alloc_new_beam = false,
@@ -654,7 +654,7 @@ bool nr_dl_validate_cce_pucch(const nr_dl_sched_params_t *params, nr_dl_candidat
     return false;
   }
 
-  int harq_pid = cand->is_retx ? cand->retx_harq_pid : sched_ctrl->available_dl_harq.head;
+  int harq_pid = cand->is_retx ? cand->retx_harq_pid : cand->sched_pdsch.dl_harq_pid;
   int pucch_alloc = -1;
   if (!get_FeedbackDisabled(UE->sc_info.downlinkHARQ_FeedbackDisabled_r17, harq_pid)) {
     NR_UE_UL_BWP_t *ul_bwp = &UE->current_UL_BWP;
@@ -840,7 +840,6 @@ static void nr_dl_schedule(gNB_MAC_INST *mac,
 
       sched_pdsch.R = R;
       sched_pdsch.Qm = Qm;
-      sched_pdsch.dl_harq_pid = sched_ctrl->available_dl_harq.head;
       sched_pdsch.dmrs_parms = dmrs;
 
       sched_pdsch.action = NULL;
@@ -996,15 +995,16 @@ nfapi_nr_dl_tti_pdsch_pdu_rel15_t *prepare_pdsch_pdu(nfapi_nr_dl_tti_request_pdu
 
 // Resolve HARQ PID, remove from available/retrans list, set up feedback.
 // Sets sched_pdsch->dl_harq_pid. Returns the harq process pointer.
-static NR_UE_harq_t *setup_dl_harq_process(NR_UE_sched_ctrl_t *sched_ctrl, NR_sched_pdsch_t *sched_pdsch, rnti_t rnti)
+static NR_UE_harq_t *setup_dl_harq_process(NR_UE_info_t *UE, NR_sched_pdsch_t *sched_pdsch)
 {
+  NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
   int8_t current_harq_pid = sched_pdsch->dl_harq_pid;
 
   if (current_harq_pid < 0) {
     /* PP has not selected a specific HARQ Process, get a new one */
-    current_harq_pid = sched_ctrl->available_dl_harq.head;
-    AssertFatal(current_harq_pid >= 0, "no free HARQ process available for UE %04x\n", rnti);
-    id_list_pop_front(&sched_ctrl->available_dl_harq);
+    current_harq_pid = get_dl_harq_pid(&UE->current_DL_BWP, &sched_ctrl->available_dl_harq);
+    AssertFatal(current_harq_pid >= 0, "no free HARQ process available for UE %04x\n", UE->rnti);
+    id_list_remove(&sched_ctrl->available_dl_harq, current_harq_pid);
     sched_pdsch->dl_harq_pid = current_harq_pid;
   } else {
     /* PP selected a specific HARQ process. Check whether it will be a new
@@ -1275,7 +1275,7 @@ void post_process_dlsch(gNB_MAC_INST *nr_mac,
   const uint8_t nrOfLayers = sched_pdsch->nrOfLayers;
   const uint32_t TBS = sched_pdsch->tb_size;
 
-  NR_UE_harq_t *harq = setup_dl_harq_process(sched_ctrl, sched_pdsch, rnti);
+  NR_UE_harq_t *harq = setup_dl_harq_process(UE, sched_pdsch);
   int8_t current_harq_pid = sched_pdsch->dl_harq_pid;
   NR_tda_info_t *tda_info = &sched_pdsch->tda_info;
   NR_pdsch_dmrs_t *dmrs_parms = &sched_pdsch->dmrs_parms;

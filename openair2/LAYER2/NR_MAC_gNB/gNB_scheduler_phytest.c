@@ -61,8 +61,9 @@ void nr_preprocessor_phytest(gNB_MAC_INST *mac, nr_cell_sched_t *cell, post_proc
   NR_UE_DL_BWP_t *dl_bwp = &UE->current_DL_BWP;
   dl_bwp->mcsTableIdx = target_dl_mcs_table_index;
 
-  /* return if all DL HARQ processes wait for feedback */
-  if (sched_ctrl->retrans_dl_harq.head == -1 && sched_ctrl->available_dl_harq.head == -1) {
+  const int retx_pid = get_dl_harq_pid(dl_bwp, &sched_ctrl->retrans_dl_harq);
+  const int harq_pid = retx_pid >= 0 ? retx_pid : get_dl_harq_pid(dl_bwp, &sched_ctrl->available_dl_harq);
+  if (harq_pid < 0) {
     LOG_D(NR_MAC, "[UE %04x][%4d.%2d] UE has no free DL HARQ process, skipping\n", UE->rnti, frame, slot);
     return;
   }
@@ -138,9 +139,6 @@ void nr_preprocessor_phytest(gNB_MAC_INST *mac, nr_cell_sched_t *cell, post_proc
   AssertFatal(CCEIndex >= 0, "Could not find CCE for UE %04x\n", UE->rnti);
 
   int alloc = -1;
-  int harq_pid = sched_ctrl->retrans_dl_harq.head;
-  if (harq_pid < 0)
-    harq_pid = sched_ctrl->available_dl_harq.head;
   if (!get_FeedbackDisabled(UE->sc_info.downlinkHARQ_FeedbackDisabled_r17, harq_pid)) {
     int r_pucch = nr_get_pucch_resource(sched_ctrl->coreset, UE->current_UL_BWP.pucch_Config, CCEIndex);
     alloc = nr_acknack_scheduling(cell, UE, frame, slot, 0, r_pucch, 0);
@@ -162,7 +160,7 @@ void nr_preprocessor_phytest(gNB_MAC_INST *mac, nr_cell_sched_t *cell, post_proc
       .R = nr_get_code_rate_dl(target_dl_mcs, dl_bwp->mcsTableIdx),
       .Qm = nr_get_Qm_dl(target_dl_mcs, dl_bwp->mcsTableIdx),
       // tbSize further below
-      .dl_harq_pid = sched_ctrl->retrans_dl_harq.head, // PID of HARQ awaiting retransmission, or -1 otherwise
+      .dl_harq_pid = retx_pid,
       .pucch_allocation = alloc,
       .pm_index = target_dl_pmi,
       .nrOfLayers = target_dl_Nl,
@@ -230,8 +228,8 @@ void nr_ul_preprocessor_phytest(gNB_MAC_INST *nr_mac, nr_cell_sched_t *cell, pos
   NR_UE_UL_BWP_t *ul_bwp = &UE->current_UL_BWP;
   ul_bwp->mcs_table = target_ul_mcs_table_index;
 
-  /* return if all UL HARQ processes wait for feedback */
-  if (sched_ctrl->retrans_ul_harq.head == -1 && sched_ctrl->available_ul_harq.head == -1) {
+  const int retx_pid = get_ul_harq_pid(ul_bwp, &sched_ctrl->retrans_ul_harq);
+  if (retx_pid < 0 && get_ul_harq_pid(ul_bwp, &sched_ctrl->available_ul_harq) < 0) {
     LOG_D(NR_MAC, "[UE %04x][%4d.%2d] UE has no free UL HARQ process, skipping\n", UE->rnti, frame, slot);
     return;
   }
@@ -302,7 +300,7 @@ void nr_ul_preprocessor_phytest(gNB_MAC_INST *nr_mac, nr_cell_sched_t *cell, pos
       .mcs = target_ul_mcs,
       // R, Qm, tb_size set further below
       // PID of a HARQ process awaiting retransmission, or -1 for "any new"
-      .ul_harq_pid = sched_ctrl->retrans_ul_harq.head,
+      .ul_harq_pid = retx_pid,
       .nrOfLayers = target_ul_Nl,
       // tpmi in post-process
       .time_domain_allocation = tda,

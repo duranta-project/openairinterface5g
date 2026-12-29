@@ -438,6 +438,10 @@ int get_nrofHARQ_ProcessesForPDSCH(const NR_UE_ServingCell_Info_t *sc_info);
 
 int get_nrofHARQ_ProcessesForPUSCH(const NR_UE_ServingCell_Info_t *sc_info);
 
+int get_nrofHARQ_bits_PDSCH(int dci_format, int num_dl_harq, const NR_PDSCH_Config_t *dl_cfg);
+
+int get_nrofHARQ_bits_PUSCH(int dci_format, int num_ul_harq, const NR_PUSCH_Config_t *ul_cfg);
+
 int nr_get_prach_or_ul_mu(const NR_MsgA_ConfigCommon_r16_t *msgacc, const NR_RACH_ConfigCommon_t *rach_ConfigCommon, const int ul_mu);
 
 int get_delta_for_k2(int mu);
