@@ -55,6 +55,70 @@ typedef struct puschAntennaProc_s {
   int dmrs_symbol_start_idx;
 } puschAntennaProc_t;
 
+// Pair averaging leaves one channel estimate every four (Type 1) or six (Type 2) subcarriers.
+// Check for a delay one period away using the individual pilots on the same antenna.
+static int resolve_pusch_delay(const nfapi_nr_pusch_pdu_t *pusch_pdu,
+                               int size,
+                               int delay,
+                               const c16_t *pilot,
+                               const c16_t *rx,
+                               c16_t *ls)
+{
+  const bool type1 = pusch_pdu->dmrs_config_type == pusch_dmrs_type1;
+  const int half_ta_step = size / 256;
+  const int nsc = pusch_pdu->rb_size * NR_NB_SC_PER_RB;
+  c64_t correlation = {0};
+  int64_t power = 0;
+  if (type1) {
+    // At zero the Type 1 alternative lies at the limit of the individual pilots' unambiguous range.
+    if (abs(delay) <= half_ta_step)
+      return delay;
+    for (int k = 0; k < nsc; k += 2)
+      ls[k] = ls[k + 1] = c16mulShift(pilot[k / 2], rx[k], 16);
+  } else {
+    // Type 2 has two adjacent pilots in each group of six subcarriers.
+    memset(ls, 0, nsc * sizeof(*ls));
+    for (int k = 0; k < nsc; k += 6) {
+      ls[k] = c16mulShift(*pilot++, rx[k], 16);
+      ls[k + 1] = c16mulShift(*pilot++, rx[k + 1], 16);
+      correlation = c64x16maddConjShift(ls[k], ls[k + 1], correlation, 0);
+      power += (int64_t)c16amp2(ls[k]) + c16amp2(ls[k + 1]);
+    }
+    // At the first Type 2 ambiguity (N/12), the phase step is 30 degrees. Allow half that sine for noise.
+    if (8 * llabs(correlation.i) <= power)
+      return delay;
+  }
+
+  c16_t impulse[size] __attribute__((aligned(32)));
+  delay_t individual = {0};
+  nr_est_delay(size, ls, impulse, &individual);
+  const int alternative = individual.est_delay;
+  const int period = type1 ? size / 4 : (size + 3) / 6;
+  if (!individual.valid || abs(alternative) >= size / 4 || abs(abs(alternative - delay) - period) > half_ta_step)
+    return delay;
+
+  if (type1)
+    return alternative;
+  if (alternative * correlation.i >= 0)
+    return delay;
+
+  // For n pilots on a single path, peak/mean is about n*SNR/(1+SNR).
+  // nr_est_delay() stores half the peak power and the mean is the pilot energy divided by the FFT size.
+  const int n = 4 * pusch_pdu->rb_size;
+  const int min_combined_snr = 100; // 20 dB across all pilots
+  if (2LL * size * individual.delay_max_val * (n + min_combined_snr) <= min_combined_snr * n * power)
+    return delay;
+
+  // N/6 is usually fractional. Compare energy around both peaks, including their nearest neighbours.
+  int64_t old_power = 0;
+  int64_t new_power = 0;
+  for (int i = -1; i <= 1; i++) {
+    old_power += c16amp2(impulse[(size + delay + i) % size]);
+    new_power += c16amp2(impulse[(size + alternative + i) % size]);
+  }
+  return 8 * new_power > 9 * old_power ? alternative : delay;
+}
+
 static void nr_pusch_antenna_processing(void *arg)
 {
   puschAntennaProc_t *rdata = (puschAntennaProc_t *)arg;
@@ -83,7 +147,9 @@ static void nr_pusch_antenna_processing(void *arg)
   const int nb_rb_pusch = pusch_pdu->rb_size;
   const int aa_start = rdata->ant_port_start;
   const uint8_t num_sp_streams = rdata->pusch_pdu->param_v4.numSpatialStreamIndices;
+  const c16_t *strongest_rx = NULL;
   for (int antenna = aarx; antenna < aarx + numAntennas; antenna++) {
+    const int64_t previous_peak = delay->delay_max_val;
     c16_t ul_ls_est[symbolSize] __attribute__((aligned(32)));
     memset(ul_ls_est, 0, sizeof(c16_t) * symbolSize);
     c16_t *rxdataF = (c16_t *)&rdata->rxdataF[aa_start + antenna][symbol_offset + slot_offset];
@@ -430,6 +496,14 @@ static void nr_pusch_antenna_processing(void *arg)
       printf("%d\n", idxP);
     }
 #endif
+    if (delay->delay_max_val > previous_peak)
+      strongest_rx = rxdataF + k0 + delta;
+
+    // Only the last DMRS symbol supplies the timing report. Reuse the scratch buffer after interpolation.
+    if (antenna == aarx + numAntennas - 1 && strongest_rx && delay->valid && pusch_pdu->nrOfLayers == 1
+        && (pusch_pdu->ul_dmrs_symb_pos >> (symbol + 1)) == 0)
+      delay->est_delay = resolve_pusch_delay(pusch_pdu, symbolSize, delay->est_delay, pilot, strongest_rx, ul_ls_est);
+
     // update the values inside the arrays
     *(rdata->noise_amp2) = noise_amp2;
     *(rdata->nest_count) = nest_count;
