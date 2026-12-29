@@ -542,6 +542,10 @@ static void nr_dlsch_mmse(uint32_t pdsch_buf_size_max,
       QAM_amp128 = simde_mm_set1_epi16(QAM256_n1); //8/sqrt{170}
       QAM_amp128b = simde_mm_set1_epi16(QAM256_n2);//4/sqrt{170}
       QAM_amp128r = simde_mm_set1_epi16(QAM256_n3);//2/sqrt{170}
+    } else if (mod_order == 10) {
+      QAM_amp128 = simde_mm_set1_epi16(QAM1024_n1); // 16/sqrt{682}
+      QAM_amp128b = simde_mm_set1_epi16(QAM1024_n2); // 8/sqrt{682}
+      QAM_amp128r = simde_mm_set1_epi16(QAM1024_n3); // 4/sqrt{682}
     }
     dl_ch_mag128_0 = (simde__m128i *)dl_ch_mag[0];
     dl_ch_mag128b_0 = (simde__m128i *)dl_ch_magb[0];
@@ -603,6 +607,11 @@ static int nr_dlsch_llr(const NR_UE_DLSCH_t *dlsch,
         nr_256qam_llr(rxdataF_comp[l], dl_ch_mag, dl_ch_magb, dl_ch_magr, layer_llr[l], len);
       break;
 
+    case 10:
+      for (int l = 0; l < dlsch->cw_info.Nl; l++)
+        nr_1024qam_llr(rxdataF_comp[l], dl_ch_mag, dl_ch_magb, dl_ch_magr, layer_llr[l], len);
+      break;
+
     default:
       AssertFatal(false, "Unknown mod_order!!!!\n");
       break;
@@ -653,6 +662,7 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
   const bool do_ml = ue->pdsch_mimo_rx != NR_PDSCH_RX_MMSE;
   const bool lbest_gate = ue->pdsch_mimo_rx == NR_PDSCH_RX_LBEST;
   const bool ml256 = lbest_gate;
+  const bool use_ml = nl == 2 && do_ml && (dlsch->cw_info.qamModOrder <= 6 || (dlsch->cw_info.qamModOrder == 8 && ml256));
 
   // Reinterpret flat dl_ch_estimates_ext as [nl][nbRx][rx_size_symbol]
   c16_t(*chFext)[nbRx][rx_size_symbol] = (void *)dl_ch_estimates_ext;
@@ -812,7 +822,7 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
     // in its matrix inverse and loses precision with the cap, so it keeps the plain level.
     if (nl == 1)
       *log2_maxh = (log2_approx(avgs) >> 1) + 1 + log2_approx(nbRx >> 1);
-    else if (!do_ml)
+    else if (!use_ml)
       *log2_maxh = (log2_approx(avgs) >> 1) + log2_approx(nbRx >> 1);
     else
       *log2_maxh = nr_2layer_log2_maxh(avgs, dlsch->cw_info.qamModOrder, false) + nr_ml_llr_maxh_off(dlsch->cw_info.qamModOrder, lbest_gate) + log2_approx(nbRx >> 1);
@@ -925,7 +935,7 @@ uint32_t nr_rx_pdsch(PHY_VARS_NR_UE *ue,
   const int llr_per_symbol = nb_re_pdsch * qamModOrder;
 
   start_meas_nr_ue_phy(ue, DLSCH_LLR_LAYER_DEMAP_STATS);
-  if (nl == 2 && do_ml && (qamModOrder <= 6 || (qamModOrder == 8 && ml256))) {
+  if (use_ml) {
     // 2-layer QPSK/16QAM/64QAM (and 256QAM with the lbest receiver):
     // joint ML-LLR using inter-layer Tx correlation
     // rho_dl is laid out as [nl*nl][rx_size_symbol]:
