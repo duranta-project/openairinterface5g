@@ -305,6 +305,15 @@ void nr_generate_pbch_llr(const PHY_VARS_NR_UE *ue,
     for (int i = 1; i < frame_parms->nb_antennas_rx; i++)
       max_h = cmax(avg[i], max_h);
     *log2_maxh = 3 + (log2_approx(max_h) / 2);
+    // Cell search passes no UE context. Target 16 after combining, before clipping at +/-32.
+    // Keep the original scaling after synchronization, when decoding also gates timing and frequency updates.
+    if (!ue) {
+      uint64_t total = 0;
+      for (int i = 0; i < frame_parms->nb_antennas_rx; i++)
+        total += (uint32_t)avg[i];
+      const int log2_power = log2_approx(cmin(total, UINT32_MAX));
+      *log2_maxh = cmin(*log2_maxh, cmax(0, log2_power - 4));
+    }
 
 #ifdef DEBUG_PBCH
     LOG_I(PHY, "[PHY] PBCH log2_maxh = %f (%d)\n", log2_maxh, max_h);

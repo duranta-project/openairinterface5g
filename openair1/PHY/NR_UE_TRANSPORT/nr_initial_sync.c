@@ -65,10 +65,33 @@ static void estimate_pbch_channel(int symbol, int nid, const uint32_t *gold, con
       }
       const c16_t h = {saturate_int16((sum.r + (sum.r < 0 ? -scale / 2 : scale / 2)) / scale),
                        saturate_int16((sum.i + (sum.i < 0 ? -scale / 2 : scale / 2)) / scale)};
-      for (int k = 0; k < 4; k++)
-        ch[start + 4 * i + k] = h;
+      ch[start / 4 + i] = h;
     }
   }
+}
+
+// Use the measured correlation between the two outer PBCH symbols to rotate and
+// weight the other estimate. Unequal power or changing paths reduce its weight.
+static c16_t pbch_symbol_weight(const c16_t *first, const c16_t *last)
+{
+  c64_t sum = {};
+  int64_t power = 0;
+  for (int k = 0; k < 3 * NR_PBCH_NUM_RB; k++) {
+    sum = c64x16maddConjShift(first[k], last[k], sum, 0);
+    power += (int64_t)first[k].r * first[k].r + (int64_t)first[k].i * first[k].i;
+    power += (int64_t)last[k].r * last[k].r + (int64_t)last[k].i * last[k].i;
+  }
+  if (!power)
+    return (c16_t){};
+  // In Q14 the other symbol gets at most half the weight since 2 * |cross| <= total power.
+  const double scale = 16384.0 / power;
+  return (c16_t){lround(scale * sum.r), lround(scale * sum.i)};
+}
+
+static c16_t average_pbch_channel(c16_t x, c16_t y, c16_t weight, int own)
+{
+  const c32_t z = c32x16maddShift(weight, y, (c32_t){own * x.r, own * x.i}, 0);
+  return (c16_t){saturate_int16((z.r + 8192) >> 14), saturate_int16((z.i + 8192) >> 14)};
 }
 
 // PSS and SSS are two symbols apart. Two possible phase increments differ by pi.
@@ -148,6 +171,20 @@ static bool detect_pbch(int *sss_offset,
     int16_t pbch_e_rx[NR_POLAR_PBCH_E];
     c16_t h[2][nb_ant][3 * NR_PBCH_NUM_RB];
 
+    // Retain the uncombined estimates for resolve_sss_offset().
+    c16_t weight[nb_ant];
+    int self_weight[nb_ant];
+    const uint32_t *gold = NULL;
+    if (sss_offset) {
+      gold = nr_gold_pbch(frame_parms->Lmax, Nid_cell, ssb->n_hf, ssb->i_ssb);
+      for (int a = 0; a < nb_ant; a++) {
+        for (int j = 0; j < 2; j++)
+          estimate_pbch_channel(2 * j, Nid_cell, gold, rxdataF[pbch_initial_symbol + 2 * j][a] + ssb_start_subcarrier, h[j][a]);
+        weight[a] = pbch_symbol_weight(h[0][a], h[1][a]);
+        self_weight[a] = 16384 - lround(hypot(weight[a].r, weight[a].i));
+      }
+    }
+
     uint8_t log2_maxh = 0;
     for (int i = pbch_initial_symbol; i < pbch_initial_symbol + 3; i++) {
       __attribute__((aligned(32))) c16_t dl_ch_estimates[nb_ant][estimateSz];
@@ -155,15 +192,17 @@ static bool detect_pbch(int *sss_offset,
         memset(dl_ch_estimates, 0, sizeof(dl_ch_estimates));
       for (int aarx = 0; aarx < nb_ant; aarx++) {
         if (sss_offset) {
-          const uint32_t *gold = nr_gold_pbch(frame_parms->Lmax, Nid_cell, ssb->n_hf, ssb->i_ssb);
-          estimate_pbch_channel(i - pbch_initial_symbol,
-                                Nid_cell,
-                                gold,
-                                rxdataF[i][aarx] + ssb_start_subcarrier,
-                                dl_ch_estimates[aarx]);
-          if (i != pbch_initial_symbol + 1) {
-            for (int k = 0; k < 3 * NR_PBCH_NUM_RB; k++)
-              h[(i - pbch_initial_symbol) / 2][aarx][k] = dl_ch_estimates[aarx][4 * k];
+          const int symbol = i - pbch_initial_symbol;
+          c16_t middle[3 * NR_PBCH_NUM_RB] = {};
+          if (symbol == 1)
+            estimate_pbch_channel(symbol, Nid_cell, gold, rxdataF[i][aarx] + ssb_start_subcarrier, middle);
+          const int j = symbol / 2;
+          const c16_t rotation = j ? weight[aarx] : c16conj(weight[aarx]);
+          for (int k = 0; k < 3 * NR_PBCH_NUM_RB; k++) {
+            const c16_t h_avg =
+                symbol == 1 ? middle[k] : average_pbch_channel(h[j][aarx][k], h[1 - j][aarx][k], rotation, self_weight[aarx]);
+            for (int t = 0; t < 4; t++)
+              dl_ch_estimates[aarx][4 * k + t] = h_avg;
           }
           continue;
         }
