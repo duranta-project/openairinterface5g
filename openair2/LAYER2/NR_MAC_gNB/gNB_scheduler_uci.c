@@ -994,7 +994,7 @@ static void evaluate_cqi_report(nr_cell_sched_t *cell,
   const int cqi_idx = sched_ctrl->CSI_report.cri_ri_li_pmi_cqi_report.wb_cqi_1tb;
   const int mcs_table = UE->current_DL_BWP.mcsTableIdx;
   const int mcs = get_mcs_from_cqi(mcs_table, cqi_Table, cqi_idx);
-  const int snrx10 = get_snrx10_from_mcs(mcs_table, mcs, ri+1); // assume all layers were used
+  const int snrx10 = get_snrx10_from_mcs(mcs_table, mcs, ri + 1, true); // assume all layers were used
   bool force = cell->radio_config.disable_harq; // if no HARQ, link adaptation has only this
   olla_set_snr(&cell->dl_bler, snrx10, &sched_ctrl->dl_olla_stats, force);
 

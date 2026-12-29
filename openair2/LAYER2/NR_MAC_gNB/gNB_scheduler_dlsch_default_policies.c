@@ -151,9 +151,9 @@ void nr_dl_mcs_select_default(const nr_cell_sched_t *cell, nr_dl_candidate_t *ca
     } else {
       // dl_ri_pmi_select phase selects number of layers to use before
       // dl_mcs_select is called
-      olla_update(&cand->UE->UE_sched_ctrl.dl_olla_stats, cand->mcs_table, cand->sched_pdsch.nrOfLayers);
-      mcs = get_mcs_from_SINRx10(cand->mcs_table, cand->snrx10, cand->sched_pdsch.nrOfLayers);
-      mcs = max(cell->dl_bler.min_mcs, min(cell->dl_bler.max_mcs, mcs));
+      olla_update(&cand->UE->UE_sched_ctrl.dl_olla_stats, cand->mcs_table, cand->sched_pdsch.nrOfLayers, true);
+      mcs = get_mcs_from_SINRx10(cand->mcs_table, cand->snrx10, cand->sched_pdsch.nrOfLayers, true);
+      mcs = min(cand->max_mcs, max(cell->dl_bler.min_mcs, mcs));
       LOG_D(NR_MAC, "SNRx10 %d => MCS %d\n", cand->snrx10, mcs);
     }
     cand->sched_pdsch.mcs = mcs;
