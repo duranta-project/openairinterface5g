@@ -2070,16 +2070,21 @@ static void handle_rrcReestablishmentComplete(gNB_RRC_INST *rrc,
  */
 void rrc_forward_ue_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE)
 {
-  if (UE->nas_pdu.buf == NULL || UE->nas_pdu.len == 0)
+  rrc_forward_nas_message(rrc, UE, &UE->nas_pdu);
+}
+
+void rrc_forward_nas_message(gNB_RRC_INST *rrc, gNB_RRC_UE_t *UE, byte_array_t *nas)
+{
+  if (nas->buf == NULL || nas->len == 0)
     return; // no problem: the UE will re-request a NAS PDU
 
-  LOG_UE_DL_EVENT(UE, "Send DL Information Transfer [%ld bytes]\n", UE->nas_pdu.len);
+  LOG_UE_DL_EVENT(UE, "Send DL Information Transfer [%ld bytes]\n", nas->len);
 
   unsigned int xid = rrc_gNB_get_next_transaction_identifier(rrc->module_id);
-  byte_array_t msg = do_NR_DLInformationTransfer(xid, UE->nas_pdu.len, UE->nas_pdu.buf);
+  byte_array_t msg = do_NR_DLInformationTransfer(xid, nas->len, nas->buf);
   /* do_NR_DLInformationTransfer() takes ownership of the NAS buffer */
-  UE->nas_pdu.buf = NULL;
-  UE->nas_pdu.len = 0;
+  nas->buf = NULL;
+  nas->len = 0;
   if (msg.buf == NULL || msg.len <= 0) {
     LOG_E(NR_RRC, "UE %d: failed to encode DLInformationTransfer\n", UE->rrc_ue_id);
     return;
@@ -3472,6 +3477,11 @@ static void rrc_send_f1_ue_context_modification_request(const gNB_RRC_INST *rrc,
         ue_p->rrc_ue_id,
         n_drbs,
         n_rel_drbs);
+}
+
+void rrc_release_drbs_on_f1(gNB_RRC_INST *rrc, gNB_RRC_UE_t *ue, int count, f1ap_drb_to_release_t *drbs)
+{
+  rrc_send_f1_ue_context_modification_request(rrc, ue, 0, NULL, count, drbs);
 }
 
 /** @brief Mark PDU sessions to remove and start local teardown.
