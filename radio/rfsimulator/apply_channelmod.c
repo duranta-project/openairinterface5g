@@ -39,13 +39,19 @@ void update_channel_model(channel_desc_t *channelDesc, int nbSamples, uint64_t T
     const uint64_t duration_samples = (end_time - start_time) * channelDesc->sampling_rate;
     const double t = start_time + ((TS - channelDesc->start_TS) % duration_samples) / channelDesc->sampling_rate;
 
+    // TS is the reception time. Back up by the last hop to evaluate the orbit when the signal passed the satellite.
+    // A regenerative uplink ends at the satellite itself.
+    const bool onboard_rx = channelDesc->is_uplink && channelDesc->modelid == SAT_LEO_REGEN;
+    const double last_hop = onboard_rx ? 0 : satellite_range(radius_earth, radius_sat, w_sat * t);
+    const double t_sat = t - last_hop / SPEED_OF_LIGHT;
+
     const double pos_sat_x = 0;
-    const double pos_sat_y = radius_sat * sin(w_sat * t);
-    const double pos_sat_z = radius_sat * cos(w_sat * t);
+    const double pos_sat_y = radius_sat * sin(w_sat * t_sat);
+    const double pos_sat_z = radius_sat * cos(w_sat * t_sat);
 
     const double vel_sat_x = 0;
-    const double vel_sat_y = w_sat * radius_sat * cos(w_sat * t);
-    const double vel_sat_z = -w_sat * radius_sat * sin(w_sat * t);
+    const double vel_sat_y = w_sat * radius_sat * cos(w_sat * t_sat);
+    const double vel_sat_z = -w_sat * radius_sat * sin(w_sat * t_sat);
 
     const double pos_ue_x = 0;
     const double pos_ue_y = 0;
@@ -73,7 +79,7 @@ void update_channel_model(channel_desc_t *channelDesc, int nbSamples, uint64_t T
       if (TS / (unsigned int)channelDesc->sampling_rate != (TS + nbSamples) / (unsigned int)channelDesc->sampling_rate) {
         LOG_I(HW,
               "Satellite orbits: time %f s, Position = (%f, %f, %f), Velocity = (%f, %f, %f)\n",
-              t,
+              t_sat,
               pos_sat_x,
               pos_sat_y,
               pos_sat_z,
@@ -155,7 +161,7 @@ void update_channel_model(channel_desc_t *channelDesc, int nbSamples, uint64_t T
       if (TS / (unsigned int)channelDesc->sampling_rate != (TS + nbSamples) / (unsigned int)channelDesc->sampling_rate) {
         LOG_I(HW,
               "Satellite orbit: time %f s, Position = (%f, %f, %f), Velocity = (%f, %f, %f)\n",
-              t,
+              t_sat,
               pos_sat_x,
               pos_sat_y,
               pos_sat_z,
