@@ -203,18 +203,16 @@ int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t
     const int ncp[7] = {288, 576, 864, 216, 936, 1240, 2048};
     Ncp = ncp[prach_fmt_id - 4] >> mu;
     dftlen = 2048 >> mu;
+
+    // TS 38.211 clause 5.3.2 limits the half-subframe CP extension to short preambles.
+    if (fp->numerology_index == 0) {
+      if (prachStartSymbol == 0 || prachStartSymbol == 7)
+        Ncp += 16;
+    } else if (slot % (fp->slots_per_subframe / 2) == 0 && prachStartSymbol == 0) {
+      Ncp += 16;
+    }
   }
   const int repetitions = prach_repetitions[prach_fmt_id];
-
-  // actually what we should be checking here is how often the current prach crosses a 0.5ms boundary. I am not quite sure for
-  // which paramter set this would be the case, so I will ignore it for now and just check if the prach starts on a 0.5ms boundary
-  if (fp->numerology_index == 0) {
-    if (prachStartSymbol == 0 || prachStartSymbol == 7)
-      Ncp += 16;
-  } else {
-    if (slot % (fp->slots_per_subframe / 2) == 0 && prachStartSymbol == 0)
-      Ncp += 16;
-  }
 
   switch (fp->samples_per_subframe) {
     case 7680:
