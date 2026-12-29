@@ -2499,12 +2499,29 @@ static void set_sched_pucch_list(NR_UE_sched_ctrl_t *sched_ctrl,
   }
 }
 
-static void create_dl_harq_list(NR_UE_sched_ctrl_t *sched_ctrl, const NR_UE_ServingCell_Info_t *sc_info, bool dci_00_10)
+// A change of DCI format can narrow the HARQ process number without changing the configured process count.
+// Skip IDs that do not fit, leaving them in the list for a later grant (TS 38.212, clause 7.3.1).
+static int first_harq_pid(const id_list_t *list, int nbits)
 {
-  int nrofHARQ = get_nrofHARQ_ProcessesForPDSCH(sc_info);
-  // limit the number of HARQ PIDs to 16 in case of common search space
-  if (dci_00_10 && nrofHARQ > 16)
-    nrofHARQ = 16;
+  for (int pid = list->head; pid >= 0; pid = list->next[pid])
+    if (pid < (1 << nbits))
+      return pid;
+  return -1;
+}
+
+int get_dl_harq_pid(const NR_UE_DL_BWP_t *bwp, const id_list_t *list)
+{
+  return first_harq_pid(list, get_nrofHARQ_bits_PDSCH(bwp->dci_format, list->len, bwp->pdsch_Config));
+}
+
+int get_ul_harq_pid(const NR_UE_UL_BWP_t *bwp, const id_list_t *list)
+{
+  return first_harq_pid(list, get_nrofHARQ_bits_PUSCH(bwp->dci_format, list->len, bwp->pusch_Config));
+}
+
+static void create_dl_harq_list(NR_UE_sched_ctrl_t *sched_ctrl, const NR_UE_ServingCell_Info_t *sc_info)
+{
+  const int nrofHARQ = get_nrofHARQ_ProcessesForPDSCH(sc_info);
   // add all available DL HARQ processes for this UE
   AssertFatal(sched_ctrl->available_dl_harq.len == sched_ctrl->feedback_dl_harq.len
               && sched_ctrl->available_dl_harq.len == sched_ctrl->retrans_dl_harq.len,
@@ -2533,12 +2550,9 @@ static void create_dl_harq_list(NR_UE_sched_ctrl_t *sched_ctrl, const NR_UE_Serv
   }
 }
 
-static void create_ul_harq_list(NR_UE_sched_ctrl_t *sched_ctrl, const NR_UE_ServingCell_Info_t *sc_info, bool dci_00_10)
+static void create_ul_harq_list(NR_UE_sched_ctrl_t *sched_ctrl, const NR_UE_ServingCell_Info_t *sc_info)
 {
-  int nrofHARQ = get_nrofHARQ_ProcessesForPUSCH(sc_info);
-  // limit the number of HARQ PIDs to 16 in case of common search space
-  if (dci_00_10 && nrofHARQ > 16)
-    nrofHARQ = 16;
+  const int nrofHARQ = get_nrofHARQ_ProcessesForPUSCH(sc_info);
   if (sched_ctrl->available_ul_harq.len == 0) {
     id_list_init(&sched_ctrl->available_ul_harq, nrofHARQ);
     for (int harq = 0; harq < nrofHARQ; harq++)
@@ -2888,9 +2902,8 @@ void configure_UE_BWP(nr_cell_sched_t *cell,
     DL_BWP->dci_format = NR_DL_DCI_FORMAT_1_0;
   }
 
-  bool format_00_10 = DL_BWP->dci_format == NR_DL_DCI_FORMAT_1_0; // if DL is 10 UL is surely 00
-  create_dl_harq_list(sched_ctrl, sc_info, format_00_10);
-  create_ul_harq_list(sched_ctrl, sc_info, format_00_10);
+  create_dl_harq_list(sched_ctrl, sc_info);
+  create_ul_harq_list(sched_ctrl, sc_info);
 
   set_max_fb_time(UL_BWP);
   set_sched_pucch_list(sched_ctrl, UL_BWP, scc, &cell->frame_structure);

@@ -375,6 +375,10 @@ rnti_t nr_rx_sdu_rx(gNB_MAC_INST *gNB_mac,
 
 void reset_dl_harq_list(NR_UE_sched_ctrl_t *sched_ctrl);
 
+/// Return the first process the current DCI can signal, or -1 if none fits.
+int get_dl_harq_pid(const NR_UE_DL_BWP_t *bwp, const id_list_t *list);
+int get_ul_harq_pid(const NR_UE_UL_BWP_t *bwp, const id_list_t *list);
+
 uint8_t *allocate_transportBlock_buffer(byte_array_t *tb, uint32_t needed);
 void free_transportBlock_buffer(byte_array_t *tb);
 

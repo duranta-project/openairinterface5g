@@ -2271,7 +2271,6 @@ static int apply_ul_new_transmission(gNB_MAC_INST *nrmac,
   sched.rbSize = check_sc_fdma_rbsize(current_BWP->transform_precoding, sched.rbSize);
   sched.frame = sched_frame;
   sched.slot = sched_slot;
-  sched.ul_harq_pid = -1;
   sched.time_domain_allocation = tda;
   sched.tda_info = *tda_info;
   sched.dmrs_info = get_ul_dmrs_params(scc,
@@ -2625,9 +2624,9 @@ void post_process_ulsch(gNB_MAC_INST *nr_mac,
   int8_t harq_id = sched_pusch->ul_harq_pid;
   if (harq_id < 0) {
     /* PP has not selected a specific HARQ Process, get a new one */
-    harq_id = sched_ctrl->available_ul_harq.head;
+    harq_id = get_ul_harq_pid(current_BWP, &sched_ctrl->available_ul_harq);
     AssertFatal(harq_id >= 0, "no free HARQ process available for UE %04x\n", UE->rnti);
-    id_list_pop_front(&sched_ctrl->available_ul_harq);
+    id_list_remove(&sched_ctrl->available_ul_harq, harq_id);
     sched_pusch->ul_harq_pid = harq_id;
   } else {
     /* PP selected a specific HARQ process. Check whether it will be a new
@@ -2937,7 +2936,7 @@ static int collect_ul_candidates(gNB_MAC_INST *mac,
     cand.beam_sinr = UE->beam_sinr;
 
     /* Check if retransmission is necessary */
-    int ul_harq_pid = sched_ctrl->retrans_ul_harq.head;
+    int ul_harq_pid = get_ul_harq_pid(current_BWP, &sched_ctrl->retrans_ul_harq);
     LOG_D(NR_MAC, "collect_ul_candidates: UE %04x harq_pid %d\n", UE->rnti, ul_harq_pid);
     if (ul_harq_pid >= 0) {
       const NR_sched_pusch_t *retInfo = &sched_ctrl->ul_harq_processes[ul_harq_pid].sched_pusch;
@@ -2951,7 +2950,8 @@ static int collect_ul_candidates(gNB_MAC_INST *mac,
     }
 
     /* Skip UE if no free HARQ processes */
-    if (sched_ctrl->available_ul_harq.head < 0) {
+    cand.sched_pusch.ul_harq_pid = get_ul_harq_pid(current_BWP, &sched_ctrl->available_ul_harq);
+    if (cand.sched_pusch.ul_harq_pid < 0) {
       LOG_D(NR_MAC, "[UE %04x][%4d.%2d] has no free UL HARQ process, skipping\n", UE->rnti, frame, slot);
       continue;
     }

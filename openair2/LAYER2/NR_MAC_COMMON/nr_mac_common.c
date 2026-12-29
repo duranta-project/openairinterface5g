@@ -2952,7 +2952,7 @@ int get_nrofHARQ_ProcessesForPUSCH(const NR_UE_ServingCell_Info_t *sc_info)
   return 16;
 }
 
-static int get_nrofHARQ_bits_PDSCH(int dci_format, int num_dl_harq, NR_PDSCH_Config_t *dl_cfg)
+int get_nrofHARQ_bits_PDSCH(int dci_format, int num_dl_harq, const NR_PDSCH_Config_t *dl_cfg)
 {
   // IF DCI Format 1_0 - then use 4 bits. Refer to Spec 38.212 section 7.3.1.2.1
   int harqbits = 4;
@@ -2967,7 +2967,7 @@ static int get_nrofHARQ_bits_PDSCH(int dci_format, int num_dl_harq, NR_PDSCH_Con
   return harqbits;
 }
 
-static int get_nrofHARQ_bits_PUSCH(int dci_format, int num_ul_harq, NR_PUSCH_Config_t *ul_cfg)
+int get_nrofHARQ_bits_PUSCH(int dci_format, int num_ul_harq, const NR_PUSCH_Config_t *ul_cfg)
 {
   // IF DCI Format 0_0 - then use 4 bits. Refer to Spec 38.212 section 7.3.1.1.1
   int harqbits = 4;
