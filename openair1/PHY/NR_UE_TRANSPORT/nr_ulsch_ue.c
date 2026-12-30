@@ -30,6 +30,8 @@
 
 #define MAX_RE_PER_SYMBOL_IN_ALLOC (275 * 12)
 #define MAX_UCI_CODED_BITS 1024
+// PUSCH without UL-SCH: limit from the interleaver of the polar code (TS 38.212 section 5.4.1.3)
+#define MAX_UCI_ONLY_CODED_BITS 8192
 
 //#define DEBUG_PUSCH_MAPPING
 //#define DEBUG_MAC_PDU
@@ -385,9 +387,6 @@ static rate_match_info_uci_t calc_rate_match_info_uci(const nfapi_nr_ue_pusch_pd
   uint8_t alpha_scaling = pusch_pdu->pusch_uci.alpha_scaling;
   double alpha = get_alpha_scaling_value(alpha_scaling);
 
-  // Calculate sumKr (total bits in all code blocks)
-  uint32_t sumKr = harq_process_ul_ue->K * harq_process_ul_ue->C;
-
   int s1 = 0;
   int s2 = 0;
   get_s1_s2(&s1,
@@ -399,6 +398,13 @@ static rate_match_info_uci_t calc_rate_match_info_uci(const nfapi_nr_ue_pusch_pd
             ptrs_info->ptrs_symbols,
             ptrs_info->n_ptrs);
 
+  // TS 38.212 section 6.3.2.4.1: the number of REs per UCI bit is beta * res / bits, where res / bits is
+  // - with UL-SCH: s1 / sumKr (sumKr is the total number of bits in all code blocks)
+  // - without UL-SCH: 1 / (R * Qm), with target_code_rate = R * 1024 * 10
+  const bool ulsch_present = pusch_pdu->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_DATA;
+  const uint32_t res = ulsch_present ? s1 : 1024 * 10;
+  const uint32_t bits = ulsch_present ? harq_process_ul_ue->K * harq_process_ul_ue->C
+                                      : pusch_pdu->target_code_rate * pusch_pdu->qam_mod_order;
 
   rate_match_info_uci_t rminfo = {0};
   // if the number of HARQ-ACK information bits to be transmitted on PUSCH is 0, 1 or 2 bits
@@ -408,11 +414,11 @@ static rate_match_info_uci_t calc_rate_match_info_uci(const nfapi_nr_ue_pusch_pd
   const int nlqm = pusch_pdu->nrOfLayers * pusch_pdu->qam_mod_order; // product of number of layers and modulation order
 
   // get the number of coded HARQ-ACK symbols and bits, TS 38.212 section 6.3.2.4.1.1 (considering reservetion)
-  rminfo.Q_dash_ACK = get_Qd(rminfo.O_ack, beta, alpha, sumKr, s1, s2, 0);
+  rminfo.Q_dash_ACK = get_Qd(rminfo.O_ack, beta, alpha, bits, res, s2, 0);
   rminfo.E_uci_ACK = rminfo.Q_dash_ACK * nlqm;
   // actual number of coded HARQ-ACK bits to place
   if (pusch_pdu->pusch_uci.harq_ack_bit_length <= 2) {
-    uint16_t Q_dash_ACK_actual = get_Qd(pusch_pdu->pusch_uci.harq_ack_bit_length, beta, alpha, sumKr, s1, s2, 0);
+    uint16_t Q_dash_ACK_actual = get_Qd(pusch_pdu->pusch_uci.harq_ack_bit_length, beta, alpha, bits, res, s2, 0);
     rminfo.E_uci_ACK_actual = Q_dash_ACK_actual * nlqm;
   }
 
@@ -421,23 +427,32 @@ static rate_match_info_uci_t calc_rate_match_info_uci(const nfapi_nr_ue_pusch_pd
 
   // get the number of coded CSI part 1 symbols and bits, TS 38.212 section 6.3.2.4.1.2
   const uint16_t ocsi1 = pusch_pdu->pusch_uci.csi_payload.p1_bits;
-  rminfo.Q_dash_CSI1 = get_Qd(ocsi1, beta_csi1, alpha, sumKr, s1, s1, rminfo.Q_dash_ACK);
+  const uint16_t ocsi2 = pusch_pdu->pusch_uci.csi_payload.p2_bits;
+  if (ulsch_present)
+    rminfo.Q_dash_CSI1 = get_Qd(ocsi1, beta_csi1, alpha, bits, res, s1, rminfo.Q_dash_ACK);
+  else if (ocsi2 > 0) // alpha scaling only applies to HARQ-ACK without UL-SCH
+    rminfo.Q_dash_CSI1 = get_Qd(ocsi1, beta_csi1, 1.0, bits, res, s1, rminfo.Q_dash_ACK);
+  else // CSI part 1 takes all the REs not reserved for HARQ-ACK
+    rminfo.Q_dash_CSI1 = s1 - rminfo.Q_dash_ACK;
   rminfo.E_uci_CSI1 = rminfo.Q_dash_CSI1 * nlqm;
 
   // get the number of coded CSI part 2 symbols and bits, TS 38.212 section 6.3.2.4.1.3
   const double beta_csi2 = get_beta_offset_csi(pusch_pdu->pusch_uci.beta_offset_csi2);
-  const uint16_t ocsi2 = pusch_pdu->pusch_uci.csi_payload.p2_bits;
   int sub = rminfo.Q_dash_CSI1 + (rminfo.O_ack > 2 ? rminfo.Q_dash_ACK : 0);
-  rminfo.Q_dash_CSI2 = get_Qd(ocsi2, beta_csi2, alpha, sumKr, s1, s1, sub);
+  if (ulsch_present)
+    rminfo.Q_dash_CSI2 = get_Qd(ocsi2, beta_csi2, alpha, bits, res, s1, sub);
+  else if (ocsi2 > 0) // CSI part 2 takes all the remaining REs
+    rminfo.Q_dash_CSI2 = s1 - sub;
   rminfo.E_uci_CSI2 = rminfo.Q_dash_CSI2 * nlqm;
 
-  rminfo.G_ulsch = *G - (rminfo.E_uci_CSI1 + rminfo.E_uci_CSI2);
-  if (rminfo.O_ack > 2) {
-    rminfo.G_ulsch -= rminfo.E_uci_ACK;
+  if (ulsch_present) {
+    rminfo.G_ulsch = *G - (rminfo.E_uci_CSI1 + rminfo.E_uci_CSI2);
+    if (rminfo.O_ack > 2)
+      rminfo.G_ulsch -= rminfo.E_uci_ACK;
   }
 
   *G = rminfo.G_ulsch;
-  LOG_D(PHY, "[UCI_RATE_MATCH] sumKr=%u, s1=%u, s2=%u, Final G_ulsch (output G): %u\n", sumKr, s1, s2, *G);
+  LOG_D(PHY, "[UCI_RATE_MATCH] bits=%u, res=%u, s1=%u, s2=%u, Final G_ulsch (output G): %u\n", bits, res, s1, s2, *G);
   LOG_D(PHY,
         "[UCI_RATE_MATCH] rate matching info returned: E_uci_ACK=%u, E_uci_CSI1=%u, E_uci_CSI2=%u, G_ulsch=%u\n",
         rminfo.E_uci_ACK,
@@ -826,6 +841,27 @@ void nr_ue_ulsch_procedures(PHY_VARS_NR_UE *UE,
   const fapi_nr_ul_config_pucch_pdu *pucch_pdu = &pucch_ue->pucch_pdu[0];
   uci_on_pusch_bit_type_t *uci_mapping_template = NULL;
 
+  const bool ulsch_present = pusch_pdu->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_DATA;
+  if (!ulsch_present) {
+    nfapi_nr_ue_pusch_uci_t *uci = &ulsch_ue->pusch_pdu.pusch_uci;
+    if (uci->csi_payload.p1_bits == 0 || pusch_pdu->target_code_rate == 0) {
+      LOG_E(PHY,
+            "%d.%d PUSCH without UL-SCH not transmitted: CSI part 1 %d bits, code rate %d\n",
+            frame,
+            slot,
+            uci->csi_payload.p1_bits,
+            pusch_pdu->target_code_rate);
+      stop_meas_nr_ue_phy(UE, PUSCH_PROC_STATS);
+      return;
+    }
+    // TS 38.212 section 6.3.2.1.1: without UL-SCH and CSI part 2, 0 or 1 HARQ-ACK bits are padded with zeros to 2 bits
+    // so that the REs reserved for HARQ-ACK are always used
+    if (uci->csi_payload.p2_bits == 0 && uci->harq_ack_bit_length < 2) {
+      uci->harq_payload = uci->harq_ack_bit_length == 1 ? uci->harq_payload & 1 : 0;
+      uci->harq_ack_bit_length = 2;
+    }
+  }
+
   uint16_t number_dmrs_symbols = 0;
 
   uint16_t nb_rb = pusch_pdu->rb_size;
@@ -868,37 +904,45 @@ void nr_ue_ulsch_procedures(PHY_VARS_NR_UE *UE,
 
   uci_on_pusch_bit_type_t template_buffer[G_initial_total_pusch_bits];
 
-  ws_trace_t tmp = {.nr = true,
-                    .direction = DIRECTION_UPLINK,
-                    .type = UE->frame_parms.frame_type == FDD ? FDD_RADIO : TDD_RADIO,
-                    .pdu_buffer = harq_process_ul_ue->payload_AB,
-                    .pdu_buffer_size = tb_size,
-                    .ueid = 0,
-                    .rntiType = WS_C_RNTI,
-                    .rnti = rnti,
-                    .sysFrame = frame,
-                    .subframe = slot,
-                    .harq_pid = harq_pid,
-                    .oob_event = 0,
-                    .oob_event_value = 0};
-  trace_pdu(&tmp);
+  if (ulsch_present) {
+    ws_trace_t tmp = {.nr = true,
+                      .direction = DIRECTION_UPLINK,
+                      .type = UE->frame_parms.frame_type == FDD ? FDD_RADIO : TDD_RADIO,
+                      .pdu_buffer = harq_process_ul_ue->payload_AB,
+                      .pdu_buffer_size = tb_size,
+                      .ueid = 0,
+                      .rntiType = WS_C_RNTI,
+                      .rnti = rnti,
+                      .sysFrame = frame,
+                      .subframe = slot,
+                      .harq_pid = harq_pid,
+                      .oob_event = 0,
+                      .oob_event_value = 0};
+    trace_pdu(&tmp);
 
 #if T_TRACER
-    {
-      // capture Tx Payload via T-Tracer
-      log_ul_payload_tx_bits(frame, slot, &UE->frame_parms, pusch_pdu,
-                             get_num_dmrs(pusch_pdu->ul_dmrs_symb_pos),
-                             get_dmrs_port(0, pusch_pdu->dmrs_ports),
-                             (const uint8_t *)harq_process_ul_ue->payload_AB,
-                             pusch_pdu->pusch_data.tb_size);
-    }
+    // capture Tx Payload via T-Tracer
+    log_ul_payload_tx_bits(frame,
+                           slot,
+                           &UE->frame_parms,
+                           pusch_pdu,
+                           get_num_dmrs(pusch_pdu->ul_dmrs_symb_pos),
+                           get_dmrs_port(0, pusch_pdu->dmrs_ports),
+                           (const uint8_t *)harq_process_ul_ue->payload_AB,
+                           pusch_pdu->pusch_data.tb_size);
 #endif
+  }
 
   /////////////////////////ULSCH coding/////////////////////////
 
   rate_match_info_uci_t rm_info = {0};
-  if (nr_ulsch_pre_encoding(harq_process_ul_ue, pusch_pdu->pusch_data.tb_size, pusch_pdu->nrOfLayers, pusch_pdu->ldpcBaseGraph)
-      != 0) {
+  // without UL-SCH there is no TB: the HARQ process buffers must not be modified
+  if (ulsch_present
+      && nr_ulsch_pre_encoding(harq_process_ul_ue,
+                               pusch_pdu->pusch_data.tb_size,
+                               pusch_pdu->nrOfLayers,
+                               pusch_pdu->ldpcBaseGraph)
+             != 0) {
     LOG_E(PHY, "Error pre-encoding\n");
     return;
   }
@@ -906,21 +950,26 @@ void nr_ue_ulsch_procedures(PHY_VARS_NR_UE *UE,
   bool uci_present = (pusch_pdu->pusch_uci.harq_ack_bit_length != 0) || (pusch_pdu->pusch_uci.csi_payload.p1_bits != 0);
   if (uci_present) {
     rm_info = calc_rate_match_info_uci(pusch_pdu, &ptrs_info, harq_process_ul_ue, &G[pusch_id]);
+    // without UL-SCH, CSI takes all the available REs
+    const uint32_t max_csi_coded_bits = ulsch_present ? MAX_UCI_CODED_BITS : MAX_UCI_ONLY_CODED_BITS;
     if (rm_info.E_uci_ACK > MAX_UCI_CODED_BITS
-        || rm_info.E_uci_CSI1 > MAX_UCI_CODED_BITS
-        || rm_info.E_uci_CSI2 > MAX_UCI_CODED_BITS) {
+        || rm_info.E_uci_CSI1 > max_csi_coded_bits
+        || rm_info.E_uci_CSI2 > max_csi_coded_bits
+        || (!ulsch_present && G_initial_total_pusch_bits > MAX_UCI_ONLY_CODED_BITS)) {
       LOG_E(PHY,
-            "UCI on PUSCH encoded lengths ACK=%u CSI1=%u CSI2=%u exceed the %u-bit buffer capacity\n",
+            "UCI on PUSCH encoded lengths ACK=%u CSI1=%u CSI2=%u (PUSCH %u bits) exceed the buffer capacity (ACK %u, CSI %u)\n",
             rm_info.E_uci_ACK,
             rm_info.E_uci_CSI1,
             rm_info.E_uci_CSI2,
-            MAX_UCI_CODED_BITS);
+            G_initial_total_pusch_bits,
+            MAX_UCI_CODED_BITS,
+            max_csi_coded_bits);
       stop_meas_nr_ue_phy(UE, PUSCH_PROC_STATS);
       return;
     }
   }
 
-  if (nr_ulsch_encoding(UE, ulsch_ue, frame, slot, G, 1, ULSCH_ids) == -1) {
+  if (ulsch_present && nr_ulsch_encoding(UE, ulsch_ue, frame, slot, G, 1, ULSCH_ids) == -1) {
     stop_meas_nr_ue_phy(UE, PUSCH_PROC_STATS);
     return;
   }
@@ -957,8 +1006,11 @@ void nr_ue_ulsch_procedures(PHY_VARS_NR_UE *UE,
           G_initial_total_pusch_bits);
   }
 
-  uint64_t b_csi1[MAX_UCI_CODED_BITS / 64] = {0};
-  uint64_t b_csi2[MAX_UCI_CODED_BITS / 64] = {0};
+  const int csi_words = ulsch_present ? MAX_UCI_CODED_BITS / 64 : MAX_UCI_ONLY_CODED_BITS / 64;
+  uint64_t b_csi1[csi_words];
+  uint64_t b_csi2[csi_words];
+  memset(b_csi1, 0, sizeof(b_csi1));
+  memset(b_csi2, 0, sizeof(b_csi2));
   if (pusch_pdu->pusch_uci.csi_payload.p1_bits != 0) {
     nr_uci_encoding(pusch_pdu->pusch_uci.csi_payload.part1_payload,
                     pusch_pdu->pusch_uci.csi_payload.p1_bits,
@@ -969,7 +1021,7 @@ void nr_ue_ulsch_procedures(PHY_VARS_NR_UE *UE,
                     true);
 
     // Process CSI Part 2 if any
-    if (pusch_pdu->pusch_uci.csi_payload.p2_bits > 0)
+    if (pusch_pdu->pusch_uci.csi_payload.p2_bits > 0 && rm_info.E_uci_CSI2 > 0)
       nr_uci_encoding(pusch_pdu->pusch_uci.csi_payload.part2_payload,
                       pusch_pdu->pusch_uci.csi_payload.p2_bits,
                       rm_info.E_uci_CSI2,
