@@ -2202,6 +2202,18 @@ static void merge_sr_harq_into_harq_resource(PUCCH_sched_t *res, int i, PUCCH_sc
 }
 
 /*
+ * HARQ in F1 with SR not signalled: HARQ stays in its own resource.
+ * The SR is kept as negative: it is not transmitted in F1, but if the resource is
+ * then multiplexed with CSI, the SR bit is part of the payload expected by the gNB.
+ */
+static void merge_f1_harq_without_sr(PUCCH_sched_t *res, int i, PUCCH_sched_t *harq_sch, const PUCCH_sched_t *sr_sch)
+{
+  harq_sch->n_sr = sr_sch->n_sr;
+  harq_sch->sr_payload = 0;
+  keep(res, i, harq_sch);
+}
+
+/*
  * Positive-SR rule for F1+F1: HARQ goes into the SR resource.
  * n_sr and sr_payload are kept: no SR bit is transmitted in F1, but the choice
  * of the SR resource itself conveys a positive SR.
@@ -2326,8 +2338,8 @@ static void merge_pair(PUCCH_sched_t *res, int i, NR_PUCCH_Config_t *pucch_Confi
       /* F0+F0 or F0+F1(SR) + F0(HARQ): HARQ resource wins, absorb SR */
       merge_sr_harq_into_harq_resource(res, i, harq_sch, sr_sch);
     } else if (f1_harq && !f1_sr) {
-      /* F1(HARQ) + F0(SR): HARQ resource wins, SR just disappears (only HARQ sent) */
-      keep(res, i, harq_sch);
+      /* F1(HARQ) + F0(SR): HARQ resource wins, SR is not signalled (only HARQ sent) */
+      merge_f1_harq_without_sr(res, i, harq_sch, sr_sch);
     } else if (!f1_harq && f1_sr) {
       /* F0(HARQ) + F1(SR) or F1(SR) + F0(HARQ): HARQ resource wins */
       merge_sr_harq_into_harq_resource(res, i, harq_sch, sr_sch);
@@ -2335,7 +2347,7 @@ static void merge_pair(PUCCH_sched_t *res, int i, NR_PUCCH_Config_t *pucch_Confi
       /* F1+F1 */
       if (sr_sch->sr_payload == 0) {
         /* negative SR -> HARQ only in HARQ resource */
-        keep(res, i, harq_sch);
+        merge_f1_harq_without_sr(res, i, harq_sch, sr_sch);
       } else {
         /* positive SR -> HARQ only in SR resource */
         merge_f1_f1_positive_sr(res, i, harq_sch, sr_sch);
