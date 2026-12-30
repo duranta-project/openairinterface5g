@@ -558,6 +558,8 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
     pusch_config_pdu->subcarrier_spacing = scs;
     if (dci_format == NR_UL_DCI_FORMAT_0_1)
       pusch_config_pdu->ulsch_indicator = dci->ulsch_indicator;
+    if (!pusch_config_pdu->ulsch_indicator)
+      pusch_config_pdu->pdu_bit_map &= ~PUSCH_PDU_BITMAP_PUSCH_DATA;
     if (dci->csi_request.nbits > 0 && dci->csi_request.val > 0) {
       AssertFatal(csi_report, "CSI report needs to be present in case of CSI request\n");
       fill_pusch_uci_struct(pusch_Config, csi_report, pusch_config_pdu);
@@ -702,13 +704,16 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
     const int pid = dci->harq_pid.val;
     NR_UE_UL_HARQ_INFO_t *harq = &mac->ul_harq_info[pid];
     pusch_config_pdu->pusch_data.new_data_indicator = false;
-    if (dci->ndi != harq->last_ndi) {
-      pusch_config_pdu->pusch_data.new_data_indicator = true;
-      // if new data reset harq structure
-      memset(harq, 0, sizeof(*harq));
-    } else
-      harq->round++;
-    harq->last_ndi = dci->ndi;
+    // without UL-SCH there is no transport block: the HARQ process must not be modified
+    if (pusch_config_pdu->ulsch_indicator) {
+      if (dci->ndi != harq->last_ndi) {
+        pusch_config_pdu->pusch_data.new_data_indicator = true;
+        // if new data reset harq structure
+        memset(harq, 0, sizeof(*harq));
+      } else
+        harq->round++;
+      harq->last_ndi = dci->ndi;
+    }
     /* RV */
     pusch_config_pdu->pusch_data.rv_index = dci->rv;
     /* HARQ_PROCESS_NUMBER */
@@ -810,8 +815,10 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
                                                           N_PRB_oh,
                                                           0, // TBR to verify tb scaling
                                                           pusch_config_pdu->nrOfLayers) >> 3;
-    mac->ul_harq_info[pid].TBS = pusch_config_pdu->pusch_data.tb_size;
-    mac->ul_harq_info[pid].R = R;
+    if (pusch_config_pdu->ulsch_indicator) {
+      mac->ul_harq_info[pid].TBS = pusch_config_pdu->pusch_data.tb_size;
+      mac->ul_harq_info[pid].R = R;
+    }
   } else {
     pusch_config_pdu->target_code_rate = mac->ul_harq_info[pid].R;
     pusch_config_pdu->pusch_data.tb_size = mac->ul_harq_info[pid].TBS;
@@ -871,15 +878,17 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
       nr_timer_start(&mac->scheduling_info.phr_info.periodicPHR_Timer);
     }
   }
-  if (mac->ul_harq_info[pid].round < sizeofArray(mac->stats.ul.rounds))
-    mac->stats.ul.rounds[mac->ul_harq_info[pid].round]++;
-  int bits = pusch_config_pdu->pusch_data.tb_size;
-  mac->stats.ul.total_bits += bits;
-  mac->stats.ul.target_code_rate += pusch_config_pdu->target_code_rate * bits;
-  mac->stats.ul.total_symbols += bits / pusch_config_pdu->qam_mod_order;
-  mac->stats.ul.rb_size += pusch_config_pdu->rb_size;
-  mac->stats.ul.nr_of_symbols += pusch_config_pdu->nr_of_symbols;
-
+  // UL statistics are about ULSCH only
+  if (pusch_config_pdu->ulsch_indicator) {
+    if (mac->ul_harq_info[pid].round < sizeofArray(mac->stats.ul.rounds))
+      mac->stats.ul.rounds[mac->ul_harq_info[pid].round]++;
+    int bits = pusch_config_pdu->pusch_data.tb_size;
+    mac->stats.ul.total_bits += bits;
+    mac->stats.ul.target_code_rate += pusch_config_pdu->target_code_rate * bits;
+    mac->stats.ul.total_symbols += bits / pusch_config_pdu->qam_mod_order;
+    mac->stats.ul.rb_size += pusch_config_pdu->rb_size;
+    mac->stats.ul.nr_of_symbols += pusch_config_pdu->nr_of_symbols;
+  }
   return 0;
 }
 
