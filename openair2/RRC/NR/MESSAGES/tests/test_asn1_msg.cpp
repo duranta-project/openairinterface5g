@@ -15,10 +15,13 @@ extern "C" {
 #include "NR_DRB-ToAddMod.h"
 #include "NR_DRB-ToAddModList.h"
 #include "NR_DL-DCCH-Message.h"
+#include "NR_UL-CCCH-Message.h"
+#include "NR_UL-DCCH-Message.h"
 #include "NR_SRB-ToAddModList.h"
 #include "NR_InterFreqCarrierFreqInfo.h"
 #include "ds/byte_array.h"
 #include "common/utils/nr/nr_common.h"
+#include "common/utils/oai_asn1.h"
 #include "NR_SIB2.h"
 #include "NR_SIB3.h"
 #include "NR_SIB4.h"
@@ -115,6 +118,170 @@ TEST(nr_asn1, rrc_reestablishment)
   unsigned char buf[1000];
   const uint8_t nh_ncc = 0;
   EXPECT_GT(do_RRCReestablishment(nh_ncc, buf, 1000, 0), 0);
+}
+
+TEST(nr_asn1, rrc_resume_request)
+{
+  const uint32_t short_i_rnti = 0x123456;
+  const uint32_t i_rnti = 0xAB000000 | short_i_rnti; // bits above the 24-bit shortI-RNTI must not be encoded
+  const uint16_t resume_mac_i = 0xBEEF;
+  byte_array_t ba = do_RRCResumeRequest(i_rnti, resume_mac_i, NR_ResumeCause_mt_Access);
+  ASSERT_NE(ba.buf, nullptr);
+  ASSERT_EQ(ba.len, 6u); // must fit the 48-bit CCCH
+
+  NR_UL_CCCH_Message_t *msg = nullptr;
+  asn_dec_rval_t dec = uper_decode_complete(nullptr, &asn_DEF_NR_UL_CCCH_Message, (void **)&msg, ba.buf, ba.len);
+  ASSERT_EQ(dec.code, RC_OK);
+  ASSERT_EQ(msg->message.present, NR_UL_CCCH_MessageType_PR_c1);
+  ASSERT_EQ(msg->message.choice.c1->present, NR_UL_CCCH_MessageType__c1_PR_rrcResumeRequest);
+  const NR_RRCResumeRequest_IEs_t *ies = &msg->message.choice.c1->choice.rrcResumeRequest->rrcResumeRequest;
+  EXPECT_EQ(BIT_STRING_to_uint64(&ies->resumeIdentity), short_i_rnti);
+  EXPECT_EQ(BIT_STRING_to_uint64(&ies->resumeMAC_I), resume_mac_i);
+  EXPECT_EQ(ies->resumeCause, NR_ResumeCause_mt_Access);
+  ASN_STRUCT_FREE(asn_DEF_NR_UL_CCCH_Message, msg);
+  free_byte_array(ba);
+}
+
+/* Decode a DL-DCCH message of the given type; nullptr on failure, else to be freed by the caller */
+static NR_DL_DCCH_Message_t *decode_dl_dcch(const uint8_t *buf, size_t size, NR_DL_DCCH_MessageType__c1_PR type)
+{
+  NR_DL_DCCH_Message_t *msg = nullptr;
+  asn_dec_rval_t dec = uper_decode_complete(nullptr, &asn_DEF_NR_DL_DCCH_Message, (void **)&msg, buf, size);
+  if (dec.code == RC_OK && msg->message.present == NR_DL_DCCH_MessageType_PR_c1 && msg->message.choice.c1->present == type)
+    return msg;
+  ASN_STRUCT_FREE(asn_DEF_NR_DL_DCCH_Message, msg);
+  return nullptr;
+}
+
+/* RRCRelease without and with suspendConfig */
+TEST(nr_asn1, rrc_suspend)
+{
+  const uint64_t cell_ids[] = {0x123456789, 0xFEDCBA987}; // 36 bits
+  nr_rrc_release_suspend_params_t suspend = {};
+  suspend.full_i_rnti = 0xA1B2C3D4E5;
+  suspend.cell_ids = cell_ids;
+  suspend.n_cells = sizeofArray(cell_ids);
+  suspend.next_hop_chaining_count = 5;
+  suspend.ran_paging_cycle_rf = 64;
+
+  for (bool with_suspend : {false, true}) {
+    SCOPED_TRACE(with_suspend ? "with suspendConfig" : "without suspendConfig");
+    uint8_t buf[1000];
+    const int size = do_NR_RRCRelease(buf, sizeof(buf), 2, with_suspend ? &suspend : nullptr);
+    ASSERT_GT(size, 0);
+
+    NR_DL_DCCH_Message_t *msg = decode_dl_dcch(buf, size, NR_DL_DCCH_MessageType__c1_PR_rrcRelease);
+    ASSERT_NE(msg, nullptr);
+    const NR_RRCRelease_t *release = msg->message.choice.c1->choice.rrcRelease;
+    EXPECT_EQ(release->rrc_TransactionIdentifier, 2);
+    ASSERT_EQ(release->criticalExtensions.present, NR_RRCRelease__criticalExtensions_PR_rrcRelease);
+    const NR_RRCRelease_IEs_t *ies = release->criticalExtensions.choice.rrcRelease;
+    const NR_SuspendConfig_t *sc = ies->suspendConfig;
+    if (with_suspend) {
+      EXPECT_EQ(ies->deprioritisationReq, nullptr);
+      ASSERT_NE(sc, nullptr);
+      EXPECT_EQ(BIT_STRING_to_uint64(&sc->fullI_RNTI), suspend.full_i_rnti);
+      EXPECT_EQ(BIT_STRING_to_uint64(&sc->shortI_RNTI), 0xC3D4E5U);
+      EXPECT_EQ(sc->ran_PagingCycle, NR_PagingCycle_rf64);
+      EXPECT_EQ(sc->nextHopChainingCount, suspend.next_hop_chaining_count);
+      ASSERT_NE(sc->ran_NotificationAreaInfo, nullptr);
+      ASSERT_EQ(sc->ran_NotificationAreaInfo->present, NR_RAN_NotificationAreaInfo_PR_cellList);
+      const NR_PLMN_RAN_AreaCellList_t *cell_list = sc->ran_NotificationAreaInfo->choice.cellList;
+      ASSERT_EQ(cell_list->list.count, 1);
+      const NR_PLMN_RAN_AreaCell_t *plmn_cells = cell_list->list.array[0];
+      EXPECT_EQ(plmn_cells->plmn_Identity, nullptr);
+      ASSERT_EQ(plmn_cells->ran_AreaCells.list.count, 2);
+      for (int i = 0; i < 2; i++)
+        EXPECT_EQ(BIT_STRING_to_uint64(plmn_cells->ran_AreaCells.list.array[i]), cell_ids[i]);
+    } else {
+      EXPECT_EQ(sc, nullptr);
+      const auto *req = ies->deprioritisationReq;
+      ASSERT_NE(req, nullptr);
+      EXPECT_EQ(req->deprioritisationType, NR_RRCRelease_IEs__deprioritisationReq__deprioritisationType_nr);
+      EXPECT_EQ(req->deprioritisationTimer, NR_RRCRelease_IEs__deprioritisationReq__deprioritisationTimer_min10);
+    }
+    ASN_STRUCT_FREE(asn_DEF_NR_DL_DCCH_Message, msg);
+  }
+}
+
+static NR_DRB_ToAddModList_t *make_drb_config_list(void)
+{
+  NR_DRB_ToAddModList_t *list = (NR_DRB_ToAddModList_t *)calloc_or_fail(1, sizeof(*list));
+  for (int i = 1; i <= 2; i++) {
+    NR_DRB_ToAddMod_t *drb = (NR_DRB_ToAddMod_t *)calloc_or_fail(1, sizeof(*drb));
+    ASN_SEQUENCE_ADD(&list->list, drb);
+    drb->drb_Identity = i;
+    drb->reestablishPDCP = (long *)calloc_or_fail(1, sizeof(*drb->reestablishPDCP));
+    *drb->reestablishPDCP = 0;
+  }
+  return list;
+}
+
+/* SRB2 and the DRBs must be re-established on resume (TS 38.331 clause 6.3.2, reestablishPDCP) */
+TEST(nr_asn1, rrc_resume)
+{
+  NR_SRB_ToAddModList_t *srbs = (NR_SRB_ToAddModList_t *)calloc_or_fail(1, sizeof(*srbs));
+  NR_SRB_ToAddMod_t *srb2 = (NR_SRB_ToAddMod_t *)calloc_or_fail(1, sizeof(*srb2));
+  srb2->srb_Identity = 2;
+  srb2->reestablishPDCP = (long *)calloc_or_fail(1, sizeof(*srb2->reestablishPDCP));
+  *srb2->reestablishPDCP = NR_SRB_ToAddMod__reestablishPDCP_true;
+  ASSERT_EQ(asn_sequence_add(&srbs->list, srb2), 0);
+
+  uint8_t cgc[] = {0x01, 0x02, 0x03};
+  nr_rrc_resume_params_t params = {};
+  params.transaction_id = 1;
+  params.masterCellGroup = {.len = sizeof(cgc), .buf = cgc};
+  params.srb_config_list = srbs;
+  params.drb_config_list = make_drb_config_list();
+  byte_array_t ba = do_RRCResume(&params);
+  ASSERT_NE(ba.buf, nullptr);
+  ASSERT_GT(ba.len, 0u);
+
+  NR_DL_DCCH_Message_t *msg = decode_dl_dcch(ba.buf, ba.len, NR_DL_DCCH_MessageType__c1_PR_rrcResume);
+  ASSERT_NE(msg, nullptr);
+  const NR_RRCResume_t *resume = msg->message.choice.c1->choice.rrcResume;
+  EXPECT_EQ(resume->rrc_TransactionIdentifier, params.transaction_id);
+  ASSERT_EQ(resume->criticalExtensions.present, NR_RRCResume__criticalExtensions_PR_rrcResume);
+  const NR_RRCResume_IEs_t *ies = resume->criticalExtensions.choice.rrcResume;
+  ASSERT_NE(ies->masterCellGroup, nullptr);
+  ASSERT_EQ(ies->masterCellGroup->size, sizeof(cgc));
+  EXPECT_EQ(memcmp(ies->masterCellGroup->buf, cgc, sizeof(cgc)), 0);
+  const NR_RadioBearerConfig_t *rbc = ies->radioBearerConfig;
+  ASSERT_NE(rbc, nullptr);
+  ASSERT_NE(rbc->srb_ToAddModList, nullptr);
+  ASSERT_EQ(rbc->srb_ToAddModList->list.count, 1);
+  const NR_SRB_ToAddMod_t *srb = rbc->srb_ToAddModList->list.array[0];
+  EXPECT_EQ(srb->srb_Identity, 2);
+  ASSERT_NE(srb->reestablishPDCP, nullptr);
+  EXPECT_EQ(*srb->reestablishPDCP, NR_SRB_ToAddMod__reestablishPDCP_true);
+  ASSERT_NE(rbc->drb_ToAddModList, nullptr);
+  ASSERT_EQ(rbc->drb_ToAddModList->list.count, 2);
+  for (int i = 0; i < 2; i++) {
+    const NR_DRB_ToAddMod_t *drb = rbc->drb_ToAddModList->list.array[i];
+    EXPECT_EQ(drb->drb_Identity, i + 1);
+    ASSERT_NE(drb->reestablishPDCP, nullptr);
+    EXPECT_EQ(*drb->reestablishPDCP, NR_DRB_ToAddMod__reestablishPDCP_true);
+  }
+  ASN_STRUCT_FREE(asn_DEF_NR_DL_DCCH_Message, msg);
+  free_byte_array(ba);
+}
+
+TEST(nr_asn1, rrc_resume_complete)
+{
+  byte_array_t ba = do_RRCResumeComplete(2);
+  ASSERT_NE(ba.buf, nullptr);
+  ASSERT_GT(ba.len, 0u);
+
+  NR_UL_DCCH_Message_t *msg = nullptr;
+  asn_dec_rval_t dec = uper_decode_complete(nullptr, &asn_DEF_NR_UL_DCCH_Message, (void **)&msg, ba.buf, ba.len);
+  ASSERT_EQ(dec.code, RC_OK);
+  ASSERT_EQ(msg->message.present, NR_UL_DCCH_MessageType_PR_c1);
+  ASSERT_EQ(msg->message.choice.c1->present, NR_UL_DCCH_MessageType__c1_PR_rrcResumeComplete);
+  const NR_RRCResumeComplete_t *complete = msg->message.choice.c1->choice.rrcResumeComplete;
+  EXPECT_EQ(complete->rrc_TransactionIdentifier, 2);
+  EXPECT_EQ(complete->criticalExtensions.present, NR_RRCResumeComplete__criticalExtensions_PR_rrcResumeComplete);
+  ASN_STRUCT_FREE(asn_DEF_NR_UL_DCCH_Message, msg);
+  free_byte_array(ba);
 }
 
 static void encode_decode_paging(nr_paging_params_t params, nr_paging_params_t *decoded_params)
@@ -226,19 +393,6 @@ static NR_SRB_ToAddModList_t *make_srb_config_list(void)
     srb->srb_Identity = i;
     srb->reestablishPDCP = (long *)calloc_or_fail(1, sizeof(*srb->reestablishPDCP));
     *srb->reestablishPDCP = 0;
-  }
-  return list;
-}
-
-static NR_DRB_ToAddModList_t *make_drb_config_list(void)
-{
-  NR_DRB_ToAddModList_t *list = (NR_DRB_ToAddModList_t *)calloc_or_fail(1, sizeof(*list));
-  for (int i = 1; i <= 2; i++) {
-    NR_DRB_ToAddMod_t *drb = (NR_DRB_ToAddMod_t *)calloc_or_fail(1, sizeof(*drb));
-    ASN_SEQUENCE_ADD(&list->list, drb);
-    drb->drb_Identity = i;
-    drb->reestablishPDCP = (long *)calloc_or_fail(1, sizeof(*drb->reestablishPDCP));
-    *drb->reestablishPDCP = 0;
   }
   return list;
 }

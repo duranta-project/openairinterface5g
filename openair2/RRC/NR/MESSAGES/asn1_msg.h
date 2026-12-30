@@ -28,6 +28,7 @@
 #include "NR_RRC-TransactionIdentifier.h"
 #include "NR_RadioBearerConfig.h"
 #include "NR_ReestablishmentCause.h"
+#include "NR_ResumeCause.h"
 #include "NR_SRB-ToAddModList.h"
 #include "NR_SecurityConfig.h"
 #include "NR_MeasurementReport.h"
@@ -91,7 +92,19 @@ int do_NR_SecurityModeCommand(uint8_t *const buffer,
 
 int do_NR_SA_UECapabilityEnquiry(uint8_t *const buffer, const uint8_t Transaction_id, const int band);
 
-int do_NR_RRCRelease(uint8_t *buffer, size_t buffer_size, uint8_t Transaction_id);
+#define NR_MAX_RAN_AREA_CELLS 32 // ran-AreaCells, SIZE (1..32), TS 38.331 clause 6.2.2
+
+/** Parameters of suspendConfig in RRCRelease (TS 38.331 clause 6.2.2).
+ * The shortI-RNTI is the low 24 bits of full_i_rnti. */
+typedef struct {
+  uint64_t full_i_rnti; // 40 bits
+  const uint64_t *cell_ids; // NR Cell Identities of the RAN notification area
+  size_t n_cells; // 1..NR_MAX_RAN_AREA_CELLS
+  int8_t next_hop_chaining_count;
+  uint16_t ran_paging_cycle_rf; // ran-PagingCycle in radio frames: 32, 64, 128 or 256
+} nr_rrc_release_suspend_params_t;
+
+int do_NR_RRCRelease(uint8_t *buffer, size_t buffer_size, uint8_t Transaction_id, const nr_rrc_release_suspend_params_t *suspend);
 
 byte_array_t do_RRCReconfiguration(const nr_rrc_reconfig_param_t *params);
 
@@ -137,6 +150,24 @@ int do_RRCReestablishmentRequest(uint8_t *buffer,
                                  uint32_t cell_id,
                                  uint16_t c_rnti,
                                  uint16_t short_mac_i);
+
+byte_array_t do_RRCResumeRequest(uint32_t short_i_rnti, uint16_t resume_mac_i, NR_ResumeCause_t cause);
+
+/** Parameters of RRCResume (TS 38.331 clause 6.2.2). The keys change on resume: PDCP of SRB2 and of all DRBs
+ * is to be re-established (reestablishPDCP, TS 38.331 clause 6.3.2) */
+typedef struct {
+  uint8_t transaction_id;
+  // CellGroupConfig of the DU
+  byte_array_t masterCellGroup;
+  // mandatory, encoder takes ownership
+  NR_SRB_ToAddModList_t *srb_config_list;
+  // optional (none if the UE has only multicast MRBs), encoder takes ownership
+  NR_DRB_ToAddModList_t *drb_config_list;
+} nr_rrc_resume_params_t;
+
+byte_array_t do_RRCResume(const nr_rrc_resume_params_t *params);
+
+byte_array_t do_RRCResumeComplete(const uint8_t Transaction_id);
 
 int do_RRCReestablishment(int8_t nh_ncc, uint8_t *const buffer, size_t buffer_size, const uint8_t Transaction_id);
 

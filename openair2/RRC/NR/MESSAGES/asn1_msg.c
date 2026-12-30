@@ -58,11 +58,21 @@
 #include "NR_SDAP-Config.h"
 #include "NR_RRCReconfigurationComplete.h"
 #include "NR_RRCReconfigurationComplete-IEs.h"
+#include "NR_RRCResumeComplete.h"
+#include "NR_RRCResumeComplete-IEs.h"
 #include "NR_DLInformationTransfer.h"
 #include "NR_RRCReestablishmentRequest.h"
+#include "NR_RRCResume.h"
+#include "NR_RRCResume-IEs.h"
 #include "NR_PCCH-Message.h"
 #include "NR_PagingRecord.h"
 #include "NR_Paging-v1700-IEs.h"
+#include "NR_SuspendConfig.h"
+#include "NR_PagingCycle.h"
+#include "NR_RAN-NotificationAreaInfo.h"
+#include "NR_PLMN-RAN-AreaCellList.h"
+#include "NR_PLMN-RAN-AreaCell.h"
+#include "NR_CellIdentity.h"
 #include "NR_UE-CapabilityRequestFilterNR.h"
 #include "NR_HandoverPreparationInformation.h"
 #include "NR_HandoverPreparationInformation-IEs.h"
@@ -480,7 +490,52 @@ int do_NR_SA_UECapabilityEnquiry(uint8_t *const buffer, const uint8_t Transactio
   return((enc_rval.encoded+7)/8);
 }
 
-int do_NR_RRCRelease(uint8_t *buffer, size_t buffer_size, uint8_t Transaction_id)
+static long nr_rrc_paging_cycle_rf_to_asn(uint16_t ran_paging_cycle_rf)
+{
+  switch (ran_paging_cycle_rf) {
+    case 32:
+      return NR_PagingCycle_rf32;
+    case 64:
+      return NR_PagingCycle_rf64;
+    case 128:
+      return NR_PagingCycle_rf128;
+    case 256:
+      return NR_PagingCycle_rf256;
+    default:
+      AssertFatal(false, "Invalid ran-PagingCycle %u RF\n", ran_paging_cycle_rf);
+  }
+  return NR_PagingCycle_rf128;
+}
+
+static NR_SuspendConfig_t *get_suspend_config(const nr_rrc_release_suspend_params_t *params)
+{
+  DevAssert((params->full_i_rnti & ~NR_INACTIVE_FULL_I_RNTI_MASK) == 0);
+  DevAssert(params->cell_ids != NULL);
+  AssertFatal(params->n_cells > 0 && params->n_cells <= NR_MAX_RAN_AREA_CELLS,
+              "Invalid number of RNA cells %zu\n",
+              params->n_cells);
+
+  NR_SuspendConfig_t *sc = calloc_or_fail(1, sizeof(*sc));
+  const uint32_t short_i_rnti = params->full_i_rnti & NR_INACTIVE_SHORT_I_RNTI_MASK;
+  IRNTI_TO_BIT_STRING(params->full_i_rnti, &sc->fullI_RNTI);
+  INT24_TO_BIT_STRING(short_i_rnti, &sc->shortI_RNTI);
+  sc->ran_PagingCycle = nr_rrc_paging_cycle_rf_to_asn(params->ran_paging_cycle_rf);
+  sc->nextHopChainingCount = params->next_hop_chaining_count;
+  asn1cCalloc(sc->ran_NotificationAreaInfo, rna);
+  rna->present = NR_RAN_NotificationAreaInfo_PR_cellList;
+  asn1cCalloc(rna->choice.cellList, cell_list);
+  /* plmn-Identity absent: the UE uses the registered PLMN (TS 38.331 clause 6.2.2) */
+  asn1cSequenceAdd(cell_list->list, NR_PLMN_RAN_AreaCell_t, plmn_cells);
+  for (size_t i = 0; i < params->n_cells; i++) {
+    asn1cSequenceAdd(plmn_cells->ran_AreaCells.list, NR_CellIdentity_t, cell_id);
+    NR_CELL_ID_TO_BIT_STRING(params->cell_ids[i], cell_id);
+  }
+  return sc;
+}
+
+/** @brief Encode RRCRelease (TS 38.331 clause 6.2.2).
+ * @param suspend if not NULL, include suspendConfig: the UE enters RRC_INACTIVE (TS 38.331 clause 5.3.8.3) */
+int do_NR_RRCRelease(uint8_t *buffer, size_t buffer_size, uint8_t Transaction_id, const nr_rrc_release_suspend_params_t *suspend)
 {
   asn_enc_rval_t enc_rval;
   NR_DL_DCCH_Message_t dl_dcch_msg;
@@ -495,12 +550,14 @@ int do_NR_RRCRelease(uint8_t *buffer, size_t buffer_size, uint8_t Transaction_id
   rrcConnectionRelease->rrc_TransactionIdentifier = Transaction_id;
   rrcConnectionRelease->criticalExtensions.present = NR_RRCRelease__criticalExtensions_PR_rrcRelease;
   rrcConnectionRelease->criticalExtensions.choice.rrcRelease = CALLOC(1, sizeof(NR_RRCRelease_IEs_t));
-  rrcConnectionRelease->criticalExtensions.choice.rrcRelease->deprioritisationReq =
-      CALLOC(1, sizeof(struct NR_RRCRelease_IEs__deprioritisationReq));
-  rrcConnectionRelease->criticalExtensions.choice.rrcRelease->deprioritisationReq->deprioritisationType =
-      NR_RRCRelease_IEs__deprioritisationReq__deprioritisationType_nr;
-  rrcConnectionRelease->criticalExtensions.choice.rrcRelease->deprioritisationReq->deprioritisationTimer =
-      NR_RRCRelease_IEs__deprioritisationReq__deprioritisationTimer_min10;
+  NR_RRCRelease_IEs_t *ies = rrcConnectionRelease->criticalExtensions.choice.rrcRelease;
+  if (suspend != NULL) {
+    ies->suspendConfig = get_suspend_config(suspend);
+  } else {
+    asn1cCalloc(ies->deprioritisationReq, dep);
+    dep->deprioritisationType = NR_RRCRelease_IEs__deprioritisationReq__deprioritisationType_nr;
+    dep->deprioritisationTimer = NR_RRCRelease_IEs__deprioritisationReq__deprioritisationTimer_min10;
+  }
 
   enc_rval = uper_encode_to_buffer(&asn_DEF_NR_DL_DCCH_Message,
                                    NULL,
@@ -819,6 +876,35 @@ int do_NR_RRCReconfigurationComplete(uint8_t *buffer, size_t buffer_size, const 
   return((enc_rval.encoded+7)/8);
 }
 
+/** @brief Encode RRCResumeComplete without optional fields (TS 38.331 clause 6.2.2).
+ * @return the encoded message, to be freed by the caller; empty if the encoding failed */
+byte_array_t do_RRCResumeComplete(const uint8_t Transaction_id)
+{
+  byte_array_t msg = {0};
+  NR_UL_DCCH_Message_t ul_dcch_msg = {0};
+  ul_dcch_msg.message.present = NR_UL_DCCH_MessageType_PR_c1;
+  asn1cCalloc(ul_dcch_msg.message.choice.c1, c1);
+  c1->present = NR_UL_DCCH_MessageType__c1_PR_rrcResumeComplete;
+  asn1cCalloc(c1->choice.rrcResumeComplete, resumeComplete);
+  resumeComplete->rrc_TransactionIdentifier = Transaction_id;
+  resumeComplete->criticalExtensions.present = NR_RRCResumeComplete__criticalExtensions_PR_rrcResumeComplete;
+  NR_RRCResumeComplete_IEs_t *ies = calloc_or_fail(1, sizeof(*ies));
+  resumeComplete->criticalExtensions.choice.rrcResumeComplete = ies;
+
+  if (LOG_DEBUGFLAG(DEBUG_ASN1))
+    xer_fprint(stdout, &asn_DEF_NR_UL_DCCH_Message, &ul_dcch_msg);
+
+  int val = uper_encode_to_new_buffer(&asn_DEF_NR_UL_DCCH_Message, NULL, &ul_dcch_msg, (void **)&msg.buf);
+  ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_NR_UL_DCCH_Message, &ul_dcch_msg);
+  if (val <= 0) {
+    LOG_E(NR_RRC, "ASN1 message encoding failed (RRCResumeComplete, %d)!\n", val);
+    return msg;
+  }
+  msg.len = val;
+  LOG_D(NR_RRC, "RRCResumeComplete Encoded %ld bytes\n", msg.len);
+  return msg;
+}
+
 int do_RRCSetupComplete(uint8_t *buffer,
                         size_t buffer_size,
                         const uint8_t Transaction_id,
@@ -1068,6 +1154,79 @@ int do_RRCReestablishmentRequest(uint8_t *buffer,
   ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_NR_UL_CCCH_Message, &ul_ccch_msg);
   LOG_D(NR_RRC,"[UE] RRCReestablishmentRequest Encoded %zd bits (%zd bytes)\n", enc_rval.encoded, (enc_rval.encoded+7)/8);
   return((enc_rval.encoded+7)/8);
+}
+
+/** @brief Encode RRCResumeRequest (TS 38.331 clause 6.2.2). Only the low 24 bits of short_i_rnti are used.
+ * @return the encoded message, to be freed by the caller; empty if the encoding failed */
+byte_array_t do_RRCResumeRequest(uint32_t short_i_rnti, uint16_t resume_mac_i, NR_ResumeCause_t cause)
+{
+  NR_UL_CCCH_Message_t ul_ccch_msg = {0};
+  ul_ccch_msg.message.present = NR_UL_CCCH_MessageType_PR_c1;
+  asn1cCalloc(ul_ccch_msg.message.choice.c1, c1);
+  c1->present = NR_UL_CCCH_MessageType__c1_PR_rrcResumeRequest;
+  asn1cCalloc(c1->choice.rrcResumeRequest, rrcResumeRequest);
+
+  NR_RRCResumeRequest_IEs_t *ies = &rrcResumeRequest->rrcResumeRequest;
+  const uint32_t short_id = short_i_rnti & NR_INACTIVE_SHORT_I_RNTI_MASK;
+  INT24_TO_BIT_STRING(short_id, &ies->resumeIdentity);
+  INT16_TO_BIT_STRING(resume_mac_i, &ies->resumeMAC_I);
+  ies->resumeCause = cause;
+  ies->spare.buf = calloc_or_fail(1, sizeof(*ies->spare.buf));
+  ies->spare.size = 1;
+  ies->spare.bits_unused = 7;
+
+  if (LOG_DEBUGFLAG(DEBUG_ASN1))
+    xer_fprint(stdout, &asn_DEF_NR_UL_CCCH_Message, &ul_ccch_msg);
+
+  byte_array_t msg = {0};
+  int val = uper_encode_to_new_buffer(&asn_DEF_NR_UL_CCCH_Message, NULL, &ul_ccch_msg, (void **)&msg.buf);
+  ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_NR_UL_CCCH_Message, &ul_ccch_msg);
+  if (val <= 0) {
+    LOG_E(NR_RRC, "ASN1 message encoding failed (RRCResumeRequest, %d)!\n", val);
+    return msg;
+  }
+  msg.len = val;
+  LOG_D(NR_RRC, "[UE] RRCResumeRequest Encoded %zu bytes\n", msg.len);
+  return msg;
+}
+
+/** @brief Encode RRCResume (TS 38.331 clause 6.2.2).
+ * @param params takes ownership of the SRB and DRB lists
+ * @return the encoded message, to be freed by the caller; empty if the encoding failed */
+byte_array_t do_RRCResume(const nr_rrc_resume_params_t *params)
+{
+  NR_DL_DCCH_Message_t dl_dcch_msg = {0};
+  dl_dcch_msg.message.present = NR_DL_DCCH_MessageType_PR_c1;
+  asn1cCalloc(dl_dcch_msg.message.choice.c1, c1);
+  c1->present = NR_DL_DCCH_MessageType__c1_PR_rrcResume;
+  asn1cCalloc(c1->choice.rrcResume, rrcResume);
+  rrcResume->rrc_TransactionIdentifier = params->transaction_id;
+  rrcResume->criticalExtensions.present = NR_RRCResume__criticalExtensions_PR_rrcResume;
+  asn1cCalloc(rrcResume->criticalExtensions.choice.rrcResume, ies);
+
+  const byte_array_t *mcg = &params->masterCellGroup;
+  DevAssert(mcg->buf && mcg->len > 0);
+  ies->masterCellGroup = calloc_or_fail(1, sizeof(*ies->masterCellGroup));
+  OCTET_STRING_fromBuf(ies->masterCellGroup, (const char *)mcg->buf, mcg->len);
+
+  DevAssert(params->srb_config_list);
+  asn1cCalloc(ies->radioBearerConfig, rbc);
+  rbc->srb_ToAddModList = params->srb_config_list;
+  rbc->drb_ToAddModList = params->drb_config_list;
+
+  if (LOG_DEBUGFLAG(DEBUG_ASN1))
+    xer_fprint(stdout, &asn_DEF_NR_DL_DCCH_Message, &dl_dcch_msg);
+
+  byte_array_t msg = {0};
+  int val = uper_encode_to_new_buffer(&asn_DEF_NR_DL_DCCH_Message, NULL, &dl_dcch_msg, (void **)&msg.buf);
+  ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_NR_DL_DCCH_Message, &dl_dcch_msg);
+  if (val <= 0) {
+    LOG_E(NR_RRC, "ASN1 message encoding failed (RRCResume, %d)!\n", val);
+    return msg;
+  }
+  msg.len = val;
+  LOG_D(NR_RRC, "RRCResume Encoded %zu bytes\n", msg.len);
+  return msg;
 }
 
 //------------------------------------------------------------------------------
