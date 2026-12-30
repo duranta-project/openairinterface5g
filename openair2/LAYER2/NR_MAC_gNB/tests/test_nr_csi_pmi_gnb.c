@@ -18,6 +18,7 @@
 #include "common/utils/assertions.h"
 #include "common/utils/oai_asn1.h"
 #include "LAYER2/NR_MAC_COMMON/nr_mac_common.h"
+#include "LAYER2/NR_MAC_gNB/gNB_scheduler_dlsch_default_policies.h"
 #include "LAYER2/NR_MAC_gNB/mac_proto.h"
 #include "LAYER2/NR_MAC_gNB/nr_mac_gNB.h"
 
@@ -368,6 +369,57 @@ int test_csi_pmi_gnb(int n1, int n2, int rank)
             failures++;
           }
         }
+  ASN_STRUCT_FREE(asn_DEF_NR_CSI_MeasConfig, meas);
+  free(codebook.pmi_pdu);
+  free(UE);
+  free(cell);
+  return failures;
+}
+
+int test_dl_retx_precoder(int harq_rank, int csi_rank, bool expect_latest)
+{
+  const nr_pdsch_AntennaPorts_t antenna_ports = {.N1 = 2, .N2 = 1, .XP = 2};
+  nr_cell_sched_t *cell = calloc_or_fail(1, sizeof(*cell));
+  NR_UE_info_t *UE = calloc_or_fail(1, sizeof(*UE));
+  cell->radio_config.pdsch_AntennaPorts = antenna_ports;
+  const nfapi_nr_pm_list_t codebook = init_DL_MIMO_codebook(cell, antenna_ports);
+
+  NR_CSI_MeasConfig_t *meas = csi_meas_config(antenna_ports.N1, antenna_ports.N2, 0b1111);
+  compute_csi_bitlen(meas, UE->csi_report_template);
+  UE->current_DL_BWP.dci_format = NR_DL_DCI_FORMAT_1_1;
+  struct CRI_RI_LI_PMI_CQI *report = &UE->UE_sched_ctrl.CSI_report.cri_ri_li_pmi_cqi_report;
+  report->csi_report_id = 0;
+
+  // Different i_2 values distinguish the two precoders even at the same rank
+  report->ri = harq_rank - 1;
+  report->pmi_x2 = 1;
+  const int original_pm = get_pm_index(cell, UE, UE->current_DL_BWP.dci_format, harq_rank, antenna_ports.XP);
+  const int harq_pid = 1;
+  UE->UE_sched_ctrl.harq_processes[harq_pid].sched_pdsch = (NR_sched_pdsch_t){.nrOfLayers = harq_rank, .pm_index = original_pm};
+
+  report->ri = csi_rank - 1;
+  report->pmi_x2 = 0;
+  const int latest_pm = get_pm_index(cell, UE, UE->current_DL_BWP.dci_format, csi_rank, antenna_ports.XP);
+  nr_dl_candidate_t cand = {.UE = UE, .is_retx = true, .retx_harq_pid = harq_pid, .csi_ri = report->ri, .csi_pm_index = latest_pm};
+  nr_dl_ri_pmi_select_default(cell, &cand, 1);
+
+  int failures = 0;
+  if (original_pm == latest_pm) {
+    fprintf(stderr, "HARQ rank %d, CSI rank %d: both reports give PM index %d\n", harq_rank, csi_rank, original_pm);
+    failures++;
+  }
+  const int want_pm = expect_latest ? latest_pm : original_pm;
+  if (cand.sched_pdsch.nrOfLayers != harq_rank || cand.sched_pdsch.pm_index != want_pm) {
+    fprintf(stderr,
+            "HARQ rank %d, CSI rank %d: retx (layers %d, PM index %d), expected (%d, %d)\n",
+            harq_rank,
+            csi_rank,
+            cand.sched_pdsch.nrOfLayers,
+            cand.sched_pdsch.pm_index,
+            harq_rank,
+            want_pm);
+    failures++;
+  }
   ASN_STRUCT_FREE(asn_DEF_NR_CSI_MeasConfig, meas);
   free(codebook.pmi_pdu);
   free(UE);
