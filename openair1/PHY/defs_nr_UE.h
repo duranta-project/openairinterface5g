@@ -383,6 +383,8 @@ typedef struct PHY_VARS_NR_UE_s {
   bool received_config_request;
   fapi_nr_config_request_t nrUE_config;
   nr_synch_request_t synch_request;
+  /// SFN of the frame in which the last MIB was received, provided by MAC
+  int mib_sfn;
 
   NR_UE_PRACH *prach_vars[NUMBER_OF_CONNECTED_gNB_MAX];
   NR_UE_PRS *prs_vars[NR_MAX_PRS_COMB_SIZE];

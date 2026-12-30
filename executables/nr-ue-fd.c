@@ -269,12 +269,12 @@ static void fd_apply_cell(PHY_VARS_NR_UE *UE, const ue_low_phy_cell_t *cell, uin
   AssertFatal(elt, "[fd-ue] FIFO error waiting for the MIB (UE %d)\n", UE->Mod_id);
   process_msg_rcc_to_mac(NotifiedFifoData(elt), UE->Mod_id);
   delNotifiedFIFO_elt(elt);
-  AssertFatal(mac->mib_frame == sfn,
+  AssertFatal(UE->mib_sfn == sfn,
               "[fd-ue] UE %d: MAC decoded SFN %d from a MIB carrying SFN %d\n",
               UE->Mod_id,
-              mac->mib_frame,
+              UE->mib_sfn,
               sfn);
-  LOG_A(NR_PHY, "[fd-ue] UE %d synchronized: PCI %u, SFN %d\n", UE->Mod_id, cell->pci, mac->mib_frame);
+  LOG_A(NR_PHY, "[fd-ue] UE %d synchronized: PCI %u, SFN %d\n", UE->Mod_id, cell->pci, UE->mib_sfn);
 }
 
 static void *UE_fd_thread(void *arg)
