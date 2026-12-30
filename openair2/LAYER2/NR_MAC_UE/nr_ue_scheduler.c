@@ -2039,7 +2039,9 @@ static void nr_ue_pucch_scheduler(NR_UE_MAC_INST_t *mac, frame_t frame, int slot
   }
 
   for (int j = 0; j < num_res; j++) {
-    if (pucch[j].n_harq + pucch[j].n_sr + pucch[j].csi_payload.p1_bits != 0) {
+    // a negative SR alone is not transmitted
+    bool positive_sr = pucch[j].n_sr > 0 && pucch[j].sr_payload == 1;
+    if (pucch[j].n_harq > 0 || pucch[j].csi_payload.p1_bits > 0 || positive_sr) {
       LOG_D(NR_MAC,
             "%d.%d configure pucch, O_ACK %d, O_SR %d, O_CSI %d\n",
             frame,
