@@ -118,6 +118,14 @@ static int cmp_pss_peak(const void *a, const void *b)
   return 0;
 }
 
+// The phase of conj(r1) * r2 measures the rotation between the two PSS halves.
+static cd_t pss_half_symbol_product(const c16_t *pss, const c16_t *rx, int half, int shift)
+{
+  const c32_t r1 = dot_product(pss, rx, half, shift);
+  const c32_t r2 = dot_product(pss + half, rx + half, half, shift);
+  return (cd_t){.r = (double)r1.r * r2.r + (double)r1.i * r2.i, .i = (double)r1.r * r2.i - (double)r1.i * r2.r};
+}
+
 /*******************************************************************
 *
 * NAME :         pss_search_time_nr
@@ -190,16 +198,25 @@ nr_pss_info_t pss_search_time_nr(const pss_search_t *p)
   for (int nid2 = pss_start; nid2 < pss_end; nid2++) {
     int64_t peak_value = 0;
     int peak_position = 0;
-    int64_t sum = 0;
+    // dot_product truncates each product before summation. Preserve four extra bits for the
+    // timing and frequency estimates when full-scale samples fit the accumulator. After an 8-bit shift
+    // each term is bounded by (32768 / 256) times the sum of the reference component magnitudes.
+    int64_t ref_sum = 0;
+    for (int k = 0; k < p->ofdm_symbol_size; k++)
+      ref_sum += abs(pssTime[nid2][k].r) + abs(pssTime[nid2][k].i);
+    const int shift = p->fo_flag && ref_sum <= INT32_MAX / 128 ? 8 : SCALING_PSS_NR;
+    const int power_shift = 2 * (SCALING_PSS_NR - shift);
+    // The total power over all antennas and both frames can exceed 64 bits.
+    __uint128_t sum = 0;
     const int trials = (p->rxdata_length - p->ofdm_symbol_size) / PSS_STEP + 1;
     for (int n = 0; n < trials; n++) {
       const int start = n * PSS_STEP;
       int64_t pss_corr_ue = 0;
       for (int ar = 0; ar < p->nb_antennas_rx; ar++) {
         /* perform correlation of rx data and pss sequence ie it is a dot product */
-        const c32_t result = dot_product(pssTime[nid2], p->rxdata[ar] + start, p->ofdm_symbol_size, SCALING_PSS_NR);
+        const c32_t result = dot_product(pssTime[nid2], p->rxdata[ar] + start, p->ofdm_symbol_size, shift);
         const c64_t r64 = {.r = result.r, .i = result.i};
-        pss_corr_ue += squaredMod(r64);
+        pss_corr_ue += squaredMod(r64) >> power_shift;
       }
 
       /* calculate the absolute value of sync_corr[n] */
@@ -213,7 +230,7 @@ nr_pss_info_t pss_search_time_nr(const pss_search_t *p)
       }
     }
 
-    int64_t avg = sum / (trials * p->nb_antennas_rx);
+    int64_t avg = sum / ((int64_t)trials * p->nb_antennas_rx);
     peak_value /= p->nb_antennas_rx;
     bool pss_found =
         peak_position >= p->nb_prefix_samples // if peak position is in first samples, we can't make the iDFT for SSS detection
@@ -233,19 +250,14 @@ nr_pss_info_t pss_search_time_nr(const pss_search_t *p)
       // Shoujun Huang, Yongtao Su, Ying He and Shan Tang, "Joint time and frequency offset estimation in LTE downlink," 7th
       // International Conference on Communications and Networking in China, 2012.
 
-      // Computing cross-correlation at peak on half the symbol size for first half of data
-      const c16_t *rx_peak = &p->rxdata[0][peak_position];
-      c32_t r1 = dot_product(pssTime[nid2], rx_peak, p->ofdm_symbol_size >> 1, SCALING_PSS_NR);
-      // Computing cross-correlation at peak on half the symbol size for data shifted by half symbol size
-      // as it is real and complex it is necessary to shift by a value equal to symbol size to obtain such shift
-      c32_t r2 = dot_product(pssTime[nid2] + (p->ofdm_symbol_size >> 1),
-                             rx_peak + (p->ofdm_symbol_size >> 1),
-                             p->ofdm_symbol_size >> 1,
-                             SCALING_PSS_NR);
-      cd_t r1d = {r1.r, r1.i}, r2d = {r2.r, r2.i};
-      // estimation of fractional frequency offset: angle[(result1)'*(result2)]/pi
-      pss_info.pss_elem_info[pss_count].freq_offset =
-          p->subcarrier_spacing * atan2(r1d.r * r2d.i - r2d.r * r1d.i, r1d.r * r2d.r + r1d.i * r2d.i) / M_PI;
+      const int half = p->ofdm_symbol_size / 2;
+      cd_t xcorr = pss_half_symbol_product(pssTime[nid2], &p->rxdata[0][peak_position], half, shift);
+      // Combine phase differences so each antenna's channel phase cancels out.
+      for (int ar = 1; ar < p->nb_antennas_rx; ar++) {
+        const cd_t v = pss_half_symbol_product(pssTime[nid2], &p->rxdata[ar][peak_position], half, shift);
+        csum(xcorr, xcorr, v);
+      }
+      pss_info.pss_elem_info[pss_count].freq_offset = p->subcarrier_spacing * atan2(xcorr.i, xcorr.r) / M_PI;
 
 #ifdef DBG_PSS_NR
       printf("ffo %lf\n", ffo_est);
