@@ -502,7 +502,7 @@ int main(int argc, char **argv)
   for (int k = 0; k < nb_tb; k++) {
     ulsch_ids[k] = k;
     gNB->ulsch[k].harq_pid = 0;
-    // the LLRs are written here, not by the PUSCH demodulation that takes them from the gNB slot pool
+    // the LLRs are written here, not set by phy_procedures_gNB_uespec_RX() for the PUSCH demodulation
     alloc_nr_gNB_pusch_llrs(&gNB->pusch_vars[k], n_llr);
   }
   const int max_tb_bytes = max_TBS >> 3;
