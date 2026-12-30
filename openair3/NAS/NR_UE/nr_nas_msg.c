@@ -2500,7 +2500,12 @@ static void send_nas_5gmm_ind(instance_t instance, const Guti5GSMobileIdentity_t
 {
   MessageDef *msg = itti_alloc_new_message(TASK_NAS_NRUE, 0, NAS_5GMM_IND);
   nas_5gmm_ind_t *ind = &NAS_5GMM_IND(msg);
-  LOG_I(NR_RRC, "5G-GUTI: AMF pointer %u, AMF Set ID %u, 5G-TMSI %u \n", guti->amfpointer, guti->amfsetid, guti->tmsi);
+  LOG_I(NAS,
+        "5G-GUTI: AMF Region ID: %u, AMF Set ID: %u, AMF Pointer: %u, 5G-TMSI: %u\n",
+        guti->amfregionid,
+        guti->amfsetid,
+        guti->amfpointer,
+        guti->tmsi);
   ind->fiveG_STMSI = nr_construct_5g_s_tmsi(guti->amfsetid, guti->amfpointer, guti->tmsi);
   itti_send_msg_to_task(TASK_RRC_NRUE, instance, msg);
 }
@@ -2550,7 +2555,8 @@ static void process_guti(Guti5GSMobileIdentity_t *guti, nr_ue_nas_t *nas)
   AssertFatal(guti->typeofidentity == FGS_MOBILE_IDENTITY_5G_GUTI,
               "registration accept 5GS Mobile Identity is not GUTI, but %d\n",
               guti->typeofidentity);
-  nas->guti = malloc_or_fail(sizeof(*nas->guti));
+  if (!nas->guti)
+    nas->guti = malloc_or_fail(sizeof(*nas->guti));
   *nas->guti = *guti;
 }
 
@@ -2661,7 +2667,6 @@ static void handle_configuration_update_command(nr_ue_nas_t *nas,
     return;
   }
   if (msg.guti) {
-    free(nas->guti);
     process_guti(&msg.guti->guti, nas);
     send_nas_5gmm_ind(nas->UE_id, nas->guti);
   }
