@@ -5,6 +5,7 @@
 #include <math.h>
 #include "nr_mac.h"
 #include "nr_mac_common.h"
+#include "PHY/nr_phy_common/inc/nr_prach.h"
 #include "common/utils/oai_asn1.h"
 #include "NR_PagingCycle.h"
 #include "common/utils/bits.h"
@@ -63,23 +64,6 @@ static const uint16_t symbol_ssb_E[64] = {8,   12,  16,  20,  32,  36,  40,  44,
                                           120, 124, 128, 132, 144, 148, 152, 156, 176, 180, 184, 188, 200, 204, 208, 212,
                                           288, 292, 296, 300, 312, 316, 320, 324, 344, 348, 352, 356, 368, 372, 376, 380,
                                           400, 404, 408, 412, 424, 428, 432, 436, 456, 460, 464, 468, 480, 484, 488, 492};
-
-// Table 6.3.3.1-5 (38.211) NCS for preamble formats with delta_f_RA = 1.25 KHz
-static const uint16_t NCS_unrestricted_delta_f_RA_125[16] = {0, 13, 15, 18, 22, 26, 32, 38, 46, 59, 76, 93, 119, 167, 279, 419};
-static const uint16_t NCS_restricted_TypeA_delta_f_RA_125[15] =
-    {15, 18, 22, 26, 32, 38, 46, 55, 68, 82, 100, 128, 158, 202, 237}; // high-speed case set Type A
-static const uint16_t NCS_restricted_TypeB_delta_f_RA_125[13] =
-    {15, 18, 22, 26, 32, 38, 46, 55, 68, 82, 100, 118, 137}; // high-speed case set Type B
-
-// Table 6.3.3.1-6 (38.211) NCS for preamble formats with delta_f_RA = 5 KHz
-static const uint16_t NCS_unrestricted_delta_f_RA_5[16] = {0, 13, 26, 33, 38, 41, 49, 55, 64, 76, 93, 119, 139, 209, 279, 419};
-static const uint16_t NCS_restricted_TypeA_delta_f_RA_5[16] =
-    {36, 57, 72, 81, 89, 94, 103, 112, 121, 132, 137, 152, 173, 195, 216, 237}; // high-speed case set Type A
-static const uint16_t NCS_restricted_TypeB_delta_f_RA_5[14] =
-    {36, 57, 60, 63, 65, 68, 71, 77, 81, 85, 97, 109, 122, 137}; // high-speed case set Type B
-
-// Table 6.3.3.1-7 (38.211) NCS for preamble formats with delta_f_RA = 15 * 2mu KHz where mu = {0,1,2,3}
-static const uint16_t NCS_unrestricted_delta_f_RA_15[16] = {0, 2, 4, 6, 8, 10, 12, 13, 15, 17, 19, 23, 27, 34, 46, 69};
 
 //	specification mapping talbe, table_38$x_$y_$z_c$a
 //	- $x: specification
@@ -544,40 +528,6 @@ NR_tda_info_t get_dl_tda_info(const NR_UE_DL_BWP_t *dl_BWP,
       AssertFatal(1 == 0, "Invalid RNTI type\n");
   }
   return tda_info;
-}
-
-uint16_t get_NCS(uint8_t index, uint16_t format0, uint8_t restricted_set_config)
-{
-  LOG_D(NR_MAC, "get_NCS: indx %d,format0 %d, restriced_set_config %d\n", index, format0, restricted_set_config);
-
-  if (format0 < 3) {
-    switch (restricted_set_config) {
-      case 0:
-        return(NCS_unrestricted_delta_f_RA_125[index]);
-      case 1:
-        return(NCS_restricted_TypeA_delta_f_RA_125[index]);
-      case 2:
-        return(NCS_restricted_TypeB_delta_f_RA_125[index]);
-      default:
-        AssertFatal(false, "Invalid restricted set config value %d", restricted_set_config);
-    }
-  }
-  else {
-    if (format0 == 3) {
-      switch (restricted_set_config) {
-        case 0:
-          return(NCS_unrestricted_delta_f_RA_5[index]);
-        case 1:
-          return(NCS_restricted_TypeA_delta_f_RA_5[index]);
-        case 2:
-          return(NCS_restricted_TypeB_delta_f_RA_5[index]);
-        default:
-          AssertFatal(false, "Invalid restricted set config value %d", restricted_set_config);
-      }
-    }
-    else
-       return(NCS_unrestricted_delta_f_RA_15[index]);
-  }
 }
 
 //from 38.211 Table 6.3.3.2-1            // 15  30 60 120 240 480
@@ -1761,43 +1711,6 @@ bool get_nr_prach_sched_from_info(nr_prach_info_t info,
   }
 }
 
-//Table 6.3.3.1-3: Mapping from logical index i to sequence number u for preamble formats with L_RA = 839
-static const uint16_t table_63313[838] = {
-    129, 710, 140, 699, 120, 719, 210, 629, 168, 671, 84,  755, 105, 734, 93,  746, 70,  769, 60,  779, 2,   837, 1,   838, 56,
-    783, 112, 727, 148, 691, 80,  759, 42,  797, 40,  799, 35,  804, 73,  766, 146, 693, 31,  808, 28,  811, 30,  809, 27,  812,
-    29,  810, 24,  815, 48,  791, 68,  771, 74,  765, 178, 661, 136, 703, 86,  753, 78,  761, 43,  796, 39,  800, 20,  819, 21,
-    818, 95,  744, 202, 637, 190, 649, 181, 658, 137, 702, 125, 714, 151, 688, 217, 622, 128, 711, 142, 697, 122, 717, 203, 636,
-    118, 721, 110, 729, 89,  750, 103, 736, 61,  778, 55,  784, 15,  824, 14,  825, 12,  827, 23,  816, 34,  805, 37,  802, 46,
-    793, 207, 632, 179, 660, 145, 694, 130, 709, 223, 616, 228, 611, 227, 612, 132, 707, 133, 706, 143, 696, 135, 704, 161, 678,
-    201, 638, 173, 666, 106, 733, 83,  756, 91,  748, 66,  773, 53,  786, 10,  829, 9,   830, 7,   832, 8,   831, 16,  823, 47,
-    792, 64,  775, 57,  782, 104, 735, 101, 738, 108, 731, 208, 631, 184, 655, 197, 642, 191, 648, 121, 718, 141, 698, 149, 690,
-    216, 623, 218, 621, 152, 687, 144, 695, 134, 705, 138, 701, 199, 640, 162, 677, 176, 663, 119, 720, 158, 681, 164, 675, 174,
-    665, 171, 668, 170, 669, 87,  752, 169, 670, 88,  751, 107, 732, 81,  758, 82,  757, 100, 739, 98,  741, 71,  768, 59,  780,
-    65,  774, 50,  789, 49,  790, 26,  813, 17,  822, 13,  826, 6,   833, 5,   834, 33,  806, 51,  788, 75,  764, 99,  740, 96,
-    743, 97,  742, 166, 673, 172, 667, 175, 664, 187, 652, 163, 676, 185, 654, 200, 639, 114, 725, 189, 650, 115, 724, 194, 645,
-    195, 644, 192, 647, 182, 657, 157, 682, 156, 683, 211, 628, 154, 685, 123, 716, 139, 700, 212, 627, 153, 686, 213, 626, 215,
-    624, 150, 689, 225, 614, 224, 615, 221, 618, 220, 619, 127, 712, 147, 692, 124, 715, 193, 646, 205, 634, 206, 633, 116, 723,
-    160, 679, 186, 653, 167, 672, 79,  760, 85,  754, 77,  762, 92,  747, 58,  781, 62,  777, 69,  770, 54,  785, 36,  803, 32,
-    807, 25,  814, 18,  821, 11,  828, 4,   835, 3,   836, 19,  820, 22,  817, 41,  798, 38,  801, 44,  795, 52,  787, 45,  794,
-    63,  776, 67,  772, 72,  767, 76,  763, 94,  745, 102, 737, 90,  749, 109, 730, 165, 674, 111, 728, 209, 630, 204, 635, 117,
-    722, 188, 651, 159, 680, 198, 641, 113, 726, 183, 656, 180, 659, 177, 662, 196, 643, 155, 684, 214, 625, 126, 713, 131, 708,
-    219, 620, 222, 617, 226, 613, 230, 609, 232, 607, 262, 577, 252, 587, 418, 421, 416, 423, 413, 426, 411, 428, 376, 463, 395,
-    444, 283, 556, 285, 554, 379, 460, 390, 449, 363, 476, 384, 455, 388, 451, 386, 453, 361, 478, 387, 452, 360, 479, 310, 529,
-    354, 485, 328, 511, 315, 524, 337, 502, 349, 490, 335, 504, 324, 515, 323, 516, 320, 519, 334, 505, 359, 480, 295, 544, 385,
-    454, 292, 547, 291, 548, 381, 458, 399, 440, 380, 459, 397, 442, 369, 470, 377, 462, 410, 429, 407, 432, 281, 558, 414, 425,
-    247, 592, 277, 562, 271, 568, 272, 567, 264, 575, 259, 580, 237, 602, 239, 600, 244, 595, 243, 596, 275, 564, 278, 561, 250,
-    589, 246, 593, 417, 422, 248, 591, 394, 445, 393, 446, 370, 469, 365, 474, 300, 539, 299, 540, 364, 475, 362, 477, 298, 541,
-    312, 527, 313, 526, 314, 525, 353, 486, 352, 487, 343, 496, 327, 512, 350, 489, 326, 513, 319, 520, 332, 507, 333, 506, 348,
-    491, 347, 492, 322, 517, 330, 509, 338, 501, 341, 498, 340, 499, 342, 497, 301, 538, 366, 473, 401, 438, 371, 468, 408, 431,
-    375, 464, 249, 590, 269, 570, 238, 601, 234, 605, 257, 582, 273, 566, 255, 584, 254, 585, 245, 594, 251, 588, 412, 427, 372,
-    467, 282, 557, 403, 436, 396, 443, 392, 447, 391, 448, 382, 457, 389, 450, 294, 545, 297, 542, 311, 528, 344, 495, 345, 494,
-    318, 521, 331, 508, 325, 514, 321, 518, 346, 493, 339, 500, 351, 488, 306, 533, 289, 550, 400, 439, 378, 461, 374, 465, 415,
-    424, 270, 569, 241, 598, 231, 608, 260, 579, 268, 571, 276, 563, 409, 430, 398, 441, 290, 549, 304, 535, 308, 531, 358, 481,
-    316, 523, 293, 546, 288, 551, 284, 555, 368, 471, 253, 586, 256, 583, 263, 576, 242, 597, 274, 565, 402, 437, 383, 456, 357,
-    482, 329, 510, 317, 522, 307, 532, 286, 553, 287, 552, 266, 573, 261, 578, 236, 603, 303, 536, 356, 483, 355, 484, 405, 434,
-    404, 435, 406, 433, 235, 604, 267, 572, 302, 537, 309, 530, 265, 574, 233, 606, 367, 472, 296, 543, 336, 503, 305, 534, 373,
-    466, 280, 559, 279, 560, 419, 420, 240, 599, 258, 581, 229, 610};
-
 uint8_t compute_nr_root_seq(NR_RACH_ConfigCommon_t *rach_config,
                             uint8_t nb_preambles,
                             uint8_t unpaired,
@@ -1808,58 +1721,21 @@ uint8_t compute_nr_root_seq(NR_RACH_ConfigCommon_t *rach_config,
   uint16_t format0 = get_format0(config_index, unpaired, frequency_range);
   uint16_t NCS = get_NCS(ncs_index, format0, rach_config->restrictedSetConfig);
   uint16_t L_ra = (rach_config->prach_RootSequenceIndex.present==NR_RACH_ConfigCommon__prach_RootSequenceIndex_PR_l139) ? 139 : 839;
-  uint16_t r,u,index,q,d_u,n_shift_ra,n_shift_ra_bar,d_start;
-  uint32_t w;
-  uint8_t found_preambles = 0;
-  uint8_t found_sequences = 0;
 
   if (rach_config->restrictedSetConfig == 0) {
     if (NCS == 0) return nb_preambles;
     else {
-      r = L_ra/NCS;
+      const uint16_t r = L_ra / NCS;
       AssertFatal(r > 0, "bad r: L_ra %d, NCS %d\n", L_ra, NCS);
-      found_sequences = (nb_preambles/r) + (nb_preambles%r!=0); //ceil(nb_preambles/r)
+      const uint8_t found_sequences = (nb_preambles / r) + (nb_preambles % r != 0); // ceil(nb_preambles/r)
       LOG_D(MAC, "Computing NR root sequences: found %u sequences\n", found_sequences);
       return (found_sequences);
     }
   }
-  else{
-    index = rach_config->prach_RootSequenceIndex.choice.l839;
-    while (found_preambles < nb_preambles) {
-      u = table_63313[index%(L_ra-1)];
 
-      q = 0;
-      while (((q*u)%L_ra) != 1) q++;
-      if (q < 420) d_u = q;
-      else d_u = L_ra - q;
-
-      uint16_t n_group_ra = 0;
-      if (rach_config->restrictedSetConfig == 1) {
-        if ( (d_u<280) && (d_u>=NCS) ) {
-          n_shift_ra     = d_u/NCS;
-          d_start        = (d_u<<1) + (n_shift_ra * NCS);
-          n_group_ra     = L_ra/d_start;
-          n_shift_ra_bar = max(0,(L_ra-(d_u<<1)-(n_group_ra*d_start))/L_ra);
-        } else if  ( (d_u>=280) && (d_u<=((L_ra - NCS)>>1)) ) {
-          n_shift_ra     = (L_ra - (d_u<<1))/NCS;
-          d_start        = L_ra - (d_u<<1) + (n_shift_ra * NCS);
-          n_group_ra     = d_u/d_start;
-          n_shift_ra_bar = min(n_shift_ra,max(0,(d_u- (n_group_ra*d_start))/NCS));
-        } else {
-          n_shift_ra     = 0;
-          n_shift_ra_bar = 0;
-        }
-        w = n_shift_ra*n_group_ra + n_shift_ra_bar;
-        found_preambles += w;
-        found_sequences++;
-      }
-      else {
-        AssertFatal(1==0,"Procedure to find nb of sequences for restricted type B not implemented yet");
-      }
-    }
-    LOG_D(MAC, "Computing NR root sequences: found %u sequences\n", found_sequences);
-    return found_sequences;
-  }
+  if (rach_config->restrictedSetConfig != 1 || L_ra != 839)
+    return 0;
+  return nr_get_prach_type_a(rach_config->prach_RootSequenceIndex.choice.l839, NCS, nb_preambles, NULL);
 }
 
 // TS 38.211 Table 7.4.1.1.2-3: PDSCH DMRS positions l' within a slot for single-symbol DMRS and intra-slot frequency hopping disabled.

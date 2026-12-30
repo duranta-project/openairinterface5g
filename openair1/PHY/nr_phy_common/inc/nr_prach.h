@@ -6,6 +6,11 @@
  * \brief Common routines for UE/eNB PRACH physical channel V8.6 2009-03
  */
 
+#ifndef NR_PRACH_H
+#define NR_PRACH_H
+
+#include "common/platform_types.h"
+
 static const char* const prachfmt[] = {"0", "1", "2", "3", "A1", "A2", "A3", "B1", "B4", "C0", "C2", "A1/B1", "A2/B2", "A3/B3"};
 // Sequence repetitions per preamble format, indexed like prachfmt (38.211 Tables 6.3.3.1-1, 6.3.3.1-2)
 static const int prach_repetitions[] = {1, 2, 4, 4, 2, 4, 6, 2, 12, 1, 4, 2, 4, 6};
@@ -58,5 +63,19 @@ static const uint16_t prach_root_sequence_map_abc[138] = {
     43, 96,  44, 95,  45, 94,  46, 93,  47, 92,  48, 91,  49, 90,  50, 89,  51, 88,  52, 87,  53, 86,  54, 85,  55, 84,  56, 83,
     57, 82,  58, 81,  59, 80,  60, 79,  61, 78,  62, 77,  63, 76,  64, 75,  65, 74,  66, 73,  67, 72,  68, 71,  69, 70};
 
-void compute_nr_prach_seq(uint8_t short_sequence, uint8_t num_sequences, uint16_t rootSequenceIndex, c16_t X_u[64][839]);
-void nr_fill_du(uint16_t N_ZC, const uint16_t *prach_root_sequence_map, uint16_t nr_du[NR_PRACH_SEQ_LEN_L - 1]);
+// Physical roots are stored in X_u in the order they contribute preambles.
+typedef struct {
+  uint16_t first, ncs;
+  uint8_t set, prepared;
+  uint16_t roots[64];
+  uint8_t root_index[64];
+  uint16_t cyclic_shift[64];
+} nr_prach_map_t;
+
+uint8_t nr_get_prach_type_a(uint16_t root_sequence_index, uint16_t ncs, uint8_t num_preambles, nr_prach_map_t *map);
+void compute_nr_prach_seq(uint8_t short_sequence,
+                          uint8_t num_sequences,
+                          uint16_t rootSequenceIndex,
+                          c16_t X_u[64][839],
+                          const nr_prach_map_t *type_a);
+#endif

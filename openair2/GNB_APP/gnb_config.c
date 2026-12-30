@@ -525,7 +525,9 @@ void fix_scc(NR_ServingCellConfigCommon_t *scc, uint64_t ssbmap)
     fix_tdd_pattern(scc);
   }
 
-  if ((int)*rach_ConfigCommon->msg1_SubcarrierSpacing == -1) {
+  // For long preambles the PRACH format determines the spacing (1.25 or 5 kHz).
+  if ((int)*rach_ConfigCommon->msg1_SubcarrierSpacing == -1
+      || rach_ConfigCommon->prach_RootSequenceIndex.present == NR_RACH_ConfigCommon__prach_RootSequenceIndex_PR_l839) {
     free(rach_ConfigCommon->msg1_SubcarrierSpacing);
     rach_ConfigCommon->msg1_SubcarrierSpacing = NULL;
   }

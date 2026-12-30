@@ -94,17 +94,11 @@ uint16_t get_first_ant_idx(bool das, uint16_t num_ports_beams, uint16_t beam_id,
 {
   return 0;
 };
-void nr_fill_du(uint16_t N_ZC, const uint16_t *prach_root_sequence_map, uint16_t nr_du[NR_PRACH_SEQ_LEN_L - 1])
-{
-  return;
-};
 
 static void sig_handler(int sig_num)
 {
   oai_exit = 1;
 }
-
-uint16_t nr_du[838];
 
 uint64_t downlink_frequency[MAX_NUM_CCs][4];
 

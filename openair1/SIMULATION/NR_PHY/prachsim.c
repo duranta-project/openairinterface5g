@@ -327,7 +327,7 @@ int main(int argc, char **argv){
       printf("-F Input filename (.txt format) for RX conformance testing\n");
       printf("-g [A,B,C,D,E,F,G,I,N] Use 3GPP SCM (A,B,C,D) or 36-101 (E-EPA,F-EVA,G-ETU) or Rayleigh1 (I) or Rayleigh1_800 (N) models (ignores delay spread and Ricean factor)\n");
       printf("-h This message\n");
-      printf("-H Run with High-Speed Flag enabled \n");
+      printf("-H Use restricted set Type A (long preambles only)\n");
       printf("-L rootSequenceIndex (0-837)\n");
       printf("-n Number of frames to simulate\n");
       printf("-N Nid_cell\n");
@@ -488,13 +488,19 @@ int main(int argc, char **argv){
     }
   }
 
+  if (rootSequenceIndex < 0 || rootSequenceIndex >= N_ZC - 1 || NCS_config < 0 || NCS_config > 15
+      || (restrictedSetConfig && (prach_sequence_length || !get_NCS(NCS_config, format0, restrictedSetConfig)))) {
+    fprintf(stderr, "Invalid PRACH root, format or zero correlation zone for set %d\n", restrictedSetConfig);
+    return EXIT_FAILURE;
+  }
   printf("PRACH format %d\n",prach_format);
       
   prach_config->num_prach_fd_occasions_list[fd_occasion].prach_root_sequence_index.value = rootSequenceIndex;
   prach_config->num_prach_fd_occasions_list[fd_occasion].k1.value                        = msg1_frequencystart;
   prach_config->restricted_set_config.value                                              = restrictedSetConfig;
   prach_config->prach_sequence_length.value                                              = prach_sequence_length;
-  prach_config->prach_sub_c_spacing.value                                                = mu;
+  prach_config->prach_sub_c_spacing.value = prach_sequence_length ? mu : get_delta_f_RA_long(format0);
+  prach_config->num_prach_fd_occasions_list[fd_occasion].prach_zero_corr_conf.value = NCS_config;
 
   memcpy((void*)&ru->config,(void*)&RC.gNB[0]->gNB_config,sizeof(ru->config));
   RC.nb_nr_L1_inst=1;
@@ -507,7 +513,10 @@ int main(int argc, char **argv){
 
   nfapi_nr_prach_pdu_t prach_pdu = {0};
   prach_pdu.num_cs                                                                      = get_NCS(NCS_config, format0, restrictedSetConfig);
-  prach_config->num_prach_fd_occasions_list[fd_occasion].num_root_sequences.value        = prach_pdu.num_cs == 0 ? 64 : (64 + N_ZC / prach_pdu.num_cs - 1) / (N_ZC / prach_pdu.num_cs);
+  nr_prach_map_t *type_a = restrictedSetConfig == 1 ? &gNB->prach_map : NULL;
+  const int ncs = prach_pdu.num_cs;
+  const int roots = type_a ? nr_get_prach_type_a(rootSequenceIndex, ncs, 64, type_a) : ncs == 0 ? 64 : CEILIDIV(64, (N_ZC / ncs));
+  prach_config->num_prach_fd_occasions_list[fd_occasion].num_root_sequences.value = roots;
   prach_pdu.prach_format                                                                = prach_format;
 
   // Configure UE
@@ -529,12 +538,12 @@ int main(int argc, char **argv){
   txdata = UE->common_vars.txData;
 
   ue_prach_pdu->root_seq_id     = rootSequenceIndex;
-  ue_prach_pdu->num_cs          = get_NCS(NCS_config, format0, restrictedSetConfig);
+  ue_prach_pdu->num_cs = prach_pdu.num_cs;
   ue_prach_pdu->restricted_set  = restrictedSetConfig;
   ue_prach_pdu->freq_msg1       = msg1_frequencystart;
   ue_prach_pdu->prach_format    = prach_format;
 
-  ue_prach_config->prach_sub_c_spacing                                                = mu;
+  ue_prach_config->prach_sub_c_spacing = prach_config->prach_sub_c_spacing.value;
   ue_prach_config->prach_sequence_length                                              = prach_sequence_length;
   ue_prach_config->restricted_set_config                                              = restrictedSetConfig;
   ue_prach_config->num_prach_fd_occasions_list[fd_occasion].num_root_sequences        = prach_config->num_prach_fd_occasions_list[fd_occasion].num_root_sequences.value ;
@@ -592,12 +601,8 @@ int main(int argc, char **argv){
   compute_nr_prach_seq(prach_config->prach_sequence_length.value,
                        prach_config->num_prach_fd_occasions_list[fd_occasion].num_root_sequences.value,
                        prach_config->num_prach_fd_occasions_list[fd_occasion].prach_root_sequence_index.value,
-                       gNB->X_u);
-
-  compute_nr_prach_seq(ue_prach_config->prach_sequence_length,
-                       ue_prach_config->num_prach_fd_occasions_list[fd_occasion].num_root_sequences,
-                       ue_prach_config->num_prach_fd_occasions_list[fd_occasion].prach_root_sequence_index,
-                       UE->X_u);
+                       gNB->X_u,
+                       type_a);
 
   int prach_start = subframe * frame_parms->samples_per_subframe;
   int slot_start = get_samples_slot_timestamp(frame_parms, slot);
@@ -719,6 +724,7 @@ int main(int argc, char **argv){
                              .numerology_index = gNB->frame_parms.numerology_index,
                              .nb_rx = gNB->gNB_config.carrier_config.num_rx_ant.value,
                              .Xu = gNB->X_u,
+                             .prach_map = type_a,
                              .rx_prach = &gNB->rx_prach,
                              .prach_buf = (void *)(in + 1)};
         rx_nr_prach_ru(in, ru->common.rxdata, ru->nr_frame_parms, ru->N_TA_offset, false);

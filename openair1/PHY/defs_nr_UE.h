@@ -16,6 +16,7 @@
 #endif
 
 #include "defs_nr_common.h"
+#include "PHY/nr_phy_common/inc/nr_prach.h"
 #include "PHY/defs_nr_sl_UE.h"
 #include "openair1/PHY/nr_phy_common/inc/nr_ue_phy_meas.h"
 #include "common/utils/threadPool/task_ans.h"
@@ -392,6 +393,7 @@ typedef struct PHY_VARS_NR_UE_s {
 
   // Scrambling IDs used in PUSCH DMRS
   c16_t X_u[64][839];
+  nr_prach_map_t prach_map;
 
   // flag to activate PRB based averaging of channel estimates
   // when off, defaults to frequency domain interpolation
