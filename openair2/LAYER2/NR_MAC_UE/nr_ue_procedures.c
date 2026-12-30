@@ -2669,11 +2669,38 @@ bool get_downlink_ack(NR_UE_MAC_INST_t *mac, frame_t frame, int slot, PUCCH_sche
   return (number_harq_feedback > 0);
 }
 
-/*! \fn int nr_ue_get_SR(NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot, NR_SchedulingRequestId_t sr_id);
+/** @brief Check if the PUCCH resource of an SR occasion overlaps in time with a PUSCH carrying UL-SCH */
+static bool sr_overlaps_ulsch(NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot, NR_PUCCH_Resource_t *sr_pucch)
+{
+  int start, length;
+  get_pucch_start_symbol_length(sr_pucch, &start, &length);
+
+  fapi_nr_ul_config_request_pdu_t *pdu = lockGet_ul_iterator(mac, frame, slot);
+  if (!pdu)
+    return false;
+
+  bool overlap = false;
+  while (pdu->pdu_type != FAPI_NR_END) {
+    if (pdu->pdu_type == FAPI_NR_UL_CONFIG_TYPE_PUSCH && pdu->pusch_config_pdu.ulsch_indicator
+        && pusch_overlaps(&pdu->pusch_config_pdu, start, length)) {
+      overlap = true;
+      break;
+    }
+    pdu++;
+  }
+  release_ul_config(pdu, false);
+  return overlap;
+}
+
+/*! \fn int nr_ue_get_SR(NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot, NR_SchedulingRequestId_t sr_id, NR_PUCCH_Resource_t *sr_pucch);
    \brief This function schedules a positive or negative SR for schedulingRequestID sr_id
-          depending on the presence of any active SR and the prohibit timer.
+          depending on the presence of any active SR, the prohibit timer and the overlap with UL-SCH resources.
           If the max number of retransmissions is reached, it triggers a new RA  */
-static int nr_ue_get_SR(NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot, NR_SchedulingRequestId_t sr_id)
+static int nr_ue_get_SR(NR_UE_MAC_INST_t *mac,
+                        frame_t frame,
+                        slot_t slot,
+                        NR_SchedulingRequestId_t sr_id,
+                        NR_PUCCH_Resource_t *sr_pucch)
 {
   // no UL-SCH resources available for this tti && UE has a valid PUCCH resources for SR configuration for this tti
   NR_UE_SCHEDULING_INFO *si = &mac->scheduling_info;
@@ -2692,8 +2719,12 @@ static int nr_ue_get_SR(NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot, NR_Sc
         sr_id, // todo
         nr_timer_is_active(&sr_info->prohibitTimer));
 
-  // TODO check if the PUCCH resource for the SR transmission occasion does not overlap with a UL-SCH resource
   if (!sr_info->pending || nr_timer_is_active(&sr_info->prohibitTimer))
+    return 0;
+
+  // TS 38.321 5.4.4: SR is not signalled if its PUCCH resource overlaps with a UL-SCH resource
+  // it stays pending, without updating the SR counter and sr-ProhibitTimer
+  if (sr_overlaps_ulsch(mac, frame, slot, sr_pucch))
     return 0;
 
   if (sr_info->counter < sr_info->maxTransmissions) {
@@ -2754,7 +2785,7 @@ bool trigger_periodic_scheduling_request(NR_UE_MAC_INST_t *mac, PUCCH_sched_t *p
       pucch->pucch_resource = sr_pucch;
       pucch->n_sr = 1;
       /* sr_payload = 1 means that this is a positive SR, sr_payload = 0 means that it is a negative SR */
-      int ret = nr_ue_get_SR(mac, frame, slot, sr_Config->schedulingRequestID);
+      int ret = nr_ue_get_SR(mac, frame, slot, sr_Config->schedulingRequestID, sr_pucch);
       if (ret < 0) {
         memset(pucch, 0, sizeof(*pucch));
         return false;

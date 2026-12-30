@@ -312,11 +312,20 @@ void ue_init_config_request(NR_UE_MAC_INST_t *mac, int scs);
 fapi_nr_dl_config_request_t *get_dl_config_request(NR_UE_MAC_INST_t *mac, int slot);
 
 fapi_nr_ul_config_request_pdu_t *lockGet_ul_config(NR_UE_MAC_INST_t *mac, frame_t frame_tx, int slot_tx, uint8_t pdu_type);
+fapi_nr_ul_config_request_pdu_t *lockGet_ul_iterator(NR_UE_MAC_INST_t *mac, frame_t frame_tx, int slot_tx);
+
 void remove_ul_config_last_item(fapi_nr_ul_config_request_pdu_t *pdu);
 fapi_nr_ul_config_request_pdu_t *fapiLockIterator(fapi_nr_ul_config_request_t *ul_config, frame_t frame_tx, int slot_tx);
 
 void release_ul_config(fapi_nr_ul_config_request_pdu_t *pdu, bool clearIt);
 int16_t compute_nr_SSB_PL(NR_UE_MAC_INST_t *mac);
+
+/** @brief Check if a PUSCH overlaps in time with length symbols starting from symbol start */
+static inline bool pusch_overlaps(const nfapi_nr_ue_pusch_pdu_t *pusch, int start, int length)
+{
+  return start < pusch->start_symbol_index + pusch->nr_of_symbols && pusch->start_symbol_index < start + length;
+}
+void get_pucch_start_symbol_length(NR_PUCCH_Resource_t *pucch_resource, int *start, int *length);
 
 // PUSCH scheduler:
 // - Calculate the slot in which ULSCH should be scheduled. This is current slot + K2,

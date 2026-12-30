@@ -1869,57 +1869,27 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
                                   const PUCCH_sched_t *pucch,
                                   NR_UE_UL_BWP_t *current_UL_BWP)
 {
+  int pucch_start, pucch_length;
+  if (pucch->pucch_resource) {
+    get_pucch_start_symbol_length(pucch->pucch_resource, &pucch_start, &pucch_length);
+  } else {
+    // Common HARQ: symbols from Table 9.2.1-1 row on the occasion (frozen at DCI)
+    const initial_pucch_resource_t common = get_initial_pucch_resource(pucch->pucch_ResourceCommon);
+    pucch_start = common.startingSymbolIndex;
+    pucch_length = common.nrofSymbols;
+  }
+
   fapi_nr_ul_config_request_pdu_t *ulcfg_pdu = lockGet_ul_iterator(mac, frame_tx, slot_tx);
   if (!ulcfg_pdu)
-    return NULL;
+    return false;
 
+  // look for a PUSCH overlapping in time with PUCCH
   nfapi_nr_ue_pusch_pdu_t *pusch_pdu = NULL;
   while (ulcfg_pdu->pdu_type != FAPI_NR_END) {
-    if (ulcfg_pdu->pdu_type == FAPI_NR_UL_CONFIG_TYPE_PUSCH) {
-      int start_pusch = ulcfg_pdu->pusch_config_pdu.start_symbol_index;
-      int nsymb_pusch = ulcfg_pdu->pusch_config_pdu.nr_of_symbols;
-      int end_pusch = start_pusch + nsymb_pusch;
-      NR_PUCCH_Resource_t *pucchres = pucch->pucch_resource;
-      int nr_of_symbols = 0;
-      int start_symbol_index = 0;
-      if (pucch->initial_pucch_id > -1 && pucch->pucch_resource == NULL) {
-        // Common HARQ: symbols from Table 9.2.1-1 row on the occasion (frozen at DCI)
-        const initial_pucch_resource_t pucch_resourcecommon = get_initial_pucch_resource(pucch->pucch_ResourceCommon);
-        start_symbol_index = pucch_resourcecommon.startingSymbolIndex;
-        nr_of_symbols = pucch_resourcecommon.nrofSymbols;
-      }
-      else {
-        switch(pucchres->format.present) {
-          case NR_PUCCH_Resource__format_PR_format0 :
-            nr_of_symbols = pucchres->format.choice.format0->nrofSymbols;
-            start_symbol_index = pucchres->format.choice.format0->startingSymbolIndex;
-            break;
-          case NR_PUCCH_Resource__format_PR_format1 :
-            nr_of_symbols = pucchres->format.choice.format1->nrofSymbols;
-            start_symbol_index = pucchres->format.choice.format1->startingSymbolIndex;
-            break;
-          case NR_PUCCH_Resource__format_PR_format2 :
-            nr_of_symbols = pucchres->format.choice.format2->nrofSymbols;
-            start_symbol_index = pucchres->format.choice.format2->startingSymbolIndex;
-            break;
-          case NR_PUCCH_Resource__format_PR_format3 :
-            nr_of_symbols = pucchres->format.choice.format3->nrofSymbols;
-            start_symbol_index = pucchres->format.choice.format3->startingSymbolIndex;
-            break;
-          case NR_PUCCH_Resource__format_PR_format4 :
-            nr_of_symbols = pucchres->format.choice.format4->nrofSymbols;
-            start_symbol_index = pucchres->format.choice.format4->startingSymbolIndex;
-            break;
-          default :
-            AssertFatal(false, "Undefined PUCCH format \n");
-        }
-      }
-      int final_symbol = nr_of_symbols + start_symbol_index;
-      // PUCCH overlapping in time with PUSCH
-      if (start_symbol_index < end_pusch && final_symbol > start_pusch) {
-        pusch_pdu = &ulcfg_pdu->pusch_config_pdu;
-        break;
-      }
+    if (ulcfg_pdu->pdu_type == FAPI_NR_UL_CONFIG_TYPE_PUSCH
+        && pusch_overlaps(&ulcfg_pdu->pusch_config_pdu, pucch_start, pucch_length)) {
+      pusch_pdu = &ulcfg_pdu->pusch_config_pdu;
+      break;
     }
     ulcfg_pdu++;
   }
