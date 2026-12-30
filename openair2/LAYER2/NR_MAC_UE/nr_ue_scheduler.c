@@ -258,6 +258,19 @@ void remove_ul_config_last_item(fapi_nr_ul_config_request_pdu_t *pdu)
   (*pdu->privateNBpdus)--;
 }
 
+// Remove an item from the slot UL config list. Only valid on a list obtained through lockGet_ul_iterator()
+// (needs the FAPI_NR_END sentinel) and while holding its lock. On return, pdu points to the item that
+// followed the removed one (or to the end sentinel), with its lock still valid for release_ul_config().
+static void remove_ul_config_item(fapi_nr_ul_config_request_pdu_t *pdu)
+{
+  fapi_nr_ul_config_request_pdu_t *last = pdu;
+  while ((last + 1)->pdu_type != FAPI_NR_END)
+    last++;
+  memmove(pdu, pdu + 1, (last - pdu) * sizeof(*pdu));
+  last->pdu_type = FAPI_NR_END;
+  (*pdu->privateNBpdus)--;
+}
+
 void release_ul_config(fapi_nr_ul_config_request_pdu_t *configPerSlot, bool clearIt)
 {
   if (clearIt)
@@ -371,10 +384,13 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
   // Common configuration
   pusch_config_pdu->dmrs_config_type = pusch_dmrs_type1;
   pusch_config_pdu->pdu_bit_map = PUSCH_PDU_BITMAP_PUSCH_DATA;
+  pusch_config_pdu->ulsch_indicator = 1; // default value, can be overwritten by DCI01
   pusch_config_pdu->nrOfLayers = 1;
   pusch_config_pdu->Tpmi = 0;
   pusch_config_pdu->rnti = rnti;
   pusch_config_pdu->dmrs_ports = 1;
+  // clear any UCI left from a previous PUSCH
+  pusch_config_pdu->pusch_uci = (nfapi_nr_ue_pusch_uci_t){0};
   pusch_dmrs_AdditionalPosition_t add_pos = pusch_dmrs_pos2;
   int dmrslength = 1;
   NR_PUSCH_Config_t *pusch_Config = current_UL_BWP->pusch_Config;
@@ -555,16 +571,12 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
 
   } else if (dci) {
     pusch_config_pdu->subcarrier_spacing = scs;
-    pusch_config_pdu->ulsch_indicator = dci->ulsch_indicator;
+    if (dci_format == NR_UL_DCI_FORMAT_0_1)
+      pusch_config_pdu->ulsch_indicator = dci->ulsch_indicator;
     if (dci->csi_request.nbits > 0 && dci->csi_request.val > 0) {
       AssertFatal(csi_report, "CSI report needs to be present in case of CSI request\n");
       fill_pusch_uci_struct(pusch_Config, csi_report, pusch_config_pdu);
-    } else {
-      pusch_config_pdu->pusch_uci.csi_payload.p1_bits = 0;
-      pusch_config_pdu->pusch_uci.csi_payload.p2_bits = 0;
     }
-
-    pusch_config_pdu->pusch_uci.harq_ack_bit_length = 0;
 
     pusch_config_pdu->bwp_start = current_UL_BWP->BWPStart;
     if (dci_format == NR_UL_DCI_FORMAT_0_0 && ss_type == NR_SearchSpace__searchSpaceType_PR_common) {
@@ -851,7 +863,7 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
   pusch_config_pdu->ldpcBaseGraph = get_BG(pusch_config_pdu->pusch_data.tb_size << 3, pusch_config_pdu->target_code_rate);
 
   // The MAC entity shall restart retxBSR-Timer upon reception of a grant for transmission of new data on any UL-SCH
-  if (pusch_config_pdu->pusch_data.new_data_indicator && dci && dci->ulsch_indicator)
+  if (pusch_config_pdu->pusch_data.new_data_indicator && dci && pusch_config_pdu->ulsch_indicator)
     nr_timer_start(&mac->scheduling_info.retxBSR_Timer);
 
   if (pusch_config_pdu->pusch_data.tb_size == 0) {
@@ -1870,57 +1882,27 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
                                   const PUCCH_sched_t *pucch,
                                   NR_UE_UL_BWP_t *current_UL_BWP)
 {
+  int pucch_start, pucch_length;
+  if (pucch->pucch_resource) {
+    get_pucch_start_symbol_length(pucch->pucch_resource, &pucch_start, &pucch_length);
+  } else {
+    // Common HARQ: symbols from Table 9.2.1-1 row on the occasion (frozen at DCI)
+    const initial_pucch_resource_t common = get_initial_pucch_resource(pucch->pucch_ResourceCommon);
+    pucch_start = common.startingSymbolIndex;
+    pucch_length = common.nrofSymbols;
+  }
+
   fapi_nr_ul_config_request_pdu_t *ulcfg_pdu = lockGet_ul_iterator(mac, frame_tx, slot_tx);
   if (!ulcfg_pdu)
-    return NULL;
+    return false;
 
+  // look for a PUSCH overlapping in time with PUCCH
   nfapi_nr_ue_pusch_pdu_t *pusch_pdu = NULL;
   while (ulcfg_pdu->pdu_type != FAPI_NR_END) {
-    if (ulcfg_pdu->pdu_type == FAPI_NR_UL_CONFIG_TYPE_PUSCH) {
-      int start_pusch = ulcfg_pdu->pusch_config_pdu.start_symbol_index;
-      int nsymb_pusch = ulcfg_pdu->pusch_config_pdu.nr_of_symbols;
-      int end_pusch = start_pusch + nsymb_pusch;
-      NR_PUCCH_Resource_t *pucchres = pucch->pucch_resource;
-      int nr_of_symbols = 0;
-      int start_symbol_index = 0;
-      if (pucch->initial_pucch_id > -1 && pucch->pucch_resource == NULL) {
-        // Common HARQ: symbols from Table 9.2.1-1 row on the occasion (frozen at DCI)
-        const initial_pucch_resource_t pucch_resourcecommon = get_initial_pucch_resource(pucch->pucch_ResourceCommon);
-        start_symbol_index = pucch_resourcecommon.startingSymbolIndex;
-        nr_of_symbols = pucch_resourcecommon.nrofSymbols;
-      }
-      else {
-        switch(pucchres->format.present) {
-          case NR_PUCCH_Resource__format_PR_format0 :
-            nr_of_symbols = pucchres->format.choice.format0->nrofSymbols;
-            start_symbol_index = pucchres->format.choice.format0->startingSymbolIndex;
-            break;
-          case NR_PUCCH_Resource__format_PR_format1 :
-            nr_of_symbols = pucchres->format.choice.format1->nrofSymbols;
-            start_symbol_index = pucchres->format.choice.format1->startingSymbolIndex;
-            break;
-          case NR_PUCCH_Resource__format_PR_format2 :
-            nr_of_symbols = pucchres->format.choice.format2->nrofSymbols;
-            start_symbol_index = pucchres->format.choice.format2->startingSymbolIndex;
-            break;
-          case NR_PUCCH_Resource__format_PR_format3 :
-            nr_of_symbols = pucchres->format.choice.format3->nrofSymbols;
-            start_symbol_index = pucchres->format.choice.format3->startingSymbolIndex;
-            break;
-          case NR_PUCCH_Resource__format_PR_format4 :
-            nr_of_symbols = pucchres->format.choice.format4->nrofSymbols;
-            start_symbol_index = pucchres->format.choice.format4->startingSymbolIndex;
-            break;
-          default :
-            AssertFatal(false, "Undefined PUCCH format \n");
-        }
-      }
-      int final_symbol = nr_of_symbols + start_symbol_index;
-      // PUCCH overlapping in time with PUSCH
-      if (start_symbol_index < end_pusch && final_symbol > start_pusch) {
-        pusch_pdu = &ulcfg_pdu->pusch_config_pdu;
-        break;
-      }
+    if (ulcfg_pdu->pdu_type == FAPI_NR_UL_CONFIG_TYPE_PUSCH
+        && pusch_overlaps(&ulcfg_pdu->pusch_config_pdu, pucch_start, pucch_length)) {
+      pusch_pdu = &ulcfg_pdu->pusch_config_pdu;
+      break;
     }
     ulcfg_pdu++;
   }
@@ -1932,7 +1914,26 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
 
   // If a UE would transmit on a serving cell a PUSCH without UL-SCH that overlaps with a PUCCH transmission
   // on a serving cell that includes positive SR information, the UE does not transmit the PUSCH.
-  if (pusch_pdu && pusch_pdu->ulsch_indicator == 0 && pucch->sr_payload == 1) {
+  if (pusch_pdu->ulsch_indicator == 0 && pucch->n_sr > 0 && pucch->sr_payload == 1) {
+    remove_ul_config_item(ulcfg_pdu);
+    release_ul_config(ulcfg_pdu, false);
+    return false;
+  }
+
+  NR_PUSCH_Config_t *pusch_Config = mac->current_UL_BWP->pusch_Config;
+  if ((pucch->n_harq > 0 || pucch->csi_payload.p1_bits > 0) && !(pusch_Config && pusch_Config->uci_OnPUSCH)) {
+    LOG_E(NR_MAC,
+          "%d.%d uci-OnPUSCH not configured, PUCCH (HARQ-ACK %d bits, CSI %d bits) overlapping with PUSCH, transmitting both: "
+          "PUCCH %s symbols [%d,%d), PUSCH symbols [%d,%d)\n",
+          frame_tx,
+          slot_tx,
+          pucch->n_harq,
+          pucch->csi_payload.p1_bits,
+          pucch->pucch_resource ? "dedicated" : "common",
+          pucch_start,
+          pucch_start + pucch_length,
+          pusch_pdu->start_symbol_index,
+          pusch_pdu->start_symbol_index + pusch_pdu->nr_of_symbols);
     release_ul_config(ulcfg_pdu, false);
     return false;
   }
@@ -1944,35 +1945,27 @@ static bool schedule_uci_on_pusch(NR_UE_MAC_INST_t *mac,
   // and does not transmit the PUCCH if the UE does not multiplex aperiodic or semi-persistent CSI reports in the PUSCH
 
   // HARQ is then multiplexed on PUSCH in both scenarios
-  bool mux_done = false;
   if (pucch->n_harq > 0) {
-    NR_PUSCH_Config_t *pusch_Config = mac->current_UL_BWP->pusch_Config;
-    if (pusch_Config && pusch_Config->uci_OnPUSCH) {
-      NR_UCI_OnPUSCH_t *onPusch = pusch_Config->uci_OnPUSCH->choice.setup;
-      pusch_pdu->pusch_uci.harq_ack_bit_length = pucch->n_harq;
-      pusch_pdu->pusch_uci.harq_payload = pucch->ack_payload;
-      pusch_pdu->pusch_uci.beta_offset_harq_ack = configure_harq_beta_offset(onPusch, pucch->n_harq);
-      pusch_pdu->pusch_uci.alpha_scaling = onPusch->scaling;
-      mux_done = true;
-    } else {
-      LOG_E(NR_MAC, "UCI on PUSCH need to be configured to schedule UCI on PUSCH\n");
-    }
+    NR_UCI_OnPUSCH_t *onPusch = pusch_Config->uci_OnPUSCH->choice.setup;
+    pusch_pdu->pusch_uci.harq_ack_bit_length = pucch->n_harq;
+    pusch_pdu->pusch_uci.harq_payload = pucch->ack_payload;
+    pusch_pdu->pusch_uci.beta_offset_harq_ack = configure_harq_beta_offset(onPusch, pucch->n_harq);
+    pusch_pdu->pusch_uci.alpha_scaling = onPusch->scaling;
   }
 
   // CSI, if present on PUCCH, is transmitted only if there is no aperiodic/semi-persistent CSI report already
-  bool csi_present = (pusch_pdu->pusch_uci.csi_payload.p1_bits > 0) || (pusch_pdu->pusch_uci.csi_payload.p2_bits > 0);
+  bool csi_present = pusch_pdu->pusch_uci.csi_payload.p1_bits > 0 || pusch_pdu->pusch_uci.csi_payload.p2_bits > 0;
   if (pucch->csi_payload.p1_bits > 0 && !csi_present) {
     nfapi_nr_ue_csi_payload_t csi_payload = {0};
-    NR_PUSCH_Config_t *pusch_Config = mac->current_UL_BWP->pusch_Config;
     NR_PUCCH_Resource_t *csi_pucch = NULL;
     nr_get_csi_measurements(mac, frame_tx, slot_tx, &csi_payload, &csi_pucch);
     fill_pusch_uci_struct(pusch_Config, &csi_payload, pusch_pdu);
-    mux_done = true;
   }
 
   release_ul_config(ulcfg_pdu, false);
-  // only use PUSCH if any mux is done otherwise send PUCCH
-  return mux_done;
+  // an overlapping PUSCH exists: PUCCH is not transmitted,
+  // UCI is either multiplexed on PUSCH or dropped (SR is never multiplexed)
+  return true;
 }
 
 static void nr_ue_pucch_scheduler(NR_UE_MAC_INST_t *mac, frame_t frame, int slot)
@@ -1999,7 +1992,6 @@ static void nr_ue_pucch_scheduler(NR_UE_MAC_INST_t *mac, frame_t frame, int slot
   // SR
   if (mac->state == UE_CONNECTED && trigger_periodic_scheduling_request(mac, &pucch[0], frame, slot)) {
     num_res++;
-    // TODO check if the PUCCH resource for the SR transmission occasion overlap with a UL-SCH resource
   }
 
   // CSI
@@ -2039,8 +2031,21 @@ static void nr_ue_pucch_scheduler(NR_UE_MAC_INST_t *mac, frame_t frame, int slot
     multiplex_pucch_resource(mac, pucch, num_res);
   }
 
+  // Handle the PUCCH with positive SR first: it can remove an overlapping PUSCH without UL-SCH,
+  // which must happen before multiplexing UCI from other PUCCHs on that PUSCH
+  for (int j = 1; j < num_res; j++) {
+    if (pucch[j].n_sr > 0 && pucch[j].sr_payload == 1) {
+      PUCCH_sched_t tmp = pucch[0];
+      pucch[0] = pucch[j];
+      pucch[j] = tmp;
+      break; // assuming at most one SR per slot
+    }
+  }
+
   for (int j = 0; j < num_res; j++) {
-    if (pucch[j].n_harq + pucch[j].n_sr + pucch[j].csi_payload.p1_bits != 0) {
+    // a negative SR alone is not transmitted
+    bool positive_sr = pucch[j].n_sr > 0 && pucch[j].sr_payload == 1;
+    if (pucch[j].n_harq > 0 || pucch[j].csi_payload.p1_bits > 0 || positive_sr) {
       LOG_D(NR_MAC,
             "%d.%d configure pucch, O_ACK %d, O_SR %d, O_CSI %d\n",
             frame,

@@ -1860,13 +1860,14 @@ int nr_ue_configure_pucch(NR_UE_MAC_INST_t *mac,
           // resource selection handled in function multiplex_pucch_resource
           pucch_pdu->n_bit = pucch->n_harq;
           pucch_pdu->payload = pucch->ack_payload;
-        }
-        else {
+        } else {
           // For a positive SR transmission using PUCCH format 1,
           // the UE transmits the PUCCH as described in 38.211 by setting b(0) = 0
           pucch_pdu->n_bit = pucch->n_sr;
           pucch_pdu->payload = 0;
         }
+        // SR is conveyed by resource selection, count only the bits actually transmitted
+        n_uci = pucch_pdu->n_bit;
         break;
       case NR_PUCCH_Resource__format_PR_format2 :
         pucch_pdu->format_type = 2;
@@ -2040,6 +2041,27 @@ NR_PUCCH_Resource_t *find_pucch_resource_from_list(struct NR_PUCCH_Config__resou
   return pucch_resource;
 }
 
+/** @brief Select the dedicated PUCCH resource for a payload including HARQ-ACK: resource set from the total number of
+ * UCI bits (TS 38.213 9.2.1), resource within the set from the PUCCH resource indicator (TS 38.213 9.2.3) */
+static NR_PUCCH_Resource_t *get_harq_pucch_resource(NR_PUCCH_Config_t *pucch_Config, int o_uci, int res_ind)
+{
+  const int set_id = find_pucch_resource_set(pucch_Config, o_uci);
+  const NR_PUCCH_ResourceSet_t *set = NULL;
+  for (int i = 0; i < pucch_Config->resourceSetToAddModList->list.count; i++) {
+    if (pucch_Config->resourceSetToAddModList->list.array[i]->pucch_ResourceSetId == set_id)
+      set = pucch_Config->resourceSetToAddModList->list.array[i];
+  }
+  AssertFatal(set != NULL, "PUCCH resource set %d not configured (%d UCI bits)\n", set_id, o_uci);
+  AssertFatal(res_ind >= 0 && res_ind < set->resourceList.list.count,
+              "Invalid PUCCH resource indicator %d for resource set %d\n",
+              res_ind,
+              set_id);
+  NR_PUCCH_Resource_t *res =
+      find_pucch_resource_from_list(pucch_Config->resourceToAddModList, *set->resourceList.list.array[res_ind]);
+  AssertFatal(res != NULL, "Couldn't find PUCCH resource for HARQ-ACK in PUCCH resource list\n");
+  return res;
+}
+
 static bool check_mux_acknack_csi(NR_PUCCH_Resource_t *csi_res, NR_PUCCH_Config_t *pucch_Config)
 {
   bool ret;
@@ -2187,6 +2209,13 @@ static void keep(PUCCH_sched_t *res, int i, PUCCH_sched_t *winner)
   res[i] = empty;
 }
 
+/* Reselect the resource carrying HARQ in F2+ after adding other UCI to it */
+static void reselect_harq_resource(PUCCH_sched_t *harq_sch, NR_PUCCH_Config_t *pucch_Config)
+{
+  const int o_uci = harq_sch->n_harq + harq_sch->n_sr + harq_sch->csi_payload.p1_bits + harq_sch->csi_payload.p2_bits;
+  harq_sch->pucch_resource = get_harq_pucch_resource(pucch_Config, o_uci, harq_sch->harq_ack_pucch_res_ind);
+}
+
 /* SR + HARQ merging for F0
  *
  * For F0 (and when F0 holds HARQ and the other index holds SR):
@@ -2201,14 +2230,27 @@ static void merge_sr_harq_into_harq_resource(PUCCH_sched_t *res, int i, PUCCH_sc
 }
 
 /*
+ * HARQ in F1 with SR not signalled: HARQ stays in its own resource.
+ * The SR is kept as negative: it is not transmitted in F1, but if the resource is
+ * then multiplexed with CSI, the SR bit is part of the payload expected by the gNB.
+ */
+static void merge_f1_harq_without_sr(PUCCH_sched_t *res, int i, PUCCH_sched_t *harq_sch, const PUCCH_sched_t *sr_sch)
+{
+  harq_sch->n_sr = sr_sch->n_sr;
+  harq_sch->sr_payload = 0;
+  keep(res, i, harq_sch);
+}
+
+/*
  * Positive-SR rule for F1+F1: HARQ goes into the SR resource.
+ * n_sr and sr_payload are kept: no SR bit is transmitted in F1, but the choice
+ * of the SR resource itself conveys a positive SR.
  */
 static void merge_f1_f1_positive_sr(PUCCH_sched_t *res, int i, PUCCH_sched_t *harq_sch, PUCCH_sched_t *sr_sch)
 {
   sr_sch->n_harq = harq_sch->n_harq;
   sr_sch->ack_payload = harq_sch->ack_payload;
-  sr_sch->n_sr = 0;
-  sr_sch->sr_payload = 0;
+  sr_sch->harq_ack_pucch_res_ind = harq_sch->harq_ack_pucch_res_ind;
   keep(res, i, sr_sch);
 }
 
@@ -2234,19 +2276,10 @@ static void merge_harq_with_csi(PUCCH_sched_t *res,
     /* merge CSI (and any SR from csi_sch) into the HARQ resource */
     absorb_payload(harq_sch, csi_sch);
 
-    if (!is_f2_or_above(harq_sch->pucch_resource)) {
-      /* A PUCCH resource with CSI report means format >= 2. Hence the resource for
-      multiplexed HARQ ACK and CSI report is chosen by HARQ ACK resource indicator
-      from resource set id >= 1. As per 38.213 9.5.2. */
-      int o_uci = harq_sch->n_harq + harq_sch->csi_payload.p1_bits + harq_sch->csi_payload.p2_bits;
-      int res_set_id = find_pucch_resource_set(pucch_Config, o_uci);
-      AssertFatal(res_set_id > 0, "Resource set id can't be 0 when multiplexing CSI and HARQ ACK and/or SR\n");
-      const NR_PUCCH_ResourceSet_t *res_set = pucch_Config->resourceSetToAddModList->list.array[res_set_id];
-      DevAssert(harq_sch->harq_ack_pucch_res_ind >= 0);
-      long res_id = *res_set->resourceList.list.array[harq_sch->harq_ack_pucch_res_ind];
-      harq_sch->pucch_resource = find_pucch_resource_from_list(pucch_Config->resourceToAddModList, res_id);
-    }
-
+    /* As per 38.213 9.2.5.2 the resource is chosen by HARQ ACK resource indicator from the
+     * resource set for the total number of UCI bits (set id >= 1, ie format >= 2, with CSI) */
+    reselect_harq_resource(harq_sch, pucch_Config);
+    AssertFatal(is_f2_or_above(harq_sch->pucch_resource), "HARQ ACK and CSI can only be multiplexed in PUCCH format >= 2\n");
     keep(res, i, harq_sch);
   } else {
     /* drop CSI; HARQ resource survives */
@@ -2258,6 +2291,8 @@ static void merge_harq_with_csi(PUCCH_sched_t *res,
       }
       harq_sch->n_sr = csi_sch->n_sr;
       harq_sch->sr_payload = csi_sch->sr_payload;
+      if (is_f2_or_above(harq_sch->pucch_resource))
+        reselect_harq_resource(harq_sch, pucch_Config);
     }
     keep(res, i, harq_sch);
   }
@@ -2324,8 +2359,8 @@ static void merge_pair(PUCCH_sched_t *res, int i, NR_PUCCH_Config_t *pucch_Confi
       /* F0+F0 or F0+F1(SR) + F0(HARQ): HARQ resource wins, absorb SR */
       merge_sr_harq_into_harq_resource(res, i, harq_sch, sr_sch);
     } else if (f1_harq && !f1_sr) {
-      /* F1(HARQ) + F0(SR): HARQ resource wins, SR just disappears (only HARQ sent) */
-      keep(res, i, harq_sch);
+      /* F1(HARQ) + F0(SR): HARQ resource wins, SR is not signalled (only HARQ sent) */
+      merge_f1_harq_without_sr(res, i, harq_sch, sr_sch);
     } else if (!f1_harq && f1_sr) {
       /* F0(HARQ) + F1(SR) or F1(SR) + F0(HARQ): HARQ resource wins */
       merge_sr_harq_into_harq_resource(res, i, harq_sch, sr_sch);
@@ -2333,7 +2368,7 @@ static void merge_pair(PUCCH_sched_t *res, int i, NR_PUCCH_Config_t *pucch_Confi
       /* F1+F1 */
       if (sr_sch->sr_payload == 0) {
         /* negative SR -> HARQ only in HARQ resource */
-        keep(res, i, harq_sch);
+        merge_f1_harq_without_sr(res, i, harq_sch, sr_sch);
       } else {
         /* positive SR -> HARQ only in SR resource */
         merge_f1_f1_positive_sr(res, i, harq_sch, sr_sch);
@@ -2349,6 +2384,8 @@ static void merge_pair(PUCCH_sched_t *res, int i, NR_PUCCH_Config_t *pucch_Confi
       AssertFatal(res[i + 1].n_sr == 0, "We don't support multiple SR in a slot\n");
       res[i + 1].n_sr = res[i].n_sr;
       res[i + 1].sr_payload = res[i].sr_payload;
+      if (res[i + 1].n_harq > 0)
+        reselect_harq_resource(&res[i + 1], pucch_Config);
       res[i] = empty;
     } else if (res[i].n_harq > 0) {
       merge_harq_with_csi(res, i, &res[i], &res[i + 1], nr, pucch_Config);
@@ -2363,6 +2400,8 @@ static void merge_pair(PUCCH_sched_t *res, int i, NR_PUCCH_Config_t *pucch_Confi
       AssertFatal(res[i].n_sr == 0, "We don't support multiple SR in a slot\n");
       res[i].n_sr = res[i + 1].n_sr;
       res[i].sr_payload = res[i + 1].sr_payload;
+      if (res[i].n_harq > 0)
+        reselect_harq_resource(&res[i], pucch_Config);
       keep(res, i, &res[i]);
     } else if (res[i + 1].n_harq > 0) {
       merge_harq_with_csi(res, i, &res[i + 1], &res[i], cr, pucch_Config);
@@ -2636,17 +2675,7 @@ bool get_downlink_ack(NR_UE_MAC_INST_t *mac, frame_t frame, int slot, PUCCH_sche
     }
     configure_initial_pucch(pucch, res_ind, pucch_ResourceCommon);
   } else {
-    int resource_set_id = find_pucch_resource_set(pucch_Config, O_ACK);
-    int n_list = pucch_Config->resourceSetToAddModList->list.count;
-    AssertFatal(resource_set_id < n_list, "Invalid PUCCH resource set id %d\n", resource_set_id);
-    n_list = pucch_Config->resourceSetToAddModList->list.array[resource_set_id]->resourceList.list.count;
-    AssertFatal(res_ind < n_list, "Invalid PUCCH resource id %d\n", res_ind);
-    long *acknack_resource_id =
-        pucch_Config->resourceSetToAddModList->list.array[resource_set_id]->resourceList.list.array[res_ind];
-    AssertFatal(acknack_resource_id != NULL, "Couldn't find PUCCH Resource ID in ResourceSet\n");
-    NR_PUCCH_Resource_t *acknack_resource = find_pucch_resource_from_list(pucch_Config->resourceToAddModList, *acknack_resource_id);
-    AssertFatal(acknack_resource != NULL, "Couldn't find PUCCH Resource ID for ACK/NACK in PUCCH resource list\n");
-    pucch->pucch_resource = acknack_resource;
+    pucch->pucch_resource = get_harq_pucch_resource(pucch_Config, O_ACK, res_ind);
     LOG_D(MAC, "frame %d slot %d pucch acknack payload %d\n", frame, slot, o_ACK);
   }
   pucch->ack_payload = reverse_bits(o_ACK, number_harq_feedback);
@@ -2655,11 +2684,38 @@ bool get_downlink_ack(NR_UE_MAC_INST_t *mac, frame_t frame, int slot, PUCCH_sche
   return (number_harq_feedback > 0);
 }
 
-/*! \fn int nr_ue_get_SR(NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot, NR_SchedulingRequestId_t sr_id);
+/** @brief Check if the PUCCH resource of an SR occasion overlaps in time with a PUSCH carrying UL-SCH */
+static bool sr_overlaps_ulsch(NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot, NR_PUCCH_Resource_t *sr_pucch)
+{
+  int start, length;
+  get_pucch_start_symbol_length(sr_pucch, &start, &length);
+
+  fapi_nr_ul_config_request_pdu_t *pdu = lockGet_ul_iterator(mac, frame, slot);
+  if (!pdu)
+    return false;
+
+  bool overlap = false;
+  while (pdu->pdu_type != FAPI_NR_END) {
+    if (pdu->pdu_type == FAPI_NR_UL_CONFIG_TYPE_PUSCH && pdu->pusch_config_pdu.ulsch_indicator
+        && pusch_overlaps(&pdu->pusch_config_pdu, start, length)) {
+      overlap = true;
+      break;
+    }
+    pdu++;
+  }
+  release_ul_config(pdu, false);
+  return overlap;
+}
+
+/*! \fn int nr_ue_get_SR(NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot, NR_SchedulingRequestId_t sr_id, NR_PUCCH_Resource_t *sr_pucch);
    \brief This function schedules a positive or negative SR for schedulingRequestID sr_id
-          depending on the presence of any active SR and the prohibit timer.
+          depending on the presence of any active SR, the prohibit timer and the overlap with UL-SCH resources.
           If the max number of retransmissions is reached, it triggers a new RA  */
-static int nr_ue_get_SR(NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot, NR_SchedulingRequestId_t sr_id)
+static int nr_ue_get_SR(NR_UE_MAC_INST_t *mac,
+                        frame_t frame,
+                        slot_t slot,
+                        NR_SchedulingRequestId_t sr_id,
+                        NR_PUCCH_Resource_t *sr_pucch)
 {
   // no UL-SCH resources available for this tti && UE has a valid PUCCH resources for SR configuration for this tti
   NR_UE_SCHEDULING_INFO *si = &mac->scheduling_info;
@@ -2678,8 +2734,12 @@ static int nr_ue_get_SR(NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot, NR_Sc
         sr_id, // todo
         nr_timer_is_active(&sr_info->prohibitTimer));
 
-  // TODO check if the PUCCH resource for the SR transmission occasion does not overlap with a UL-SCH resource
   if (!sr_info->pending || nr_timer_is_active(&sr_info->prohibitTimer))
+    return 0;
+
+  // TS 38.321 5.4.4: SR is not signalled if its PUCCH resource overlaps with a UL-SCH resource
+  // it stays pending, without updating the SR counter and sr-ProhibitTimer
+  if (sr_overlaps_ulsch(mac, frame, slot, sr_pucch))
     return 0;
 
   if (sr_info->counter < sr_info->maxTransmissions) {
@@ -2740,7 +2800,7 @@ bool trigger_periodic_scheduling_request(NR_UE_MAC_INST_t *mac, PUCCH_sched_t *p
       pucch->pucch_resource = sr_pucch;
       pucch->n_sr = 1;
       /* sr_payload = 1 means that this is a positive SR, sr_payload = 0 means that it is a negative SR */
-      int ret = nr_ue_get_SR(mac, frame, slot, sr_Config->schedulingRequestID);
+      int ret = nr_ue_get_SR(mac, frame, slot, sr_Config->schedulingRequestID, sr_pucch);
       if (ret < 0) {
         memset(pucch, 0, sizeof(*pucch));
         return false;
