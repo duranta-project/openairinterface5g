@@ -731,7 +731,7 @@ int do_RRCSetupRequest(uint8_t *buffer, size_t buffer_size, uint8_t *rv, uint64_
     /** set the ue-Identity to ng-5G-S-TMSI-Part1
      * ng-5G-S-TMSI-Part1: the rightmost 39 bits of 5G-S-TMSI
      * BIT STRING (SIZE (39)) - 3GPP TS 38.331 */
-    LOG_D(NR_RRC, "5G-S-TMSI: %lu, set the ue-Identity to ng-5G-S-TMSI-Part1 %lu\n", fiveG_S_TMSI, fiveG_S_TMSI_part1);
+    LOG_I(NR_RRC, "RRCSetupRequest: ng-5G-S-TMSI-Part1 0x%010lx (5G-S-TMSI 0x%012lx)\n", fiveG_S_TMSI_part1, fiveG_S_TMSI);
     rrcSetupRequest->rrcSetupRequest.ue_Identity.present = NR_InitialUE_Identity_PR_ng_5G_S_TMSI_Part1;
     BIT_STRING_t *str = &rrcSetupRequest->rrcSetupRequest.ue_Identity.choice.ng_5G_S_TMSI_Part1;
     str->size = 5;
@@ -854,12 +854,12 @@ int do_RRCSetupComplete(uint8_t *buffer,
       uint16_t fiveG_s_tmsi_part2 = nr_extract_5g_s_tmsi_part2(fiveG_s_tmsi);
       str->buf[0] = (fiveG_s_tmsi_part2 >> (8 - str->bits_unused)) & 0xFF;
       str->buf[1] = (fiveG_s_tmsi_part2 << str->bits_unused) & 0xFF;
-      LOG_D(NR_RRC, "5G-S-TMSI part 2 %d in RRCSetupComplete (5G-S-TMSI %ld)\n", fiveG_s_tmsi_part2, fiveG_s_tmsi);
+      LOG_I(NR_RRC, "RRCSetupComplete: ng-5G-S-TMSI-Part2 0x%03x (5G-S-TMSI 0x%012lx)\n", fiveG_s_tmsi_part2, fiveG_s_tmsi);
     } else {
       ies->ng_5G_S_TMSI_Value = CALLOC(1, sizeof(struct NR_RRCSetupComplete_IEs__ng_5G_S_TMSI_Value));
       ies->ng_5G_S_TMSI_Value->present = NR_RRCSetupComplete_IEs__ng_5G_S_TMSI_Value_PR_ng_5G_S_TMSI;
       FIVEG_S_TMSI_TO_BIT_STRING(fiveG_s_tmsi, &ies->ng_5G_S_TMSI_Value->choice.ng_5G_S_TMSI);
-      LOG_D(NR_RRC, "5G-S-TMSI %lu in RRCSetupComplete\n", fiveG_s_tmsi);
+      LOG_I(NR_RRC, "RRCSetupComplete: full ng-5G-S-TMSI 0x%012lx\n", fiveG_s_tmsi);
     }
   } else {
     LOG_D(NR_RRC, "5G-S-TMSI is not available!\n");

@@ -2542,12 +2542,13 @@ static void nr_rrc_process_rrcsetup(NR_UE_RRC_INST_t *rrc, const NR_RRCSetup_t *
   MessageDef *msg_p = itti_alloc_new_message(TASK_RRC_NRUE, 0, NR_NAS_CONN_ESTABLISH_IND);
   itti_send_msg_to_task(TASK_NAS_NRUE, rrc->ue_id, msg_p);
 
-  // resetting the RA trigger state after receiving MSG4 with RRCSetup
-  rrc->ra_trigger = RA_NOT_RUNNING;
-
   // set the content of RRCSetupComplete message
   // TODO procedues described in 5.3.3.4 seems more complex than what we actualy do
   rrc_ue_generate_RRCSetupComplete(rrc, rrcSetup->rrc_TransactionIdentifier);
+
+  // resetting the RA trigger state after receiving MSG4 with RRCSetup
+  // RRCSetupComplete needs it to select the 5G-S-TMSI format (TS 38.331 5.3.3.4)
+  rrc->ra_trigger = RA_NOT_RUNNING;
 }
 
 static void nr_rrc_process_rrcreject(NR_UE_RRC_INST_t *rrc, const NR_RRCReject_t *rrcReject)

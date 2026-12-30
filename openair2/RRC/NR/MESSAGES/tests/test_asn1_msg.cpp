@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 #include <cstring>
+#include <utility>
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -30,6 +31,9 @@ extern "C" {
 #include "asn_application.h"
 #include "NR_PCCH-Message.h"
 #include "NR_PagingRecord.h"
+#include "NR_UL-CCCH-Message.h"
+#include "NR_UL-DCCH-Message.h"
+#include "common/utils/oai_asn1.h"
 #include "openair3/UTILS/conversions.h"
 RAN_CONTEXT_t RC;
 #ifdef __cplusplus
@@ -115,6 +119,51 @@ TEST(nr_asn1, rrc_reestablishment)
   unsigned char buf[1000];
   const uint8_t nh_ncc = 0;
   EXPECT_GT(do_RRCReestablishment(nh_ncc, buf, 1000, 0), 0);
+}
+
+/* 5G-S-TMSI in RRCSetupRequest (TS 38.331 5.3.3.3) and RRCSetupComplete (5.3.3.4) */
+TEST(nr_asn1, rrc_setup_5g_s_tmsi)
+{
+  // AMF Set ID with bits in both Part1 and Part2
+  const uint64_t s_tmsi = nr_construct_5g_s_tmsi(0x203, 0x2a, 0xc00000c4);
+  uint8_t buf[100];
+  uint8_t rv[6] = {0};
+
+  const int req_len = do_RRCSetupRequest(buf, sizeof(buf), rv, s_tmsi);
+  NR_UL_CCCH_Message_t *req = nullptr;
+  ASSERT_EQ(uper_decode_complete(nullptr, &asn_DEF_NR_UL_CCCH_Message, (void **)&req, buf, req_len).code, RC_OK);
+  const auto &ue_id = req->message.choice.c1->choice.rrcSetupRequest->rrcSetupRequest.ue_Identity;
+  ASSERT_EQ(ue_id.present, NR_InitialUE_Identity_PR_ng_5G_S_TMSI_Part1);
+  const uint64_t part1 = BIT_STRING_to_uint64(&ue_id.choice.ng_5G_S_TMSI_Part1);
+  ASN_STRUCT_FREE(asn_DEF_NR_UL_CCCH_Message, req);
+
+  // Encode and decode RRCSetupComplete, return the format and the 5G-S-TMSI that the gNB gets
+  const auto setup_complete = [&](bool is_setup_request, uint64_t tmsi) {
+    const char nas[] = {0x7e, 0x00};
+    const int len = do_RRCSetupComplete(buf, sizeof(buf), 0, 1, is_setup_request, tmsi, sizeof(nas), nas);
+    NR_UL_DCCH_Message_t *msg = nullptr;
+    EXPECT_EQ(uper_decode_complete(nullptr, &asn_DEF_NR_UL_DCCH_Message, (void **)&msg, buf, len).code, RC_OK);
+    const auto *value =
+        msg->message.choice.c1->choice.rrcSetupComplete->criticalExtensions.choice.rrcSetupComplete->ng_5G_S_TMSI_Value;
+    auto format = NR_RRCSetupComplete_IEs__ng_5G_S_TMSI_Value_PR_NOTHING;
+    uint64_t id = UINT64_MAX;
+    if (value) {
+      format = value->present;
+      id = format == NR_RRCSetupComplete_IEs__ng_5G_S_TMSI_Value_PR_ng_5G_S_TMSI_Part2
+               ? nr_build_full_5g_s_tmsi(part1, BIT_STRING_to_uint16(&value->choice.ng_5G_S_TMSI_Part2))
+               : BIT_STRING_to_uint64(&value->choice.ng_5G_S_TMSI);
+    }
+    ASN_STRUCT_FREE(asn_DEF_NR_UL_DCCH_Message, msg);
+    return std::make_pair(format, id);
+  };
+
+  // RRCSetup answers RRCSetupRequest: Part2
+  EXPECT_EQ(setup_complete(true, s_tmsi),
+            std::make_pair(NR_RRCSetupComplete_IEs__ng_5G_S_TMSI_Value_PR_ng_5G_S_TMSI_Part2, s_tmsi));
+  // RRCSetup answers another request: full 5G-S-TMSI
+  EXPECT_EQ(setup_complete(false, s_tmsi), std::make_pair(NR_RRCSetupComplete_IEs__ng_5G_S_TMSI_Value_PR_ng_5G_S_TMSI, s_tmsi));
+  // No 5G-S-TMSI from upper layers: IE absent
+  EXPECT_EQ(setup_complete(true, UINT64_MAX), std::make_pair(NR_RRCSetupComplete_IEs__ng_5G_S_TMSI_Value_PR_NOTHING, UINT64_MAX));
 }
 
 static void encode_decode_paging(nr_paging_params_t params, nr_paging_params_t *decoded_params)
