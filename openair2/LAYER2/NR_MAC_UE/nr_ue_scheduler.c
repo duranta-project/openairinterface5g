@@ -376,6 +376,8 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
   pusch_config_pdu->Tpmi = 0;
   pusch_config_pdu->rnti = rnti;
   pusch_config_pdu->dmrs_ports = 1;
+  // clear any UCI left from a previous PUSCH
+  pusch_config_pdu->pusch_uci = (nfapi_nr_ue_pusch_uci_t){0};
   pusch_dmrs_AdditionalPosition_t add_pos = pusch_dmrs_pos2;
   int dmrslength = 1;
   NR_PUSCH_Config_t *pusch_Config = current_UL_BWP->pusch_Config;
@@ -561,12 +563,7 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
     if (dci->csi_request.nbits > 0 && dci->csi_request.val > 0) {
       AssertFatal(csi_report, "CSI report needs to be present in case of CSI request\n");
       fill_pusch_uci_struct(pusch_Config, csi_report, pusch_config_pdu);
-    } else {
-      pusch_config_pdu->pusch_uci.csi_payload.p1_bits = 0;
-      pusch_config_pdu->pusch_uci.csi_payload.p2_bits = 0;
     }
-
-    pusch_config_pdu->pusch_uci.harq_ack_bit_length = 0;
 
     pusch_config_pdu->bwp_start = current_UL_BWP->BWPStart;
     if (dci_format == NR_UL_DCI_FORMAT_0_0 && ss_type == NR_SearchSpace__searchSpaceType_PR_common) {
