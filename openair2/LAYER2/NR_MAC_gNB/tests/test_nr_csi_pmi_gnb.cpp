@@ -12,6 +12,8 @@ extern "C" int test_csi_pmi_gnb(int n1, int n2, int rank);
 extern "C" int test_csi_bitlen_ri_restriction(int n1, int n2);
 // returns the number of (ri_restriction, rank) pairs for which nr_ri_from_index() does not invert nr_ri_index()
 extern "C" int test_ri_index_round_trip(void);
+// returns the number of mismatches in the layer count and PM index of a DL HARQ retransmission
+extern "C" int test_dl_retx_precoder(int harq_rank, int csi_rank, bool expect_latest);
 
 // parameters: N1, N2, rank
 using csi_pmi_gnb_param_t = std::tuple<int, int, int>;
@@ -58,4 +60,19 @@ TEST(CsiPmiGnbRiRestriction, Rank2Only)
 TEST(CsiPmiGnbRiRestriction, RiIndexRoundTrip)
 {
   EXPECT_EQ(test_ri_index_round_trip(), 0);
+}
+
+TEST(CsiPmiGnbDlRetx, ReusesOriginalWhenRankDrops)
+{
+  EXPECT_EQ(test_dl_retx_precoder(4, 1, false), 0);
+}
+
+TEST(CsiPmiGnbDlRetx, ReusesOriginalWhenRankIncreases)
+{
+  EXPECT_EQ(test_dl_retx_precoder(1, 4, false), 0);
+}
+
+TEST(CsiPmiGnbDlRetx, UsesLatestWhenRankMatches)
+{
+  EXPECT_EQ(test_dl_retx_precoder(4, 4, true), 0);
 }

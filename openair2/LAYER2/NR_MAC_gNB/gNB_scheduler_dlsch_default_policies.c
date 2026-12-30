@@ -26,18 +26,17 @@
 #include "executables/softmodem-common.h"
 #include "../../../nfapi/oai_integration/vendor_ext.h"
 
-// Default RI/PMI selector: reads rank and PMI from CSI feedback for new-tx,
-// or from HARQ process state for retx.
+// Default RI/PMI selector: use CSI feedback for new-tx. A retx keeps the
+// HARQ layer count, so only a PMI reported for that rank applies.
 void nr_dl_ri_pmi_select_default(const nr_cell_sched_t *cell, nr_dl_candidate_t *candidates, int n_candidates)
 {
+  (void)cell;
   FOR_EACH_CANDIDATE(cand, candidates, n_candidates)
   {
-    NR_UE_sched_ctrl_t *sched_ctrl = &cand->UE->UE_sched_ctrl;
-    NR_UE_DL_BWP_t *dl_bwp = &cand->UE->current_DL_BWP;
     if (cand->is_retx) {
-      cand->sched_pdsch.nrOfLayers = sched_ctrl->harq_processes[cand->retx_harq_pid].sched_pdsch.nrOfLayers;
-      cand->sched_pdsch.pm_index =
-          get_pm_index(cell, cand->UE, dl_bwp->dci_format, cand->sched_pdsch.nrOfLayers, cell->radio_config.pdsch_AntennaPorts.XP);
+      const NR_sched_pdsch_t *orig = &cand->UE->UE_sched_ctrl.harq_processes[cand->retx_harq_pid].sched_pdsch;
+      cand->sched_pdsch.nrOfLayers = orig->nrOfLayers;
+      cand->sched_pdsch.pm_index = cand->csi_ri + 1 == orig->nrOfLayers ? cand->csi_pm_index : orig->pm_index;
     } else {
       cand->sched_pdsch.nrOfLayers = cand->csi_ri + 1;
       cand->sched_pdsch.pm_index = cand->csi_pm_index;

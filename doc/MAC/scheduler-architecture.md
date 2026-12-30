@@ -249,8 +249,10 @@ The `COMMIT_ALLOC` / `COMMIT_UL_ALLOC` macros are defined in
 
 ### `nr_dl_ri_pmi_select_default`, `nr_ul_ri_tpmi_select_default`
 
-DL reads rank and PMI from the UE's CSI report (`csi_ri`, `csi_pm_index` on
-`sched_ctrl`). Retransmissions reuse rank/PMI from the original HARQ process.
+For a new DL transmission, the scheduler uses the candidate's CSI rank and
+precoding matrix index (`csi_ri + 1` and `csi_pm_index`). A retransmission keeps
+the original HARQ layer count. It uses the latest index if the reported rank
+matches that layer count and the original index otherwise.
 UL reads rank and TPMI from SRS feedback (`srs_feedback` on `sched_ctrl`).
 Both write `cand->sched_p{d,u}sch.nrOfLayers` and the respective precoder index.
 
