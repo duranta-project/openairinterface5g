@@ -2041,6 +2041,27 @@ NR_PUCCH_Resource_t *find_pucch_resource_from_list(struct NR_PUCCH_Config__resou
   return pucch_resource;
 }
 
+/** @brief Select the dedicated PUCCH resource for a payload including HARQ-ACK: resource set from the total number of
+ * UCI bits (TS 38.213 9.2.1), resource within the set from the PUCCH resource indicator (TS 38.213 9.2.3) */
+static NR_PUCCH_Resource_t *get_harq_pucch_resource(NR_PUCCH_Config_t *pucch_Config, int o_uci, int res_ind)
+{
+  const int set_id = find_pucch_resource_set(pucch_Config, o_uci);
+  const NR_PUCCH_ResourceSet_t *set = NULL;
+  for (int i = 0; i < pucch_Config->resourceSetToAddModList->list.count; i++) {
+    if (pucch_Config->resourceSetToAddModList->list.array[i]->pucch_ResourceSetId == set_id)
+      set = pucch_Config->resourceSetToAddModList->list.array[i];
+  }
+  AssertFatal(set != NULL, "PUCCH resource set %d not configured (%d UCI bits)\n", set_id, o_uci);
+  AssertFatal(res_ind >= 0 && res_ind < set->resourceList.list.count,
+              "Invalid PUCCH resource indicator %d for resource set %d\n",
+              res_ind,
+              set_id);
+  NR_PUCCH_Resource_t *res =
+      find_pucch_resource_from_list(pucch_Config->resourceToAddModList, *set->resourceList.list.array[res_ind]);
+  AssertFatal(res != NULL, "Couldn't find PUCCH resource for HARQ-ACK in PUCCH resource list\n");
+  return res;
+}
+
 static bool check_mux_acknack_csi(NR_PUCCH_Resource_t *csi_res, NR_PUCCH_Config_t *pucch_Config)
 {
   bool ret;
@@ -2188,6 +2209,13 @@ static void keep(PUCCH_sched_t *res, int i, PUCCH_sched_t *winner)
   res[i] = empty;
 }
 
+/* Reselect the resource carrying HARQ in F2+ after adding other UCI to it */
+static void reselect_harq_resource(PUCCH_sched_t *harq_sch, NR_PUCCH_Config_t *pucch_Config)
+{
+  const int o_uci = harq_sch->n_harq + harq_sch->n_sr + harq_sch->csi_payload.p1_bits + harq_sch->csi_payload.p2_bits;
+  harq_sch->pucch_resource = get_harq_pucch_resource(pucch_Config, o_uci, harq_sch->harq_ack_pucch_res_ind);
+}
+
 /* SR + HARQ merging for F0
  *
  * For F0 (and when F0 holds HARQ and the other index holds SR):
@@ -2248,19 +2276,10 @@ static void merge_harq_with_csi(PUCCH_sched_t *res,
     /* merge CSI (and any SR from csi_sch) into the HARQ resource */
     absorb_payload(harq_sch, csi_sch);
 
-    if (!is_f2_or_above(harq_sch->pucch_resource)) {
-      /* A PUCCH resource with CSI report means format >= 2. Hence the resource for
-      multiplexed HARQ ACK and CSI report is chosen by HARQ ACK resource indicator
-      from resource set id >= 1. As per 38.213 9.5.2. */
-      int o_uci = harq_sch->n_harq + harq_sch->csi_payload.p1_bits + harq_sch->csi_payload.p2_bits;
-      int res_set_id = find_pucch_resource_set(pucch_Config, o_uci);
-      AssertFatal(res_set_id > 0, "Resource set id can't be 0 when multiplexing CSI and HARQ ACK and/or SR\n");
-      const NR_PUCCH_ResourceSet_t *res_set = pucch_Config->resourceSetToAddModList->list.array[res_set_id];
-      DevAssert(harq_sch->harq_ack_pucch_res_ind >= 0);
-      long res_id = *res_set->resourceList.list.array[harq_sch->harq_ack_pucch_res_ind];
-      harq_sch->pucch_resource = find_pucch_resource_from_list(pucch_Config->resourceToAddModList, res_id);
-    }
-
+    /* As per 38.213 9.2.5.2 the resource is chosen by HARQ ACK resource indicator from the
+     * resource set for the total number of UCI bits (set id >= 1, ie format >= 2, with CSI) */
+    reselect_harq_resource(harq_sch, pucch_Config);
+    AssertFatal(is_f2_or_above(harq_sch->pucch_resource), "HARQ ACK and CSI can only be multiplexed in PUCCH format >= 2\n");
     keep(res, i, harq_sch);
   } else {
     /* drop CSI; HARQ resource survives */
@@ -2272,6 +2291,8 @@ static void merge_harq_with_csi(PUCCH_sched_t *res,
       }
       harq_sch->n_sr = csi_sch->n_sr;
       harq_sch->sr_payload = csi_sch->sr_payload;
+      if (is_f2_or_above(harq_sch->pucch_resource))
+        reselect_harq_resource(harq_sch, pucch_Config);
     }
     keep(res, i, harq_sch);
   }
@@ -2363,6 +2384,8 @@ static void merge_pair(PUCCH_sched_t *res, int i, NR_PUCCH_Config_t *pucch_Confi
       AssertFatal(res[i + 1].n_sr == 0, "We don't support multiple SR in a slot\n");
       res[i + 1].n_sr = res[i].n_sr;
       res[i + 1].sr_payload = res[i].sr_payload;
+      if (res[i + 1].n_harq > 0)
+        reselect_harq_resource(&res[i + 1], pucch_Config);
       res[i] = empty;
     } else if (res[i].n_harq > 0) {
       merge_harq_with_csi(res, i, &res[i], &res[i + 1], nr, pucch_Config);
@@ -2377,6 +2400,8 @@ static void merge_pair(PUCCH_sched_t *res, int i, NR_PUCCH_Config_t *pucch_Confi
       AssertFatal(res[i].n_sr == 0, "We don't support multiple SR in a slot\n");
       res[i].n_sr = res[i + 1].n_sr;
       res[i].sr_payload = res[i + 1].sr_payload;
+      if (res[i].n_harq > 0)
+        reselect_harq_resource(&res[i], pucch_Config);
       keep(res, i, &res[i]);
     } else if (res[i + 1].n_harq > 0) {
       merge_harq_with_csi(res, i, &res[i + 1], &res[i], cr, pucch_Config);
@@ -2650,17 +2675,7 @@ bool get_downlink_ack(NR_UE_MAC_INST_t *mac, frame_t frame, int slot, PUCCH_sche
     }
     configure_initial_pucch(pucch, res_ind, pucch_ResourceCommon);
   } else {
-    int resource_set_id = find_pucch_resource_set(pucch_Config, O_ACK);
-    int n_list = pucch_Config->resourceSetToAddModList->list.count;
-    AssertFatal(resource_set_id < n_list, "Invalid PUCCH resource set id %d\n", resource_set_id);
-    n_list = pucch_Config->resourceSetToAddModList->list.array[resource_set_id]->resourceList.list.count;
-    AssertFatal(res_ind < n_list, "Invalid PUCCH resource id %d\n", res_ind);
-    long *acknack_resource_id =
-        pucch_Config->resourceSetToAddModList->list.array[resource_set_id]->resourceList.list.array[res_ind];
-    AssertFatal(acknack_resource_id != NULL, "Couldn't find PUCCH Resource ID in ResourceSet\n");
-    NR_PUCCH_Resource_t *acknack_resource = find_pucch_resource_from_list(pucch_Config->resourceToAddModList, *acknack_resource_id);
-    AssertFatal(acknack_resource != NULL, "Couldn't find PUCCH Resource ID for ACK/NACK in PUCCH resource list\n");
-    pucch->pucch_resource = acknack_resource;
+    pucch->pucch_resource = get_harq_pucch_resource(pucch_Config, O_ACK, res_ind);
     LOG_D(MAC, "frame %d slot %d pucch acknack payload %d\n", frame, slot, o_ACK);
   }
   pucch->ack_payload = reverse_bits(o_ACK, number_harq_feedback);
