@@ -248,6 +248,15 @@ Msg3. The offset shifts the start of monitoring without extending the configured
 windows. `cellSpecificKoffset_r17` controls uplink scheduling separately.
 This setting does not shift the radio frame timing or apply to two-step access.
 
+### Service link polarization
+
+In an NTN cell's `servingCellConfigCommon`, set `ntn-PolarizationDL-r17` for the downlink.
+The values are `0` (RHCP), `1` (LHCP) and `2` (linear).
+
+The gNB signals the configured fields in SIB19 and in the handover target cell
+configuration. The nrUE logs the effective polarization. This does not control
+the antenna hardware.
+
 ### Timing Advance Reports
 
 Set `ta-Report-r17 = 1;` in an NTN cell's `servingCellConfigCommon` to request

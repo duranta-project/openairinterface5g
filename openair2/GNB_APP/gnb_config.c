@@ -1083,6 +1083,12 @@ static NR_ServingCellConfigCommon_t *get_scc_config(int idx)
         CONFIG_PRINTF_ERROR("%s.%s requires NTN configuration\n", aprefix, kmac->optname);
       asn1cCallocOne(scc->ext2->ntn_Config_r17->kmac_r17, get_value_in_range(kmac, aprefix, 1, 512));
     }
+    const paramdef_t *pol_dl = get_set_param(SCCsParams, sizeofArray(SCCsParams), GNB_CONFIG_STRING_NTN_POLARIZATION_DL);
+    if (pol_dl) {
+      if (!scc->ext2 || !scc->ext2->ntn_Config_r17)
+        CONFIG_PRINTF_ERROR("%s.%s requires NTN configuration\n", aprefix, pol_dl->optname);
+      asn1cCallocOne(scc->ext2->ntn_Config_r17->ntn_PolarizationDL_r17, get_value_in_range(pol_dl, aprefix, 0, 2));
+    }
     const paramdef_t *report = get_set_param(SCCsParams, sizeofArray(SCCsParams), GNB_CONFIG_STRING_TA_REPORT);
     if (report) {
       get_value_in_range(report, aprefix, 1, 1);

@@ -466,6 +466,12 @@ static void prepare_ue_sat_ta_from_orbital(const NR_Orbital_r17_t *sat_pos, fapi
   ntn_ta->vel_sat_90 = vel_sat_90;
 }
 
+static const char *ntn_polarization_name(const long *polarization)
+{
+  static const char *const names[] = {"RHCP", "LHCP", "linear"};
+  return polarization && (unsigned long)*polarization < sizeofArray(names) ? names[*polarization] : "not provided";
+}
+
 // populate ntn_ta structure from mac
 static void configure_ntn_ta(fapi_nr_ntn_config_t *ntn_ta,
                              const NR_NTN_Config_r17_t *ntn_Config_r17,
@@ -507,16 +513,18 @@ static void configure_ntn_ta(fapi_nr_ntn_config_t *ntn_ta,
       ntn_ta->N_common_ta_drift_variant = *ntn_Config_r17->ta_Info_r17->ta_CommonDriftVariant_r17 * 0.2e-4;
   }
 
+  const long *pol_dl = ntn_Config_r17->ntn_PolarizationDL_r17;
   LOG_I(NR_MAC,
         "NTN Config Rxd. Epoch HFN: %d, Epoch SFN: %d, Epoch Subframe: %d, k_offset: %ldms, "
-        "N_Common_Ta: %fms, drift: %fµs/s, variant: %fµs/s²\n",
+        "N_Common_Ta: %fms, drift: %fµs/s, variant: %fµs/s², polarization DL: %s\n",
         ntn_ta->epoch_hfn,
         ntn_ta->epoch_sfn,
         ntn_ta->epoch_subframe,
         ntn_ta->cell_specific_k_offset,
         ntn_ta->N_common_ta_adj,
         ntn_ta->N_common_ta_drift,
-        ntn_ta->N_common_ta_drift_variant);
+        ntn_ta->N_common_ta_drift_variant,
+        ntn_polarization_name(pol_dl));
 
   // handle ephemerisInfo_r17
   const NR_EphemerisInfo_r17_t *ephemeris_info = ntn_Config_r17->ephemerisInfo_r17;
