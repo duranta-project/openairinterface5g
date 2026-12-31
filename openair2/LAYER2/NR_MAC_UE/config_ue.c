@@ -2624,6 +2624,7 @@ static void configure_ta_reporting(NR_UE_MAC_INST_t *mac, const struct NR_SetupR
   nr_ue_ta_reporting_t *tar = &mac->ta_reporting;
   tar->offset_threshold = 0;
   const bool setup = tar_config->present == NR_SetupRelease_TAR_Config_r17_PR_setup;
+  tar->sr_enabled = setup && tar_config->choice.setup->timingAdvanceSR_r17;
   const long *threshold = setup ? tar_config->choice.setup->offsetThresholdTA_r17 : NULL;
   if (!threshold || *threshold > NR_TAR_Config_r17__offsetThresholdTA_r17_ms15)
     return;
@@ -3081,13 +3082,13 @@ void release_PUCCH_SRS(NR_UE_MAC_INST_t *mac)
   for (int bwp = 0; bwp < mac->ul_BWPs.count; bwp++) {
     // release SchedulingRequestResourceConfig instances configured in PUCCH-Config
     NR_PUCCH_Config_t *pucch_Config = mac->ul_BWPs.array[bwp]->pucch_Config;
-    if (pucch_Config)
+    if (pucch_Config && pucch_Config->schedulingRequestResourceToAddModList)
       for (int j = pucch_Config->schedulingRequestResourceToAddModList->list.count; j > 0 ; j--)
         asn_sequence_del(&pucch_Config->schedulingRequestResourceToAddModList->list, j - 1, 1);
     // release SRS-Resource instances configured in SRS-Config
     // TODO not clear if only SRS-Resources or also the ResourceSet should be released
     NR_SRS_Config_t *srs_Config = mac->ul_BWPs.array[bwp]->srs_Config;
-    if (srs_Config)
+    if (srs_Config && srs_Config->srs_ResourceToAddModList)
       for (int j = srs_Config->srs_ResourceToAddModList->list.count; j > 0 ; j--)
         asn_sequence_del(&srs_Config->srs_ResourceToAddModList->list, j - 1, 1);
   }

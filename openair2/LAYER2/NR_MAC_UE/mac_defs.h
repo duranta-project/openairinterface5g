@@ -212,6 +212,8 @@ typedef struct {
   bool active_SR_ID;
   /// SR pending as defined in 38.321
   bool pending;
+  /// SR pending for a Timing Advance Report. It shares the counter, the timer and the PUCCH resource with the one of a BSR above
+  bool pending_ta_report;
   /// SR_COUNTER as defined in 38.321
   uint32_t counter;
   /// sr ProhibitTimer
@@ -810,6 +812,7 @@ typedef struct {
   int64_t last_ta;
   bool has_last_ta;
   bool reported_to_cell; // a change of serving cell can require a first report even at unchanged TA
+  bool sr_enabled;
 } nr_ue_ta_reporting_t;
 
 typedef struct NR_UE_MAC_INST_s {

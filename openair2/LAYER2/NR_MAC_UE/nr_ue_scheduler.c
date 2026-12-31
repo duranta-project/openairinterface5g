@@ -393,6 +393,11 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
   pusch_config_pdu->Tpmi = 0;
   pusch_config_pdu->rnti = rnti;
   pusch_config_pdu->dmrs_ports = 1;
+  // RAR and MsgA grants carry UL-SCH even if the previous use of this slot carried only CSI.
+  pusch_config_pdu->ulsch_indicator = dci ? dci->ulsch_indicator : 1;
+  pusch_config_pdu->pusch_uci.csi_payload.p1_bits = 0;
+  pusch_config_pdu->pusch_uci.csi_payload.p2_bits = 0;
+  pusch_config_pdu->pusch_uci.harq_ack_bit_length = 0;
   pusch_dmrs_AdditionalPosition_t add_pos = pusch_dmrs_pos2;
   int dmrslength = 1;
   NR_PUSCH_Config_t *pusch_Config = current_UL_BWP->pusch_Config;
@@ -573,16 +578,10 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
 
   } else if (dci) {
     pusch_config_pdu->subcarrier_spacing = scs;
-    pusch_config_pdu->ulsch_indicator = dci->ulsch_indicator;
     if (dci->csi_request.nbits > 0 && dci->csi_request.val > 0) {
       AssertFatal(csi_report, "CSI report needs to be present in case of CSI request\n");
       fill_pusch_uci_struct(pusch_Config, csi_report, pusch_config_pdu);
-    } else {
-      pusch_config_pdu->pusch_uci.csi_payload.p1_bits = 0;
-      pusch_config_pdu->pusch_uci.csi_payload.p2_bits = 0;
     }
-
-    pusch_config_pdu->pusch_uci.harq_ack_bit_length = 0;
 
     pusch_config_pdu->bwp_start = current_UL_BWP->BWPStart;
     if (dci_format == NR_UL_DCI_FORMAT_0_0 && ss_type == NR_SearchSpace__searchSpaceType_PR_common) {
@@ -1514,6 +1513,21 @@ static bool has_ulsch(const nfapi_nr_ue_pusch_pdu_t *pusch)
   return pusch->ulsch_indicator || !pusch->pusch_uci.csi_payload.p1_bits;
 }
 
+bool nr_ue_ulsch_overlaps(const NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot, int start, int length)
+{
+  const fapi_nr_ul_config_request_t *ul = &mac->ul_config_request[slot];
+  if (ul->frame != frame || ul->slot != slot)
+    return false;
+  for (int i = 0; i < ul->number_pdus; i++) {
+    const fapi_nr_ul_config_request_pdu_t *pdu = &ul->ul_config_list[i];
+    const nfapi_nr_ue_pusch_pdu_t *pusch = &pdu->pusch_config_pdu;
+    if (pdu->pdu_type == FAPI_NR_UL_CONFIG_TYPE_PUSCH && has_ulsch(pusch)
+        && start < pusch->start_symbol_index + pusch->nr_of_symbols && start + length > pusch->start_symbol_index)
+      return true;
+  }
+  return false;
+}
+
 static bool check_pucchres_for_pending_SR(NR_PUCCH_Config_t *pucch_Config, int target_sr_id)
 {
   if (!pucch_Config || !pucch_Config->schedulingRequestResourceToAddModList)
@@ -1546,6 +1560,64 @@ void schedule_RA_after_SR_failure(NR_UE_MAC_INST_t *mac)
   // TODO we don't have semi-persistent CSI reporting
 }
 
+// A BSR and a timing report can share an SR resource and counter. Cancel only the cause that was served.
+static void cancel_sr(nr_sr_info_t *sr, bool *cause)
+{
+  *cause = false;
+  nr_timer_stop(&sr->prohibitTimer);
+  if (!sr->pending && !sr->pending_ta_report)
+    sr->counter = 0;
+}
+
+// TS 38.321 clause 5.4.8 counts a received grant even if its PUSCH is in a later slot.
+static bool has_grant_for_ta_report(const NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot)
+{
+  // Both UL scheduling and grant reception run under mac->if_mutex. Ignore stale slots, including across SFN wrap.
+  for (int s = 0; s < mac->frame_structure.numb_slots_frame; s++) {
+    const fapi_nr_ul_config_request_t *ul = &mac->ul_config_request[s];
+    if (!ul->number_pdus || ul->slot != s)
+      continue;
+    const int frames = (ul->frame - frame + MAX_FRAME_NUMBER) % MAX_FRAME_NUMBER;
+    if (frames >= MAX_FRAME_NUMBER / 2 || (frames == 0 && s <= slot))
+      continue;
+    for (int i = 0; i < ul->number_pdus; i++) {
+      const fapi_nr_ul_config_request_pdu_t *pdu = &ul->ul_config_list[i];
+      const nfapi_nr_ue_pusch_pdu_t *pusch = &pdu->pusch_config_pdu;
+      if (pdu->pdu_type == FAPI_NR_UL_CONFIG_TYPE_PUSCH && pusch->pusch_data.new_data_indicator && has_ulsch(pusch)
+          && nr_ue_ta_report_fits(mac, pusch->pusch_data.tb_size))
+        return true;
+    }
+  }
+  return false;
+}
+
+static void nr_update_sr_for_ta_report(NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot)
+{
+  // A buffer status report may already have started random access in this slot.
+  if (!mac->ta_reporting.sr_enabled || mac->state != UE_CONNECTED || !mac->ta_reporting.triggered
+      || mac->ta_reporting.empty_tx_slot)
+    return;
+  // Use the first active SR configuration with a PUCCH resource.
+  NR_PUCCH_Config_t *pucch_Config = mac->current_UL_BWP ? mac->current_UL_BWP->pucch_Config : NULL;
+  nr_sr_info_t *sr = NULL;
+  for (int id = 0; id < NR_MAX_SR_ID && !sr; id++)
+    if (mac->scheduling_info.sr_info[id].active_SR_ID && check_pucchres_for_pending_SR(pucch_Config, id))
+      sr = &mac->scheduling_info.sr_info[id];
+  if (sr ? sr->pending_ta_report : mac->ra.ra_pucch != NULL)
+    return;
+  if (has_grant_for_ta_report(mac, frame, slot))
+    return;
+  if (sr) {
+    LOG_D(NR_MAC, "Triggering SR for a Timing Advance Report\n");
+    sr->pending_ta_report = true;
+    if (!sr->pending)
+      sr->counter = 0;
+  } else {
+    // no valid PUCCH resource: random access, as in nr_update_sr()
+    schedule_RA_after_SR_failure(mac);
+  }
+}
+
 static void nr_update_sr(NR_UE_MAC_INST_t *mac, bool BSRsent)
 {
   NR_UE_SCHEDULING_INFO *sched_info = &mac->scheduling_info;
@@ -1572,11 +1644,9 @@ static void nr_update_sr(NR_UE_MAC_INST_t *mac, bool BSRsent)
     sched_info->BSR_reporting_active &= ~NR_BSR_TRIGGER_REGULAR;
     for (int i = 0; i < NR_MAX_SR_ID; i++) {
       nr_sr_info_t *sr = &sched_info->sr_info[i];
-      if (sr->active_SR_ID) {
+      if (sr->active_SR_ID && sr->pending) {
         LOG_D(NR_MAC, "No pending data available -> Canceling pending SRs\n");
-        sr->pending = false;
-        sr->counter = 0;
-        nr_timer_stop(&sr->prohibitTimer);
+        cancel_sr(sr, &sr->pending);
       }
     }
     return;
@@ -1612,7 +1682,8 @@ static void nr_update_sr(NR_UE_MAC_INST_t *mac, bool BSRsent)
         LOG_D(NR_MAC, "Triggering SR for ID %d\n", lc_info->sr_id);
         mac->sr_fallback_ra_triggered = false;
         sr->pending = true;
-        sr->counter = 0;
+        if (!sr->pending_ta_report)
+          sr->counter = 0;
       } else if (!mac->sr_fallback_ra_triggered && !mac->ra.ra_pucch) {
         // initiate a Random Access procedure on the SpCell and cancel the pending SR
         // if the MAC entity has no valid PUCCH resource configured for the pending SR
@@ -2189,6 +2260,11 @@ uint8_t *nr_ue_fill_ta_report(NR_UE_MAC_INST_t *mac, uint8_t *pdu)
   tar->triggered = false;
   tar->last_ta = tar->ta;
   tar->has_last_ta = tar->reported_to_cell = true;
+  for (int id = 0; id < NR_MAX_SR_ID; id++) {
+    nr_sr_info_t *sr = &mac->scheduling_info.sr_info[id];
+    if (sr->pending_ta_report)
+      cancel_sr(sr, &sr->pending_ta_report);
+  }
   LOG_I(NR_MAC, "[UE %d] Timing Advance Report: %d ms\n", mac->ue_id, ta);
   return pdu + sizeof(NR_MAC_CE_TA_REPORT);
 }
@@ -2391,9 +2467,7 @@ static void nr_ue_get_sdu_mac_ce_post(NR_UE_MAC_INST_t *mac,
       if (lc_info->sr_id >= 0 && lc_info->sr_id < NR_MAX_SR_ID) {
         LOG_D(NR_MAC, "[UE %d][SR] Gave SDU to PHY, clearing scheduling request with ID %d\n", mac->ue_id, lc_info->sr_id);
         nr_sr_info_t *sr = &sched_info->sr_info[lc_info->sr_id];
-        sr->pending = false;
-        sr->counter = 0;
-        nr_timer_stop(&sr->prohibitTimer);
+        cancel_sr(sr, &sr->pending);
       }
     }
   }
@@ -2918,8 +2992,10 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
     mac->if_module->scheduled_response(&scheduled_response);
   }
 
-  if(mac->state == UE_CONNECTED)
+  if (mac->state == UE_CONNECTED) {
     nr_update_sr(mac, BSRsent);
+    nr_update_sr_for_ta_report(mac, frame_tx, slot_tx);
+  }
   // Triggered BSRs stay pending until a BSR is included in a transmitted MAC PDU (TS 38.321 5.4.5)
   if (BSRsent) {
     mac->scheduling_info.BSR_reporting_active = NR_BSR_TRIGGER_NONE;

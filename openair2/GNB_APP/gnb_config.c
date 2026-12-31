@@ -1330,18 +1330,27 @@ static void get_tar_config(int idx, const NR_ServingCellConfigCommon_t *scc, nr_
   paramdef_t params[] = {{.optname = GNB_CONFIG_STRING_OFFSETTHRESHOLDTA,
                           .helpstr = "TA report threshold in ms (0.5, 1, 2, ..., 15)",
                           .paramflags = PARAMFLAG_OMITDEFAULT,
-                          .type = TYPE_DOUBLE}};
+                          .type = TYPE_DOUBLE},
+                         {.optname = GNB_CONFIG_STRING_TIMINGADVANCESR,
+                          .helpstr = "1 = enable scheduling requests for TA reports",
+                          .paramflags = PARAMFLAG_OMITDEFAULT,
+                          .type = TYPE_INT64}};
   config_get(config_get_if(), params, sizeofArray(params), path);
   const paramdef_t *threshold = get_set_param(params, sizeofArray(params), GNB_CONFIG_STRING_OFFSETTHRESHOLDTA);
-  if (!threshold)
+  const paramdef_t *sr = get_set_param(params, sizeofArray(params), GNB_CONFIG_STRING_TIMINGADVANCESR);
+  if (!threshold && !sr)
     return;
   if (!scc->ext2 || !scc->ext2->ntn_Config_r17)
-    CONFIG_PRINTF_ERROR("%s.%s requires NTN configuration\n", path, threshold->optname);
+    CONFIG_PRINTF_ERROR("%s requires NTN configuration\n", path);
 
-  const double ms = *threshold->dblptr;
-  if (!(ms == 0.5 || (ms >= 1 && ms <= 15 && ms == (int)ms)))
-    CONFIG_PRINTF_ERROR("%s.%s %g is not 0.5 or an integer from 1 to 15 ms\n", path, threshold->optname, ms);
-  config->ta_report_threshold_half_ms = (uint8_t)(2 * ms);
+  if (threshold) {
+    const double ms = *threshold->dblptr;
+    if (!(ms == 0.5 || (ms >= 1 && ms <= 15 && ms == (int)ms)))
+      CONFIG_PRINTF_ERROR("%s.%s %g is not 0.5 or an integer from 1 to 15 ms\n", path, threshold->optname, ms);
+    config->ta_report_threshold_half_ms = (uint8_t)(2 * ms);
+  }
+  if (sr)
+    config->ta_report_sr = get_value_in_range(sr, path, 1, 1) == 1;
 }
 
 static seq_arr_t *fill_du_sibs(paramdef_t *GNBparamarray)

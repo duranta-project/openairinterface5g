@@ -273,6 +273,7 @@ typedef struct nr_mac_config_s {
   nr_redcap_config_t *redcap;
   /// Threshold for connected TA reports in units of 0.5 ms, or 0 if absent.
   uint8_t ta_report_threshold_half_ms;
+  bool ta_report_sr;
   nr_ptrs_config_t *ptrs;
   nr_config_report_type_t report_type;
   NR_beam_config_t beam_config;

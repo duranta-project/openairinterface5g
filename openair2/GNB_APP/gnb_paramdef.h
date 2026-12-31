@@ -702,6 +702,7 @@ typedef enum {
 
 #define GNB_CONFIG_STRING_TAR_CONFIG "tar-Config-r17"
 #define GNB_CONFIG_STRING_OFFSETTHRESHOLDTA "offsetThresholdTA-r17"
+#define GNB_CONFIG_STRING_TIMINGADVANCESR "timingAdvanceSR-r17"
 
 /*-------------------------------------------------------------------------------------------------------------------------------------*/
 /*                                            PTRS configuration parameters                                                          */

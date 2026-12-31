@@ -338,6 +338,7 @@ void reset_mac_inst(NR_UE_MAC_INST_t *nr_mac)
   // cancel any triggered Scheduling Request procedure
   for (int i = 0; i < NR_MAX_SR_ID; i++) {
     nr_mac->scheduling_info.sr_info[i].pending = false;
+    nr_mac->scheduling_info.sr_info[i].pending_ta_report = false;
     nr_mac->scheduling_info.sr_info[i].counter = 0;
   }
 
@@ -394,10 +395,12 @@ void release_mac_configuration(NR_UE_MAC_INST_t *mac, NR_UE_MAC_reset_cause_t ca
   nr_ue_sl_mac_free(mac);
   // TAR-Config is released: the default MAC cell group configuration does not have it (TS 38.331 §9.2). The last Timing Advance
   // Report belongs to the serving cell that the UE leaves, or, before an RRCSetup, to the Msg3 that this message answers
-  if (cause == RRC_SETUP_REESTAB_RESUME)
+  if (cause == RRC_SETUP_REESTAB_RESUME) {
     mac->ta_reporting.offset_threshold = 0;
-  else
+    mac->ta_reporting.sr_enabled = false;
+  } else {
     mac->ta_reporting = (nr_ue_ta_reporting_t){0};
+  }
   NR_UE_ServingCell_Info_t *sc = &mac->sc_info;
   /* Partial release for normal no-redirection RRCRelease: RRC keeps the current cell selected for idle camping
    * (TS 38.304 §5.2.5), so keep SIB1/common BWP0/paging PDCCH and drop only connected-mode MAC config. */

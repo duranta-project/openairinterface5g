@@ -256,6 +256,7 @@ To request reports from connected UEs, add the optional section under
 ```libconfig
 tar-Config-r17 = {
   offsetThresholdTA-r17 = 0.5;
+  timingAdvanceSR-r17 = 1;
 };
 ```
 
@@ -264,6 +265,14 @@ its timing advance with the value at the last report and sends a new report
 when the change reaches the threshold (TS 38.321 clause 5.4.8). The gNB
 includes the connected configuration after capability exchange if the UE
 advertises `uplink-TA-Reporting-r17` for the serving band.
+
+With `timingAdvanceSR-r17 = 1;`, a pending report can trigger a Scheduling
+Request when the UE needs an uplink grant (TS 38.321 clauses 5.4.4 and 5.4.8).
+The gNB includes this field only for a UE that also advertises
+`sr-TriggeredBy-TA-Report-r17`. A UE advertising this capability must also
+indicate `nonTerrestrialNetwork-r17` (TS 38.306 clause 4.2.6).
+Either setting may be omitted independently.
+Omitting the threshold disables threshold-triggered reports.
 
 ## NR UE
 

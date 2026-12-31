@@ -4297,16 +4297,26 @@ static bool ue_supports_ta_reporting(const NR_UE_NR_Capability_t *uecap, long se
   return false;
 }
 
+// TS 38.306 clause 4.2.6: sr-TriggeredBy-TA-Report-r17 is a UE MAC capability.
+static bool ue_supports_sr_for_ta_report(const NR_UE_NR_Capability_t *uecap)
+{
+  const NR_MAC_ParametersCommon_t *mac = uecap->mac_Parameters ? uecap->mac_Parameters->mac_ParametersCommon : NULL;
+  return mac && mac->ext5 && mac->ext5->sr_TriggeredBy_TA_Report_r17;
+}
+
 static void set_tar_config(NR_MAC_CellGroupConfig_t *mac_cg,
                            const nr_mac_config_t *config,
                            const NR_UE_NR_Capability_t *uecap,
                            const NR_ServingCellConfigCommon_t *scc)
 {
   const uint8_t threshold = config->ta_report_threshold_half_ms;
-  if (!threshold || !uecap || !mac_cg || (mac_cg->ext4 && mac_cg->ext4->tar_Config_r17))
+  if ((!threshold && !config->ta_report_sr) || !uecap || !mac_cg || (mac_cg->ext4 && mac_cg->ext4->tar_Config_r17))
     return;
   const long serving_band = *scc->downlinkConfigCommon->frequencyInfoDL->frequencyBandList.list.array[0];
   if (!ue_supports_ta_reporting(uecap, serving_band))
+    return;
+  const bool sr = config->ta_report_sr && ue_supports_sr_for_ta_report(uecap);
+  if (!threshold && !sr)
     return;
 
   if (!mac_cg->ext4)
@@ -4315,7 +4325,10 @@ static void set_tar_config(NR_MAC_CellGroupConfig_t *mac_cg,
   tar->present = NR_SetupRelease_TAR_Config_r17_PR_setup;
   asn1cCalloc(tar->choice.setup, setup);
   // TS 38.331 clause 6.3.2: enum 0 means 0.5 ms, and values 1 through 15 are in ms.
-  asn1cCallocOne(setup->offsetThresholdTA_r17, threshold / 2);
+  if (threshold)
+    asn1cCallocOne(setup->offsetThresholdTA_r17, threshold / 2);
+  if (sr)
+    asn1cCallocOne(setup->timingAdvanceSR_r17, NR_TAR_Config_r17__timingAdvanceSR_r17_enabled);
 }
 
 void update_cellGroupConfig(NR_CellGroupConfig_t *cellGroupConfig,
