@@ -76,9 +76,9 @@ void release_dl_BWP(NR_UE_MAC_INST_t *mac, int index);
 void release_ul_BWP(NR_UE_MAC_INST_t *mac, int index);
 void nr_release_mac_config_logicalChannelBearer(NR_UE_MAC_INST_t *mac, long channel_identity);
 
-bool nr_ue_ta_report_fits(const NR_UE_MAC_INST_t *mac, int len);
 void nr_rrc_mac_ta_report(module_id_t module_id, bool dedicated);
 uint8_t *nr_ue_fill_ta_report(NR_UE_MAC_INST_t *mac, uint8_t *pdu);
+bool nr_ue_ta_report_fits(const NR_UE_MAC_INST_t *mac, int len);
 
 void nr_rrc_mac_config_req_cg(module_id_t module_id,
                               int cc_idP,

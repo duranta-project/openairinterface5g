@@ -392,6 +392,12 @@ static void release_dedicated_bwp0_config(NR_UE_MAC_INST_t *mac)
 void release_mac_configuration(NR_UE_MAC_INST_t *mac, NR_UE_MAC_reset_cause_t cause)
 {
   nr_ue_sl_mac_free(mac);
+  // TAR-Config is released: the default MAC cell group configuration does not have it (TS 38.331 §9.2). The last Timing Advance
+  // Report belongs to the serving cell that the UE leaves, or, before an RRCSetup, to the Msg3 that this message answers
+  if (cause == RRC_SETUP_REESTAB_RESUME)
+    mac->ta_reporting.offset_threshold = 0;
+  else
+    mac->ta_reporting = (nr_ue_ta_reporting_t){0};
   NR_UE_ServingCell_Info_t *sc = &mac->sc_info;
   /* Partial release for normal no-redirection RRCRelease: RRC keeps the current cell selected for idle camping
    * (TS 38.304 §5.2.5), so keep SIB1/common BWP0/paging PDCCH and drop only connected-mode MAC config. */

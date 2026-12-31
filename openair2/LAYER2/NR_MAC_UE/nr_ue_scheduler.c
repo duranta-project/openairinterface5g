@@ -2187,6 +2187,8 @@ uint8_t *nr_ue_fill_ta_report(NR_UE_MAC_INST_t *mac, uint8_t *pdu)
   pdu += sizeof(NR_MAC_SUBHEADER_FIXED);
   *(NR_MAC_CE_TA_REPORT *)pdu = (NR_MAC_CE_TA_REPORT){.TA_MSB = ta >> 8, .TA_LSB = ta & 0xff};
   tar->triggered = false;
+  tar->last_ta = tar->ta;
+  tar->has_last_ta = tar->reported_to_cell = true;
   LOG_I(NR_MAC, "[UE %d] Timing Advance Report: %d ms\n", mac->ue_id, ta);
   return pdu + sizeof(NR_MAC_CE_TA_REPORT);
 }
@@ -2783,6 +2785,8 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
   nr_ue_ta_reporting_t *tar = &mac->ta_reporting;
   tar->ta = ul_info->ta_tc;
   tar->empty_tx_slot = ul_info->empty_tx_slot;
+  if (tar->offset_threshold && (!tar->has_last_ta || llabs(tar->ta - tar->last_ta) >= tar->offset_threshold))
+    tar->triggered = true;
 
   RA_config_t *ra = &mac->ra;
 

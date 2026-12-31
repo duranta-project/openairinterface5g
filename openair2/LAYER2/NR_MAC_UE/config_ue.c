@@ -2380,6 +2380,10 @@ static void handle_reconfiguration_with_sync(NR_UE_MAC_INST_t *mac,
     mac->dmrs_TypeA_Position = scc->dmrs_TypeA_Position;
     UPDATE_IE(mac->tdd_UL_DL_ConfigurationCommon, scc->tdd_UL_DL_ConfigurationCommon, NR_TDD_UL_DL_ConfigCommon_t);
     config_common_ue(mac, scc, cc_idP, hfn, frame);
+    // Reconfiguring the same cell preserves its report history.
+    if (mac->physCellId != mac->ho_source.physCellId
+        || mac->phy_config.config_req.carrier_config.dl_frequency != mac->ho_source.dl_frequency)
+      mac->ta_reporting.reported_to_cell = false;
     // Build the list of all the valid/transmitted SSBs according to the config
     LOG_D(NR_MAC,"Build SSB list\n");
     build_ssb_list(mac);
@@ -2614,6 +2618,22 @@ static uint32_t get_data_inactivity_timer(long setup)
   return timer_s;
 }
 
+// TAR-Config fields are released when absent in a new setup (TS 38.331 clause 6.3.2).
+static void configure_ta_reporting(NR_UE_MAC_INST_t *mac, const struct NR_SetupRelease_TAR_Config_r17 *tar_config)
+{
+  nr_ue_ta_reporting_t *tar = &mac->ta_reporting;
+  tar->offset_threshold = 0;
+  const bool setup = tar_config->present == NR_SetupRelease_TAR_Config_r17_PR_setup;
+  const long *threshold = setup ? tar_config->choice.setup->offsetThresholdTA_r17 : NULL;
+  if (!threshold || *threshold > NR_TAR_Config_r17__offsetThresholdTA_r17_ms15)
+    return;
+  // ms0dot5, ms1, ms2 ... ms15
+  const int half_ms = *threshold == NR_TAR_Config_r17__offsetThresholdTA_r17_ms0dot5 ? 1 : 2 * *threshold;
+  tar->offset_threshold = half_ms * (NR_TC_PER_MS / 2);
+  if (!tar->reported_to_cell)
+    mac->ta_reporting.triggered = true;
+}
+
 static void configure_maccellgroup(NR_UE_MAC_INST_t *mac, const NR_MAC_CellGroupConfig_t *mcg)
 {
   NR_UE_SCHEDULING_INFO *si = &mac->scheduling_info;
@@ -2725,6 +2745,9 @@ static void configure_maccellgroup(NR_UE_MAC_INST_t *mac, const NR_MAC_CellGroup
       nr_timer_setup(mac->data_inactivity_timer, (timer_s * 1000) << scs, 1); // 1 slot update rate
     }
   }
+
+  if (mcg->ext4 && mcg->ext4->tar_Config_r17)
+    configure_ta_reporting(mac, mcg->ext4->tar_Config_r17);
 }
 
 static void configure_csirs_resource(NR_NZP_CSI_RS_Resource_t *target, NR_NZP_CSI_RS_Resource_t *source)

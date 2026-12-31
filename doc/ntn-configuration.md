@@ -250,6 +250,21 @@ The split receiver (`--ue-fd`) does not apply NTN timing corrections.
 The gNB stores the latest report for each UE in milliseconds (TS 38.321
 clause 6.1.3.56).
 
+To request reports from connected UEs, add the optional section under
+`gNBs.[0]`.
+
+```libconfig
+tar-Config-r17 = {
+  offsetThresholdTA-r17 = 0.5;
+};
+```
+
+The threshold accepts 0.5 ms or an integer from 1 to 15 ms. The UE compares
+its timing advance with the value at the last report and sends a new report
+when the change reaches the threshold (TS 38.321 clause 5.4.8). The gNB
+includes the connected configuration after capability exchange if the UE
+advertises `uplink-TA-Reporting-r17` for the serving band.
+
 ## NR UE
 
 At UE side, only few parameters have to be provided, as the UE receives most relevant parameters via SIB19 from the gNB.

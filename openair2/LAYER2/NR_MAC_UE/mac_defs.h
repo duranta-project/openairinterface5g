@@ -806,6 +806,10 @@ typedef struct {
   bool triggered;
   bool empty_tx_slot;
   int64_t ta;
+  int64_t offset_threshold; // zero when disabled
+  int64_t last_ta;
+  bool has_last_ta;
+  bool reported_to_cell; // a change of serving cell can require a first report even at unchanged TA
 } nr_ue_ta_reporting_t;
 
 typedef struct NR_UE_MAC_INST_s {

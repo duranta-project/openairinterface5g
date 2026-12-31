@@ -1323,6 +1323,27 @@ static nr_redcap_config_t *get_redcap_config(int gnb_idx)
   return rc;
 }
 
+static void get_tar_config(int idx, const NR_ServingCellConfigCommon_t *scc, nr_mac_config_t *config)
+{
+  char path[MAX_OPTNAME_SIZE * 2 + 8];
+  snprintf(path, sizeof(path), "%s.[%d].%s", GNB_CONFIG_STRING_GNB_LIST, idx, GNB_CONFIG_STRING_TAR_CONFIG);
+  paramdef_t params[] = {{.optname = GNB_CONFIG_STRING_OFFSETTHRESHOLDTA,
+                          .helpstr = "TA report threshold in ms (0.5, 1, 2, ..., 15)",
+                          .paramflags = PARAMFLAG_OMITDEFAULT,
+                          .type = TYPE_DOUBLE}};
+  config_get(config_get_if(), params, sizeofArray(params), path);
+  const paramdef_t *threshold = get_set_param(params, sizeofArray(params), GNB_CONFIG_STRING_OFFSETTHRESHOLDTA);
+  if (!threshold)
+    return;
+  if (!scc->ext2 || !scc->ext2->ntn_Config_r17)
+    CONFIG_PRINTF_ERROR("%s.%s requires NTN configuration\n", path, threshold->optname);
+
+  const double ms = *threshold->dblptr;
+  if (!(ms == 0.5 || (ms >= 1 && ms <= 15 && ms == (int)ms)))
+    CONFIG_PRINTF_ERROR("%s.%s %g is not 0.5 or an integer from 1 to 15 ms\n", path, threshold->optname, ms);
+  config->ta_report_threshold_half_ms = (uint8_t)(2 * ms);
+}
+
 static seq_arr_t *fill_du_sibs(paramdef_t *GNBparamarray)
 {
   if (NODE_IS_DU(get_node_type()))
@@ -2152,6 +2173,7 @@ void RCconfig_nr_macrlc(configmodule_interface_t *cfg)
     nr_mac_config_t config =
         get_mac_config(cfg, &num_tx, idx, GNBParamList.paramarray[idx], Timers_Params, macrlc_p, macrlc_np, bw);
     config_aoa_beams(macrlc_p, macrlc_np, scc, &config);
+    get_tar_config(idx, scc, &config);
 
     nrmac->stats_max_ue = *gpd(macrlc_p, macrlc_np, MACRLC_STATS_MAX_UE)->iptr;
     nrmac->print_ue_stats = nrmac->stats_max_ue > 0;
