@@ -1722,20 +1722,9 @@ uint8_t compute_nr_root_seq(NR_RACH_ConfigCommon_t *rach_config,
   uint16_t NCS = get_NCS(ncs_index, format0, rach_config->restrictedSetConfig);
   uint16_t L_ra = (rach_config->prach_RootSequenceIndex.present==NR_RACH_ConfigCommon__prach_RootSequenceIndex_PR_l139) ? 139 : 839;
 
-  if (rach_config->restrictedSetConfig == 0) {
-    if (NCS == 0) return nb_preambles;
-    else {
-      const uint16_t r = L_ra / NCS;
-      AssertFatal(r > 0, "bad r: L_ra %d, NCS %d\n", L_ra, NCS);
-      const uint8_t found_sequences = (nb_preambles / r) + (nb_preambles % r != 0); // ceil(nb_preambles/r)
-      LOG_D(MAC, "Computing NR root sequences: found %u sequences\n", found_sequences);
-      return (found_sequences);
-    }
-  }
-
-  if (rach_config->restrictedSetConfig != 1 || L_ra != 839)
-    return 0;
-  return nr_get_prach_type_a(rach_config->prach_RootSequenceIndex.choice.l839, NCS, nb_preambles, NULL);
+  const int root =
+      L_ra == 139 ? rach_config->prach_RootSequenceIndex.choice.l139 : rach_config->prach_RootSequenceIndex.choice.l839;
+  return nr_get_prach_map(root, NCS, L_ra, rach_config->restrictedSetConfig, nb_preambles, NULL);
 }
 
 // TS 38.211 Table 7.4.1.1.2-3: PDSCH DMRS positions l' within a slot for single-symbol DMRS and intra-slot frequency hopping disabled.

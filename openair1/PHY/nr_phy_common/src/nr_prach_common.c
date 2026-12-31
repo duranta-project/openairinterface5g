@@ -54,40 +54,46 @@ uint16_t get_NCS(uint8_t index, uint16_t format, uint8_t set)
   return format < 3 ? ncs_125[set][index] : format == 3 ? ncs_5[set][index] : short_ncs[index];
 }
 
-// TS 38.211 clause 6.3.3.1. MAC only needs the number of usable roots.
-uint8_t nr_get_prach_type_a(uint16_t root_sequence_index, uint16_t ncs, uint8_t num_preambles, nr_prach_map_t *map)
+// TS 38.211 clause 6.3.3.1. MAC requests only the root count, PHY also needs the preamble mapping.
+uint8_t nr_get_prach_map(int first, int ncs, int L, int set, int num_preambles, nr_prach_map_t *map)
 {
-  const int L = NR_PRACH_SEQ_LEN_L;
-  if (!ncs || root_sequence_index >= L - 1 || !num_preambles || num_preambles > 64)
+  if ((L != 839 && L != 139) || first < 0 || first >= L - 1 || ncs < 0 || ncs >= L || num_preambles < 1 || num_preambles > 64
+      || (set && (set != 1 || L != 839 || !ncs)))
     return 0;
+  // Unrestricted roots all contribute the same number of shifts, including one when N_CS is zero.
+  const int per_root = ncs ? L / ncs : 1;
+  if (!set && !map)
+    return (num_preambles + per_root - 1) / per_root;
+  const uint16_t *table = L == 839 ? prach_root_sequence_map_0_3 : prach_root_sequence_map_abc;
   if (map) {
-    map->first = root_sequence_index;
+    map->first = first;
+    map->set = set;
     map->ncs = ncs;
-    map->set = 1;
   }
   int preamble = 0;
   int roots = 0;
   for (int i = 0; i < L - 1 && preamble < num_preambles; i++) {
     // The logical index wraps in the root table, which has L - 1 entries.
-    const int u = prach_root_sequence_map_0_3[(root_sequence_index + i) % (L - 1)];
-    const int q = modulo_multiplicative_inverse(u, L);
-    const int d_u = min(q, L - q);
-    int n_shift, d_start, n_group, n_shift_bar;
-    if (ncs <= d_u && 3 * d_u < L) {
-      n_shift = d_u / ncs;
-      d_start = 2 * d_u + n_shift * ncs;
-      n_group = L / d_start;
-      n_shift_bar = max(0, (L - 2 * d_u - n_group * d_start) / ncs);
-    } else if (3 * d_u >= L && 2 * d_u <= L - ncs) {
-      n_shift = (L - 2 * d_u) / ncs;
-      d_start = L - 2 * d_u + n_shift * ncs;
-      n_group = d_u / d_start;
-      n_shift_bar = min(n_shift, (d_u - n_group * d_start) / ncs);
-    } else {
-      // This root has no valid Type A shift and consumes no preamble ID.
-      continue;
+    const int u = table[(first + i) % (L - 1)];
+    int n_shift = per_root, d_start = 0, n_group = 1, n_shift_bar = 0;
+    if (set) {
+      const int q = modulo_multiplicative_inverse(u, L);
+      const int d_u = min(q, L - q);
+      if (ncs <= d_u && 3 * d_u < L) {
+        n_shift = d_u / ncs;
+        d_start = 2 * d_u + n_shift * ncs;
+        n_group = L / d_start;
+        n_shift_bar = max(0, (L - 2 * d_u - n_group * d_start) / ncs);
+      } else if (3 * d_u >= L && 2 * d_u <= L - ncs) {
+        n_shift = (L - 2 * d_u) / ncs;
+        d_start = L - 2 * d_u + n_shift * ncs;
+        n_group = d_u / d_start;
+        n_shift_bar = min(n_shift, (d_u - n_group * d_start) / ncs);
+      } else {
+        // This root has no valid Type A shift and consumes no preamble ID.
+        continue;
+      }
     }
-
     // Include the remaining shifts in the last, possibly incomplete, group.
     const int count = min(n_group * n_shift + n_shift_bar, num_preambles - preamble);
     if (map) {
@@ -103,20 +109,12 @@ uint8_t nr_get_prach_type_a(uint16_t root_sequence_index, uint16_t ncs, uint8_t 
   return preamble == num_preambles ? roots : 0;
 }
 
-void compute_nr_prach_seq(uint8_t short_sequence,
-                          uint8_t num_sequences,
-                          uint16_t rootSequenceIndex,
-                          c16_t X_u[64][839],
-                          const nr_prach_map_t *type_a)
+void compute_nr_prach_seq(uint8_t short_sequence, uint8_t num_sequences, const nr_prach_map_t *map, c16_t X_u[64][839])
 {
   // Compute DFT of x_u => X_u[k] = x_u(inv(u)*k)^* X_u[k] = exp(j\pi u*inv(u)*k*(inv(u)*k+1)/N_ZC)
-  LOG_D(PHY,"compute_prach_seq: prach short sequence %x, num_sequences %d, rootSequenceIndex %d\n", short_sequence, num_sequences, rootSequenceIndex);
-
   const int N_ZC = short_sequence ? NR_PRACH_SEQ_LEN_S : NR_PRACH_SEQ_LEN_L;
-  const uint16_t* prach_root_sequence_map = short_sequence ? prach_root_sequence_map_abc : prach_root_sequence_map_0_3;
   for (int i = 0; i < num_sequences; i++) {
-    int index = (rootSequenceIndex + i) % (N_ZC - 1);
-    const uint u = type_a ? type_a->roots[i] : prach_root_sequence_map[index];
+    const uint u = map->roots[i];
     LOG_D(PHY, "PRACH X_u[%d] uses root u=%u\n", i, u);
     const int inv_u = modulo_multiplicative_inverse(u, N_ZC); // multiplicative inverse of u
 

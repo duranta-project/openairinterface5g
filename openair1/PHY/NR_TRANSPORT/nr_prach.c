@@ -307,9 +307,8 @@ void nr_schedule_rx_prach(PHY_VARS_gNB *gNB, int SFN, int Slot, nfapi_nr_prach_p
   const nfapi_nr_prach_config_t *cfg = &gNB->gNB_config.prach_config;
   const nfapi_nr_num_prach_fd_occasions_t *occ = &cfg->num_prach_fd_occasions_list[prach_pdu->num_ra];
   const nr_prach_map_t *map = &gNB->prach_map;
-  if (cfg->restricted_set_config.value
-      && (map->first != occ->prach_root_sequence_index.value || map->ncs != prach_pdu->num_cs
-          || map->set != cfg->restricted_set_config.value || occ->num_root_sequences.value > map->prepared)) {
+  if (map->first != occ->prach_root_sequence_index.value || map->ncs != prach_pdu->num_cs
+      || map->set != cfg->restricted_set_config.value || occ->num_root_sequences.value > map->prepared) {
     LOG_E(PHY, "PRACH occasion %d does not match the configured root sequences\n", prach_pdu->num_ra);
     return;
   }
@@ -490,7 +489,6 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
     NCS2 = NCS == 0 && in->restricted_set == 0 ? dft_sz : N_ZC;
 
   int old_offset = INT_MIN;
-  int preamble_offset = 0, preamble_offset_old = 99, preamble_shift = 0;
   uint64_t prach_ifft[dft_sz] __attribute__((aligned(32)));
 
   // we look only for the max RACH, discard any other one in same slot
@@ -506,26 +504,12 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
       if (en > 60)
         LOG_D(PHY, "frame %d, slot %d : Trying preamble %d \n", in->frame, in->slot, preamble_index);
     }
-    if (in->restricted_set == 0) {
-      // This is the relative offset in the root sequence table (5.7.2-4 from 36.211) for the given preamble index
-      preamble_offset = NCS == 0 ? preamble_index : preamble_index / (N_ZC / NCS);
-      if (preamble_offset != preamble_offset_old) {
-        preamble_offset_old = preamble_offset;
-        // This is the \nu corresponding to the preamble index
-        preamble_shift  = 0;
-      } else {
-        preamble_shift -= NCS;
-        if (preamble_shift < 0)
-          preamble_shift += N_ZC;
-      }
-    } else {
-      preamble_offset = in->prach_map->root_index[preamble_index];
-      if (preamble_offset >= in->numrootSequenceIndex)
-        break;
-      // The correlation peak is at the negative of the transmitted cyclic shift.
-      const int shift = in->prach_map->cyclic_shift[preamble_index];
-      preamble_shift = shift == 0 ? 0 : N_ZC - shift;
-    }
+    const int preamble_offset = in->prach_map->root_index[preamble_index];
+    if (preamble_offset >= in->numrootSequenceIndex)
+      break;
+    // The correlation peak is at the negative of the transmitted cyclic shift.
+    const int shift = in->prach_map->cyclic_shift[preamble_index];
+    const int preamble_shift = shift == 0 ? 0 : N_ZC - shift;
 
     // Compute DFT of RX signal (conjugate in->rxsigF[occasion], results in conjugate output) for each new rootSequenceIndex
     if (preamble_offset != old_offset) {

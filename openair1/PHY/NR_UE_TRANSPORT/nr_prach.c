@@ -55,7 +55,7 @@ int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t
       memset(txData[aa], 0, slots_len * sizeof(*txData[aa]));
   }
 
-  if (preamble_index >= 64 || restricted_set > 1 || (restricted_set && prach_sequence_length)) {
+  if (preamble_index >= 64) {
     LOG_E(PHY, "Invalid PRACH preamble %d for set %d\n", preamble_index, restricted_set);
     return 0;
   }
@@ -63,23 +63,16 @@ int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t
   // MsgA and four-step PRACH can use different zero-correlation zones in one BWP.
   nr_prach_map_t *map = &ue->prach_map;
   if (!nrUE_config->prach_config.root_seq_computed || map->first != rootSequenceIndex || map->ncs != NCS
-      || map->set != restricted_set || (restricted_set && map->root_index[preamble_index] >= map->prepared)) {
+      || map->set != restricted_set || map->root_index[preamble_index] >= map->prepared) {
     nrUE_config->prach_config.root_seq_computed = 0;
-    int roots = occ->num_root_sequences;
-    if (restricted_set) {
-      roots = nr_get_prach_type_a(rootSequenceIndex, NCS, 64, map);
-      if (!roots) {
-        LOG_E(PHY, "Invalid PRACH mapping for set %d, root %d and N_CS %d\n", restricted_set, rootSequenceIndex, NCS);
-        return 0;
-      }
-      roots = min(roots, max(occ->num_root_sequences, map->root_index[preamble_index] + 1));
-    } else {
-      map->first = rootSequenceIndex;
-      map->ncs = NCS;
-      map->set = 0;
+    const int roots = nr_get_prach_map(rootSequenceIndex, NCS, N_ZC, restricted_set, 64, map);
+    if (!roots) {
+      LOG_E(PHY, "Invalid PRACH mapping for set %d, root %d and N_CS %d\n", restricted_set, rootSequenceIndex, NCS);
+      return 0;
     }
-    map->prepared = roots;
-    compute_nr_prach_seq(prach_sequence_length, roots, rootSequenceIndex, ue->X_u, restricted_set ? map : NULL);
+    // Prepare the configured pool, extending it only if MsgA needs another root.
+    map->prepared = min(roots, max(occ->num_root_sequences, map->root_index[preamble_index] + 1));
+    compute_nr_prach_seq(prach_sequence_length, map->prepared, map, ue->X_u);
     nrUE_config->prach_config.root_seq_computed = 1;
   }
 
@@ -101,19 +94,8 @@ int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t
       prach_start = (fp->ofdm_symbol_size + fp->nb_prefix_samples) * prachStartSymbol;
   }
 
-  int preamble_offset, preamble_shift;
-  if (restricted_set == 0) {
-    // This is the relative offset (for unrestricted case) in the root sequence table (5.7.2-4 from 36.211) for the given preamble index
-    preamble_offset = NCS == 0 ? preamble_index : preamble_index / (N_ZC / NCS);
-    // This is the \nu corresponding to the preamble index
-    preamble_shift = NCS == 0 ? 0 : preamble_index % (N_ZC / NCS);
-    preamble_shift *= NCS;
-  } else {
-    preamble_offset = ue->prach_map.root_index[preamble_index];
-    preamble_shift = ue->prach_map.cyclic_shift[preamble_index];
-  }
-
-  // now generate PRACH signal
+  const int preamble_offset = map->root_index[preamble_index];
+  const int preamble_shift = map->cyclic_shift[preamble_index];
 #ifdef NR_PRACH_DEBUG
   if (NCS > 0)
     LOG_I(PHY,

@@ -72,10 +72,6 @@ typedef struct {
   uint16_t cyclic_shift[64];
 } nr_prach_map_t;
 
-uint8_t nr_get_prach_type_a(uint16_t root_sequence_index, uint16_t ncs, uint8_t num_preambles, nr_prach_map_t *map);
-void compute_nr_prach_seq(uint8_t short_sequence,
-                          uint8_t num_sequences,
-                          uint16_t rootSequenceIndex,
-                          c16_t X_u[64][839],
-                          const nr_prach_map_t *type_a);
+uint8_t nr_get_prach_map(int first, int ncs, int length, int set, int num_preambles, nr_prach_map_t *map);
+void compute_nr_prach_seq(uint8_t short_sequence, uint8_t num_sequences, const nr_prach_map_t *map, c16_t X_u[64][839]);
 #endif

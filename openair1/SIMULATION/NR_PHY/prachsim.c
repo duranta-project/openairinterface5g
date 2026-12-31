@@ -513,9 +513,8 @@ int main(int argc, char **argv){
 
   nfapi_nr_prach_pdu_t prach_pdu = {0};
   prach_pdu.num_cs                                                                      = get_NCS(NCS_config, format0, restrictedSetConfig);
-  nr_prach_map_t *type_a = restrictedSetConfig == 1 ? &gNB->prach_map : NULL;
-  const int ncs = prach_pdu.num_cs;
-  const int roots = type_a ? nr_get_prach_type_a(rootSequenceIndex, ncs, 64, type_a) : ncs == 0 ? 64 : CEILIDIV(64, (N_ZC / ncs));
+  nr_prach_map_t *map = &gNB->prach_map;
+  const int roots = nr_get_prach_map(rootSequenceIndex, prach_pdu.num_cs, N_ZC, restrictedSetConfig, 64, map);
   prach_config->num_prach_fd_occasions_list[fd_occasion].num_root_sequences.value = roots;
   prach_pdu.prach_format                                                                = prach_format;
 
@@ -598,11 +597,7 @@ int main(int argc, char **argv){
   }
 
   // compute PRACH sequence
-  compute_nr_prach_seq(prach_config->prach_sequence_length.value,
-                       prach_config->num_prach_fd_occasions_list[fd_occasion].num_root_sequences.value,
-                       prach_config->num_prach_fd_occasions_list[fd_occasion].prach_root_sequence_index.value,
-                       gNB->X_u,
-                       type_a);
+  compute_nr_prach_seq(prach_sequence_length, roots, map, gNB->X_u);
 
   int prach_start = subframe * frame_parms->samples_per_subframe;
   int slot_start = get_samples_slot_timestamp(frame_parms, slot);
@@ -724,7 +719,7 @@ int main(int argc, char **argv){
                              .numerology_index = gNB->frame_parms.numerology_index,
                              .nb_rx = gNB->gNB_config.carrier_config.num_rx_ant.value,
                              .Xu = gNB->X_u,
-                             .prach_map = type_a,
+                             .prach_map = map,
                              .rx_prach = &gNB->rx_prach,
                              .prach_buf = (void *)(in + 1)};
         rx_nr_prach_ru(in, ru->common.rxdata, ru->nr_frame_parms, ru->N_TA_offset, false);

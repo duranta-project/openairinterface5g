@@ -397,17 +397,13 @@ void nr_phy_config_request(NR_PHY_Config_t *phy_config)
   const int format = short_sequence ? 4 : prach_config->prach_sub_c_spacing.value == 5 ? 3 : 0;
   const int ncs = get_NCS(zcz, format, set);
   nr_prach_map_t *map = &RC.gNB[Mod_id]->prach_map;
-  if (set > 1 || (set && short_sequence)) {
-    LOG_E(PHY, "Unsupported PRACH set %d for sequence length %d\n", set, short_sequence ? 139 : 839);
-    exit(EXIT_FAILURE);
-  }
-  const int roots = set ? nr_get_prach_type_a(rootSequenceIndex, ncs, 64, map) : 64;
+  const int roots = nr_get_prach_map(rootSequenceIndex, ncs, short_sequence ? 139 : 839, set, 64, map);
   if (!num_sequences || num_sequences > roots) {
     LOG_E(PHY, "Invalid PRACH configuration for set %d, root %d and N_CS %d\n", set, rootSequenceIndex, ncs);
     exit(EXIT_FAILURE);
   }
   map->prepared = num_sequences;
-  compute_nr_prach_seq(short_sequence, num_sequences, rootSequenceIndex, RC.gNB[Mod_id]->X_u, set ? map : NULL);
+  compute_nr_prach_seq(short_sequence, num_sequences, map, RC.gNB[Mod_id]->X_u);
   RC.gNB[Mod_id]->configured     = 1;
 
   fp->ofdm_offset_divisor = RC.gNB[Mod_id]->ofdm_offset_divisor;
