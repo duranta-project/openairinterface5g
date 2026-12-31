@@ -452,6 +452,8 @@ typedef struct {
 typedef struct {
   NR_BCCH_BCH_Message_t *bcch;
   bool access_barred;
+  /// false: RRC acquires system information of the cell before the random access
+  bool can_start_ra;
 } nr_mac_rrc_config_mib_t;
 typedef struct {
   NR_SIB1_t *sib1;

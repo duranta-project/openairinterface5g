@@ -77,11 +77,7 @@ void nr_ue_init_mac(NR_UE_MAC_INST_t *mac)
 {
   LOG_I(NR_MAC, "[UE%d] Initializing MAC\n", mac->ue_id);
   nr_ue_reset_sync_state(mac, false);
-  mac->get_sib1 = false;
-  for (int i = 0; i < MAX_SI_GROUPS; i++)
-    mac->get_otherSI[i] = false;
   memset(&mac->phy_config, 0, sizeof(mac->phy_config));
-  mac->si_SchedInfo.si_window_start = -1;
   mac->servCellIndex = 0;
   mac->harq_ACK_SpatialBundlingPUCCH = false;
   mac->harq_ACK_SpatialBundlingPUSCH = false;
@@ -142,9 +138,13 @@ void nr_ue_send_synch_request(NR_UE_MAC_INST_t *mac, module_id_t module_id, int 
 
 void nr_ue_reset_sync_state(NR_UE_MAC_INST_t *mac, bool reconf)
 {
-  // reset synchornization status
   mac->state = reconf ? UE_NOT_SYNC_RECONF : UE_NOT_SYNC;
   mac->ra.ra_state = nrRA_UE_IDLE;
+  // The next cell's SIB1 determines which SI windows to monitor.
+  mac->get_sib1 = false;
+  for (int i = 0; i < MAX_SI_GROUPS; i++)
+    mac->get_otherSI[i] = false;
+  mac->si_SchedInfo.si_window_start = -1;
 }
 
 NR_UE_L2_STATE_t nr_ue_get_sync_state(module_id_t mod_id)

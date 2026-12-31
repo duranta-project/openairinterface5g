@@ -308,6 +308,17 @@ static void nr_rrc_process_ntnconfig(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *S
     nr_timer_start(&SI_info->SInfo_r17.sib19_timer);
 }
 
+// TS 38.331 5.3.7.3: essential SI of the selected cell is required before starting T301.
+static void finish_reestablishment_cell_selection(NR_UE_RRC_INST_t *rrc)
+{
+  NR_UE_Timers_Constants_t *t = &rrc->timers_and_constants;
+  if (nr_timer_is_active(&t->T311)) {
+    nr_timer_stop(&t->T311);
+    nr_timer_start(&t->T301);
+    rrc->ra_trigger = RRC_CONNECTION_REESTABLISHMENT;
+  }
+}
+
 static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info, NR_SystemInformation_t *si, NR_UE_RRC_INST_t *rrc, int hfn, int frame)
 {
   if (si->criticalExtensions.present != NR_SystemInformation__criticalExtensions_PR_systemInformation) {
@@ -392,6 +403,8 @@ static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info, NR_SystemInformation_t *si,
     sib19_msg->hfn = hfn;
     sib19_msg->frame = frame;
     sib19_msg->can_start_ra = rrc->is_NTN_UE;
+    if (sib19_msg->can_start_ra && sib19->ntn_Config_r17)
+      finish_reestablishment_cell_selection(rrc);
     nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
   }
 }
@@ -588,6 +601,8 @@ static bool nr_rrc_process_sib1(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *SI_inf
   const int copy_result = asn_copy(&asn_DEF_NR_SIB1, (void **)&SI_info->sib1, sib1);
   AssertFatal(copy_result == 0, "unable to copy NR_SIB1_t\n");
 
+  if (!rrc->is_NTN_UE)
+    finish_reestablishment_cell_selection(rrc);
   nr_rrc_send_sib1_to_mac(rrc, sib1, !rrc->is_NTN_UE, is_dedicatedSIB1);
   return true;
 }
@@ -2212,27 +2227,15 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
     xer_fprint(stdout, &asn_DEF_NR_BCCH_BCH_Message, (void *)bcch_message);
 
   NR_UE_RRC_SI_INFO *SI_info = &rrc->perNB[gNB_index].SInfo;
-  // Actions following cell selection while T311 is running
-  NR_UE_Timers_Constants_t *timers = &rrc->timers_and_constants;
-  if (nr_timer_is_active(&timers->T311)) {
-    nr_timer_stop(&timers->T311);
-    // TS 38.331 5.3.7.3: upon selecting a suitable cell, stop T311 and start T301
-    nr_timer_start(&timers->T301);
-    rrc->ra_trigger = RRC_CONNECTION_REESTABLISHMENT;
-    // stored SIB1 is not valid for another cell
-    if (cell_changed) {
+  bool barred = rrc->access_barred || bcch_message->message.choice.mib->cellBarred == NR_MIB__cellBarred_barred;
+  if (nr_timer_is_active(&rrc->timers_and_constants.T311)) {
+    if (cell_changed || barred) {
       SI_info->sib1_validity = false;
       SI_info->sib_pending = false;
     }
-
-    // apply the default MAC Cell Group configuration
-    // (done at MAC by calling nr_ue_mac_default_configs)
-
-    // apply the timeAlignmentTimerCommon included in SIB1
-    // not used
+    if (!barred && SI_info->sib1_validity && !rrc->is_NTN_UE)
+      finish_reestablishment_cell_selection(rrc);
   }
-
-  bool barred = rrc->access_barred || bcch_message->message.choice.mib->cellBarred == NR_MIB__cellBarred_barred;
   int get_sib = 0;
   if (IS_SA_MODE(get_softmodem_params())
       && !SI_info->sib_pending
@@ -2248,6 +2251,7 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
     nr_mac_rrc_config_mib_t *config_mib = &rrc_msg.payload.config_mib;
     config_mib->bcch = bcch_message;
     config_mib->access_barred = barred;
+    config_mib->can_start_ra = !nr_timer_is_active(&rrc->timers_and_constants.T311);
     nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
     if (get_sib) {
       SI_info->sib_pending = true;
@@ -2364,9 +2368,12 @@ static void nr_rrc_ue_decode_NR_BCCH_DL_SCH_Message(NR_UE_RRC_INST_t *rrc,
                                                     int slot)
 {
   NR_UE_RRC_SI_INFO *SI_info = &rrc->perNB[gNB_index].SInfo;
-  SI_info->sib_pending = false;
-  if (Sdu_len == 0) // decoding failed in L2
+  // A decode from the previous search can finish after MAC reset or T311 expiry.
+  if (!SI_info->sib_pending && (!SI_info->sib1_validity || nr_timer_is_active(&rrc->timers_and_constants.T311)))
     return;
+  if (Sdu_len == 0) // MAC still monitors the same SI window after a failed decode.
+    return;
+  SI_info->sib_pending = false;
 
   NR_BCCH_DL_SCH_Message_t *bcch_message = NULL;
   asn_dec_rval_t dec_rval = uper_decode_complete(NULL,
@@ -2396,6 +2403,8 @@ static void nr_rrc_ue_decode_NR_BCCH_DL_SCH_Message(NR_UE_RRC_INST_t *rrc,
         }
         break;
       case NR_BCCH_DL_SCH_MessageType__c1_PR_systemInformation:
+        if (!SI_info->sib1_validity)
+          break;
         RRCLOG_I("%d:%d Decoding SI\n", frame, slot);
         NR_SystemInformation_t *si = bcch_message->message.choice.c1->choice.systemInformation;
         nr_decode_SI(SI_info, si, rrc, hfn, frame);
@@ -3761,6 +3770,12 @@ static void nr_rrc_initiate_rrcReestablishment(NR_UE_RRC_INST_t *rrc, NR_Reestab
   nr_timer_stop(&timers->T304);
   // start timer T311
   nr_timer_start(&timers->T311);
+  // MAC releases the serving configuration during re-establishment.
+  NR_UE_RRC_SI_INFO *si = &rrc->perNB[0].SInfo;
+  si->sib_pending = false;
+  if (rrc->is_NTN_UE)
+    si->sib1_validity = false;
+  si->SInfo_r17.sib19_validity = false;
   // suspend all RBs, except SRB0
   for (int i = 1; i < 4; i++) {
     if (rrc->Srb[i] == RB_ESTABLISHED) {

@@ -1254,7 +1254,7 @@ void nr_rrc_mac_sched_sib(module_id_t module_id, int sched_sib)
     mac->state = UE_RECEIVING_SIB;
 }
 
-void nr_rrc_mac_config_req_mib(module_id_t module_id, int cc_idP, NR_MIB_t *mib, bool barred)
+void nr_rrc_mac_config_req_mib(module_id_t module_id, int cc_idP, NR_MIB_t *mib, bool barred, bool can_start_ra)
 {
   NR_UE_MAC_INST_t *mac = get_mac_inst(module_id);
   int ret = pthread_mutex_lock(&mac->if_mutex);
@@ -1281,7 +1281,7 @@ void nr_rrc_mac_config_req_mib(module_id_t module_id, int cc_idP, NR_MIB_t *mib,
     if (mac->physCellId != mac->phy_config.config_req.cell_config.phy_cell_id)
       mac->state = UE_NOT_SYNC;
     else
-      mac->state = mac->sc_info.ntn_config_pending ? UE_RECEIVING_SIB : UE_PERFORMING_RA;
+      mac->state = can_start_ra && !mac->sc_info.ntn_config_pending ? UE_PERFORMING_RA : UE_RECEIVING_SIB;
   }
 
   ret = pthread_mutex_unlock(&mac->if_mutex);
@@ -2303,8 +2303,11 @@ void nr_rrc_mac_config_req_sib1(module_id_t module_id, int cc_idP, NR_SIB1_t *si
   }
   if (can_start_ra) {
     mac->sc_info.ntn_config_pending = false;
-    if (mac->state == UE_RECEIVING_SIB)
+    if (mac->state == UE_RECEIVING_SIB) {
+      // A terrestrial cell does not send new NTN timing to replace the previous cell's.
+      mac->phy_config.config_req.ntn_config = (fapi_nr_ntn_config_t){.params_changed = true};
       mac->state = UE_PERFORMING_RA;
+    }
   }
 
   mac->if_module->phy_config_request(&mac->phy_config);

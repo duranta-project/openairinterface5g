@@ -172,7 +172,9 @@ void handle_ulsync_loss(NR_UE_MAC_INST_t *mac)
   free_and_zero(mac->ra.ra_pucch);
   mac->ul_time_alignment.ta_apply = no_ta;
   mac->sc_info.ntn_config_pending = true;
-  mac->state = UE_RECEIVING_SIB;
+  // Do not complete an ongoing cell search on expiry of the old cell's T430.
+  if (mac->state != UE_NOT_SYNC_RECONF && mac->state != UE_NOT_SYNC && mac->state != UE_BARRED)
+    mac->state = UE_RECEIVING_SIB;
   LOG_I(NR_MAC, "Uplink synchronization lost, waiting for SIB19\n");
 }
 
