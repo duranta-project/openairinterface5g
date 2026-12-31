@@ -609,6 +609,7 @@ typedef struct {
 
   bool is_targetcell;
   bool params_changed;
+  bool is_ntn; // ntn-Config is present even when cellSpecificKoffset is absent
   bool has_ephemeris;
 } fapi_nr_ntn_config_t;
 

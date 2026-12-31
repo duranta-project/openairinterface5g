@@ -10,6 +10,8 @@ void fix_ntn_epoch_hfn(PHY_VARS_NR_UE *UE, int hfn, int frame)
   if (!UE->nrUE_config.ntn_config.is_targetcell)
     return;
   UE->nrUE_config.ntn_config.is_targetcell = false;
+  if (!UE->nrUE_config.ntn_config.is_ntn)
+    return;
 
   const int epoch_frame = UE->nrUE_config.ntn_config.epoch_sfn;
   const int diff1 = (frame - epoch_frame + 1024) % 1024;
@@ -79,7 +81,7 @@ void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_
   const fapi_nr_ntn_config_t *ntn_config_params = &UE->nrUE_config.ntn_config;
 
   // Preserve the total DL frequency correction when clearing the NTN Doppler shift.
-  if (ntn_config_params->cell_specific_k_offset == 0) {
+  if (!ntn_config_params->is_ntn) {
     if (abs_subframe_tx >= 0)
       UE->timing_advance_ntn = 0;
     UE->freq_offset += UE->dl_Doppler_shift;

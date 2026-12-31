@@ -77,7 +77,11 @@ void nr_ue_init_mac(NR_UE_MAC_INST_t *mac)
 {
   LOG_I(NR_MAC, "[UE%d] Initializing MAC\n", mac->ue_id);
   nr_ue_reset_sync_state(mac, false);
+  // Keep the release pending even if MAC resets again before PHY receives the next configuration.
+  fapi_nr_ntn_config_t *ntn = &mac->phy_config.config_req.ntn_config;
+  const bool release_ntn = ntn->is_ntn || ntn->params_changed;
   memset(&mac->phy_config, 0, sizeof(mac->phy_config));
+  ntn->params_changed = release_ntn;
   mac->servCellIndex = 0;
   mac->harq_ACK_SpatialBundlingPUCCH = false;
   mac->harq_ACK_SpatialBundlingPUSCH = false;
@@ -87,7 +91,6 @@ void nr_ue_init_mac(NR_UE_MAC_INST_t *mac)
   mac->uecap_maxMIMO_PUSCH_layers_nocb = 1;
   mac->p_Max = INT_MIN;
   mac->p_Max_alt = INT_MIN;
-  mac->phy_config.config_req.ntn_config.params_changed = false;
   reset_mac_inst(mac);
   if (get_softmodem_params()->sl_mode != SL_NOT_SUPPORTED)
     nr_ue_init_mac_sl(mac);

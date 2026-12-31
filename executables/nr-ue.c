@@ -1255,18 +1255,19 @@ void *UE_thread(void *arg)
     for (int i = 0; i < fp->nb_antennas_rx; i++)
       rxp[i] = &UE->common_vars.rxdata[i][firstSymSamp + get_samples_slot_timestamp(fp, slot_nr)];
 
+    const bool is_ntn = UE->nrUE_config.ntn_config.is_ntn;
     int iq_shift_to_apply = 0;
     if (slot_nr == nb_slot_frame - 1) {
       // we shift of half of measured drift, at each beginning of frame for both rx and tx
       iq_shift_to_apply = shiftForNextFrame;
       // autonomous timing advance calculation, which does not use SIB19 information
-      if (ntn_koffset && get_nrUE_params()->autonomous_ta)
+      if (is_ntn && get_nrUE_params()->autonomous_ta)
         UE->timing_advance_ntn -= 2 * shiftForNextFrame;
       shiftForNextFrame = -round(UE->max_pos_acc * get_nrUE_params()->time_sync_I);
     }
 
     // Calculate new TA based on SIB19 information for each subframe in NTN mode, if "autonomous_ta" is not enabled
-    if (ntn_koffset && !ntn_targetcell && !get_nrUE_params()->autonomous_ta
+    if (is_ntn && !ntn_targetcell && !get_nrUE_params()->autonomous_ta
         && (absolute_slot + duration_rx_to_tx) % fp->slots_per_subframe == 0) {
       const int abs_subframe_tx = (absolute_slot + duration_rx_to_tx) / fp->slots_per_subframe;
       apply_ntn_timing_advance_and_doppler(UE, fp, abs_subframe_tx);

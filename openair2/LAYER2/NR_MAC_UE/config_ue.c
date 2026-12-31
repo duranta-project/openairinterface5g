@@ -473,11 +473,13 @@ static void configure_ntn_ta(fapi_nr_ntn_config_t *ntn_ta,
                              int frame,
                              bool is_targetcell)
 {
-  if (!ntn_Config_r17)
+  if (!ntn_Config_r17 && !ntn_ta->is_ntn)
     return;
 
   // Replace the previous configuration, including any optional fields no longer broadcast (Need R).
-  *ntn_ta = (fapi_nr_ntn_config_t){.is_targetcell = is_targetcell, .params_changed = true};
+  *ntn_ta = (fapi_nr_ntn_config_t){.is_targetcell = is_targetcell, .params_changed = true, .is_ntn = ntn_Config_r17 != NULL};
+  if (!ntn_Config_r17)
+    return;
 
   // epochTime_r17 must be present (this is assured by function `eval_epoch_time()`)
   const NR_EpochTime_r17_t *epoch_time_r17 = ntn_Config_r17->epochTime_r17;
@@ -730,12 +732,11 @@ static void config_common_ue(NR_UE_MAC_INST_t *mac, NR_ServingCellConfigCommon_t
 
   // NTN Config
   mac->sc_info.ntn_config_pending = false;
-  if (scc->ext2) {
+  if (scc->ext2)
     UPDATE_IE(mac->sc_info.ntn_Config_r17, scc->ext2->ntn_Config_r17, NR_NTN_Config_r17_t);
-    configure_ntn_ta(&mac->phy_config.config_req.ntn_config, mac->sc_info.ntn_Config_r17, hfn, frame, true);
-  } else {
+  else
     asn1cFreeStruc(asn_DEF_NR_NTN_Config_r17, mac->sc_info.ntn_Config_r17);
-  }
+  configure_ntn_ta(&cfg->ntn_config, mac->sc_info.ntn_Config_r17, hfn, frame, true);
 }
 
 static void free_coreset(NR_ControlResourceSet_t *coreset)
@@ -2310,18 +2311,15 @@ void nr_rrc_mac_config_other_sib(module_id_t module_id, NR_SIB19_r17_t *sib19, i
       LOG_W(NR_MAC, "SIB19 has no serving-cell NTN configuration, waiting for uplink timing\n");
     mac->sc_info.ntn_config_pending = pending;
   }
-  if (sib19 && (sib19->ntn_Config_r17 || mac->sc_info.ntn_Config_r17)) {
+  // Re-establishment releases the ASN.1 copy before PHY gets replacement timing.
+  fapi_nr_ntn_config_t *ntn = &mac->phy_config.config_req.ntn_config;
+  if (sib19 && (sib19->ntn_Config_r17 || ntn->is_ntn)) {
     UPDATE_IE(mac->sc_info.ntn_Config_r17, sib19->ntn_Config_r17, NR_NTN_Config_r17_t);
-    if (mac->sc_info.ntn_Config_r17)
-      configure_ntn_ta(&mac->phy_config.config_req.ntn_config, mac->sc_info.ntn_Config_r17, hfn, frame, false);
-    else {
-      // ntn-Config is Need R. Clear the old timing and orbit even if the UE stays camped.
-      mac->phy_config.config_req.ntn_config = (fapi_nr_ntn_config_t){.params_changed = true};
-      if (can_start_ra && (mac->state == UE_PERFORMING_RA || mac->state == UE_CONNECTED))
-        handle_ulsync_loss(mac);
-    }
+    configure_ntn_ta(ntn, mac->sc_info.ntn_Config_r17, hfn, frame, false);
+    if (!mac->sc_info.ntn_Config_r17 && can_start_ra && (mac->state == UE_PERFORMING_RA || mac->state == UE_CONNECTED))
+      handle_ulsync_loss(mac);
     mac->if_module->phy_config_request(&mac->phy_config);
-    mac->phy_config.config_req.ntn_config.params_changed = false;
+    ntn->params_changed = false;
   }
   if (mac->state == UE_RECEIVING_SIB && can_start_ra && mac->sc_info.ntn_Config_r17) {
     // After uplink sync loss, resume C-RNTI monitoring for a PDCCH order.

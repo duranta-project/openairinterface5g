@@ -6,6 +6,7 @@
  * \brief functions for NR UE FAPI-like interface
  */
 
+#include <stddef.h>
 #include <stdio.h>
 #include "openair1/PHY/phy_extern_nr_ue.h"
 #include "fapi_nr_ue_interface.h"
@@ -365,10 +366,14 @@ void nr_ue_phy_config_request(nr_phy_config_t *phy_config)
 {
   PHY_VARS_NR_UE *phy = nrPHY_vars_UE_g[phy_config->Mod_id][phy_config->CC_id];
   fapi_nr_config_request_t *nrUE_config = &phy->nrUE_config;
-  if(phy_config != NULL) {
-    phy->received_config_request = true;
-    memcpy(nrUE_config, &phy_config->config_req, sizeof(fapi_nr_config_request_t));
-  }
+  const fapi_nr_config_request_t *cfg = &phy_config->config_req;
+  phy->received_config_request = true;
+
+  // An unrelated SIB1 or measurement update must not overwrite pending timing or the epoch corrected by PHY.
+  memcpy(nrUE_config, cfg, offsetof(fapi_nr_config_request_t, ntn_config));
+  if (cfg->ntn_config.params_changed)
+    nrUE_config->ntn_config = cfg->ntn_config;
+  nrUE_config->meas_config = cfg->meas_config;
 }
 
 void nr_ue_synch_request(nr_synch_request_t *synch_request)
