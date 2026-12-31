@@ -161,9 +161,6 @@ void prepare_scc(NR_ServingCellConfigCommon_t *scc)
   scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17 = calloc_or_fail(1, sizeof(*scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17));
 
   scc->ext2->ntn_Config_r17->ephemerisInfo_r17 = calloc_or_fail(1, sizeof(*scc->ext2->ntn_Config_r17->ephemerisInfo_r17));
-  scc->ext2->ntn_Config_r17->ta_Info_r17 = calloc_or_fail(1, sizeof(*scc->ext2->ntn_Config_r17->ta_Info_r17));
-  scc->ext2->ntn_Config_r17->ta_Info_r17->ta_Common_r17 = -1;
-  scc->ext2->ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17 = calloc_or_fail(1, sizeof(*scc->ext2->ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17));
 
   scc->ext2->ntn_Config_r17->ephemerisInfo_r17->present = NR_EphemerisInfo_r17_PR_positionVelocity_r17;
   scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17 =
@@ -560,15 +557,6 @@ void fix_scc(NR_ServingCellConfigCommon_t *scc, uint64_t ssbmap)
     free(scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17);
     scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17 = NULL;
   }
-  if (*scc->ext2->ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17 == 0) {
-    free(scc->ext2->ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17);
-    scc->ext2->ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17 = NULL;
-  }
-  if (scc->ext2->ntn_Config_r17->ta_Info_r17->ta_Common_r17 == -1) {
-    free(scc->ext2->ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17);
-    free(scc->ext2->ntn_Config_r17->ta_Info_r17);
-    scc->ext2->ntn_Config_r17->ta_Info_r17 = NULL;
-  }
   if (scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionX_r17 == LONG_MAX
       && scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionY_r17 == LONG_MAX
       && scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionZ_r17 == LONG_MAX
@@ -932,6 +920,43 @@ bool is_pattern2_config(paramdef_t *param)
   return true;
 }
 
+// An explicit zero and an absent optional field have different ASN.1 encodings.
+static const paramdef_t *get_set_param(const paramdef_t *params, int np, const char *name)
+{
+  const paramdef_t *pd = gpd(params, np, name);
+  return (pd->paramflags & PARAMFLAG_PARAMSET) ? pd : NULL;
+}
+
+static long get_value_in_range(const paramdef_t *pd, const char *path, long lower, long upper)
+{
+  const long value = *pd->i64ptr;
+  if (value < lower || value > upper)
+    CONFIG_PRINTF_ERROR("%s.%s %ld is not in %ld..%ld\n", path, pd->optname, value, lower, upper);
+  return value;
+}
+
+// TS 38.331 clause 6.3.2, TA-Info-r17. Only ta-Common is mandatory when the IE is present.
+static NR_TA_Info_r17_t *get_ta_info(const paramdef_t *params, int np, const char *path)
+{
+  const paramdef_t *common = get_set_param(params, np, GNB_CONFIG_STRING_TA_COMMON);
+  const paramdef_t *drift = get_set_param(params, np, GNB_CONFIG_STRING_TA_COMMONDRIFT);
+  const paramdef_t *variant = get_set_param(params, np, GNB_CONFIG_STRING_TA_COMMONDRIFTVARIANT);
+  if (!common) {
+    const paramdef_t *coefficient = drift ? drift : variant;
+    if (coefficient)
+      CONFIG_PRINTF_ERROR("%s.%s is set without " GNB_CONFIG_STRING_TA_COMMON "\n", path, coefficient->optname);
+    return NULL;
+  }
+
+  NR_TA_Info_r17_t *ta_info = calloc_or_fail(1, sizeof(*ta_info));
+  ta_info->ta_Common_r17 = get_value_in_range(common, path, 0, 66485757);
+  if (drift)
+    asn1cCallocOne(ta_info->ta_CommonDrift_r17, get_value_in_range(drift, path, -257303, 257303));
+  if (variant)
+    asn1cCallocOne(ta_info->ta_CommonDriftVariant_r17, get_value_in_range(variant, path, 0, 28949));
+  return ta_info;
+}
+
 static NR_ServingCellConfigCommon_t *get_scc_config(int idx)
 {
   NR_ServingCellConfigCommon_t *scc = calloc_or_fail(1, sizeof(*scc));
@@ -948,6 +973,7 @@ static NR_ServingCellConfigCommon_t *get_scc_config(int idx)
     snprintf(aprefix, sizeof(aprefix), "%s.[%i].%s.[%i]", GNB_CONFIG_STRING_GNB_LIST, idx, GNB_CONFIG_STRING_SERVINGCELLCONFIGCOMMON, 0);
     GET_PARAMS(SCCsParams, SCCPARAMS_DESC(scc), aprefix);
     GET_PARAMS(MsgASCCsParams, MSGASCCPARAMS_DESC(scc), aprefix);
+    scc->ext2->ntn_Config_r17->ta_Info_r17 = get_ta_info(SCCsParams, sizeofArray(SCCsParams), aprefix);
     // NR_TDD-UL-DL-ConfigCommon pattern2 (optional IE)
     // fetch params
     struct NR_TDD_UL_DL_Pattern p2;

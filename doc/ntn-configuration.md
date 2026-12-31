@@ -68,13 +68,18 @@ even if it received SIB19 in a later frame of that window (TS 38.331, NTN-Config
 The parameter `cellSpecificKoffset_r17` is the scheduling offset used for the timing relationships that are modified for NTN (see TS 38.213).
 The unit of the field Koffset is number of slots for a given subcarrier spacing of 15 kHz.
 
-The parameter `ta-Common-r17` is used to provide the propagation delay between the reference point (at the gNB) and the satellite.
-The granularity of ta-Common is 4.072 × 10^(-3) µs. Values are given in unit of corresponding granularity.
+The gNB reads the following raw values from `servingCellConfigCommon` (TS 38.331, TA-Info-r17).
 
-The parameter `ta-CommonDrift-r17` indicates the drift rate of the common TA.
-The granularity of ta-CommonDrift is 0.2 × 10^(-3) µs/s. Values are given in unit of corresponding granularity.
+- `ta-Common-r17` sets the common timing advance in steps of 4.072 ns (0 to 66485757).
+- `ta-CommonDrift-r17` sets the drift in steps of 0.2 ns/s (-257303 to 257303).
+- `ta-CommonDriftVariant-r17` sets the quadratic coefficient in steps of 0.02 ns/s² (0 to 28949).
 
-The satellite position and velocity vartors are provided using the following parameters:
+The gNB sends either optional coefficient only when configured, including an explicit zero.
+Both require `ta-Common-r17`. The UE uses zero for each missing coefficient.
+At time t in seconds after the epoch, the common timing advance is
+`common + drift * t + variant * t²` in ns after scaling the fields (TS 38.213, clause 4.2).
+
+The following parameters describe the satellite position and velocity:
 
 `positionX-r17`, `positionY-r17`, `positionZ-r17`:
 X, Y, Z coordinate of satellite position state vector in ECEF. Unit is meter.

@@ -90,6 +90,8 @@ int config_libconfig_setparams(configmodule_interface_t *cfg,
   const char *secprefix = (prefix == NULL) ? "" : prefix;
 
   for (int i = 0; i < numoptions; i++) {
+    if ((cfgoptions[i].paramflags & PARAMFLAG_OMITDEFAULT) && !(cfgoptions[i].paramflags & PARAMFLAG_PARAMSET))
+      continue;
     if (cfgoptions[i].paramflags & PARAMFLAG_CMDLINEONLY) {
       continue;
       printf_params(cfg, "[LIBCONFIG] setting %s.%s skipped (command line only) \n", secprefix, cfgoptions[i].optname);
