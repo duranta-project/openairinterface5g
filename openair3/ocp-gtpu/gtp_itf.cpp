@@ -744,9 +744,14 @@ teid_t newGtpuCreateTunnel(instance_t instance,
   getInstRetInt(compatInst(instance));
   auto it = inst->ue2te_mapping.find(ue_id);
 
-  if (it != inst->ue2te_mapping.end() && it->second.bearers.find(outgoing_bearer_id) != it->second.bearers.end()) {
-    LOG_W(GTPU, "[%ld] Create a config for a already existing GTP tunnel (ue id %lu)\n", instance, ue_id);
-    inst->ue2te_mapping.erase(it);
+  if (it != inst->ue2te_mapping.end()) {
+    auto old = it->second.bearers.find(outgoing_bearer_id);
+    if (old != it->second.bearers.end()) {
+      // replace this bearer only: the other bearers of the UE keep their tunnels
+      LOG_W(GTPU, "[%ld] Create a config for a already existing GTP tunnel (ue id %lu)\n", instance, ue_id);
+      globGtp.te2ue_mapping.erase(old->second.teid_incoming);
+      it->second.bearers.erase(old);
+    }
   }
 
   teid_t incoming_teid = gtpv1uNewTeid();
@@ -946,11 +951,11 @@ int gtpv1u_update_ue_id(const instance_t instanceP, ue_id_t old_ue_id, ue_id_t n
     return GTPNOK;
   }
 
-  for (unsigned i = 0; i < it->second.bearers.size(); ++i) {
-    teid_t incoming_teid = inst->ue2te_mapping[old_ue_id].bearers[i].teid_incoming;
-    if (globGtp.te2ue_mapping[incoming_teid].ue_id == old_ue_id) {
-      globGtp.te2ue_mapping[incoming_teid].ue_id = new_ue_id;
-    }
+  // the bearers are keyed by bearer ID, not by position
+  for (const auto &b : it->second.bearers) {
+    auto te = globGtp.te2ue_mapping.find(b.second.teid_incoming);
+    if (te != globGtp.te2ue_mapping.end() && te->second.ue_id == old_ue_id)
+      te->second.ue_id = new_ue_id;
   }
 
   inst->ue2te_mapping[new_ue_id] = it->second;
@@ -991,10 +996,11 @@ int newGtpuDeleteOneTunnel(instance_t instance, ue_id_t ue_id, int rb_id)
   teid_t teid = rb_it->second.teid_incoming;
   globGtp.te2ue_mapping.erase(teid);
   ue_it->second.bearers.erase(rb_id);
+  const int remaining = ue_it->second.bearers.size();
+  if (remaining == 0)
+    inst->ue2te_mapping.erase(ue_it);
   pthread_mutex_unlock(&globGtp.gtp_lock);
-  LOG_I(GTPU, "Deleted tunnel TEID 0x%x for bearer %d of UE %ld, remaining tunnels:\n", teid, rb_id, ue_id);
-  for (auto b : ue_it->second.bearers)
-    LOG_I(GTPU, "Bearer %ld\n", b.first);
+  LOG_I(GTPU, "Deleted tunnel TEID 0x%x for bearer %d of UE %ld, %d tunnels remaining\n", teid, rb_id, ue_id, remaining);
   return !GTPNOK;
 }
 
@@ -1076,7 +1082,7 @@ static gtpv1u_bearer_t create_bearer(int socket, const struct sockaddr_in *addr,
   return bearer;
 }
 
-static int Gtpv1uHandleEchoReq(int h, uint8_t *msgBuf, const struct sockaddr_in *addr)
+static int Gtpv1uHandleEchoReq(int h, uint8_t *msgBuf, int msgBufLen, const struct sockaddr_in *addr)
 {
   Gtpv1uMsgHeaderT *msgHdr = (Gtpv1uMsgHeaderT *)msgBuf;
 
@@ -1087,6 +1093,11 @@ static int Gtpv1uHandleEchoReq(int h, uint8_t *msgBuf, const struct sockaddr_in 
 
   if (msgHdr->S != 1) {
     LOG_E(GTPU, "[%d] Received a echo request packet with no sequence number \n", h);
+    return GTPNOK;
+  }
+  // S = 1 announces a sequence number after the header: it must be in the datagram
+  if (msgBufLen < (int)(sizeof(*msgHdr) + sizeof(uint16_t))) {
+    LOG_E(GTPU, "[%d] Received a echo request packet too short for its sequence number\n", h);
     return GTPNOK;
   }
 
@@ -1348,6 +1359,26 @@ static int Gtpv1uHandleError(int h, uint8_t *msgBuf, uint32_t msgBufLen, const s
     LOG_W(GTPU, "[%d] GTP Error Indication TEID-I 0x%x: no tunnel mapping, drop\n", h, indication.teid_i);
     return 0;
   }
+  /* The indication releases the PDU session (TS 23.527 5.3.3.1): it is accepted only from the peer of the tunnel,
+     not from any sender that knows the TEID. */
+  bool from_peer = false;
+  const auto inst = globGtp.instances.find(h);
+  if (inst != globGtp.instances.end()) {
+    const auto ue = inst->second.ue2te_mapping.find(tunnel->second.ue_id);
+    if (ue != inst->second.ue2te_mapping.end()) {
+      for (const auto &b : ue->second.bearers) {
+        const gtpv1u_bearer_t *bearer = &b.second;
+        if (bearer->teid_outgoing == indication.teid_i && bearer->ip.ss_family == AF_INET
+            && ((const struct sockaddr_in *)&bearer->ip)->sin_addr.s_addr == addr->sin_addr.s_addr)
+          from_peer = true;
+      }
+    }
+  }
+  if (!from_peer) {
+    pthread_mutex_unlock(&globGtp.gtp_lock);
+    LOG_W(GTPU, "[%d] GTP Error Indication TEID-I 0x%x not from the peer of the tunnel, drop\n", h, indication.teid_i);
+    return 0;
+  }
 
   gtpv1u_error_indication_ind_t ind = {
       .gtp_instance = h,
@@ -1437,9 +1468,23 @@ static int Gtpv1uHandleGpdu(int h, uint8_t *msgBuf, uint32_t msgBufLen, const st
      * (see also TS 23.527 §5.2.1). */
     const teid_t bad_teid = ntohl(msgHdr->teid);
     pthread_mutex_unlock(&globGtp.gtp_lock);
-    if (bad_teid != 0 && gtpv1uSendErrorIndication(h, addr, bad_teid) != 0)
+    // any UDP sender can trigger this path: at most a few Error Indications and one log line per second
+    const int max_per_second = 20;
+    static thread_local uint64_t window_start_ms = 0; // one GTP RX thread per instance
+    static thread_local int n_in_window = 0;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const uint64_t now_ms = ts.tv_sec * 1000ULL + ts.tv_nsec / 1000000ULL;
+    if (now_ms >= window_start_ms + 1000) {
+      if (n_in_window > 1)
+        LOG_E(GTPU, "[%d] %d incoming packets on unknown TEIDs dropped in the last second\n", h, n_in_window);
+      window_start_ms = now_ms;
+      n_in_window = 0;
+    }
+    if (n_in_window++ < max_per_second && bad_teid != 0 && gtpv1uSendErrorIndication(h, addr, bad_teid) != 0)
       LOG_E(GTPU, "[%d] Error Indication TX failed for unknown TEID (0x%x)\n", h, bad_teid);
-    LOG_E(GTPU, "[%d] Received a incoming packet on unknown TEID (0x%x) Dropping!\n", h, bad_teid);
+    if (n_in_window == 1)
+      LOG_E(GTPU, "[%d] Received a incoming packet on unknown TEID (0x%x) Dropping!\n", h, bad_teid);
     return GTPNOK;
   }
   ueidData_t uedata = tunnel->second;
@@ -1460,6 +1505,10 @@ static int Gtpv1uHandleGpdu(int h, uint8_t *msgBuf, uint32_t msgBufLen, const st
     int extension_header_length;
 
     while (next_extension_header_type != NO_MORE_EXT_HDRS) {
+      if (offset >= msgBufLen) {
+        LOG_E(GTPU, "gtp-u received header is malformed, ignore gtp packet\n");
+        return GTPNOK;
+      }
       extension_header_length = msgBuf[offset];
       /* TS 29.281 §5.2.1: Extension Header Length is expressed in 4-octet
        * units and must be >= 1. Reject 0 (would stall offset, causing an
@@ -1529,8 +1578,11 @@ static int Gtpv1uHandleGpdu(int h, uint8_t *msgBuf, uint32_t msgBufLen, const st
                   uedata.incoming_rb_id,
                   ddds.desired_buffer_size,
                   ddds.highest_transmitted_nr_pdcp_sn_present ? ddds.highest_transmitted_nr_pdcp_sn : 0u);
-            DevAssert(uedata.dddsCallBack != nullptr);
-            uedata.dddsCallBack(uedata.ue_id, uedata.incoming_rb_id, ddds.desired_buffer_size);
+            // the peer decides what it sends: a tunnel without flow control (N3, F1-U of the DU) ignores the status
+            if (uedata.dddsCallBack != nullptr)
+              uedata.dddsCallBack(uedata.ue_id, uedata.incoming_rb_id, ddds.desired_buffer_size);
+            else
+              LOG_W(GTPU, "DL DATA DELIVERY STATUS on a tunnel that does not use it (ue %lx), ignoring\n", uedata.ue_id);
           } else {
             LOG_W(GTPU, "NR-RAN container type: %d not supported \n", PDU_type);
           }
@@ -1583,13 +1635,14 @@ static int Gtpv1uHandleGpdu(int h, uint8_t *msgBuf, uint32_t msgBufLen, const st
     }
   } else if (uedata.callBack && (sdu_buffer_size > 0 || report_polling)) {
     /* Non-SDAP: deliver PDU and/or empty Report Polling to nr-up (TS 38.425 §5.4).
-     * QFI must be absent on this path. */
-    AssertFatal(qfi == NO_QFI,
-                "[%d] Non-SDAP callback configured but QFI=%d is present (ue=%lu teid=0x%x)\n",
-                h,
-                qfi,
-                uedata.ue_id,
-                ntohl(msgHdr->teid));
+     * QFI should be absent on this path: the peer decides, ignore it. */
+    if (qfi != NO_QFI)
+      LOG_W(GTPU,
+            "[%d] QFI %d on a tunnel without SDAP (ue=%lu teid=0x%x), ignoring it\n",
+            h,
+            qfi,
+            uedata.ue_id,
+            ntohl(msgHdr->teid));
     if (!uedata.callBack(&ctxt,
                          srb_flag,
                          rb_id,
@@ -1647,7 +1700,7 @@ static bool gtpv1uReceiveHandleMessage(int h, uint8_t buf[VLEN][BUFSIZE])
         break;
 
       case GTP_ECHO_REQ:
-        Gtpv1uHandleEchoReq(h, udpData, &addr[i]);
+        Gtpv1uHandleEchoReq(h, udpData, udpDataLen, &addr[i]);
         break;
 
       case GTP_ERROR_INDICATION:
