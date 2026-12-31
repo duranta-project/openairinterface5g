@@ -250,8 +250,10 @@ This setting does not shift the radio frame timing or apply to two-step access.
 
 ### Service link polarization
 
-In an NTN cell's `servingCellConfigCommon`, set `ntn-PolarizationDL-r17` for the downlink.
-The values are `0` (RHCP), `1` (LHCP) and `2` (linear).
+Set `ntn-PolarizationDL-r17` and `ntn-PolarizationUL-r17` independently in an NTN
+cell's `servingCellConfigCommon`. Both accept `0` (RHCP), `1` (LHCP) and `2` (linear).
+If only DL is set, the nrUE uses it for UL too. A UL-only setting leaves DL
+unspecified. Omitting both clears any previous polarization information.
 
 The gNB signals the configured fields in SIB19 and in the handover target cell
 configuration. The nrUE logs the effective polarization. This does not control

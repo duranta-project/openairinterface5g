@@ -1084,10 +1084,15 @@ static NR_ServingCellConfigCommon_t *get_scc_config(int idx)
       asn1cCallocOne(scc->ext2->ntn_Config_r17->kmac_r17, get_value_in_range(kmac, aprefix, 1, 512));
     }
     const paramdef_t *pol_dl = get_set_param(SCCsParams, sizeofArray(SCCsParams), GNB_CONFIG_STRING_NTN_POLARIZATION_DL);
-    if (pol_dl) {
-      if (!scc->ext2 || !scc->ext2->ntn_Config_r17)
-        CONFIG_PRINTF_ERROR("%s.%s requires NTN configuration\n", aprefix, pol_dl->optname);
-      asn1cCallocOne(scc->ext2->ntn_Config_r17->ntn_PolarizationDL_r17, get_value_in_range(pol_dl, aprefix, 0, 2));
+    const paramdef_t *pol_ul = get_set_param(SCCsParams, sizeofArray(SCCsParams), GNB_CONFIG_STRING_NTN_POLARIZATION_UL);
+    if (pol_dl || pol_ul) {
+      NR_NTN_Config_r17_t *ntn = scc->ext2 ? scc->ext2->ntn_Config_r17 : NULL;
+      if (!ntn)
+        CONFIG_PRINTF_ERROR("%s.%s requires NTN configuration\n", aprefix, (pol_dl ? pol_dl : pol_ul)->optname);
+      if (pol_dl)
+        asn1cCallocOne(ntn->ntn_PolarizationDL_r17, get_value_in_range(pol_dl, aprefix, 0, 2));
+      if (pol_ul)
+        asn1cCallocOne(ntn->ntn_PolarizationUL_r17, get_value_in_range(pol_ul, aprefix, 0, 2));
     }
     const paramdef_t *report = get_set_param(SCCsParams, sizeofArray(SCCsParams), GNB_CONFIG_STRING_TA_REPORT);
     if (report) {

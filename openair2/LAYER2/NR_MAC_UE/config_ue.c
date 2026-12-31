@@ -514,9 +514,12 @@ static void configure_ntn_ta(fapi_nr_ntn_config_t *ntn_ta,
   }
 
   const long *pol_dl = ntn_Config_r17->ntn_PolarizationDL_r17;
+  const long *pol_ul = ntn_Config_r17->ntn_PolarizationUL_r17;
+  // TS 38.331, NTN-Config: use this cell's DL when the UL field is absent.
+  const bool ul_from_dl = !pol_ul && pol_dl;
   LOG_I(NR_MAC,
         "NTN Config Rxd. Epoch HFN: %d, Epoch SFN: %d, Epoch Subframe: %d, k_offset: %ldms, "
-        "N_Common_Ta: %fms, drift: %fµs/s, variant: %fµs/s², polarization DL: %s\n",
+        "N_Common_Ta: %fms, drift: %fµs/s, variant: %fµs/s², polarization DL: %s, UL: %s%s\n",
         ntn_ta->epoch_hfn,
         ntn_ta->epoch_sfn,
         ntn_ta->epoch_subframe,
@@ -524,7 +527,9 @@ static void configure_ntn_ta(fapi_nr_ntn_config_t *ntn_ta,
         ntn_ta->N_common_ta_adj,
         ntn_ta->N_common_ta_drift,
         ntn_ta->N_common_ta_drift_variant,
-        ntn_polarization_name(pol_dl));
+        ntn_polarization_name(pol_dl),
+        ntn_polarization_name(ul_from_dl ? pol_dl : pol_ul),
+        ul_from_dl ? " (from DL)" : "");
 
   // handle ephemerisInfo_r17
   const NR_EphemerisInfo_r17_t *ephemeris_info = ntn_Config_r17->ephemerisInfo_r17;
