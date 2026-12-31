@@ -10,33 +10,35 @@
 #include "xnap_lib_common.h"
 
 /**
- * @brief XnAP security capabilities encoding
+ * @brief XnAP UE Security Capabilities encoding (9.2.3.49 of 3GPP TS 38.423)
+ *        from bitmaps in the NGAP layout (9.3.1.86 of 3GPP TS 38.413)
  */
 static XNAP_UESecurityCapabilities_t xnap_encode_security_capabilities(const xnap_security_capabilities_t *in)
 {
   DevAssert(in != NULL);
 
   XNAP_UESecurityCapabilities_t out = {0};
-  ENCRALG_TO_BIT_STRING(in->nRencryption_algorithms, &out.nr_EncyptionAlgorithms);
-  INTPROTALG_TO_BIT_STRING(in->nRintegrity_algorithms, &out.nr_IntegrityProtectionAlgorithms);
-  ENCRALG_TO_BIT_STRING(in->eUTRAencryption_algorithms, &out.e_utra_EncyptionAlgorithms);
-  INTPROTALG_TO_BIT_STRING(in->eUTRAintegrity_algorithms, &out.e_utra_IntegrityProtectionAlgorithms);
+  ENCRALG_TO_BIT_STRING(in->nRencryption_algorithms >> 1, &out.nr_EncyptionAlgorithms);
+  INTPROTALG_TO_BIT_STRING(in->nRintegrity_algorithms >> 1, &out.nr_IntegrityProtectionAlgorithms);
+  ENCRALG_TO_BIT_STRING(in->eUTRAencryption_algorithms >> 1, &out.e_utra_EncyptionAlgorithms);
+  INTPROTALG_TO_BIT_STRING(in->eUTRAintegrity_algorithms >> 1, &out.e_utra_IntegrityProtectionAlgorithms);
 
   return out;
 }
 
 /**
- * @brief XnAP security capabilities decoding
+ * @brief XnAP UE Security Capabilities decoding (9.2.3.49 of 3GPP TS 38.423)
+ *        to bitmaps in the NGAP layout (9.3.1.86 of 3GPP TS 38.413)
  */
 static bool decode_xnap_ue_security_capabilities(const XNAP_UESecurityCapabilities_t *in, xnap_security_capabilities_t *out)
 {
   DevAssert(in != NULL);
   DevAssert(out != NULL);
 
-  out->nRencryption_algorithms = BIT_STRING_to_uint16(&in->nr_EncyptionAlgorithms);
-  out->nRintegrity_algorithms = BIT_STRING_to_uint16(&in->nr_IntegrityProtectionAlgorithms);
-  out->eUTRAencryption_algorithms = BIT_STRING_to_uint16(&in->e_utra_EncyptionAlgorithms);
-  out->eUTRAintegrity_algorithms = BIT_STRING_to_uint16(&in->e_utra_IntegrityProtectionAlgorithms);
+  out->nRencryption_algorithms = BIT_STRING_to_uint16(&in->nr_EncyptionAlgorithms) << 1;
+  out->nRintegrity_algorithms = BIT_STRING_to_uint16(&in->nr_IntegrityProtectionAlgorithms) << 1;
+  out->eUTRAencryption_algorithms = BIT_STRING_to_uint16(&in->e_utra_EncyptionAlgorithms) << 1;
+  out->eUTRAintegrity_algorithms = BIT_STRING_to_uint16(&in->e_utra_IntegrityProtectionAlgorithms) << 1;
 
   return true;
 }
