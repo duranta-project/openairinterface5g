@@ -1076,10 +1076,9 @@ static uint32_t get_lc_bucket_size(long prioritisedBitRate, long bucketSizeDurat
   return pbr * bsd;
 }
 
-// default configuration as per 38.331 section 9.2.1
+// default LogicalChannelConfig as per 38.331 section 9.2.1
 static void set_default_logicalchannelconfig(nr_lcordered_info_t *lc_info, int srb_id)
 {
-  lc_info->lcid = srb_id;
   lc_info->priority = srb_id == 2 ? 3 : 1;
   lc_info->pbr = UINT_MAX;
   lc_info->bucket_size = UINT_MAX;
@@ -1094,6 +1093,12 @@ static void nr_configure_lc_config(NR_UE_MAC_INST_t *mac,
   if (rb.type != NR_LCID_NONE)
     lc_info->rb = rb;
   lc_info->rb_suspended = false;
+  if (rb.type == NR_LCID_SRB && !mac_lc_config) {
+    // no configuration received when establishing the SRB: apply the default one
+    set_default_logicalchannelconfig(lc_info, rb.choice.srb_id);
+    lc_sched_info->LCGID = 0;
+    return;
+  }
   if (rb.type == NR_LCID_SRB && !mac_lc_config->ul_SpecificParameters) {
     // release configuration and reset to default
     set_default_logicalchannelconfig(lc_info, rb.choice.srb_id);
@@ -1111,10 +1116,6 @@ static void nr_configure_lc_config(NR_UE_MAC_INST_t *mac,
   // if logicalChannelGroup we release LCGID and set it to invalid
   lc_sched_info->LCGID = ul_parm->logicalChannelGroup ? *ul_parm->logicalChannelGroup : NR_INVALID_LCGID;
   lc_info->bucket_size = get_lc_bucket_size(ul_parm->prioritisedBitRate, ul_parm->bucketSizeDuration);
-  // setup and start Bj timer for this LC
-  NR_timer_t *bjt = &lc_sched_info->Bj_timer;
-  nr_timer_setup(bjt, UINT_MAX, 1);  // this timer never expires in principle, counter incremented by number of slots
-  nr_timer_start(bjt);
 }
 
 static nr_lcid_rb_t configure_lcid_rb(NR_RLC_BearerConfig_t *rlc_bearer)
@@ -1181,17 +1182,17 @@ static void configure_logicalChannelBearer(NR_UE_MAC_INST_t *mac,
         nr_lcordered_info_t *lc_info = calloc(1, sizeof(*lc_info));
         lc_info->lcid = lc_identity;
         LOG_D(NR_MAC, "Establishing the logical channel %d\n", lc_identity);
+        // Bj is initialized to zero when the logical channel is established (38.321 5.4.3.1.1)
+        NR_LC_SCHEDULING_INFO *lc_sched_info = get_scheduling_info_from_lcid(mac, lc_identity);
+        lc_sched_info->Bj = 0;
+        // setup and start Bj timer for this LC
+        NR_timer_t *bjt = &lc_sched_info->Bj_timer;
+        nr_timer_setup(bjt, UINT_MAX, 1);  // this timer never expires in principle, counter incremented by number of slots
+        nr_timer_start(bjt);
         AssertFatal(rlc_bearer->servedRadioBearer, "servedRadioBearer should be present for LCID establishment\n");
-        if (rlc_bearer->servedRadioBearer->present == NR_RLC_BearerConfig__servedRadioBearer_PR_srb_Identity) { /* SRB */
-          NR_SRB_Identity_t srb_id = rlc_bearer->servedRadioBearer->choice.srb_Identity;
-          if (mac_lc_config != NULL)
-            nr_configure_lc_config(mac, lc_info, mac_lc_config, rb);
-          else
-            set_default_logicalchannelconfig(lc_info, srb_id);
-        } else { /* DRB */
-          AssertFatal(mac_lc_config, "When establishing a DRB, LogicalChannelConfig should be mandatorily present\n");
-          nr_configure_lc_config(mac, lc_info, mac_lc_config, rb);
-        }
+        AssertFatal(rb.type == NR_LCID_SRB || mac_lc_config,
+                    "When establishing a DRB, LogicalChannelConfig should be mandatorily present\n");
+        nr_configure_lc_config(mac, lc_info, mac_lc_config, rb);
         ASN_SEQUENCE_ADD(&mac->lc_ordered_list, lc_info);
       }
     }
