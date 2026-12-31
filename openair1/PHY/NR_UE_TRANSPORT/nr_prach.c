@@ -23,7 +23,6 @@
 // - take prach start symbol into account
 // - idft for short sequence assumes we are transmitting starting in symbol 0 of a PRACH slot
 // - Assumes that PRACH SCS is same as PUSCH SCS @ 30 kHz, take values for formats 0-2 and adjust for others below
-// - Preamble index different from 0 is not detected by gNB
 int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t slot, int16_t tx_amp, c16_t **txData)
 {
   NR_DL_FRAME_PARMS *fp=&ue->frame_parms;
@@ -46,11 +45,34 @@ int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t
 
   LOG_D(PHY,"Generate NR PRACH %d.%d\n", frame, slot);
 
-  if (nrUE_config->prach_config.root_seq_computed == 0) {
-    compute_nr_prach_seq(nrUE_config->prach_config.prach_sequence_length,
-                         occ->num_root_sequences,
-                         occ->prach_root_sequence_index,
-                         ue->X_u);
+  // PRACH bypasses OFDM modulation. Clear the reserved slots even if the request is invalid.
+  if (!ue->fd_ifdevice) {
+    const int prach_slots = prach_fmt_id < 4 ? get_long_prach_dur(prach_fmt_id, fp->numerology_index) : 1;
+    int slots_len = 0;
+    for (int s = 0; s < prach_slots; s++)
+      slots_len += get_samples_per_slot((slot + s) % fp->slots_per_frame, fp);
+    for (int aa = 0; aa < fp->nb_antennas_tx; aa++)
+      memset(txData[aa], 0, slots_len * sizeof(*txData[aa]));
+  }
+
+  if (preamble_index >= 64) {
+    LOG_E(PHY, "Invalid PRACH preamble %d for set %d\n", preamble_index, restricted_set);
+    return 0;
+  }
+
+  // MsgA and four-step PRACH can use different zero-correlation zones in one BWP.
+  nr_prach_map_t *map = &ue->prach_map;
+  if (!nrUE_config->prach_config.root_seq_computed || map->first != rootSequenceIndex || map->ncs != NCS
+      || map->set != restricted_set || map->root_index[preamble_index] >= map->prepared) {
+    nrUE_config->prach_config.root_seq_computed = 0;
+    const int roots = nr_get_prach_map(rootSequenceIndex, NCS, N_ZC, restricted_set, 64, map);
+    if (!roots) {
+      LOG_E(PHY, "Invalid PRACH mapping for set %d, root %d and N_CS %d\n", restricted_set, rootSequenceIndex, NCS);
+      return 0;
+    }
+    // Prepare the configured pool, extending it only if MsgA needs another root.
+    map->prepared = min(roots, max(occ->num_root_sequences, map->root_index[preamble_index] + 1));
+    compute_nr_prach_seq(prach_sequence_length, map->prepared, map, ue->X_u);
     nrUE_config->prach_config.root_seq_computed = 1;
   }
 
@@ -72,84 +94,8 @@ int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t
       prach_start = (fp->ofdm_symbol_size + fp->nb_prefix_samples) * prachStartSymbol;
   }
 
-  // First compute physical root sequence
-  /************************************************************************
-  * 4G and NR NCS tables are slightly different and depend on prach format
-  * Table 6.3.3.1-5:  for preamble formats with delta_f_RA = 1.25 Khz (formats 0,1,2)
-  * Table 6.3.3.1-6:  for preamble formats with delta_f_RA = 5 Khz (formats 3)
-  * NOTE: Restricted set type B is not implemented
-  *************************************************************************/
-
-  const uint16_t *prach_root_sequence_map =
-      (prach_sequence_length == 0) ? prach_root_sequence_map_0_3 : prach_root_sequence_map_abc;
-  int preamble_offset, preamble_shift = 0, first_nonzero_root_idx = 0;
-  if (restricted_set == 0) {
-    // This is the relative offset (for unrestricted case) in the root sequence table (5.7.2-4 from 36.211) for the given preamble index
-    preamble_offset = NCS == 0 ? preamble_index : preamble_index / (N_ZC / NCS);
-    // This is the \nu corresponding to the preamble index
-    preamble_shift = NCS == 0 ? 0 : preamble_index % (N_ZC / NCS);
-    preamble_shift *= NCS;
-  } else { // This is the high-speed case
-
-#ifdef NR_PRACH_DEBUG
-    LOG_I(PHY, "PRACH [UE %d] High-speed mode, NCS %d\n", ue->Mod_id, NCS);
-#endif
-
-    uint16_t nr_du[NR_PRACH_SEQ_LEN_L - 1];
-    nr_fill_du(N_ZC, prach_root_sequence_map, nr_du);
-    int preamble_index0 = preamble_index;
-    // set preamble_offset to initial rootSequenceIndex and look if we need more root sequences for this
-    // preamble index and find the corresponding cyclic shift
-    preamble_offset = 0; // relative rootSequenceIndex;
-
-    bool not_found = true;
-    while (not_found) {
-      // current root depending on rootSequenceIndex and preamble_offset
-      int index = (rootSequenceIndex + preamble_offset) % N_ZC;
-      uint16_t n_group_ra = 0;
-
-      if (prach_fmt_id<4) {
-        // prach_root_sequence_map points to prach_root_sequence_map0_3
-        DevAssert( index < sizeof(prach_root_sequence_map_0_3) / sizeof(prach_root_sequence_map_0_3[0]) );
-      } else {
-        // prach_root_sequence_map points to prach_root_sequence_map4
-        DevAssert( index < sizeof(prach_root_sequence_map_abc) / sizeof(prach_root_sequence_map_abc[0]) );
-      }
-
-      int u = prach_root_sequence_map[index];
-      int n_shift_ra, d_start = INT16_MAX, n_shift_ra_bar;
-      if ( (nr_du[u]<(N_ZC/3)) && (nr_du[u]>=NCS) ) {
-        n_shift_ra     = nr_du[u]/NCS;
-        d_start        = (nr_du[u]<<1) + (n_shift_ra * NCS);
-        n_group_ra     = N_ZC/d_start;
-        n_shift_ra_bar = max(0, (N_ZC - nr_du[u] * 2 - n_group_ra * d_start) / N_ZC);
-      } else if (nr_du[u] >= N_ZC / 3 && nr_du[u] <= (N_ZC - NCS) / 2) {
-        n_shift_ra = (N_ZC - nr_du[u] * 2) / NCS;
-        d_start = N_ZC - nr_du[u] * 2 + n_shift_ra * NCS;
-        n_group_ra     = nr_du[u]/d_start;
-        n_shift_ra_bar = min(n_shift_ra, max(0, (nr_du[u] - n_group_ra * d_start) / NCS));
-      } else {
-        n_shift_ra     = 0;
-        n_shift_ra_bar = 0;
-      }
-
-      // This is the number of cyclic shifts for the current root u
-      int numshift = (n_shift_ra * n_group_ra) + n_shift_ra_bar;
-      if (numshift>0 && preamble_index0==preamble_index)
-        first_nonzero_root_idx = preamble_offset;
-
-      if (preamble_index0 < numshift) {
-        not_found = false;
-        preamble_shift = (d_start * (preamble_index0/n_shift_ra)) + ((preamble_index0%n_shift_ra)*NCS);
-
-      } else { // skip to next rootSequenceIndex and recompute parameters
-        preamble_offset++;
-        preamble_index0 -= numshift;
-      }
-    }
-  }
-
-  // now generate PRACH signal
+  const int preamble_offset = map->root_index[preamble_index];
+  const int preamble_shift = map->cyclic_shift[preamble_index];
 #ifdef NR_PRACH_DEBUG
   if (NCS > 0)
     LOG_I(PHY,
@@ -179,7 +125,7 @@ int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t
 
   LOG_I(PHY,
         "PRACH [UE %d] in frame.slot %d.%d, placing PRACH in position %d, Msg1/MsgA-Preamble frequency start %d (k1 %d), "
-        "preamble_offset %d, first_nonzero_root_idx %d, preambleIndex = %d\n",
+        "preamble_offset %d, preamble_shift %d, preambleIndex = %d\n",
         ue->Mod_id,
         frame,
         slot,
@@ -187,7 +133,7 @@ int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t
         n_ra_prb,
         occ->k1,
         preamble_offset,
-        first_nonzero_root_idx,
+        preamble_shift,
         prach_pdu->ra_PreambleIndex);
 
   // Ncp and dftlen here is given in terms of T_s wich is 30.72MHz sampling
@@ -298,10 +244,10 @@ int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t
    *
    *********************************************************/
 
-  const c16_t *Xu = ue->X_u[preamble_offset - first_nonzero_root_idx];
+  const c16_t *Xu = ue->X_u[preamble_offset];
 
 #if defined (PRACH_WRITE_OUTPUT_DEBUG)
-  LOG_M("X_u.m", "X_u", (int16_t *)ue->X_u[preamble_offset - first_nonzero_root_idx], N_ZC, 1, 1);
+  LOG_M("X_u.m", "X_u", (int16_t *)ue->X_u[preamble_offset], N_ZC, 1, 1);
 #endif
 
   c16_t prach[dftlen] __attribute__((aligned(32)));
@@ -329,15 +275,6 @@ int32_t generate_nr_prach(PHY_VARS_NR_UE *ue, uint8_t gNB_id, int frame, uint8_t
     LOG_M("prachF.m", "prachF", &prachF[1804], 1024, 1, 1);
     LOG_M("Xu.m", "Xu", Xu, N_ZC, 1, 1);
 #endif
-
-    /* The TX slots of a PRACH are not OFDM modulated: clear them, or the samples written in this buffer the last time,
-     * often the previous PRACH of this UE in another occasion of the slot, would be transmitted again */
-    const int prach_slots = prach_fmt_id < 4 ? get_long_prach_dur(prach_fmt_id, fp->numerology_index) : 1;
-    int slots_len = 0;
-    for (int s = 0; s < prach_slots; s++)
-      slots_len += get_samples_per_slot((slot + s) % fp->slots_per_frame, fp);
-    for (int aa = 0; aa < fp->nb_antennas_tx; aa++)
-      memset(txData[aa], 0, slots_len * sizeof(*txData[aa]));
 
     nr_prach_ofdm_mod(prachF, dftlen, Ncp, repetitions, prach, txData[0] + prach_start);
   }

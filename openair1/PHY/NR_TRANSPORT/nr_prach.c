@@ -306,6 +306,12 @@ void nr_schedule_rx_prach(PHY_VARS_gNB *gNB, int SFN, int Slot, nfapi_nr_prach_p
   const NR_DL_FRAME_PARMS *fp = &gNB->frame_parms;
   const nfapi_nr_prach_config_t *cfg = &gNB->gNB_config.prach_config;
   const nfapi_nr_num_prach_fd_occasions_t *occ = &cfg->num_prach_fd_occasions_list[prach_pdu->num_ra];
+  const nr_prach_map_t *map = &gNB->prach_map;
+  if (map->first != occ->prach_root_sequence_index.value || map->ncs != prach_pdu->num_cs
+      || map->set != cfg->restricted_set_config.value || occ->num_root_sequences.value > map->prepared) {
+    LOG_E(PHY, "PRACH occasion %d does not match the configured root sequences\n", prach_pdu->num_ra);
+    return;
+  }
   const int num_rx_per_beam = gNB->frame_parms.nb_antennas_rx / gNB->common_vars.num_beams_period;
   prach_item_t prach = {
       .frame = SFN,
@@ -321,6 +327,7 @@ void nr_schedule_rx_prach(PHY_VARS_gNB *gNB, int SFN, int Slot, nfapi_nr_prach_p
       .numerology_index = fp->numerology_index,
       .nb_rx = num_rx_per_beam,
       .Xu = gNB->X_u,
+      .prach_map = map,
       .rx_prach = &gNB->rx_prach,
       // TODO can be made permanently allocated?
       .prach_buf = calloc_or_fail(1, sizeof(c16_t) * prach.nb_rx * NUMBER_OF_NR_RU_PRACH_OCCASIONS_MAX * NR_PRACH_SEQ_LEN_L),
@@ -473,9 +480,6 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
 
   start_meas(in->rx_prach);
 
-  const uint16_t *prach_root_sequence_map =
-      in->prach_sequence_length == 0 ? prach_root_sequence_map_0_3 : prach_root_sequence_map_abc;
-
   // PDP is oversampled, e.g. 1024 sample instead of 839
   // Adapt the NCS (zero-correlation zones) with oversampling factor e.g. 1024/839
   int NCS2 = N_ZC == 839 ? (NCS << 10) / 839 : (NCS << 8) / 139;
@@ -485,8 +489,6 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
     NCS2 = NCS == 0 && in->restricted_set == 0 ? dft_sz : N_ZC;
 
   int old_offset = INT_MIN;
-  int preamble_offset = 0, preamble_offset_old = 99, preamble_shift = 0, preamble_index0 = 0, numshift = 0,
-      first_nonzero_root_idx = 0;
   uint64_t prach_ifft[dft_sz] __attribute__((aligned(32)));
 
   // we look only for the max RACH, discard any other one in same slot
@@ -502,77 +504,18 @@ rx_prach_out_t rx_nr_prach(const prach_item_t *in, int occasion)
       if (en > 60)
         LOG_D(PHY, "frame %d, slot %d : Trying preamble %d \n", in->frame, in->slot, preamble_index);
     }
-    if (in->restricted_set == 0) {
-      // This is the relative offset in the root sequence table (5.7.2-4 from 36.211) for the given preamble index
-      preamble_offset = NCS == 0 ? preamble_index : preamble_index / (N_ZC / NCS);
-      if (preamble_offset != preamble_offset_old) {
-        preamble_offset_old = preamble_offset;
-        // This is the \nu corresponding to the preamble index
-        preamble_shift  = 0;
-      } else {
-        preamble_shift -= NCS;
-        if (preamble_shift < 0)
-          preamble_shift += N_ZC;
-      }
-    } else { // This is the high-speed case
-      uint16_t nr_du[NR_PRACH_SEQ_LEN_L - 1];
-      nr_fill_du(N_ZC, prach_root_sequence_map, nr_du);
-      // set preamble_offset to initial rootSequenceIndex and look if we need more root sequences for this
-      // preamble index and find the corresponding cyclic shift
-      // Check if all shifts for that root have been processed
-      int n_shift_ra = 0, n_shift_ra_bar, d_start = 0;
-      if (preamble_index0 == numshift) {
-        preamble_index0 -= numshift;
-        bool found = false;
-        while (!found) {
-          // current root depending on rootSequenceIndex
-          int index = (in->rootSequenceIndex + preamble_offset) % N_ZC;
-          int u = nr_du[prach_root_sequence_map[index]];
-          int n_group_ra = 0;
-
-          if (u < (N_ZC / 3) && u >= NCS) {
-            n_shift_ra = u / NCS;
-            d_start = u * 2 + n_shift_ra * NCS;
-            n_group_ra = N_ZC / d_start;
-            n_shift_ra_bar = max(0, (N_ZC - u * 2 - n_group_ra * d_start) / N_ZC);
-          } else if (u >= (N_ZC / 3) && u <= ((N_ZC - NCS) >> 1)) {
-            n_shift_ra = (N_ZC - u * 2) / NCS;
-            d_start = N_ZC - u * 2 + n_shift_ra * NCS;
-            n_group_ra = u / d_start;
-            n_shift_ra_bar = min(n_shift_ra, max(0, (u - n_group_ra * d_start) / NCS));
-          } else {
-            n_shift_ra = 0;
-            n_shift_ra_bar = 0;
-          }
-
-          // This is the number of cyclic shifts for the current root u
-          numshift = n_shift_ra * n_group_ra + n_shift_ra_bar;
-          // skip to next root and recompute parameters if numshift==0
-          if (numshift > 0)
-            found = true;
-          else
-            preamble_offset++;
-        }
-      }
-
-      if (n_shift_ra>0)
-        preamble_shift = -(d_start * (preamble_index0 / n_shift_ra)
-                           + (preamble_index0 % n_shift_ra) * NCS); // minus because the channel is h(t -\tau + Cv)
-      else
-        preamble_shift = 0;
-      if (preamble_shift < 0)
-        preamble_shift+=N_ZC;
-
-      preamble_index0++;
-      if (preamble_index == 0)
-        first_nonzero_root_idx = preamble_offset;
-    }
+    const int preamble_offset = in->prach_map->root_index[preamble_index];
+    if (preamble_offset >= in->numrootSequenceIndex)
+      break;
+    // The correlation peak is at the negative of the transmitted cyclic shift.
+    const int shift = in->prach_map->cyclic_shift[preamble_index];
+    const int preamble_shift = shift == 0 ? 0 : N_ZC - shift;
 
     // Compute DFT of RX signal (conjugate in->rxsigF[occasion], results in conjugate output) for each new rootSequenceIndex
-    if (preamble_offset - first_nonzero_root_idx != old_offset) {
-      old_offset = preamble_offset - first_nonzero_root_idx;
-      c16_t *Xu = in->Xu[preamble_offset - first_nonzero_root_idx];
-      LOG_D(PHY, "PRACH RX new dft preamble_offset-first_nonzero_root_idx %d\n", preamble_offset - first_nonzero_root_idx);
+    if (preamble_offset != old_offset) {
+      old_offset = preamble_offset;
+      c16_t *Xu = in->Xu[preamble_offset];
+      LOG_D(PHY, "PRACH RX new dft preamble_offset %d\n", preamble_offset);
       memset(prach_ifft, 0, sizeof(prach_ifft));
       c16_t prachF[dft_sz] __attribute__((aligned(32)));
       // set 0 in unused parts of the frequency domain

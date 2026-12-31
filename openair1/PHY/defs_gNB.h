@@ -11,6 +11,7 @@
 
 #include "common/platform_constants.h"
 #include "defs_nr_common.h"
+#include "PHY/nr_phy_common/inc/nr_prach.h"
 #include "common/utils/bits.h"
 #include "common/utils/nr/nr_common.h"
 #include "CODING/nrPolar_tools/nr_polar_pbch_defs.h"
@@ -62,6 +63,7 @@ typedef struct {
   int nb_rx;
   int ant_start;
   c16_t (*Xu)[839];
+  const nr_prach_map_t *prach_map;
   time_stats_t *rx_prach;
   c16_t (*prach_buf)[NUMBER_OF_NR_RU_PRACH_OCCASIONS_MAX][NR_PRACH_SEQ_LEN_L];
 } prach_item_t;
@@ -436,6 +438,7 @@ typedef struct PHY_VARS_gNB_s {
 
   /// PRACH root sequence
   c16_t X_u[64][839];
+  nr_prach_map_t prach_map;
 
   /// OFDM symbol offset divisor for UL
   uint32_t ofdm_offset_divisor;

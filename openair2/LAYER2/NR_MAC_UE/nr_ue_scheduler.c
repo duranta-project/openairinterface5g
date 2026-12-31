@@ -1713,7 +1713,7 @@ static void nr_ue_prach_scheduler(NR_UE_MAC_INST_t *mac, frame_t frameP, slot_t 
           .num_ra = prach_occasion_info->fdm,
           .num_cs = get_NCS(ra->zeroCorrelationZoneConfig, format, ra->restricted_set_config),
           .root_seq_id = prach_config->num_prach_fd_occasions_list[prach_occasion_info->fdm].prach_root_sequence_index,
-          .restricted_set = prach_config->restricted_set_config,
+          .restricted_set = ra->restricted_set_config,
           .freq_msg1 = prach_config->num_prach_fd_occasions_list[prach_occasion_info->fdm].k1};
 
       LOG_I(NR_MAC,

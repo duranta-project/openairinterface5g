@@ -355,7 +355,6 @@ void nr_phy_config_request_sim(PHY_VARS_gNB *gNB,
 void nr_phy_config_request(NR_PHY_Config_t *phy_config)
 {
   uint8_t Mod_id = 0;
-  uint8_t short_sequence, num_sequences, fd_occasion;
   NR_DL_FRAME_PARMS *fp = &RC.gNB[Mod_id]->frame_parms;
   nfapi_nr_config_request_scf_t *gNB_config = &RC.gNB[Mod_id]->gNB_config;
 
@@ -386,15 +385,25 @@ void nr_phy_config_request(NR_PHY_Config_t *phy_config)
     return;
   }
 
-  fd_occasion = 0;
   nfapi_nr_prach_config_t *prach_config = &gNB_config->prach_config;
-  short_sequence = prach_config->prach_sequence_length.value;
-//  for(fd_occasion = 0; fd_occasion <= prach_config->num_prach_fd_occasions.value ; fd_occasion) { // TODO Need to handle for msg1-fdm > 1
-  num_sequences = prach_config->num_prach_fd_occasions_list[fd_occasion].num_root_sequences.value;
-  const uint16_t rootSequenceIndex = prach_config->num_prach_fd_occasions_list[fd_occasion].prach_root_sequence_index.value;
+  const int short_sequence = prach_config->prach_sequence_length.value;
+  // OAI configures the same roots for all frequency occasions. Only k1 differs.
+  const nfapi_nr_num_prach_fd_occasions_t *occ = &prach_config->num_prach_fd_occasions_list[0];
+  const int num_sequences = occ->num_root_sequences.value;
+  const uint16_t rootSequenceIndex = occ->prach_root_sequence_index.value;
 
-  compute_nr_prach_seq(short_sequence, num_sequences, rootSequenceIndex, RC.gNB[Mod_id]->X_u);
-//  }
+  const int set = prach_config->restricted_set_config.value;
+  const int zcz = occ->prach_zero_corr_conf.value;
+  const int format = short_sequence ? 4 : prach_config->prach_sub_c_spacing.value == 5 ? 3 : 0;
+  const int ncs = get_NCS(zcz, format, set);
+  nr_prach_map_t *map = &RC.gNB[Mod_id]->prach_map;
+  const int roots = nr_get_prach_map(rootSequenceIndex, ncs, short_sequence ? 139 : 839, set, 64, map);
+  if (!num_sequences || num_sequences > roots) {
+    LOG_E(PHY, "Invalid PRACH configuration for set %d, root %d and N_CS %d\n", set, rootSequenceIndex, ncs);
+    exit(EXIT_FAILURE);
+  }
+  map->prepared = num_sequences;
+  compute_nr_prach_seq(short_sequence, num_sequences, map, RC.gNB[Mod_id]->X_u);
   RC.gNB[Mod_id]->configured     = 1;
 
   fp->ofdm_offset_divisor = RC.gNB[Mod_id]->ofdm_offset_divisor;
