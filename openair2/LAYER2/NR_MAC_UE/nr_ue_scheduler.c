@@ -156,10 +156,24 @@ void handle_ulsync_loss(NR_UE_MAC_INST_t *mac)
   if (mac->ul_config_request)
     clear_ul_config_request(mac);
 
-  // Need to receive SIB19 again after loosing UL SYNC
+  // Keep the dedicated SR and SRS resources. On retry, init_RA() uses the original
+  // access trigger to request fresh CCCH data or to send the C-RNTI in Msg3.
+  if (mac->state == UE_PERFORMING_RA) {
+    RA_config_t *ra = &mac->ra;
+    nr_timer_stop(&ra->response_window_timer);
+    nr_timer_stop(&ra->RA_backoff_timer);
+    nr_timer_stop(&ra->contention_resolution_timer);
+    nr_timer_stop(&mac->time_alignment_timer);
+    free_and_zero(ra->Msg3_buffer);
+    ra->t_crnti = 0;
+    ra->RA_active = false;
+    ra->ra_state = nrRA_UE_IDLE;
+  }
+  free_and_zero(mac->ra.ra_pucch);
+  mac->ul_time_alignment.ta_apply = no_ta;
+  mac->sc_info.ntn_config_pending = true;
   mac->state = UE_RECEIVING_SIB;
-  // gNB needs to send PDCCH ORDER triggering RA after detecting ULSYNC LOSS
-  LOG_W(NR_MAC, "Wait for PDCCH ORDER, RACH needs to performed to obtain ULSYNC.\n");
+  LOG_I(NR_MAC, "Uplink synchronization lost, waiting for SIB19\n");
 }
 
 void update_mac_dl_timers(NR_UE_MAC_INST_t *mac)

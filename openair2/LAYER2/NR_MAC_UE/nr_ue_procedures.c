@@ -4514,6 +4514,10 @@ void nr_ue_send_sdu(NR_UE_MAC_INST_t *mac, nr_downlink_indication_t *dl_info, in
         dl_info->slot,
         dl_info->rx_ind->rx_indication_body[pdu_id].pdu_type);
 
+  // A RAR or Msg4 can finish decoding after the UE lost uplink timing and cancelled access.
+  if (mac->sc_info.ntn_config_pending && mac->state == UE_RECEIVING_SIB && mac->ra.ra_state == nrRA_UE_IDLE)
+    return;
+
   // Processing MAC PDU
   // it parses MAC CEs subheaders, MAC CEs, SDU subheaderds and SDUs
   switch (dl_info->rx_ind->rx_indication_body[pdu_id].pdu_type) {

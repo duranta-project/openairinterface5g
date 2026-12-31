@@ -274,11 +274,20 @@ static int get_ntn_timervalues(NR_UE_RRC_SI_INFO *SI_info, NR_NTN_Config_r17_t *
 
 static void nr_rrc_process_ntnconfig(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *SI_info, NR_NTN_Config_r17_t *ntncfg, int frame, bool is_targetcell)
 {
+  // A terrestrial cell may send SIB19 for its neighbours. An NTN UE still needs serving-cell assistance.
   SI_info->SInfo_r17.sib19_validity = true;
-  // Check if Epochtime is sent or not
+  if (!ntncfg) {
+    if (rrc->is_NTN_UE) {
+      nr_timer_stop(&rrc->timers_and_constants.T430);
+      // Request SIB19 at the next MIB without changing the validity period of the next SIB19.
+      SI_info->SInfo_r17.sib19_validity = false;
+    } else {
+      nr_timer_start(&SI_info->SInfo_r17.sib19_timer);
+    }
+    return;
+  }
   int diff_frames = eval_epoch_time(rrc, SI_info, ntncfg, frame, is_targetcell);
-
-  if (ntncfg->ntn_UlSyncValidityDuration_r17) { // ulsyncvalidity duration configured
+  if (ntncfg->ntn_UlSyncValidityDuration_r17) {
     int val430_ms = 0, sib19_timer_ms = 0;
     sib19_timer_ms = get_ntn_timervalues(SI_info, ntncfg, diff_frames, &val430_ms);
     // T430 should be started only in connected mode.

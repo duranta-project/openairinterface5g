@@ -741,6 +741,7 @@ static void config_common_ue(NR_UE_MAC_INST_t *mac, NR_ServingCellConfigCommon_t
   }
 
   // NTN Config
+  mac->sc_info.ntn_config_pending = false;
   if (scc->ext2) {
     UPDATE_IE(mac->sc_info.ntn_Config_r17, scc->ext2->ntn_Config_r17, NR_NTN_Config_r17_t);
     configure_ntn_ta(&mac->phy_config.config_req.ntn_config, mac->sc_info.ntn_Config_r17, hfn, frame, true);
@@ -1268,9 +1269,13 @@ void nr_rrc_mac_config_req_mib(module_id_t module_id, int cc_idP, NR_MIB_t *mib,
   nr_ue_decode_mib(mac, cc_idP);
   if (get_softmodem_params()->phy_test)
     mac->state = UE_CONNECTED;
-  else if (mac->state == UE_NOT_SYNC_RECONF)
-    // cell other than the serving cell: wait for its SIB1 before RA
-    mac->state = mac->physCellId == mac->phy_config.config_req.cell_config.phy_cell_id ? UE_PERFORMING_RA : UE_NOT_SYNC;
+  else if (mac->state == UE_NOT_SYNC_RECONF) {
+    // A different cell needs SIB1. On the same cell, timing may still be missing.
+    if (mac->physCellId != mac->phy_config.config_req.cell_config.phy_cell_id)
+      mac->state = UE_NOT_SYNC;
+    else
+      mac->state = mac->sc_info.ntn_config_pending ? UE_RECEIVING_SIB : UE_PERFORMING_RA;
+  }
 
   ret = pthread_mutex_unlock(&mac->if_mutex);
   AssertFatal(!ret, "mutex failed %d\n", ret);
@@ -2201,10 +2206,12 @@ static void nr_mac_start_ra(NR_UE_MAC_INST_t *mac, module_id_t module_id, nr_mac
   switch (cause) {
     case NR_MAC_RA_START_SETUP:
     case NR_MAC_RA_START_T300:
-      reset_ra(mac, false);
+      // T300 can expire after contention resolution but before RRCSetup. Clear the previous RA result
+      // now and wait for serving-cell timing before transmitting the new preamble.
       reset_mac_inst(mac);
-      mac->msg3_C_RNTI = false;
-      mac->state = UE_PERFORMING_RA;
+      reset_ra(mac, false);
+      if (mac->state != UE_RECEIVING_SIB)
+        mac->state = mac->sc_info.ntn_config_pending ? UE_RECEIVING_SIB : UE_PERFORMING_RA;
       break;
     case NR_MAC_RA_START_REESTABLISHMENT: {
       // cell selection on any PCI, intra-frequency only for now
@@ -2287,8 +2294,11 @@ void nr_rrc_mac_config_req_sib1(module_id_t module_id, int cc_idP, NR_SIB1_t *si
       configure_timeAlignmentTimer(&mac->time_alignment_timer, mac->timeAlignmentTimerCommon, mac->current_UL_BWP->scs);
     }
   }
-  if (mac->state == UE_RECEIVING_SIB && can_start_ra)
-    mac->state = UE_PERFORMING_RA;
+  if (can_start_ra) {
+    mac->sc_info.ntn_config_pending = false;
+    if (mac->state == UE_RECEIVING_SIB)
+      mac->state = UE_PERFORMING_RA;
+  }
 
   mac->if_module->phy_config_request(&mac->phy_config);
   mac->phy_config.config_req.ntn_config.params_changed = false;
@@ -2302,15 +2312,30 @@ void nr_rrc_mac_config_other_sib(module_id_t module_id, NR_SIB19_r17_t *sib19, i
   int ret = pthread_mutex_lock(&mac->if_mutex);
   AssertFatal(!ret, "mutex failed %d\n", ret);
 
+  // For SIB19, RRC sets can_start_ra only on an NTN serving cell.
   if (sib19) {
-    // update ntn_Config_r17 with received values
+    const bool pending = can_start_ra && !sib19->ntn_Config_r17;
+    if (pending && !mac->sc_info.ntn_config_pending)
+      LOG_W(NR_MAC, "SIB19 has no serving-cell NTN configuration, waiting for uplink timing\n");
+    mac->sc_info.ntn_config_pending = pending;
+  }
+  if (sib19 && (sib19->ntn_Config_r17 || mac->sc_info.ntn_Config_r17)) {
     UPDATE_IE(mac->sc_info.ntn_Config_r17, sib19->ntn_Config_r17, NR_NTN_Config_r17_t);
-    configure_ntn_ta(&mac->phy_config.config_req.ntn_config, mac->sc_info.ntn_Config_r17, hfn, frame, false);
+    if (mac->sc_info.ntn_Config_r17)
+      configure_ntn_ta(&mac->phy_config.config_req.ntn_config, mac->sc_info.ntn_Config_r17, hfn, frame, false);
+    else {
+      // ntn-Config is Need R. Clear the old timing and orbit even if the UE stays camped.
+      mac->phy_config.config_req.ntn_config = (fapi_nr_ntn_config_t){.params_changed = true};
+      if (can_start_ra && (mac->state == UE_PERFORMING_RA || mac->state == UE_CONNECTED))
+        handle_ulsync_loss(mac);
+    }
     mac->if_module->phy_config_request(&mac->phy_config);
     mac->phy_config.config_req.ntn_config.params_changed = false;
   }
-  if (mac->state == UE_RECEIVING_SIB && can_start_ra)
-    mac->state = UE_PERFORMING_RA;
+  if (mac->state == UE_RECEIVING_SIB && can_start_ra && mac->sc_info.ntn_Config_r17) {
+    // After uplink sync loss, resume C-RNTI monitoring for a PDCCH order.
+    mac->state = mac->ra.ra_state == nrRA_SUCCEEDED ? UE_CONNECTED : UE_PERFORMING_RA;
+  }
   ret = pthread_mutex_unlock(&mac->if_mutex);
   AssertFatal(!ret, "mutex failed %d\n", ret);
 }

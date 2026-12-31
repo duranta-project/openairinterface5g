@@ -91,8 +91,6 @@ void nr_ue_init_mac(NR_UE_MAC_INST_t *mac)
   mac->uecap_maxMIMO_PUSCH_layers_nocb = 1;
   mac->p_Max = INT_MIN;
   mac->p_Max_alt = INT_MIN;
-  mac->msg3_C_RNTI = false;
-  mac->sr_fallback_ra_triggered = false;
   mac->phy_config.config_req.ntn_config.params_changed = false;
   reset_mac_inst(mac);
   if (get_softmodem_params()->sl_mode != SL_NOT_SUPPORTED)
@@ -317,10 +315,10 @@ void reset_mac_inst(NR_UE_MAC_INST_t *nr_mac)
   for (int k = 0; k < NR_MAX_HARQ_PROCESSES; k++)
     nr_mac->ul_harq_info[k].last_ndi = -1; // initialize to invalid value
 
-  // stop any ongoing RACH procedure
+  // An access interrupted by loss of NTN timing can still have a pending trigger.
+  nr_mac->msg3_C_RNTI = false;
+  nr_mac->sr_fallback_ra_triggered = false;
   if (nr_mac->ra.RA_active) {
-    nr_mac->msg3_C_RNTI = false;
-    nr_mac->sr_fallback_ra_triggered = false;
     nr_mac->ra.ra_state = nrRA_UE_IDLE;
     nr_mac->ra.RA_active = false;
   }
@@ -431,7 +429,10 @@ void release_mac_configuration(NR_UE_MAC_INST_t *mac, NR_UE_MAC_reset_cause_t ca
   free(sc->xOverhead_PUSCH);
   free(sc->maxMIMO_Layers_PDSCH);
   free(sc->maxMIMO_Layers_PUSCH);
+  // Re-establishment can select the same cell before it restores uplink timing.
+  const bool wait_for_ntn = cause == RE_ESTABLISHMENT && sc->ntn_config_pending;
   memset(&mac->sc_info, 0, sizeof(mac->sc_info));
+  sc->ntn_config_pending = wait_for_ntn;
 
   mac->current_DL_BWP = NULL;
   mac->current_UL_BWP = NULL;

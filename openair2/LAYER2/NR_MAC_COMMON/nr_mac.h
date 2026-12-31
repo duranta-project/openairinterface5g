@@ -584,6 +584,7 @@ typedef struct {
   int dl_bw_tbslbrm;
   int ul_bw_tbslbrm;
   NR_NTN_Config_r17_t *ntn_Config_r17;
+  bool ntn_config_pending; // Wait for fresh serving-cell assistance after withdrawal or T430 expiry, even if the UE stays camped.
   NR_DownlinkHARQ_FeedbackDisabled_r17_t *downlinkHARQ_FeedbackDisabled_r17;
   long *nrofHARQ_ProcessesForPDSCH_v1700;
   long *nrofHARQ_ProcessesForPUSCH_r17;
