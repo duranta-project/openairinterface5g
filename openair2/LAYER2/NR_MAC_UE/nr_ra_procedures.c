@@ -999,11 +999,15 @@ void nr_get_Msg3_MsgA_PUSCH_payload(NR_UE_MAC_INST_t *mac, uint8_t *buf, int TBS
     pdu = fill_msg3_pdu_from_rlc(mac, pdu, TBS_max);
 
   AssertFatal(TBS_max >= pdu - buf, "Allocated resources are not enough for Msg3/MsgA_PUSCH!\n");
-  // Padding: fill remainder with 0
-  LOG_D(NR_MAC, "Remaining %ld bytes, filling with padding\n", pdu - buf);
-  while (pdu < buf + TBS_max - sizeof(NR_MAC_SUBHEADER_FIXED)) {
-    *(NR_MAC_SUBHEADER_FIXED *)pdu = (NR_MAC_SUBHEADER_FIXED){.LCID = UL_SCH_LCID_PADDING};
-    pdu += sizeof(NR_MAC_SUBHEADER_FIXED);
+  // New Msg3 or MsgA only. A retransmission uses the stored PDU, including its original TA.
+  ra->Msg3_ta_report = nr_ue_ta_report_fits(mac, buf + TBS_max - pdu);
+  if (ra->Msg3_ta_report)
+    pdu = nr_ue_fill_ta_report(mac, pdu);
+
+  // Even a single remaining byte must carry a padding subheader.
+  if (pdu < buf + TBS_max) {
+    *pdu++ = UL_SCH_LCID_PADDING;
+    memset(pdu, 0, buf + TBS_max - pdu);
   }
   ra->Msg3_buffer = calloc_or_fail(TBS_max, sizeof(uint8_t));
   memcpy(ra->Msg3_buffer, buf, sizeof(uint8_t) * TBS_max);
@@ -1060,7 +1064,8 @@ void nr_ra_contention_resolution_failed(NR_UE_MAC_INST_t *mac)
   RA_config_t *ra = &mac->ra;
   // discard the TEMPORARY_C-RNTI
   ra->t_crnti = 0;
-  // flush MSG3 buffer
+  if (ra->Msg3_buffer && ra->Msg3_ta_report)
+    mac->ta_reporting.triggered = true;
   free_and_zero(ra->Msg3_buffer);
   // MSG3 with C-RNTI is a L2 procedure, we shouldn't send any indication to RRC
   if (!mac->msg3_C_RNTI) {

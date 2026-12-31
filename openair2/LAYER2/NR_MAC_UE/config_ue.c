@@ -2083,6 +2083,18 @@ bool is_lcid_suspended(NR_UE_MAC_INST_t *mac, int lcid)
   return false;
 }
 
+void nr_rrc_mac_ta_report(module_id_t module_id, bool dedicated)
+{
+  NR_UE_MAC_INST_t *mac = get_mac_inst(module_id);
+  int ret = pthread_mutex_lock(&mac->if_mutex);
+  AssertFatal(!ret, "mutex failed %d\n", ret);
+  const NR_NTN_Config_r17_t *ntn = mac->sc_info.ntn_Config_r17;
+  if (dedicated || (ntn && ntn->ta_Report_r17))
+    mac->ta_reporting.triggered = true;
+  ret = pthread_mutex_unlock(&mac->if_mutex);
+  AssertFatal(!ret, "mutex failed %d\n", ret);
+}
+
 void nr_rrc_mac_resume_rb(module_id_t module_id, bool is_srb, int rb_id)
 {
   NR_UE_MAC_INST_t *mac = get_mac_inst(module_id);

@@ -129,6 +129,15 @@ static void nr_rrc_send_msg_to_mac(NR_UE_RRC_INST_t *rrc, nr_mac_rrc_message_t *
   pushNotifiedFIFO(rrc->mac_input_nf, nf_msg);
 }
 
+// For establishment and re-establishment, MAC checks SIB19. For handover, only the dedicated target configuration counts.
+static void nr_rrc_ta_report_initiation(NR_UE_RRC_INST_t *rrc, bool dedicated)
+{
+  if (!nr_rrc_ue_supports_ta_reporting(&rrc->UECap, rrc->cell_info.nr_band))
+    return;
+  nr_mac_rrc_message_t msg = {.payload_type = NR_MAC_RRC_TA_REPORT, .payload.ta_report.dedicated = dedicated};
+  nr_rrc_send_msg_to_mac(rrc, &msg);
+}
+
 /** @brief Ask MAC to start or restart random access
  * @param rrc   UE RRC instance
  * @param cause Why RA is started (setup, T300, post-SIB, re-establishment) */
@@ -1357,6 +1366,9 @@ static bool nr_rrc_process_reconfiguration_v1530(NR_UE_RRC_INST_t *rrc, NR_RRCRe
       }
     }
   }
+  // Queue after the MAC reset for this reconfiguration with sync (TS 38.331 clause 5.3.5.3).
+  if (reconf_with_sync_scc && rrc->nrRrcState == RRC_STATE_CONNECTED_NR && rrc->target_ntncfg && rrc->target_ntncfg->ta_Report_r17)
+    nr_rrc_ta_report_initiation(rrc, true);
   return dedicatedsib1;
 }
 
@@ -2038,6 +2050,19 @@ NR_UE_RRC_INST_t* nr_rrc_init_ue(char* uecap_file, int instance_id, int num_ant_
     verify_ue_cap(rrc->UECap.UE_NR_Capability, num_ant_tx);
   }
   nr_rrc_ue_read_uecap_config(instance_id, &rrc->uecap_cfg);
+  // Capability exchange rewrites the first band and release. Do not copy a TA reporting profile to a different band.
+  const NR_UE_NR_Capability_t *cap = rrc->UECap.UE_NR_Capability;
+  if (cap && cap->rf_Parameters.supportedBandListNR.list.count) {
+    const NR_BandNR_t *band = cap->rf_Parameters.supportedBandListNR.list.array[0];
+    if (band->ext12 && band->ext12->uplink_TA_Reporting_r17) {
+      if (band->bandNR != rrc->cell_info.nr_band || rrc->uecap_cfg.release < 17 || !band->ext12->uplinkPreCompensation_r17)
+        CONFIG_PRINTF_ERROR("TA reporting on n%ld requires matching --band (got n%d), release 17 and uplinkPreCompensation-r17\n",
+                            band->bandNR,
+                            rrc->cell_info.nr_band);
+      if (get_nrUE_params()->use_ue_fd)
+        CONFIG_PRINTF_ERROR("--ue-fd does not apply the NTN timing advance required for TA reporting on n%ld\n", band->bandNR);
+    }
+  }
 
   memset(&rrc->timers_and_constants, 0, sizeof(rrc->timers_and_constants));
   set_default_timers_and_constants(&rrc->timers_and_constants);
@@ -2291,6 +2316,7 @@ static void nr_rrc_prepare_msg3_payload(NR_UE_RRC_INST_t *rrc)
   // Replace CCCH left queued by an abandoned RA before preparing the new request.
   // Msg3 HARQ retransmissions reuse MAC's cached PDU and do not reach this path.
   nr_rlc_reestablish_entity(rrc->ue_id, 0);
+  nr_rrc_ta_report_initiation(rrc, false);
   switch (rrc->ra_trigger) {
     case RRC_CONNECTION_SETUP:
       // preparing RRC setup request payload in advance

@@ -235,6 +235,21 @@ cd cmake_targets
 sudo ./ran_build/build/nr-softmodem -O ../ci-scripts/conf_files/gnb.sa.band254.u0.25prb.rfsim.ntn-leo.conf --rfsim
 ```
 
+### Timing Advance Reports
+
+Set `ta-Report-r17 = 1;` in an NTN cell's `servingCellConfigCommon` to request
+a Timing Advance Report during random access. The gNB includes the field in
+SIB19 and in the dedicated NTN configuration sent with a reconfiguration with
+sync (TS 38.331 clause 6.3.2). Omit the setting to leave the field absent.
+
+For nrUE, use `uecap0 = { release = 17; };` and a matching `--uecap_file`.
+The first band must match `--band` and the serving band. It must include `uplink-TA-Reporting-r17`
+and `uplinkPreCompensation-r17`. The default minimal capability advertises neither.
+The split receiver (`--ue-fd`) does not apply NTN timing corrections.
+
+The gNB stores the latest report for each UE in milliseconds (TS 38.321
+clause 6.1.3.56).
+
 ## NR UE
 
 At UE side, only few parameters have to be provided, as the UE receives most relevant parameters via SIB19 from the gNB.

@@ -118,6 +118,7 @@
 #define GNB_CONFIG_STRING_ORBITAL_LONGITUDE                              "longitude-r17"
 #define GNB_CONFIG_STRING_ORBITAL_INCLINATION                            "inclination-r17"
 #define GNB_CONFIG_STRING_ORBITAL_MEANANOMALY                            "meanAnomaly-r17"
+#define GNB_CONFIG_STRING_TA_REPORT                                      "ta-Report-r17"
 
 /*--------------------------------------------------------------------------------------------------------------------*/
 
@@ -199,6 +200,7 @@
 {GNB_CONFIG_STRING_TA_COMMON,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
 {GNB_CONFIG_STRING_TA_COMMONDRIFT,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
 {GNB_CONFIG_STRING_TA_COMMONDRIFTVARIANT,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_TA_REPORT,"1 = enabled",PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
 {GNB_CONFIG_STRING_MSG1SUBCARRIERSPACING,NULL,0,.i64ptr=scc->uplinkConfigCommon->initialUplinkBWP->rach_ConfigCommon->choice.setup->msg1_SubcarrierSpacing,.defint64val=-1,TYPE_INT64,0}}
 
 #define SCC_PATTERN2_STRING_CONFIG     "pattern2"

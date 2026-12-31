@@ -365,6 +365,7 @@ typedef struct {
   uint8_t Msg3_size;
   /// Msg3 buffer
   uint8_t *Msg3_buffer;
+  bool Msg3_ta_report; // Repeat the report if MAC has to rebuild Msg3 after unsuccessful access.
   // initial Random Access Preamble power
   int preambleRxTargetPower;
   int msg3_deltaPreamble;
@@ -800,6 +801,13 @@ typedef struct {
   nr_ue_prs_resource_t resource[];
 } nr_ue_prs_config_t;
 
+// Keep the timing estimates in Tc. The 1 ms report can hide a change as large as the 0.5 ms threshold.
+typedef struct {
+  bool triggered;
+  bool empty_tx_slot;
+  int64_t ta;
+} nr_ue_ta_reporting_t;
+
 typedef struct NR_UE_MAC_INST_s {
   module_id_t ue_id;
   NR_UE_L2_STATE_t state;
@@ -937,6 +945,7 @@ typedef struct NR_UE_MAC_INST_s {
   bool pusch_power_control_initialized;
   int delta_msg2;
   bool msg3_C_RNTI;
+  nr_ue_ta_reporting_t ta_reporting;
   bool sr_fallback_ra_triggered; // SR-fallback RA triggered; block re-trigger until PUCCH SR resource is restored
   pthread_mutex_t if_mutex;
   ue_mac_stats_t stats;

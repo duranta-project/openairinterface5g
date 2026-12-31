@@ -1076,6 +1076,14 @@ static NR_ServingCellConfigCommon_t *get_scc_config(int idx)
     if (IS_SA_MODE(get_softmodem_params()))
       check_ssb_raster(ssb_freq, *frequencyInfoDL->frequencyBandList.list.array[0], *scc->ssbSubcarrierSpacing);
     fix_scc(scc, ssb_bitmap);
+
+    const paramdef_t *report = get_set_param(SCCsParams, sizeofArray(SCCsParams), GNB_CONFIG_STRING_TA_REPORT);
+    if (report) {
+      get_value_in_range(report, aprefix, 1, 1);
+      if (!scc->ext2 || !scc->ext2->ntn_Config_r17)
+        CONFIG_PRINTF_ERROR("%s.%s requires NTN configuration\n", aprefix, report->optname);
+      asn1cCallocOne(scc->ext2->ntn_Config_r17->ta_Report_r17, NR_NTN_Config_r17__ta_Report_r17_enabled);
+    }
   }
 
   // the gNB uses the servingCellConfigCommon everywhere, even when it should use the servingCellConfigCommonSIB.

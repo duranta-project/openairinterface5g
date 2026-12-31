@@ -2960,6 +2960,7 @@ NR_UE_info_t *get_new_nr_ue_inst(uid_allocator_t *uia, rnti_t rnti, NR_CellGroup
   UE->ra = calloc(1, sizeof(*UE->ra));
   NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
   sched_ctrl->ta_update = 31;
+  sched_ctrl->ta_report_ms = -1;
   UE->sched_srs.periodic_sched.periodic_offset = -1;
 
   const nr_mac_config_t *config = &cell->radio_config;

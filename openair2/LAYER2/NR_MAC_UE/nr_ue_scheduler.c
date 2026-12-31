@@ -164,6 +164,8 @@ void handle_ulsync_loss(NR_UE_MAC_INST_t *mac)
     nr_timer_stop(&ra->RA_backoff_timer);
     nr_timer_stop(&ra->contention_resolution_timer);
     nr_timer_stop(&mac->time_alignment_timer);
+    if (ra->Msg3_buffer && ra->Msg3_ta_report)
+      mac->ta_reporting.triggered = true;
     free_and_zero(ra->Msg3_buffer);
     ra->t_crnti = 0;
     ra->RA_active = false;
@@ -1506,6 +1508,12 @@ void nr_ue_dl_scheduler(NR_UE_MAC_INST_t *mac, nr_downlink_indication_t *dl_info
     LOG_E(NR_MAC, "Internal error, no scheduled_response function\n");
 }
 
+// DCI 0_0 has no UL-SCH indicator. Only DCI 0_1 can schedule CSI without a transport block.
+static bool has_ulsch(const nfapi_nr_ue_pusch_pdu_t *pusch)
+{
+  return pusch->ulsch_indicator || !pusch->pusch_uci.csi_payload.p1_bits;
+}
+
 static bool check_pucchres_for_pending_SR(NR_PUCCH_Config_t *pucch_Config, int target_sr_id)
 {
   if (!pucch_Config || !pucch_Config->schedulingRequestResourceToAddModList)
@@ -2164,19 +2172,44 @@ static uint8_t nr_locate_BsrIndexByBufferSize(int size, int value)
   }
 }
 
-void nr_ue_get_sdu_mac_ce_pre(NR_UE_MAC_INST_t *mac,
-                                     frame_t frame,
-                                     slot_t slot,
-                                     uint8_t *ulsch_buffer,
-                                     uint32_t buflen,
-                                     uint32_t *LCG_bytes,
-                                     NR_UE_MAC_CE_INFO *mac_ce_p,
-                                     int tx_power,
-                                     int P_CMAX)
+bool nr_ue_ta_report_fits(const NR_UE_MAC_INST_t *mac, int len)
 {
+  const int size = sizeof(NR_MAC_SUBHEADER_FIXED) + sizeof(NR_MAC_CE_TA_REPORT);
+  return mac->ta_reporting.triggered && !mac->ta_reporting.empty_tx_slot && len >= size;
+}
+
+uint8_t *nr_ue_fill_ta_report(NR_UE_MAC_INST_t *mac, uint8_t *pdu)
+{
+  nr_ue_ta_reporting_t *tar = &mac->ta_reporting;
+  // TS 38.321 clause 6.1.3.56: round up to a 15 kHz slot and encode the result in 14 bits.
+  const int ta = min((max(tar->ta, 0) + NR_TC_PER_MS - 1) / NR_TC_PER_MS, (1 << 14) - 1);
+  *(NR_MAC_SUBHEADER_FIXED *)pdu = (NR_MAC_SUBHEADER_FIXED){.R = 0, .LCID = UL_SCH_LCID_TIMING_ADVANCE_REPORT};
+  pdu += sizeof(NR_MAC_SUBHEADER_FIXED);
+  *(NR_MAC_CE_TA_REPORT *)pdu = (NR_MAC_CE_TA_REPORT){.TA_MSB = ta >> 8, .TA_LSB = ta & 0xff};
+  tar->triggered = false;
+  LOG_I(NR_MAC, "[UE %d] Timing Advance Report: %d ms\n", mac->ue_id, ta);
+  return pdu + sizeof(NR_MAC_CE_TA_REPORT);
+}
+
+void nr_ue_get_sdu_mac_ce_pre(NR_UE_MAC_INST_t *mac,
+                              frame_t frame,
+                              slot_t slot,
+                              uint8_t *ulsch_buffer,
+                              const nfapi_nr_ue_pusch_pdu_t *pusch,
+                              uint32_t *LCG_bytes,
+                              NR_UE_MAC_CE_INFO *mac_ce_p,
+                              int P_CMAX)
+{
+  uint32_t buflen = pusch->pusch_data.tb_size;
   // Preparing the MAC CEs sub-PDUs and get the total size
   *mac_ce_p = (NR_UE_MAC_CE_INFO){.pdu_end = ulsch_buffer + buflen, .cur_ptr = ulsch_buffer};
   memset(mac_ce_p->lcids_data_status, 1, NR_MAX_NUM_LCID);
+
+  // Reserve the report before BSR and PHR (TS 38.321 clause 5.4.3.1.3).
+  if (nr_ue_ta_report_fits(mac, buflen) && has_ulsch(pusch)) {
+    mac_ce_p->ta_report_len = sizeof(NR_MAC_SUBHEADER_FIXED) + sizeof(NR_MAC_CE_TA_REPORT);
+    buflen -= mac_ce_p->ta_report_len;
+  }
 
   // Compute BSR Length if Regular or Periodic BSR is triggered
   // If we decide here to send BSR long, we may decide later to use BSR short
@@ -2208,11 +2241,11 @@ void nr_ue_get_sdu_mac_ce_pre(NR_UE_MAC_INST_t *mac,
     if (buflen >= bsr_len + needed) {
       if (mac->scheduling_info.phr_info.phr_reporting) {
         mac_ce_p->phr_len = needed;
-        nr_ue_fill_phr(mac, &mac_ce_p->phr, P_CMAX, tx_power, frame, slot);
+        nr_ue_fill_phr(mac, &mac_ce_p->phr, P_CMAX, pusch->tx_power, frame, slot);
       }
     }
   }
-  mac_ce_p->end_for_tailer = mac_ce_p->pdu_end - bsr_len - mac_ce_p->phr_len;
+  mac_ce_p->end_for_tailer = mac_ce_p->pdu_end - bsr_len - mac_ce_p->phr_len - mac_ce_p->ta_report_len;
 }
 
 /*
@@ -2236,6 +2269,8 @@ static void nr_ue_get_sdu_mac_ce_post(NR_UE_MAC_INST_t *mac,
                                       uint32_t *LCG_bytes,
                                       bool *BSRsent)
 {
+  if (mac_ce_p->ta_report_len)
+    mac_ce_p->cur_ptr = nr_ue_fill_ta_report(mac, mac_ce_p->cur_ptr);
   // Compute BSR Values and update Nb LCGID with data after multiplexing
   int lcg_id_bsr_max = 0;
   NR_UE_SCHEDULING_INFO *sched_info = &mac->scheduling_info;
@@ -2596,17 +2631,17 @@ static bool fill_mac_sdu(NR_UE_MAC_INST_t *mac,
  * @frame         current UL frame
  * @slot          current UL slot
  * @ulsch_buffer  Pointer to ULSCH PDU
- * @buflen        TBS
+ * @pusch         Scheduled PUSCH
  */
 static bool nr_ue_get_sdu(NR_UE_MAC_INST_t *mac,
                           frame_t frame,
                           slot_t slot,
                           uint8_t *ulsch_buffer,
-                          const uint32_t buflen,
-                          int tx_power,
+                          const nfapi_nr_ue_pusch_pdu_t *pusch,
                           int P_CMAX,
                           bool *BSRsent)
 {
+  const uint32_t buflen = pusch->pusch_data.tb_size;
   NR_UE_MAC_CE_INFO mac_ce_info;
 
   // in the first run all the lc are allocated as per bj and prioritized bit rate but in subsequent runs, no need to consider
@@ -2619,7 +2654,7 @@ static bool nr_ue_get_sdu(NR_UE_MAC_INST_t *mac,
   uint32_t LCG_bytes[NR_MAX_NUM_LCGID] = {0};
   nr_update_bsr(mac, LCG_bytes);
 
-  nr_ue_get_sdu_mac_ce_pre(mac, frame, slot, ulsch_buffer, buflen, LCG_bytes, &mac_ce_info, tx_power, P_CMAX);
+  nr_ue_get_sdu_mac_ce_pre(mac, frame, slot, ulsch_buffer, pusch, LCG_bytes, &mac_ce_info, P_CMAX);
 
   LOG_D(NR_MAC,
         "[UE %d] [%d.%d] process UL transport block with size TBS = %d bytes, number of existing LCids %d \n",
@@ -2745,6 +2780,10 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
   int cc_id = ul_info->cc_id;
   frame_t frame_tx = ul_info->frame;
   slot_t slot_tx = ul_info->slot;
+  nr_ue_ta_reporting_t *tar = &mac->ta_reporting;
+  tar->ta = ul_info->ta_tc;
+  tar->empty_tx_slot = ul_info->empty_tx_slot;
+
   RA_config_t *ra = &mac->ra;
 
   if (mac->state == UE_PERFORMING_RA && ra->ra_state == nrRA_UE_IDLE) {
@@ -2811,7 +2850,6 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
               return;
             }
             // Getting IP traffic to be transmitted
-            int tx_power = pdu->tx_power;
             bool tp_enabled = pdu->transform_precoding == NR_PUSCH_Config__transformPrecoder_enabled;
             int P_CMAX = nr_get_Pcmax(mac->p_Max,
                                       mac->nr_band,
@@ -2825,7 +2863,7 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
                                       tp_enabled,
                                       pdu->rb_size,
                                       pdu->rb_start);
-            if (nr_ue_get_sdu(mac, frame_tx, slot_tx, ulsch_input_buffer, TBS_bytes, tx_power, P_CMAX, &BSRsent)) {
+            if (nr_ue_get_sdu(mac, frame_tx, slot_tx, ulsch_input_buffer, pdu, P_CMAX, &BSRsent)) {
               pdu->tx_request_body.fapiTxPdu = ulsch_input_buffer;
               pdu->tx_request_body.pdu_length = TBS_bytes;
               number_of_pdus++;

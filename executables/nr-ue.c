@@ -483,7 +483,8 @@ void processSlotTX(void *arg)
                                                 .frame = proc->frame_tx,
                                                 .slot = proc->nr_slot_tx,
                                                 .phy_data = &phy_data,
-                                                .empty_tx_slot = !UE->fd_ifdevice && rxtxD->writeBlockSize == 0};
+                                                .empty_tx_slot = !UE->fd_ifdevice && rxtxD->writeBlockSize == 0,
+                                                .ta_tc = rxtxD->ta_tc};
 
         UE->if_inst->ul_indication(&ul_indication);
         stop_meas(&UE->ue_ul_indication_stats);
@@ -1371,6 +1372,8 @@ void *UE_thread(void *arg)
     memset(curMsgTx, 0, sizeof(*curMsgTx));
     curMsgTx->proc = curMsg.proc;
     curMsgTx->writeBlockSize = writeBlockSize;
+    // Snapshot the estimate before the next slot updates it. An empty write can clamp the applied advance.
+    curMsgTx->ta_tc = nr_ue_ta_tc(new_timing_advance + new_N_TA_offset, fp->samples_per_subframe);
     curMsgTx->proc.timestamp_tx = writeTimestamp;
     curMsgTx->UE = UE;
     curMsgTx->ul_actors = ul_actors;

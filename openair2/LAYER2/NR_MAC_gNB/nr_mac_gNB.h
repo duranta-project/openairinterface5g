@@ -807,6 +807,8 @@ typedef struct {
   uint16_t ta_frame;
   int16_t ta_update;
   bool ta_apply;
+  /// Most recent Timing Advance Report in ms, or -1 if a report has yet to arrive.
+  int ta_report_ms;
   int pusch_consecutive_dtx_cnt;
   int pucch_consecutive_dtx_cnt;
   bool link_failure;

@@ -482,8 +482,14 @@ enum payload_type {
   NR_MAC_RRC_CONFIG_OTHER_SIB,
   NR_MAC_RRC_START_RA,
   NR_MAC_RRC_SCHED_SIB,
-  NR_MAC_RRC_RESUME_RB
+  NR_MAC_RRC_RESUME_RB,
+  NR_MAC_RRC_TA_REPORT
 };
+
+typedef struct {
+  /// true: RRC has read ta-Report of the dedicated ServingCellConfigCommon, false: ta-Report of SIB19 applies
+  bool dedicated;
+} nr_mac_rrc_ta_report_t;
 
 typedef struct {
   enum payload_type payload_type;
@@ -496,6 +502,7 @@ typedef struct {
     nr_mac_rrc_config_other_sib_t config_other_sib;
     nr_mac_rrc_start_ra_t start_ra;
     nr_mac_rrc_resume_rb_t resume_rb;
+    nr_mac_rrc_ta_report_t ta_report;
   } payload;
 } nr_mac_rrc_message_t;
 

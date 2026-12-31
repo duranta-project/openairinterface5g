@@ -76,6 +76,10 @@ void release_dl_BWP(NR_UE_MAC_INST_t *mac, int index);
 void release_ul_BWP(NR_UE_MAC_INST_t *mac, int index);
 void nr_release_mac_config_logicalChannelBearer(NR_UE_MAC_INST_t *mac, long channel_identity);
 
+bool nr_ue_ta_report_fits(const NR_UE_MAC_INST_t *mac, int len);
+void nr_rrc_mac_ta_report(module_id_t module_id, bool dedicated);
+uint8_t *nr_ue_fill_ta_report(NR_UE_MAC_INST_t *mac, uint8_t *pdu);
+
 void nr_rrc_mac_config_req_cg(module_id_t module_id,
                               int cc_idP,
                               int hfn,
@@ -170,6 +174,7 @@ typedef struct {
 int nr_write_ce_ulsch_pdu(uint8_t *mac_ce, NR_SINGLE_ENTRY_PHR_MAC_CE *power_headroom, const type_bsr_t *bsr, uint8_t *mac_ce_end);
 
 typedef struct {
+  uint8_t ta_report_len;
   uint8_t phr_len;
   uint sdu_length_total;
   NR_SINGLE_ENTRY_PHR_MAC_CE phr;
@@ -636,14 +641,13 @@ uint32_t compute_FRIV(uint8_t sl_max_num_per_reserve,
                       uint8_t N_sl_subch);
 
 void nr_ue_get_sdu_mac_ce_pre(NR_UE_MAC_INST_t *mac,
-                                     frame_t frame,
-                                     slot_t slot,
-                                     uint8_t *ulsch_buffer,
-                                     uint32_t buflen,
-                                     uint32_t *LCG_bytes,
-                                     NR_UE_MAC_CE_INFO *mac_ce_p,
-                                     int tx_power,
-                                     int P_CMAX);
+                              frame_t frame,
+                              slot_t slot,
+                              uint8_t *ulsch_buffer,
+                              const nfapi_nr_ue_pusch_pdu_t *pusch,
+                              uint32_t *LCG_bytes,
+                              NR_UE_MAC_CE_INFO *mac_ce_p,
+                              int P_CMAX);
 
 #endif
 /** @}*/

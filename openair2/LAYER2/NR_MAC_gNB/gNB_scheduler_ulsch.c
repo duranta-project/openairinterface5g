@@ -345,6 +345,7 @@ static uint8_t decode_ul_mac_sub_pdu_header(uint8_t *pduP, uint8_t *lcid, uint16
       break;
     case UL_SCH_LCID_SINGLE_ENTRY_PHR:
     case UL_SCH_LCID_C_RNTI:
+    case UL_SCH_LCID_TIMING_ADVANCE_REPORT:
       *length = 2;
       break;
     case UL_SCH_LCID_S_TRUNCATED_BSR:
@@ -611,6 +612,14 @@ static int nr_process_mac_pdu(gNB_MAC_INST *nrmac,
                       crnti);
         }
         break;
+
+      case UL_SCH_LCID_TIMING_ADVANCE_REPORT: {
+        // TS 38.321 clause 6.1.3.56: 2 reserved bits and a 14-bit TA in 1 ms units.
+        const uint8_t *report = pduP + mac_subheader_len;
+        sched_ctrl->ta_report_ms = ((report[0] & 0x3f) << 8) | report[1];
+        LOG_D(NR_MAC, "UE %04x: Timing Advance Report of %d ms at %d.%d\n", UE->rnti, sched_ctrl->ta_report_ms, frameP, slot);
+        break;
+      }
 
       case UL_SCH_LCID_S_TRUNCATED_BSR:
       case UL_SCH_LCID_S_BSR:

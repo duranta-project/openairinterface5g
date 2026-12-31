@@ -66,6 +66,7 @@ typedef struct {
     uint32_t slot;
     /// True when the time-domain UE has no samples for this Uu transmit slot.
     bool empty_tx_slot;
+    int64_t ta_tc; // Timing advance estimate in units of Tc
 
     /// dci reception indication structure
     fapi_nr_dci_indication_t *dci_ind;
@@ -73,6 +74,14 @@ typedef struct {
     void *phy_data;
 
 } nr_uplink_indication_t;
+
+// TS 38.211 clauses 4.1 and 4.3.1. Use a common time unit across sample rates and round only when encoding the report.
+#define NR_TC_PER_MS (480 * 4096)
+
+static inline int64_t nr_ue_ta_tc(int64_t ta_samples, int samples_per_ms)
+{
+  return ta_samples * NR_TC_PER_MS / samples_per_ms;
+}
 
 typedef struct {
     /// module id
