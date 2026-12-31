@@ -187,7 +187,14 @@ static void get_epochtime_from_sib19scheduling(const NR_UE_RRC_SI_INFO *SI_info,
   int N = slots_per_subframe * 10;
   int slot_end_sib19_window = (x % N) + wl_slots;
 
-  *frame += (slot_end_sib19_window / N);
+  // Use the start of the scheduled SI window even when SIB19 arrives in a later frame.
+  // Keep the reception frame if the schedule is unknown or a dedicated SIB19 arrives outside the window.
+  const int T = SI_info->sib19_periodicity;
+  const int frame_in_window = T > 0 ? (*frame - x / N + 1024) % T : 0;
+  if (frame_in_window * N < slot_end_sib19_window)
+    *frame += 1024 - frame_in_window;
+
+  *frame += slot_end_sib19_window / N;
   int slot = slot_end_sib19_window % N;
   *subframe = (slot + slots_per_subframe - 1) / slots_per_subframe;
   if (*subframe >= 10) {
