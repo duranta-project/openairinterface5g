@@ -89,7 +89,7 @@ Step of 1.3 m. Actual value = field value * 1.3.
 X, Y, Z coordinate of satellite velocity state vector in ECEF. Unit is meter/second.
 Step of 0.06 m/s. Actual value = field value * 0.06.
 
-### Dynamic Keplerian orbital parameters (`orbital-r17`) for LEO satellite
+### Keplerian orbital parameters (`orbital-r17`)
   
 As an alternative to the `positionVelocity-r17` state-vector representation  
 above, `EphemerisInfo-r17` also supports the `orbital-r17` CHOICE, which  
@@ -113,48 +113,44 @@ Longitude of ascending node (RAAN). Unit is radian. Step 2.341e-8 rad.
 Actual value = field value * 2.341e-8.  
   
 `inclination-r17`:  
-Orbit inclination. Unit is radian. Step 2.341e-8 rad. Signed field.  
-Actual value = field value * 2.341e-8.  
+Multiply the signed field by 2.341e-8 rad. For negative field values add π radians.
   
 `meanAnomaly-r17`:  
 Mean anomaly at epoch. Unit is radian. Step 2.341e-8 rad. Unsigned field  
 (range 0..2*pi); negative angles must be wrapped into [0, 2*pi) before  
 conversion to the raw field value.  
   
-These parameters are provided through the same `ephemerisInfo-r17` CHOICE  
-as `positionVelocity-r17`; only one of the two representations can be  
-active for a given cell at a time. Selection between the two is controlled  
-at runtime rather than statically in the `.conf` file: when the rfsimulator  
-channel model computes the satellite orbit itself (see the  
-`--channelmod.use_orbital` option below), it fills in `orbital-r17` instead  
-of `positionVelocity-r17`, and the gNB allocates/frees the corresponding  
-ASN.1 CHOICE member accordingly.  
-  
-To exercise this path with the RFsimulator LEO channel model, add the new  
-boolean option to the `channelmod` configuration on the gNB command line:
---channelmod.use_orbital 1
+In `servingCellConfigCommon`, provide all six position and velocity components,
+all six orbital elements, or neither. The gNB rejects incomplete sets, mixed
+representations and values outside the ASN.1 ranges. In libconfig files, append
+`L` to values above 2147483647 for compatibility with older versions. Use plain
+decimal integers on the command line.
 
-If the option is omitted, it defaults to `false`, and the existing  
-`positionVelocity-r17` behaviour is unchanged.  
-  
-Note: on the UE side, the timing-advance/Doppler computation currently  
-reduces any received ephemeris (whether `positionVelocity-r17` or  
-`orbital-r17`) to a constant-angular-velocity circular-orbit approximation.  
-This matches the channel model for `eccentricity-r17 = 0` under its non-rotating-Earth assumption, but is only an approximation for
-a genuinely elliptical orbit (`eccentricity-r17 > 0`) which is for future development. 
+Older libconfig snapshots may contain placeholders for absent fields. If all six
+position and velocity values are `9223372036854775807L`, remove all six entries.
+If `ta-Common-r17` is `-1` and `ta-CommonDrift-r17` is `0`, remove both entries.
+For a valid common TA, keep a zero drift only if you want to broadcast it.
 
-These parameters can be provided to the gNB in the conf file in the section `servingCellConfigCommon`:
+The RFsimulator LEO model overrides the static ephemeris. It sends a state vector
+by default. Use `--channelmod.use_orbital 1` on the gNB to send orbital elements.
+The built-in model assumes a non-rotating Earth and places the UE at the North Pole.
+For this geometry Earth rotation has no line-of-sight component at the epoch.
 
-Note:
-This new Keplerian orbit feature currently only supports dynamic calculation during channel model simulation.
-So .conf does not currently support adding Keplerian static parameters. The .conf can be left as-is.
-To instead report it using the `orbital-r17` (Keplerian elements) representation, pass:
---channelmod.use_orbital 1 as part of the run gnb command.
-This Keplerian orbit feature is only currently available in LEO satellite with circular orbit scenario.
+The UE position and `positionVelocity-r17` use Earth-fixed coordinates (ECEF).
+The orbital elements describe an inertial frame (ECI) aligned with ECEF at the epoch.
+At that instant the UE subtracts the velocity due to Earth rotation from the inertial
+velocity before computing timing advance and Doppler. The UE then uses circular propagation
+for Earth-fixed speeds above 1000 m/s and constant velocity otherwise.
+
+A static configuration omits `epochTime-r17`. The UE uses the end of the SI window
+as the epoch each time it receives SIB19. Repeating the same values assumes the
+same state at each epoch. A moving satellite needs updated ephemeris and timing
+coefficients during the run.
 
 ```
 ...
 # GEO satellite
+      ntn-UlSyncValidityDuration-r17                                = 240;
       cellSpecificKoffset_r17                                       = 478;
       ta-Common-r17                                                 = 58629666; # 238.74 ms
       positionX-r17                                                 = 0;
@@ -163,6 +159,14 @@ This Keplerian orbit feature is only currently available in LEO satellite with c
       velocityVX-r17                                                = 0;
       velocityVY-r17                                                = 0;
       velocityVZ-r17                                                = 0;
+# Alternative to the six components above. GEO at longitude 0 requires the matching UE location
+# position0 = { x = 6377900.0; y = 0.0; z = 0.0; }; in the UE configuration.
+#      semiMajorAxis-r17                                             = 8393504354L; # 42164000.0 m
+#      eccentricity-r17                                              = 0;
+#      periapsis-r17                                                 = 0;
+#      longitude-r17                                                 = 0;
+#      inclination-r17                                               = 0;
+#      meanAnomaly-r17                                               = 0;
 # LEO satellite
 #      cellSpecificKoffset_r17                                       = 40;
 #      ta-Common-r17                                                 = 4634000; # 18.87 ms

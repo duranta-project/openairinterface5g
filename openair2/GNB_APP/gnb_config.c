@@ -159,18 +159,6 @@ void prepare_scc(NR_ServingCellConfigCommon_t *scc)
   scc->ext2->ntn_Config_r17 = calloc_or_fail(1, sizeof(*scc->ext2->ntn_Config_r17));
   scc->ext2->ntn_Config_r17->ntn_UlSyncValidityDuration_r17 = calloc_or_fail(1, sizeof(long));
   scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17 = calloc_or_fail(1, sizeof(*scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17));
-
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17 = calloc_or_fail(1, sizeof(*scc->ext2->ntn_Config_r17->ephemerisInfo_r17));
-
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->present = NR_EphemerisInfo_r17_PR_positionVelocity_r17;
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17 =
-      calloc_or_fail(1, sizeof(*scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17));
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionX_r17 = LONG_MAX;
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionY_r17 = LONG_MAX;
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionZ_r17 = LONG_MAX;
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVX_r17 = LONG_MAX;
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVY_r17 = LONG_MAX;
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVZ_r17 = LONG_MAX;
 }
 void prepare_msgA_scc(NR_ServingCellConfigCommon_t *scc) {
   NR_BWP_UplinkCommon_t *initialUplinkBWP = scc->uplinkConfigCommon->initialUplinkBWP;
@@ -557,16 +545,6 @@ void fix_scc(NR_ServingCellConfigCommon_t *scc, uint64_t ssbmap)
     free(scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17);
     scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17 = NULL;
   }
-  if (scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionX_r17 == LONG_MAX
-      && scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionY_r17 == LONG_MAX
-      && scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionZ_r17 == LONG_MAX
-      && scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVX_r17 == LONG_MAX
-      && scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVY_r17 == LONG_MAX
-      && scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVZ_r17 == LONG_MAX) {
-    free(scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17);
-    free(scc->ext2->ntn_Config_r17->ephemerisInfo_r17);
-    scc->ext2->ntn_Config_r17->ephemerisInfo_r17 = NULL;
-  }
 
   if (!scc->ext2->ntn_Config_r17->ntn_UlSyncValidityDuration_r17 &&
       !scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17 &&
@@ -927,11 +905,14 @@ static const paramdef_t *get_set_param(const paramdef_t *params, int np, const c
   return (pd->paramflags & PARAMFLAG_PARAMSET) ? pd : NULL;
 }
 
+// semiMajorAxis-r17 needs 33 bits. config_check_intrange() reads a 32-bit int.
 static long get_value_in_range(const paramdef_t *pd, const char *path, long lower, long upper)
 {
   const long value = *pd->i64ptr;
-  if (value < lower || value > upper)
-    CONFIG_PRINTF_ERROR("%s.%s %ld is not in %ld..%ld\n", path, pd->optname, value, lower, upper);
+  if (value < lower || value > upper) {
+    const char *hint = upper > INT_MAX ? " (older libconfig versions need an L suffix for values above INT_MAX in files)" : "";
+    CONFIG_PRINTF_ERROR("%s.%s %ld is not in %ld..%ld%s\n", path, pd->optname, value, lower, upper, hint);
+  }
   return value;
 }
 
@@ -957,6 +938,81 @@ static NR_TA_Info_r17_t *get_ta_info(const paramdef_t *params, int np, const cha
   return ta_info;
 }
 
+// TS 38.331 clause 6.3.2, EphemerisInfo-r17 field limits.
+typedef struct {
+  const char *name;
+  long lower;
+  long upper;
+} ephemeris_param_t;
+
+// Check all six fields, even if the first is absent. A partial set must not look like an omitted ephemeris.
+static bool get_ephemeris_params(const paramdef_t *params, int np, const char *path, const ephemeris_param_t six[6], long values[6])
+{
+  const char *set = NULL;
+  const char *missing = NULL;
+  for (int i = 0; i < 6; i++) {
+    const paramdef_t *pd = get_set_param(params, np, six[i].name);
+    if (pd) {
+      values[i] = get_value_in_range(pd, path, six[i].lower, six[i].upper);
+      set = six[i].name;
+    } else if (!missing) {
+      missing = six[i].name;
+    }
+  }
+  if (set && missing)
+    CONFIG_PRINTF_ERROR("%s: the ephemeris is either a complete state vector or six orbital elements. %s is set, %s is missing\n",
+                        path,
+                        set,
+                        missing);
+  return set != NULL;
+}
+
+static NR_EphemerisInfo_r17_t *get_ephemeris_info(const paramdef_t *params, int np, const char *path)
+{
+  static const ephemeris_param_t state_vector[] = {{GNB_CONFIG_STRING_EPHEMERIS_POSITION_X, -33554432, 33554431},
+                                                   {GNB_CONFIG_STRING_EPHEMERIS_POSITION_Y, -33554432, 33554431},
+                                                   {GNB_CONFIG_STRING_EPHEMERIS_POSITION_Z, -33554432, 33554431},
+                                                   {GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VX, -131072, 131071},
+                                                   {GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VY, -131072, 131071},
+                                                   {GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VZ, -131072, 131071}};
+  static const ephemeris_param_t orbit[] = {{GNB_CONFIG_STRING_ORBITAL_SEMIMAJORAXIS, 0, 8589934591},
+                                            {GNB_CONFIG_STRING_ORBITAL_ECCENTRICITY, 0, 1048575},
+                                            {GNB_CONFIG_STRING_ORBITAL_PERIAPSIS, 0, 268435455},
+                                            {GNB_CONFIG_STRING_ORBITAL_LONGITUDE, 0, 268435455},
+                                            {GNB_CONFIG_STRING_ORBITAL_INCLINATION, -67108864, 67108863},
+                                            {GNB_CONFIG_STRING_ORBITAL_MEANANOMALY, 0, 268435455}};
+  long sv[6], orb[6];
+  const bool has_sv = get_ephemeris_params(params, np, path, state_vector, sv);
+  const bool has_orb = get_ephemeris_params(params, np, path, orbit, orb);
+  if (has_sv && has_orb)
+    CONFIG_PRINTF_ERROR("%s: the ephemeris is either a state vector or an orbit, but both are set\n", path);
+  if (!has_sv && !has_orb)
+    return NULL;
+
+  NR_EphemerisInfo_r17_t *ephemeris = calloc_or_fail(1, sizeof(*ephemeris));
+  if (has_sv) {
+    ephemeris->present = NR_EphemerisInfo_r17_PR_positionVelocity_r17;
+    asn1cCalloc(ephemeris->choice.positionVelocity_r17, pv);
+    pv->positionX_r17 = sv[0];
+    pv->positionY_r17 = sv[1];
+    pv->positionZ_r17 = sv[2];
+    pv->velocityVX_r17 = sv[3];
+    pv->velocityVY_r17 = sv[4];
+    pv->velocityVZ_r17 = sv[5];
+  } else {
+    ephemeris->present = NR_EphemerisInfo_r17_PR_orbital_r17;
+    asn1cCalloc(ephemeris->choice.orbital_r17, orbital);
+    int rc = asn_long2INTEGER(&orbital->semiMajorAxis_r17, orb[0]);
+    AssertFatal(rc == 0, "%s: could not encode semiMajorAxis-r17\n", path);
+    orbital->eccentricity_r17 = orb[1];
+    orbital->periapsis_r17 = orb[2];
+    orbital->longitude_r17 = orb[3];
+    orbital->inclination_r17 = orb[4];
+    orbital->meanAnomaly_r17 = orb[5];
+  }
+  return ephemeris;
+}
+
 static NR_ServingCellConfigCommon_t *get_scc_config(int idx)
 {
   NR_ServingCellConfigCommon_t *scc = calloc_or_fail(1, sizeof(*scc));
@@ -974,6 +1030,7 @@ static NR_ServingCellConfigCommon_t *get_scc_config(int idx)
     GET_PARAMS(SCCsParams, SCCPARAMS_DESC(scc), aprefix);
     GET_PARAMS(MsgASCCsParams, MSGASCCPARAMS_DESC(scc), aprefix);
     scc->ext2->ntn_Config_r17->ta_Info_r17 = get_ta_info(SCCsParams, sizeofArray(SCCsParams), aprefix);
+    scc->ext2->ntn_Config_r17->ephemerisInfo_r17 = get_ephemeris_info(SCCsParams, sizeofArray(SCCsParams), aprefix);
     // NR_TDD-UL-DL-ConfigCommon pattern2 (optional IE)
     // fetch params
     struct NR_TDD_UL_DL_Pattern p2;

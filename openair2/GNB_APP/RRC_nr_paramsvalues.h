@@ -112,6 +112,13 @@
 #define GNB_CONFIG_STRING_TA_COMMONDRIFT                                 "ta-CommonDrift-r17"
 #define GNB_CONFIG_STRING_TA_COMMONDRIFTVARIANT                          "ta-CommonDriftVariant-r17"
 
+#define GNB_CONFIG_STRING_ORBITAL_SEMIMAJORAXIS                          "semiMajorAxis-r17"
+#define GNB_CONFIG_STRING_ORBITAL_ECCENTRICITY                           "eccentricity-r17"
+#define GNB_CONFIG_STRING_ORBITAL_PERIAPSIS                              "periapsis-r17"
+#define GNB_CONFIG_STRING_ORBITAL_LONGITUDE                              "longitude-r17"
+#define GNB_CONFIG_STRING_ORBITAL_INCLINATION                            "inclination-r17"
+#define GNB_CONFIG_STRING_ORBITAL_MEANANOMALY                            "meanAnomaly-r17"
+
 /*--------------------------------------------------------------------------------------------------------------------*/
 
 /*-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------*/
@@ -177,12 +184,18 @@
 {GNB_CONFIG_STRING_SSPBCHBLOCKPOWER,NULL,0,.i64ptr=&scc->ss_PBCH_BlockPower,.defint64val=20,TYPE_INT64,0}, \
 {GNB_CONFIG_STRING_ULSYNCVALIDITYDURATION,NULL,0,.i64ptr=scc->ext2->ntn_Config_r17->ntn_UlSyncValidityDuration_r17,.defint64val=0,TYPE_INT64,0}, \
 {GNB_CONFIG_STRING_CELLSPECIFICKOFFSET,NULL,0,.i64ptr=scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17,.defint64val=0,TYPE_INT64,0}, \
-{GNB_CONFIG_STRING_EPHEMERIS_POSITION_X,NULL,0,.i64ptr=&scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionX_r17,.defint64val=LONG_MAX,TYPE_INT64,0}, \
-{GNB_CONFIG_STRING_EPHEMERIS_POSITION_Y,NULL,0,.i64ptr=&scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionY_r17,.defint64val=LONG_MAX,TYPE_INT64,0}, \
-{GNB_CONFIG_STRING_EPHEMERIS_POSITION_Z,NULL,0,.i64ptr=&scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionZ_r17,.defint64val=LONG_MAX,TYPE_INT64,0}, \
-{GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VX,NULL,0,.i64ptr=&scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVX_r17,.defint64val=LONG_MAX,TYPE_INT64,0}, \
-{GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VY,NULL,0,.i64ptr=&scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVY_r17,.defint64val=LONG_MAX,TYPE_INT64,0}, \
-{GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VZ,NULL,0,.i64ptr=&scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVZ_r17,.defint64val=LONG_MAX,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_EPHEMERIS_POSITION_X,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_EPHEMERIS_POSITION_Y,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_EPHEMERIS_POSITION_Z,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VX,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VY,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VZ,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_ORBITAL_SEMIMAJORAXIS,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_ORBITAL_ECCENTRICITY,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_ORBITAL_PERIAPSIS,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_ORBITAL_LONGITUDE,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_ORBITAL_INCLINATION,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_ORBITAL_MEANANOMALY,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
 {GNB_CONFIG_STRING_TA_COMMON,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
 {GNB_CONFIG_STRING_TA_COMMONDRIFT,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
 {GNB_CONFIG_STRING_TA_COMMONDRIFTVARIANT,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \

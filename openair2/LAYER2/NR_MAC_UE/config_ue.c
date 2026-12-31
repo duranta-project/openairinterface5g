@@ -21,6 +21,7 @@
 #include "nr_csi_pmi.h"
 
 #define EARTH_MU          3.986004418e14   // m^3/s^2
+#define EARTH_OMEGA 7.2921150e-5 // rad/s
 #define SMA_OFFSET_M      6500000.0
 #define SMA_STEP_M        4.249e-3
 #define ECC_STEP           1.431e-8
@@ -373,6 +374,8 @@ static void prepare_ue_sat_ta_from_orbital(const NR_Orbital_r17_t *sat_pos, fapi
   const double arg_periapsis = (double)sat_pos->periapsis_r17 * ANGLE_STEP_RAD;
   const double raan = (double)sat_pos->longitude_r17 * ANGLE_STEP_RAD;
   double inclination = sat_pos->inclination_r17 * ANGLE_STEP_RAD;
+  if (sat_pos->inclination_r17 < 0)
+    inclination += M_PI; // TS 38.331 clause 6.3.2, EphemerisInfo, inclination
   const double mean_anomaly = (double)sat_pos->meanAnomaly_r17 * ANGLE_STEP_RAD;
 
   LOG_I(NR_MAC,
@@ -415,7 +418,11 @@ static void prepare_ue_sat_ta_from_orbital(const NR_Orbital_r17_t *sat_pos, fapi
   /* PQW -> ECI */
   position_t pos_sat = rotate_orbital_to_eci(pos_pf, raan, inclination, arg_periapsis);
 
-  position_t vel_sat = rotate_orbital_to_eci(vel_pf, raan, inclination, arg_periapsis);
+  const position_t vel_eci = rotate_orbital_to_eci(vel_pf, raan, inclination, arg_periapsis);
+
+  // TS 38.331 clause 6.3.2, EphemerisInfo. The axes coincide at the epoch. Only the velocity needs correction.
+  // v_ECEF = v_ECI - omega x position.
+  const position_t vel_sat = {vel_eci.X + EARTH_OMEGA * pos_sat.Y, vel_eci.Y - EARTH_OMEGA * pos_sat.X, vel_eci.Z};
 
   /* Calculate TA helper values */
   const double radius_m = sqrt(pos_sat.X * pos_sat.X + pos_sat.Y * pos_sat.Y + pos_sat.Z * pos_sat.Z);
@@ -442,8 +449,8 @@ static void prepare_ue_sat_ta_from_orbital(const NR_Orbital_r17_t *sat_pos, fapi
 
   LOG_I(NR_MAC,
         "Satellite orbital radius %f m\n"
-        "Position ECI {%f,%f,%f} m\n"
-        "Velocity ECI {%f,%f,%f} m/s\n",
+        "Position ECEF {%f,%f,%f} m\n"
+        "Velocity ECEF {%f,%f,%f} m/s\n",
         radius_m,
         pos_sat.X,
         pos_sat.Y,
