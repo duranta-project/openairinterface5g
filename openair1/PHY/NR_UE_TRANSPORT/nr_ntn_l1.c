@@ -32,26 +32,12 @@ void fix_ntn_epoch_hfn(PHY_VARS_NR_UE *UE, int hfn, int frame)
   LOG_I(PHY, "setting epoch_hfn = %d\n", *epoch_hfn);
 }
 
-// calculate TA and Doppler based on the NTN-Config, if abs_subframe_tx < 0 then apply only Doppler
-void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_PARMS *fp, int abs_subframe_tx)
+static void get_service_link_geometry(const fapi_nr_ntn_config_t *ntn_config_params,
+                                      position_t pos_ue,
+                                      int ms_since_epoch,
+                                      double *distance,
+                                      double *vel_sat_ue)
 {
-  const fapi_nr_ntn_config_t *ntn_config_params = &UE->nrUE_config.ntn_config;
-
-  // Preserve the total DL frequency correction when clearing the NTN Doppler shift.
-  if (ntn_config_params->cell_specific_k_offset == 0) {
-    if (abs_subframe_tx >= 0)
-      UE->timing_advance_ntn = 0;
-    UE->freq_offset += UE->dl_Doppler_shift;
-    UE->dl_Doppler_shift = 0;
-    UE->ul_Doppler_shift = 0;
-    return;
-  }
-
-  const int abs_subframe_epoch = ntn_config_params->epoch_subframe
-                               + ntn_config_params->epoch_sfn * 10
-                               + ntn_config_params->epoch_hfn * 10240;
-  const int ms_since_epoch = abs_subframe_tx < 0 ? 0 : abs_subframe_tx - abs_subframe_epoch;
-
   const position_t pos_sat_0 = ntn_config_params->pos_sat_0;
   const position_t vel_sat_0 = ntn_config_params->vel_sat_0;
 
@@ -79,16 +65,38 @@ void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_
     vel_sat = vel_sat_0;
   }
 
-  const position_t pos_ue = UE->position;
-
   // calculate directional vector from SAT to UE
   const position_t dir_sat_ue = {pos_ue.X - pos_sat.X, pos_ue.Y - pos_sat.Y, pos_ue.Z - pos_sat.Z};
 
-  // calculate distance between SAT and UE
-  const double distance = sqrt(dir_sat_ue.X * dir_sat_ue.X + dir_sat_ue.Y * dir_sat_ue.Y + dir_sat_ue.Z * dir_sat_ue.Z);
+  *distance = sqrt(dir_sat_ue.X * dir_sat_ue.X + dir_sat_ue.Y * dir_sat_ue.Y + dir_sat_ue.Z * dir_sat_ue.Z);
+  // Project the satellite velocity onto the direction towards the UE.
+  *vel_sat_ue = *distance > 0 ? (vel_sat.X * dir_sat_ue.X + vel_sat.Y * dir_sat_ue.Y + vel_sat.Z * dir_sat_ue.Z) / *distance : 0;
+}
 
-  // calculate projected velocity from SAT towards UE
-  const double vel_sat_ue = (vel_sat.X * dir_sat_ue.X + vel_sat.Y * dir_sat_ue.Y + vel_sat.Z * dir_sat_ue.Z) / distance;
+// calculate TA and Doppler based on the NTN-Config, if abs_subframe_tx < 0 then apply only Doppler
+void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_PARMS *fp, int abs_subframe_tx)
+{
+  const fapi_nr_ntn_config_t *ntn_config_params = &UE->nrUE_config.ntn_config;
+
+  // Preserve the total DL frequency correction when clearing the NTN Doppler shift.
+  if (ntn_config_params->cell_specific_k_offset == 0) {
+    if (abs_subframe_tx >= 0)
+      UE->timing_advance_ntn = 0;
+    UE->freq_offset += UE->dl_Doppler_shift;
+    UE->dl_Doppler_shift = 0;
+    UE->ul_Doppler_shift = 0;
+    return;
+  }
+
+  const int abs_subframe_epoch =
+      ntn_config_params->epoch_subframe + ntn_config_params->epoch_sfn * 10 + ntn_config_params->epoch_hfn * 10240;
+  const int ms_since_epoch = abs_subframe_tx < 0 ? 0 : abs_subframe_tx - abs_subframe_epoch;
+
+  // Without ephemeris the UE can still apply the common TA, but cannot infer a range or Doppler shift.
+  double distance = 0;
+  double vel_sat_ue = 0;
+  if (ntn_config_params->has_ephemeris)
+    get_service_link_geometry(ntn_config_params, UE->position, ms_since_epoch, &distance, &vel_sat_ue);
 
   // calculate DL Doppler shift (moving source)
   const double dl_Doppler_shift = (vel_sat_ue / (SPEED_OF_LIGHT - vel_sat_ue)) * fp->dl_CarrierFreq;

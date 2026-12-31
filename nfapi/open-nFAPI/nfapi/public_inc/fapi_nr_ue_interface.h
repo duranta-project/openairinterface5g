@@ -609,6 +609,7 @@ typedef struct {
 
   bool is_targetcell;
   bool params_changed;
+  bool has_ephemeris;
 } fapi_nr_ntn_config_t;
 
 typedef struct {

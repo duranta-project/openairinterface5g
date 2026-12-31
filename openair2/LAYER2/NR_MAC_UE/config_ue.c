@@ -476,6 +476,9 @@ static void configure_ntn_ta(fapi_nr_ntn_config_t *ntn_ta,
   if (!ntn_Config_r17)
     return;
 
+  // Replace the previous configuration, including any optional fields no longer broadcast (Need R).
+  *ntn_ta = (fapi_nr_ntn_config_t){.is_targetcell = is_targetcell, .params_changed = true};
+
   // epochTime_r17 must be present (this is assured by function `eval_epoch_time()`)
   const NR_EpochTime_r17_t *epoch_time_r17 = ntn_Config_r17->epochTime_r17;
   AssertFatal(epoch_time_r17, "epoch_time_r17 should not be NULL here\n");
@@ -489,8 +492,6 @@ static void configure_ntn_ta(fapi_nr_ntn_config_t *ntn_ta,
   // handle cellSpecificKoffset_r17
   if (ntn_Config_r17->cellSpecificKoffset_r17)
     ntn_ta->cell_specific_k_offset = *ntn_Config_r17->cellSpecificKoffset_r17;
-  else // Need R - Release if not present
-    ntn_ta->cell_specific_k_offset = 0;
 
   // Check if ta_Info_r17 is present and convert the time units
   if (ntn_Config_r17->ta_Info_r17) {
@@ -499,17 +500,9 @@ static void configure_ntn_ta(fapi_nr_ntn_config_t *ntn_ta,
     // ta_CommonDrift_r17 (is in units of 0.2e-3 µs/s)
     if (ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17)
       ntn_ta->N_common_ta_drift = *ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17 * 0.2e-3;
-    else // Need R - Release if not present
-      ntn_ta->N_common_ta_drift = 0;
     // ta_CommonDriftVariant_r17 (is in units of 0.2e-4 µs/s²)
     if (ntn_Config_r17->ta_Info_r17->ta_CommonDriftVariant_r17)
       ntn_ta->N_common_ta_drift_variant = *ntn_Config_r17->ta_Info_r17->ta_CommonDriftVariant_r17 * 0.2e-4;
-    else // Need R - Release if not present
-      ntn_ta->N_common_ta_drift_variant = 0;
-  } else { // Need R - Release if not present
-    ntn_ta->N_common_ta_adj = 0;
-    ntn_ta->N_common_ta_drift = 0;
-    ntn_ta->N_common_ta_drift_variant = 0;
   }
 
   LOG_I(NR_MAC,
@@ -530,29 +523,17 @@ static void configure_ntn_ta(fapi_nr_ntn_config_t *ntn_ta,
       const NR_PositionVelocity_r17_t *position_velocity = ephemeris_info->choice.positionVelocity_r17;
       AssertFatal(position_velocity, "position_velocity should not be NULL here\n");
       prepare_ue_sat_ta(position_velocity, ntn_ta);
+      ntn_ta->has_ephemeris = true;
     } else if (ephemeris_info->present == NR_EphemerisInfo_r17_PR_orbital_r17) {
       LOG_I(NR_MAC, "NTN Config orbital_r17\n");
       const NR_Orbital_r17_t *orbital = ephemeris_info->choice.orbital_r17;
       AssertFatal(orbital, "orbital should not be NULL here\n");
       prepare_ue_sat_ta_from_orbital(orbital, ntn_ta);
+      ntn_ta->has_ephemeris = true;
     } else {
       LOG_W(NR_MAC, "NR UE currently supports only ephemerisInfo_r17 of type positionVelocity_r17 or orbital_r17\n");
-      ntn_ta->omega = 0;
-      ntn_ta->pos_sat_0 = (position_t){0, 0, 0};
-      ntn_ta->pos_sat_90 = (position_t){0, 0, 0};
-      ntn_ta->vel_sat_0 = (position_t){0, 0, 0};
-      ntn_ta->vel_sat_90 = (position_t){0, 0, 0};
     }
-  } else { // Need R - Release if not present
-    ntn_ta->omega = 0;
-    ntn_ta->pos_sat_0 = (position_t){0, 0, 0};
-    ntn_ta->pos_sat_90 = (position_t){0, 0, 0};
-    ntn_ta->vel_sat_0 = (position_t){0, 0, 0};
-    ntn_ta->vel_sat_90 = (position_t){0, 0, 0};
   }
-
-  ntn_ta->is_targetcell = is_targetcell;
-  ntn_ta->params_changed = true;
 }
 
 static void config_common_ue(NR_UE_MAC_INST_t *mac, NR_ServingCellConfigCommon_t *scc, int cc_idP, int hfn, int frame)
