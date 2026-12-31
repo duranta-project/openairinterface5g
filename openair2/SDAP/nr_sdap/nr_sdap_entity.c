@@ -201,7 +201,11 @@ static bool nr_sdap_tx_entity(nr_sdap_entity_t *entity,
         break;
       }
     }
-    DevAssert (hdr_qfi < SDAP_MAX_QFI);
+    // a packet without QFI marking (what the UPF sends is its choice) on a DRB no QFI is mapped to
+    if (hdr_qfi >= SDAP_MAX_QFI) {
+      LOG_W(SDAP, "TX SDAP SDU with no QFI marking and no QFI mapped to DRB %d, dropping it\n", drb_id);
+      return false;
+    }
     LOG_W(SDAP, "TX SDAP SDU with no QFI marking: reusing QFI %u already mapped to DRB %d\n", hdr_qfi, drb_id);
   }
 
@@ -601,10 +605,13 @@ static void nr_sdap_qfi2drb_map_update(nr_sdap_entity_t *entity, const sdap_conf
         qfis_on_this_drb++;
       }
     }
-    AssertFatal(qfis_on_this_drb <= 1,
-                "PDU session %d DRB %d: both SDAP headers absent: at most one QoS flow per DRB\n",
-        entity->tun.pdusession_id,
-                sdap->drb_id);
+    // a configuration error of the peer (E1 or RRC): the UL flows of this DRB cannot be told apart, keep running
+    if (qfis_on_this_drb > 1)
+      LOG_E(SDAP,
+            "PDU session %d DRB %d: both SDAP headers absent but %d QoS flows mapped (TS 37.324 5.3.1: at most one)\n",
+            entity->tun.pdusession_id,
+            sdap->drb_id,
+            qfis_on_this_drb);
   }
 }
 
@@ -659,11 +666,11 @@ static void nr_sdap_add_entity(const int is_gnb, const ue_id_t ue_id, const sdap
     LOG_I(SDAP, "Default DRB for the created SDAP entity: DRB %d \n", sdap_entity->default_drb.drb_id);
   }
 
-  if (sdap->role == NO_SDAP_HEADER) {
-    AssertFatal(sdap->mappedQFIs2AddCount <= 1,
-                "PDU session %d: both SDAP headers absent: at most one QoS flow at entity creation\n",
-                sdap->pdusession_id);
-  }
+  if (sdap->role == NO_SDAP_HEADER && sdap->mappedQFIs2AddCount > 1)
+    LOG_E(SDAP,
+          "PDU session %d: both SDAP headers absent but %d QoS flows mapped at entity creation\n",
+          sdap->pdusession_id,
+          sdap->mappedQFIs2AddCount);
 
   // Add QoS flows to the DRB (initial configuration)
   nr_sdap_add_qos_flows_to_drb(sdap_entity, sdap);

@@ -145,8 +145,9 @@ nr_up_dbs_t nr_up_manager_get_dbs(ue_id_t ue_id, rb_id_t drb_id)
 {
   nr_up_manager_lock();
   nr_up_desired_buffer_t *drb_budget = nr_up_manager_lookup_drb(ue_id, drb_id);
-  AssertFatal(drb_budget != NULL, "%s(): ue %lx drb %ld not added\n", __func__, ue_id, drb_id);
-  nr_up_dbs_t dbs = drb_budget->dbs;
+  /* a DL packet can come between the creation of the PDCP entity and nr_up_add_ue(), or after the release of the UE:
+     handled as a DRB that was never synced */
+  nr_up_dbs_t dbs = drb_budget ? drb_budget->dbs : (nr_up_dbs_t){.last_dbs_sync = NR_UP_DBS_NEVER_SYNCED};
   nr_up_manager_unlock();
   return dbs;
 }

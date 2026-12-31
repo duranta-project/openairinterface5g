@@ -535,7 +535,7 @@ static void successful_delivery(void *_ue, nr_rlc_entity_t *entity, int sdu_id)
 #endif
 
   /* is it SRB? */
-  for (i = 0; i < 2; i++) {
+  for (i = 0; i < sizeofArray(ue->srb); i++) {
     if (entity == ue->srb[i]) {
       is_srb = 1;
       rb_id = i+1;
@@ -588,7 +588,7 @@ static void max_retx_reached(void *_ue, nr_rlc_entity_t *entity)
   int rb_id;
 
   /* is it SRB? */
-  for (i = 0; i < 2; i++) {
+  for (i = 0; i < sizeofArray(ue->srb); i++) {
     if (entity == ue->srb[i]) {
       is_srb = 1;
       rb_id = i+1;
@@ -1226,14 +1226,20 @@ void nr_rlc_srb_recv_sdu(const int ue_id, const logical_chan_id_t channel_id, un
   nr_rlc_manager_lock(nr_rlc_ue_manager);
   nr_rlc_ue_t *ue = nr_rlc_manager_get_ue(nr_rlc_ue_manager, ue_id);
 
+  /* The UE and the SRB are named by the CU (DL RRC message transfer): the UE may just have been released, and
+     the SRB id is what the CU sent. */
   nr_rlc_entity_t *rb = NULL;
   if (channel_id == 0) {
     rb = ue->srb0;
-  } else {
+  } else if (channel_id <= sizeofArray(ue->srb)) {
     rb = ue->srb[channel_id - 1];
   }
 
-  AssertFatal(rb != NULL, "SDU sent to unknown RB UE-ID %d SRB %d\n", ue_id, channel_id);
+  if (rb == NULL) {
+    LOG_W(RLC, "SDU sent to unknown RB UE-ID %d SRB %d, dropping it\n", ue_id, channel_id);
+    nr_rlc_manager_unlock(nr_rlc_ue_manager);
+    return;
+  }
 
   rb->set_time(rb, get_nr_rlc_current_time());
   rb->recv_sdu(rb, (char *)buf, size, -1);

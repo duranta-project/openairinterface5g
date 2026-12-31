@@ -167,6 +167,38 @@ static int test_gap_at_head(int n)
   return ret;
 }
 
+/* SDAP end marker (TS 37.324 6.2.3): a SDAP header alone, not ciphered */
+static int test_tx_end_marker(void)
+{
+  nr_pdcp_entity_security_keys_and_algos_t sec = {.ciphering_algorithm = 2};
+  nr_pdpc_max_count_reached_data_t max_count_reached_data = {0};
+  nr_pdcp_entity_t *e = new_nr_pdcp_entity(NR_PDCP_DRB_AM,
+                                           0,
+                                           1,
+                                           1,
+                                           false,
+                                           true,
+                                           deliver_sdu,
+                                           NULL,
+                                           NULL,
+                                           max_count_reached_data,
+                                           3LL * 1024 * 1024 * 1024,
+                                           18,
+                                           T_REORDERING_MS,
+                                           -1,
+                                           &sec);
+  char sdap_header = 0x42;
+  char pdu[16];
+  int size = e->process_sdu(e, &sdap_header, sizeof(sdap_header), 0, pdu, sizeof(pdu));
+  e->delete_entity(e);
+  if (size != 4 || pdu[3] != sdap_header) {
+    printf("TX end marker: PDU of %d bytes\n", size);
+    return 1;
+  }
+  printf("TX end marker: OK\n");
+  return 0;
+}
+
 int main(void)
 {
   logInit();
@@ -182,6 +214,7 @@ int main(void)
   ret |= test_shuffled(12, n);
   ret |= test_gap_in_middle();
   ret |= test_gap_at_head(n);
+  ret |= test_tx_end_marker();
 
   free(out);
   return ret;

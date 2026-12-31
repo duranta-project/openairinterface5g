@@ -75,7 +75,8 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
     return;
   }
 
-  if (size < 1) {
+  // the SN is read below, before the complete size check
+  if (size < (entity->sn_size == SHORT_SN_SIZE ? SHORT_PDCP_HEADER_SIZE : LONG_PDCP_HEADER_SIZE)) {
     LOG_E(PDCP, "bad PDU received (size = %d)\n", size);
     return;
   }
@@ -128,6 +129,13 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
   if (rcvd_sn < rx_deliv_sn - entity->window_size) {
     rcvd_hfn = rx_deliv_hfn + 1;
   } else if (rcvd_sn >= rx_deliv_sn + entity->window_size) {
+    if (rx_deliv_hfn == 0) {
+      // there is no previous HFN: HFN - 1 would wrap to a COUNT near 2^32, taken as far ahead of the window
+      LOG_W(PDCP, "PDU with SN %d before the first HFN, discarding it\n", rcvd_sn);
+      entity->stats.rxpdu_dd_pkts++;
+      entity->stats.rxpdu_dd_bytes += size;
+      return;
+    }
     rcvd_hfn = rx_deliv_hfn - 1;
   } else {
     rcvd_hfn = rx_deliv_hfn;
@@ -179,12 +187,20 @@ static void nr_pdcp_entity_recv_pdu(nr_pdcp_entity_t *entity,
     return;
   }
 
+  if (entity->rx_size + size - header_size - integrity_size > entity->rx_maxsize) {
+    LOG_W(PDCP, "reordering list full (%d bytes), PDU with COUNT %u discarded\n", entity->rx_size, rcvd_count);
+    entity->stats.rxpdu_dd_pkts++;
+    entity->stats.rxpdu_dd_bytes += size;
+    return;
+  }
+
   sdu = nr_pdcp_new_sdu(rcvd_count,
                         (char *)buffer + header_size,
                         size - header_size - integrity_size,
                         &msg_integrity);
   rx_list_add(entity, sdu);
-  entity->rx_size += size-header_size;
+  // the SDU size, as subtracted when it leaves the list (the MAC-I was counted and never given back)
+  entity->rx_size += sdu->size;
 
   if (rcvd_count >= entity->rx_next) {
     entity->rx_next = rcvd_count + 1;
@@ -311,11 +327,15 @@ static int nr_pdcp_entity_process_sdu(nr_pdcp_entity_t *entity,
     memset(buf + header_size + size, 0, PDCP_INTEGRITY_SIZE);
   }
 
-  if (entity->has_ciphering) {
+  /* a SDAP control PDU (end marker) is only a SDAP header, which is not ciphered (TS 38.323 5.8) */
+  const int ciphered_size = size + integrity_size - sdap_header_size;
+  if (entity->has_ciphering && ciphered_size > 0) {
     entity->cipher(entity->security_context,
                    (unsigned char *)buf + header_size + sdap_header_size,
-                   size + integrity_size - sdap_header_size,
-                   entity->rb_id, count, entity->is_gnb ? 1 : 0);
+                   ciphered_size,
+                   entity->rb_id,
+                   count,
+                   entity->is_gnb ? 1 : 0);
   }
 
   entity->tx_next++;
@@ -761,6 +781,9 @@ nr_pdcp_entity_t *new_nr_pdcp_entity(
   }
 
   ret->type = type;
+  /* bound of the reordering list: the PDUs a UE sends ahead of a gap wait there, for ever on an SRB (t-Reordering
+     infinite). Large enough for a DRB at a few hundred Mbit/s during t-Reordering. */
+  ret->rx_maxsize = type == NR_PDCP_SRB ? 1024 * 1024 : 32 * 1024 * 1024;
 
   ret->recv_pdu        = nr_pdcp_entity_recv_pdu;
   ret->process_sdu     = nr_pdcp_entity_process_sdu;
