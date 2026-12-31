@@ -211,6 +211,14 @@ void schedule_nr_mib(nr_cell_sched_t *cell, frame_t frameP, slot_t slotP, nfapi_
   }
 }
 
+// TS 38.331 clause 8.5 requires zero padding. Only the encoded bytes belong to this message.
+static void fill_bcch_tb(uint8_t *tb, uint32_t tb_size, const uint8_t *msg, uint32_t msg_len)
+{
+  AssertFatal(msg_len <= tb_size, "BCCH message of %u bytes does not fit the transport block of %u bytes\n", msg_len, tb_size);
+  memcpy(tb, msg, msg_len);
+  memset(tb + msg_len, 0, tb_size - msg_len);
+}
+
 static NR_sched_pdsch_t allocate_sib1(nr_cell_sched_t *cell,
                                       NR_sched_pdcch_t *pdcch,
                                       NR_Type0_PDCCH_CSS_config_t *type0_PDCCH_CSS_config,
@@ -485,7 +493,7 @@ void schedule_nr_sib1(nr_cell_sched_t *cell,
       nfapi_nr_pdu_t *tx_req = &TX_req->pdu_list[ntx_req];
 
       // Data to be transmitted
-      memcpy(tx_req->TLVs[0].value.direct, cc->sib1_bcch_pdu, tb_size);
+      fill_bcch_tb((uint8_t *)tx_req->TLVs[0].value.direct, tb_size, cc->sib1_bcch_pdu, cc->sib1_bcch_length);
 
       tx_req->PDU_index  = pdu_index;
 #ifdef ENABLE_10_04
@@ -627,7 +635,7 @@ static void other_sib_sched_control(nr_cell_sched_t *cell,
   nfapi_nr_pdu_t *tx_req = &TX_req->pdu_list[ntx_req];
 
   // Data to be transmitted
-  memcpy(tx_req->TLVs[0].value.direct, sib_bcch_pdu, sched_pdsch_otherSI.tb_size);
+  fill_bcch_tb((uint8_t *)tx_req->TLVs[0].value.direct, sched_pdsch_otherSI.tb_size, sib_bcch_pdu, num_total_bytes);
 
   tx_req->PDU_index = pdu_index;
 #ifdef ENABLE_10_04
