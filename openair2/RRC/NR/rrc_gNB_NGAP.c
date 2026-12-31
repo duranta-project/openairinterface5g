@@ -519,7 +519,9 @@ int rrc_gNB_process_NGAP_INITIAL_CONTEXT_SETUP_REQ(MessageDef *msg_p, instance_t
   }
 
   if (req->nb_of_pdusessions > 0) {
-    AssertFatal(req->has_ue_ambr, "UE aggregate maximum bitrate is required when there are PDU sessions to setup");
+    // required by TS 38.413 when there are PDU sessions, but it is what the AMF sends; the AMBR is not enforced yet
+    if (!req->has_ue_ambr)
+      LOG_W(NR_RRC, "UE %d: Initial Context Setup Request with PDU sessions but without UE-AMBR\n", UE->rrc_ue_id);
 
     /* Build the list of PDU sessions to actually set up, filtering out those
      * whose PDU Session ID already identifies an active PDU session for this UE.
@@ -1243,6 +1245,8 @@ int rrc_gNB_process_NGAP_PDUSESSION_MODIFY_REQ(const ngap_pdusession_modify_req_
       ngap_cause_t cause = {.type = NGAP_CAUSE_RADIO_NETWORK, .value = NGAP_CAUSE_RADIO_NETWORK_UNKNOWN_PDU_SESSION_ID};
       pdusession_t session = {.pdusession_id = sessMod->pdusession_id};
       rrc_pdu_session_param_t *added = add_pduSession(&UE->pduSessions, &session);
+      if (!added) // list full: nothing to report this session with
+        continue;
       added->status = PDU_SESSION_STATUS_FAILED;
       added->cause = cause;
     } else {
