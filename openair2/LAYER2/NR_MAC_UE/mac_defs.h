@@ -150,6 +150,7 @@
 // PRACH occasion details
 typedef struct prach_occasion_info {
   int start_symbol; // 0 - 13 (14 symbols in a slot)
+  int num_symbols; // Duration of a short PRACH occasion
   int fdm; // 0-7 (possible values of msg1-FDM: 1, 2, 4 or 8)
   int slot;
   int format; // RO preamble format
@@ -353,6 +354,11 @@ typedef struct {
   /// Random-access response window timer
   NR_timer_t response_window_timer;
   int response_window_setup_time;
+  /// NTN four-step access waits for this DL slot before starting the corresponding timer.
+  fsn_t window_start;
+  uint8_t window_start_symbol;
+  nrRA_UE_state_t pending_window;
+  uint16_t last_slot_mask; // Monitoring before expiry if the active window ends mid-slot
   /// Random-access backoff timer
   NR_timer_t RA_backoff_timer;
   int RA_backoff_limit;
@@ -376,6 +382,7 @@ typedef struct {
 
   /// Random-access Contention Resolution Timer
   NR_timer_t contention_resolution_timer;
+  uint8_t msg4_harq_pid; // PDSCH whose decoding defers contention resolution failure
   /// Transmitted UE Contention Resolution Identifier
   uint8_t cont_res_id[6];
 

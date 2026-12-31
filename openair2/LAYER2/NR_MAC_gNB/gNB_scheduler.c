@@ -176,7 +176,7 @@ void gNB_dlsch_ulsch_scheduler(gNB_MAC_INST *gNB, nr_cell_sched_t *cell, frame_t
   }
 
   nr_measgap_scheduling(gNB, cell, frame, slot);
-  nr_mac_update_timers(gNB, cell);
+  nr_mac_update_timers(gNB, cell, frame, slot);
 
   if (wait_prach_completed || get_softmodem_params()->phy_test) {
     // This schedules MIB

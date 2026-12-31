@@ -463,6 +463,10 @@ static int collect_dl_candidates(nr_cell_sched_t *cell,
     if (frame == sched_ctrl->ta_frame)
       sched_ctrl->ta_apply = true;
 
+    // K_mac can span the whole TA frame. Keep the command pending until the UE monitors PDCCH.
+    if (sched_ctrl->wait_crnti_ra)
+      continue;
+
     int harq_pid = sched_ctrl->retrans_dl_harq.head;
     const NR_bler_options_t *bo = &cell->dl_bler;
     bwp_info_t bwp_info = get_pdsch_bwp_start_size(cell, UE);

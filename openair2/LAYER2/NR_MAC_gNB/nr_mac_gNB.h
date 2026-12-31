@@ -316,6 +316,8 @@ typedef struct {
   int preamble_frame;
   /// Slot where preamble was received
   uint8_t preamble_slot;
+  /// Delay from the PRACH slot to the start of the NTN RAR window, in symbols
+  int rar_window_offset;
   /// Received preamble_index
   uint8_t preamble_index;
   /// Timing offset indicated by PHY
@@ -843,6 +845,9 @@ typedef struct {
   /// Timer for RRC processing procedures and transmission activity
   NR_timer_t transm_interrupt;
   NR_timer_t tci_beam_switch;
+  /// Defer C-RNTI grants after Msg3. Keep reserving periodic UL resources in advance.
+  bool wait_crnti_ra;
+  fsn_t crnti_ra_first_dl;
 
   /// Timer for timeout before UE is set to link failure (e.g.,
   /// "TransmissionActionIndicator" handling

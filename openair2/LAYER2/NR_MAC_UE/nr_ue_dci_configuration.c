@@ -82,7 +82,8 @@ static void config_dci_pdu(NR_UE_MAC_INST_t *mac,
                            fapi_nr_dl_config_request_t *dl_config,
                            const int rnti_type,
                            const int slot,
-                           const NR_SearchSpace_t *ss)
+                           const NR_SearchSpace_t *ss,
+                           uint16_t allowed_symbols)
 {
   if (!mac->mib) {
     LOG_E(MAC, "Incoherent call to dci configuration while mib decode not yet available\n");
@@ -294,7 +295,9 @@ static void config_dci_pdu(NR_UE_MAC_INST_t *mac,
       break;
   }
 
-  rel15->coreset.StartSymbolBitmap = nr_pdcch_monitoring_symbols_mask(monitoringSymbols, sps);
+  rel15->coreset.StartSymbolBitmap = nr_pdcch_monitoring_symbols_mask(monitoringSymbols, sps) & allowed_symbols;
+  if (!rel15->coreset.StartSymbolBitmap)
+    return;
   uint32_t Y = 0;
   if (ss->searchSpaceType->present == NR_SearchSpace__searchSpaceType_PR_ue_Specific)
     Y = get_Y(ss, slot, rel15->rnti);
@@ -323,24 +326,6 @@ static void config_dci_pdu(NR_UE_MAC_INST_t *mac,
   // add DCI
   dl_config->dl_config_list[dl_config->number_pdus].pdu_type = FAPI_NR_DL_CONFIG_TYPE_DCI;
   dl_config->number_pdus += 1;
-}
-
-bool is_ss_monitor_occasion(const int frame, const int slot, const int slots_per_frame, const NR_SearchSpace_t *ss)
-{
-  if (!ss)
-    return false;
-  const int duration = ss->duration ? *ss->duration : 1;
-  bool monitor = false;
-  int period, offset;
-  get_monitoring_period_offset(ss, &period, &offset);
-  // The UE monitors PDCCH candidates for search space set ss for 'duration' consecutive slots
-  for (int i = 0; i < duration; i++) {
-    if (is_periodic_occasion(frame, slot, slots_per_frame, period, offset + i)) {
-      monitor = true;
-      break;
-    }
-  }
-  return monitor;
 }
 
 static bool search_space_monitoring_ocasion_other_si(NR_UE_MAC_INST_t *mac,
@@ -550,7 +535,7 @@ void ue_dci_configuration(NR_UE_MAC_INST_t *mac, fapi_nr_dl_config_request_t *dl
     bool is_occasion = is_ss_monitor_occasion(frame, slot, slots_per_frame, mac->search_space_zero);
     if (is_occasion) {
       LOG_D(NR_MAC_DCI, "Monitoring DCI for SIB1 in frame %d slot %d\n", frame, slot);
-      config_dci_pdu(mac, dl_config, TYPE_SI_RNTI_, slot, mac->search_space_zero);
+      config_dci_pdu(mac, dl_config, TYPE_SI_RNTI_, slot, mac->search_space_zero, UINT16_MAX);
     }
   }
 
@@ -564,12 +549,15 @@ void ue_dci_configuration(NR_UE_MAC_INST_t *mac, fapi_nr_dl_config_request_t *dl
     // TODO configure SI-window
     if (monitor_dci_for_other_SI(mac, ss, i, slots_per_frame, frame, slot)) {
       LOG_D(NR_MAC_DCI, "Monitoring DCI for other SIs in frame %d slot %d\n", frame, slot);
-      config_dci_pdu(mac, dl_config, TYPE_SI_RNTI_, slot, ss);
+      config_dci_pdu(mac, dl_config, TYPE_SI_RNTI_, slot, ss, UINT16_MAX);
     }
   }
   RA_config_t *ra = &mac->ra;
   if (mac->state == UE_PERFORMING_RA && ra->ra_state >= nrRA_WAIT_RAR) {
     const NR_SearchSpace_t *ra_SS = get_common_search_space(mac, pdcch_config->ra_SS_id);
+    const uint16_t ra_symbols = nr_ra_monitoring_symbols(mac, frame, slot, ra_SS);
+    if (!ra_symbols)
+      return;
     // if RA is ongoing use RA search space
     if (is_ss_monitor_occasion(frame, slot, slots_per_frame, ra_SS)) {
       nr_rnti_type_t rnti_type = 0;
@@ -578,7 +566,7 @@ void ue_dci_configuration(NR_UE_MAC_INST_t *mac, fapi_nr_dl_config_request_t *dl
       } else {
         rnti_type = TYPE_MSGB_RNTI_;
       }
-      config_dci_pdu(mac, dl_config, rnti_type, slot, ra_SS);
+      config_dci_pdu(mac, dl_config, rnti_type, slot, ra_SS, ra_symbols);
     }
     // If Msg3 has C-RNTI MAC CE, also monitor dedicated search spaces during contention resolution
     // according to TS 38.321 section 5.1.5
@@ -586,7 +574,7 @@ void ue_dci_configuration(NR_UE_MAC_INST_t *mac, fapi_nr_dl_config_request_t *dl
       for (int i = 0; i < pdcch_config->list_SS.count; i++) {
         NR_SearchSpace_t *ss = pdcch_config->list_SS.array[i];
         if (is_ss_monitor_occasion(frame, slot, slots_per_frame, ss))
-          config_dci_pdu(mac, dl_config, TYPE_C_RNTI_, slot, ss);
+          config_dci_pdu(mac, dl_config, TYPE_C_RNTI_, slot, ss, ra_symbols);
       }
       // the gNB may address the C-RNTI in a common search space
       bool ss0_listed = false;
@@ -594,10 +582,10 @@ void ue_dci_configuration(NR_UE_MAC_INST_t *mac, fapi_nr_dl_config_request_t *dl
         NR_SearchSpace_t *ss = pdcch_config->list_common_SS.array[i];
         ss0_listed |= ss->searchSpaceId == 0;
         if (is_ss_monitor_occasion(frame, slot, slots_per_frame, ss))
-          config_dci_pdu(mac, dl_config, TYPE_C_RNTI_, slot, ss);
+          config_dci_pdu(mac, dl_config, TYPE_C_RNTI_, slot, ss, ra_symbols);
       }
       if (!ss0_listed && mac->search_space_zero && is_ss_monitor_occasion(frame, slot, slots_per_frame, mac->search_space_zero))
-        config_dci_pdu(mac, dl_config, TYPE_C_RNTI_, slot, mac->search_space_zero);
+        config_dci_pdu(mac, dl_config, TYPE_C_RNTI_, slot, mac->search_space_zero, ra_symbols);
     }
   } else if (mac->state == UE_CONNECTED) {
     /*
@@ -617,7 +605,7 @@ void ue_dci_configuration(NR_UE_MAC_INST_t *mac, fapi_nr_dl_config_request_t *dl
     for (int i = 0; i < pdcch_config->list_SS.count; i++) {
       NR_SearchSpace_t *ss = pdcch_config->list_SS.array[i];
       if (is_ss_monitor_occasion(frame, slot, slots_per_frame, ss)) {
-        config_dci_pdu(mac, dl_config, TYPE_C_RNTI_, slot, ss);
+        config_dci_pdu(mac, dl_config, TYPE_C_RNTI_, slot, ss, UINT16_MAX);
         configured_fallback_dci |= (ss->searchSpaceType->present == NR_SearchSpace__searchSpaceType_PR_common);
       }
     }
@@ -635,7 +623,7 @@ void ue_dci_configuration(NR_UE_MAC_INST_t *mac, fapi_nr_dl_config_request_t *dl
       else
         css = mac->search_space_zero;
       AssertFatal(css, "Atleast one CSS should be present in connected state\n");
-      config_dci_pdu(mac, dl_config, TYPE_C_RNTI_, slot, css);
+      config_dci_pdu(mac, dl_config, TYPE_C_RNTI_, slot, css, UINT16_MAX);
     }
   } else if (mac->state == UE_IDLE) {
     /* UE_IDLE (RRC-triggered camped idle) monitors pagingSearchSpace per TS 38.213 §10.1 and TS 38.304 §7.1. */
@@ -654,7 +642,7 @@ void ue_dci_configuration(NR_UE_MAC_INST_t *mac, fapi_nr_dl_config_request_t *dl
               frame,
               slot,
               paging_ss->searchSpaceId);
-        config_dci_pdu(mac, dl_config, TYPE_P_RNTI_, slot, paging_ss);
+        config_dci_pdu(mac, dl_config, TYPE_P_RNTI_, slot, paging_ss, UINT16_MAX);
       }
     } else {
       LOG_D(NR_MAC,

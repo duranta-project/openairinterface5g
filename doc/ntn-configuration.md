@@ -235,6 +235,19 @@ cd cmake_targets
 sudo ./ran_build/build/nr-softmodem -O ../ci-scripts/conf_files/gnb.sa.band254.u0.25prb.rfsim.ntn-leo.conf --rfsim
 ```
 
+### Four-step random access
+
+When the gNB uplink and downlink frame timing differ, set `kmac-r17` in
+`servingCellConfigCommon` to the offset in 15 kHz slots (1 to 512 ms).
+For example, `kmac-r17 = 13;` signals 13 ms in SIB19 and in the target
+cell configuration for handover. Omit the field for zero offset.
+
+The gNB and nrUE use this offset to align the random access response window,
+including for a dedicated handover preamble, and contention resolution after
+Msg3. The offset shifts the start of monitoring without extending the configured
+windows. `cellSpecificKoffset_r17` controls uplink scheduling separately.
+This setting does not shift the radio frame timing or apply to two-step access.
+
 ### Timing Advance Reports
 
 Set `ta-Report-r17 = 1;` in an NTN cell's `servingCellConfigCommon` to request

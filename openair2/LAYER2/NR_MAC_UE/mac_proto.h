@@ -287,7 +287,6 @@ void configure_initial_pucch(PUCCH_sched_t *pucch, int res_ind, int pucch_Resour
 void release_PUCCH_SRS(NR_UE_MAC_INST_t *mac);
 void nr_ue_reset_sync_state(NR_UE_MAC_INST_t *mac, bool reconf);
 void nr_ue_send_synch_request(NR_UE_MAC_INST_t *mac, module_id_t module_id, int cc_id, const fapi_nr_synch_request_t *sync_req);
-bool is_ss_monitor_occasion(const int frame, const int slot, const int slots_per_frame, const NR_SearchSpace_t *ss);
 
 /**
  * @brief   Get UE sync state
@@ -300,6 +299,8 @@ int16_t get_prach_tx_power(NR_UE_MAC_INST_t *mac);
 void schedule_RA_after_SR_failure(NR_UE_MAC_INST_t *mac);
 void nr_rar_not_successful(NR_UE_MAC_INST_t *mac);
 void ra_resource_selection(NR_UE_MAC_INST_t *mac);
+void nr_schedule_msg3_timer(NR_UE_MAC_INST_t *mac, frame_t frame, int slot, const NR_tda_info_t *tda);
+uint16_t nr_ra_monitoring_symbols(NR_UE_MAC_INST_t *mac, frame_t frame, int slot, const NR_SearchSpace_t *ss);
 void nr_Msg3_transmitted(NR_UE_MAC_INST_t *mac);
 void trigger_MAC_UE_RA(NR_UE_MAC_INST_t *mac, dci_pdu_rel15_t *pdcch_order);
 void nr_get_Msg3_MsgA_PUSCH_payload(NR_UE_MAC_INST_t *mac, uint8_t *buf, int TBS_max);

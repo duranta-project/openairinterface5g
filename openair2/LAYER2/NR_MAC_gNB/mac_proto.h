@@ -54,7 +54,7 @@ int nr_transmission_action_indicator_stop(gNB_MAC_INST *mac, NR_UE_info_t *UE_in
 
 void clear_nr_nfapi_information(nr_cell_sched_t *cell, frame_t frameP, slot_t slotP);
 
-void nr_mac_update_timers(gNB_MAC_INST *gNB, nr_cell_sched_t *cell);
+void nr_mac_update_timers(gNB_MAC_INST *gNB, nr_cell_sched_t *cell, frame_t frame, slot_t slot);
 
 void gNB_dlsch_ulsch_scheduler(gNB_MAC_INST *gNB, nr_cell_sched_t *cell, frame_t frame, slot_t slot, NR_Sched_Rsp_t *sched_info);
 

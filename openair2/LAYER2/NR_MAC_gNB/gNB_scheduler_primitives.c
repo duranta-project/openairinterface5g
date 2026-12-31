@@ -3692,7 +3692,7 @@ void beam_switching_procedure(gNB_MAC_INST *mac, nr_cell_sched_t *cell, NR_UE_in
   }
 }
 
-void nr_mac_update_timers(gNB_MAC_INST *mac, nr_cell_sched_t *cell)
+void nr_mac_update_timers(gNB_MAC_INST *mac, nr_cell_sched_t *cell, frame_t frame, slot_t slot)
 {
   // Releasing a UE compacts either UE list, and nr_mac_trigger_release_complete() drops sched_lock:
   // collect the UEs to release and release them by RNTI after both loops
@@ -3716,6 +3716,11 @@ void nr_mac_update_timers(gNB_MAC_INST *mac, nr_cell_sched_t *cell)
     if (nr_mac_check_link_failure(mac, UE)) {
       to_release[num_release++] = (ue_release_t){.rnti = UE->rnti, .send_complete = false};
       continue;
+    }
+
+    if (sched_ctrl->wait_crnti_ra) {
+      const fsn_t now = {frame, slot, sched_ctrl->crnti_ra_first_dl.mu};
+      sched_ctrl->wait_crnti_ra = fsn_in_the_past(now, sched_ctrl->crnti_ra_first_dl);
     }
 
     if (nr_timer_tick(&sched_ctrl->transm_interrupt)) {

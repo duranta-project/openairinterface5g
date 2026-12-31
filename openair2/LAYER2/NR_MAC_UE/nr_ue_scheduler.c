@@ -169,6 +169,7 @@ void handle_ulsync_loss(NR_UE_MAC_INST_t *mac)
     free_and_zero(ra->Msg3_buffer);
     ra->t_crnti = 0;
     ra->RA_active = false;
+    ra->pending_window = nrRA_UE_IDLE;
     ra->ra_state = nrRA_UE_IDLE;
   }
   free_and_zero(mac->ra.ra_pucch);
@@ -180,18 +181,26 @@ void handle_ulsync_loss(NR_UE_MAC_INST_t *mac)
   LOG_I(NR_MAC, "Uplink synchronization lost, waiting for SIB19\n");
 }
 
+// A DCI suspends expiry until the scheduled PDSCH is decoded. Bound the
+// wait if PHY drops that PDSCH, without extending the monitoring window.
+static bool tick_ra_timer(NR_timer_t *timer, int slots_per_frame, const char *msg)
+{
+  if (timer->active && timer->suspended && timer->counter >= timer->target + slots_per_frame) {
+    LOG_W(NR_MAC, "%s PDSCH not received, resuming the timer\n", msg);
+    nr_timer_suspension(timer, false);
+  }
+  return nr_timer_tick(timer);
+}
+
 void update_mac_dl_timers(NR_UE_MAC_INST_t *mac)
 {
-  NR_timer_t *rw = &mac->ra.response_window_timer;
-  /* Suspended on the RA-RNTI DCI until its PDSCH is processed; resume if that PDSCH never reaches MAC
-     (dropped by a late decode), else RA would wait forever. */
-  if (rw->active && rw->suspended && rw->counter >= rw->target + mac->frame_structure.numb_slots_frame) {
-    LOG_W(NR_MAC, "[UE %d] RAR PDSCH not received, resuming the RA response window\n", mac->ue_id);
-    nr_timer_suspension(rw, false);
-  }
-  bool ra_window_expired = nr_timer_tick(rw);
-  if (ra_window_expired) // consider the Random Access Response reception not successful
+  const int slots = mac->frame_structure.numb_slots_frame;
+  if (tick_ra_timer(&mac->ra.response_window_timer, slots, "RAR"))
     nr_rar_not_successful(mac);
+  if (mac->sc_info.ntn_Config_r17 && mac->ra.ra_type == RA_4_STEP
+      && tick_ra_timer(&mac->ra.contention_resolution_timer, slots, "Msg4")
+      && mac->ra.pending_window != nrRA_WAIT_CONTENTION_RESOLUTION)
+    nr_ra_contention_resolution_failed(mac);
   bool alignment_timer_expired = nr_timer_tick(&mac->time_alignment_timer);
   if (alignment_timer_expired)
     handle_time_alignment_timer_expired(mac);
@@ -204,8 +213,7 @@ void update_mac_ul_timers(NR_UE_MAC_INST_t *mac)
     if (inactivity_timer_expired)
       nr_mac_rrc_inactivity_timer_ind(mac->ue_id);
   }
-  bool contention_resolution_expired = nr_timer_tick(&mac->ra.contention_resolution_timer);
-  if (contention_resolution_expired)
+  if ((!mac->sc_info.ntn_Config_r17 || mac->ra.ra_type != RA_4_STEP) && nr_timer_tick(&mac->ra.contention_resolution_timer))
     nr_ra_contention_resolution_failed(mac);
   for (int j = 0; j < NR_MAX_SR_ID; j++)
     nr_timer_tick(&mac->scheduling_info.sr_info[j].prohibitTimer);
@@ -1871,6 +1879,28 @@ static void nr_ue_prach_scheduler(NR_UE_MAC_INST_t *mac, frame_t frameP, slot_t 
       const int n_slots_frame = mac->frame_structure.numb_slots_frame;
       if (ra->ra_type == RA_4_STEP) {
         ra->ra_state = nrRA_WAIT_RAR;
+        if (mac->sc_info.ntn_Config_r17) {
+          const int bwp = mac->current_DL_BWP->bwp_id;
+          const NR_SearchSpace_t *ss = get_common_search_space(mac, mac->config_BWP_PDCCH[bwp].ra_SS_id);
+          const fsn_t prach = {frameP, slotP, mac->current_DL_BWP->scs};
+          const int delay = nr_rar_window_offset(prach,
+                                                 prach_occasion_info->format & 0xff,
+                                                 prach_occasion_info->start_symbol,
+                                                 prach_occasion_info->num_symbols,
+                                                 mac->sc_info.ntn_Config_r17,
+                                                 &mac->frame_structure,
+                                                 ss);
+          nr_timer_stop(&ra->response_window_timer);
+          if (delay < 0) {
+            LOG_W(NR_MAC, "No DL monitoring occasion for the random access response\n");
+            nr_rar_not_successful(mac);
+            return;
+          }
+          ra->window_start = fsn_add_delta(prach, delay / NR_SYMBOLS_PER_SLOT);
+          ra->window_start_symbol = delay % NR_SYMBOLS_PER_SLOT;
+          ra->pending_window = nrRA_WAIT_RAR;
+          return;
+        }
         // we start to monitor DCI for RAR in the first valid occasion after transmitting RACH
         // the response window timer should be started at that time
         // but for processing reasons it is better to start it here and to add the slot difference
@@ -2903,7 +2933,15 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
               TBS_bytes,
               ra->ra_state);
         pdu->tx_request_body.fapiTxPdu = NULL;
-        if ((ra->ra_state == nrRA_WAIT_RAR || ra->ra_state == nrRA_WAIT_MSGB) && !ra->cfra) {
+        // A C-RNTI grant can predate the preamble. Only the RAR's temporary C-RNTI identifies Msg3.
+        const bool msg3 = !ra->cfra && ra->t_crnti && pdu->rnti == ra->t_crnti;
+        const bool other_grant = mac->state == UE_PERFORMING_RA && ra->ra_type == RA_4_STEP && !ra->cfra && !msg3;
+        if (other_grant && (pdu->rnti != mac->crnti || !nr_timer_is_active(&mac->time_alignment_timer))) {
+          ulcfg_pdu->pdu_type = FAPI_NR_UL_CONFIG_TYPE_DONE;
+          ulcfg_pdu++;
+          continue;
+        }
+        if ((ra->ra_state == nrRA_WAIT_RAR && msg3) || (ra->ra_state == nrRA_WAIT_MSGB && !ra->cfra)) {
           nr_get_Msg3_MsgA_PUSCH_payload(mac, ulsch_input_buffer, TBS_bytes);
           for (int k = 0; k < TBS_bytes; k++) {
             LOG_D(NR_MAC, "(%i): 0x%x\n", k, ulsch_input_buffer[k]);
@@ -2919,7 +2957,7 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
             T_BUFFER(ulsch_input_buffer, TBS_bytes));
         } else {
           if (ulcfg_pdu->pusch_config_pdu.pusch_data.new_data_indicator
-              && (mac->state == UE_CONNECTED || (ra->ra_state == nrRA_WAIT_RAR && ra->cfra))) {
+              && (mac->state == UE_CONNECTED || other_grant || (ra->ra_state == nrRA_WAIT_RAR && ra->cfra))) {
             if (!nr_timer_is_active(&mac->time_alignment_timer) && mac->state == UE_CONNECTED
                 && !get_softmodem_params()->phy_test) {
               // UL data arrival during RRC_CONNECTED when UL synchronisation status is "non-synchronised"
@@ -2960,13 +2998,13 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
           }
         }
 
-        if (ra->ra_state == nrRA_WAIT_CONTENTION_RESOLUTION && !ra->cfra) {
+        if (ra->ra_state == nrRA_WAIT_CONTENTION_RESOLUTION && msg3) {
           LOG_I(NR_MAC, "[RAPROC][%d.%d] RA-Msg3 retransmitted\n", frame_tx, slot_tx);
           // 38.321 restart the ra-ContentionResolutionTimer at each HARQ retransmission in the first symbol after the end of the
           // Msg3 transmission
           nr_Msg3_transmitted(mac);
         }
-        if (ra->ra_state == nrRA_WAIT_RAR && !ra->cfra) {
+        if (ra->ra_state == nrRA_WAIT_RAR && msg3) {
           LOG_A(NR_MAC, "[RAPROC][%d.%d] RA-Msg3 transmitted\n", frame_tx, slot_tx);
           nr_Msg3_transmitted(mac);
         }

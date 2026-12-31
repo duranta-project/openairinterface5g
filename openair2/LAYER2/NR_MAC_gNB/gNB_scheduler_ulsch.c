@@ -971,6 +971,20 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
       // we configure the UE using common search space with DCIX0 while waiting for a reconfiguration
       configure_UE_BWP(cell, scc, old_UE, false, NR_SearchSpace__searchSpaceType_PR_common, -1, -1);
     }
+    if (!cfra && ra_type == RA_4_STEP) {
+      NR_UE_sched_ctrl_t *sched = &old_UE->UE_sched_ctrl;
+      const int mu = old_UE->current_DL_BWP.scs;
+      const NR_NTN_Config_r17_t *ntn = scc->ext2 ? scc->ext2->ntn_Config_r17 : NULL;
+      const int kmac_slots = nr_get_kmac(ntn, mu);
+      sched->wait_crnti_ra = kmac_slots > 0;
+      if (sched->wait_crnti_ra) {
+        // Keep the grant pending until the UE monitors C-RNTI after Msg3 (TS 38.321 clause 5.1.5).
+        const fsn_t msg3 = {frame, slot, mu};
+        const int next_slot = sched->sched_pdcch.StartSymbolIndex < ra->msg3_startsymb + ra->msg3_nbSymb;
+        sched->crnti_ra_first_dl = fsn_add_delta(msg3, kmac_slots + next_slot);
+      }
+    }
+
     NR_UE_info_t *raUE = remove_ra_ue(&mac->UE_info, UE->rnti);
     DevAssert(raUE); // must exist, otherwise would not be here.
     release_nr_ue_inst(&mac->UE_info.uid_allocator, raUE);
@@ -2897,7 +2911,7 @@ static int collect_ul_candidates(gNB_MAC_INST *mac,
     stats->current_bytes = 0;
 
     NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
-    if (!nr_mac_ue_is_active(UE))
+    if (!nr_mac_ue_is_active(UE) || sched_ctrl->wait_crnti_ra)
       continue;
 
     LOG_D(NR_MAC, "collect_ul_candidates: preparing UL scheduling for UE %04x\n", UE->rnti);

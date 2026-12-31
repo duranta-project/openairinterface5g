@@ -1035,16 +1035,16 @@ static NR_ServingCellConfigCommon_t *get_scc_config(int idx)
     // fetch params
     struct NR_TDD_UL_DL_Pattern p2;
     paramdef_t pattern2Params[] = SCC_PATTERN2_PARAMS_DESC(p2);
-    char aprefix[MAX_OPTNAME_SIZE * 2 + 8];
-    snprintf(aprefix,
-             sizeof(aprefix),
+    char pattern2_prefix[MAX_OPTNAME_SIZE * 2 + 8];
+    snprintf(pattern2_prefix,
+             sizeof(pattern2_prefix),
              "%s.[%i].%s.[%i].%s",
              GNB_CONFIG_STRING_GNB_LIST,
              idx,
              GNB_CONFIG_STRING_SERVINGCELLCONFIGCOMMON,
              0,
              SCC_PATTERN2_STRING_CONFIG);
-    config_get(config_get_if(), pattern2Params, sizeofArray(pattern2Params), aprefix);
+    config_get(config_get_if(), pattern2Params, sizeofArray(pattern2Params), pattern2_prefix);
     // check validity
     bool is_pattern2 = false;
     for (int i = 0; i < sizeofArray(pattern2Params); i++) {
@@ -1077,6 +1077,12 @@ static NR_ServingCellConfigCommon_t *get_scc_config(int idx)
       check_ssb_raster(ssb_freq, *frequencyInfoDL->frequencyBandList.list.array[0], *scc->ssbSubcarrierSpacing);
     fix_scc(scc, ssb_bitmap);
 
+    const paramdef_t *kmac = get_set_param(SCCsParams, sizeofArray(SCCsParams), GNB_CONFIG_STRING_KMAC);
+    if (kmac) {
+      if (!scc->ext2 || !scc->ext2->ntn_Config_r17)
+        CONFIG_PRINTF_ERROR("%s.%s requires NTN configuration\n", aprefix, kmac->optname);
+      asn1cCallocOne(scc->ext2->ntn_Config_r17->kmac_r17, get_value_in_range(kmac, aprefix, 1, 512));
+    }
     const paramdef_t *report = get_set_param(SCCsParams, sizeofArray(SCCsParams), GNB_CONFIG_STRING_TA_REPORT);
     if (report) {
       get_value_in_range(report, aprefix, 1, 1);

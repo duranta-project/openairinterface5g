@@ -578,6 +578,8 @@ static int nr_ue_process_dci_ul_00(NR_UE_MAC_INST_t *mac,
   if (ret != 0)
     remove_ul_config_last_item(pdu);
   release_ul_config(pdu, false);
+  if (ret == 0 && mac->ra.ra_state == nrRA_WAIT_CONTENTION_RESOLUTION && get_rnti_type(mac, dci_ind->rnti) == TYPE_TC_RNTI_)
+    nr_schedule_msg3_timer(mac, frame_tx, slot_tx, &tda_info);
   return ret;
 }
 
@@ -1282,6 +1284,10 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
   // Give PHY time to decode the scheduled Msg2 before the response window expires.
   if (dl_conf_req->pdu_type == FAPI_NR_DL_CONFIG_TYPE_RA_DLSCH && mac->ra.ra_state == nrRA_WAIT_RAR)
     nr_timer_suspension(&mac->ra.response_window_timer, true);
+  if (rnti_type == TYPE_TC_RNTI_ && mac->sc_info.ntn_Config_r17 && mac->ra.ra_type == RA_4_STEP) {
+    mac->ra.msg4_harq_pid = dlsch_pdu->harq_process_nbr;
+    nr_timer_suspension(&mac->ra.contention_resolution_timer, true);
+  }
   return 0;
 }
 
@@ -3423,6 +3429,8 @@ static void handle_rar_reception(NR_UE_MAC_INST_t *mac, NR_MAC_RAR *rar, frame_t
                                   NR_DCI_NONE);
     if (ret != 0)
       remove_ul_config_last_item(pdu);
+    else
+      nr_schedule_msg3_timer(mac, frame_tx, slot_tx, &tda_info);
     release_ul_config(pdu, false);
   }
 }
