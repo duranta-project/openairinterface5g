@@ -378,6 +378,11 @@ void nr_ue_synch_request(nr_synch_request_t *synch_request)
   nrPHY_vars_UE_g[synch_request->Mod_id][synch_request->CC_id]->synch_request.received_synch_request = 1;
 }
 
+void nr_ue_sfn_config(int module_id, int cc_id, int sfn)
+{
+  nrPHY_vars_UE_g[module_id][cc_id]->mib_sfn = sfn;
+}
+
 void nr_ue_sl_phy_config_request(nr_sl_phy_config_t *phy_config)
 {
   PHY_VARS_NR_UE *phy = nrPHY_vars_UE_g[phy_config->Mod_id][phy_config->CC_id];

@@ -195,6 +195,11 @@ typedef void(nr_ue_sl_phy_config_request_f)(nr_sl_phy_config_t *sl_phy_config);
  */
 typedef void (nr_ue_synch_request_f)(nr_synch_request_t *synch_request);
 
+/*
+ * Callback for MAC to inform PHY of the SFN of the frame in which the MIB was received.
+ */
+typedef void (nr_ue_sfn_config_f)(int module_id, int cc_id, int sfn);
+
 
 /*
  * Generic type of an application-defined callback to return various
@@ -238,6 +243,7 @@ typedef struct nr_ue_if_module_s {
   nr_ue_phy_config_request_f *phy_config_request;
   nr_ue_sl_phy_config_request_f *sl_phy_config_request;
   nr_ue_synch_request_f      *synch_request;
+  nr_ue_sfn_config_f         *sfn_config;
   nr_ue_dl_indication_f      *dl_indication;
   nr_ue_ul_indication_f      *ul_indication;
   nr_ue_sl_indication_f      *sl_indication;

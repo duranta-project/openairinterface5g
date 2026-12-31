@@ -28,6 +28,12 @@ void nr_ue_sl_phy_config_request(nr_sl_phy_config_t *phy_config);
    \param synch_request including target_Nid_cell*/
 void nr_ue_synch_request(nr_synch_request_t *synch_request);
 
+/**\brief L2 informs L1 of the SFN of the frame in which the MIB was received
+   \param module_id module id
+   \param cc_id component carrier id
+   \param sfn system frame number*/
+void nr_ue_sfn_config(int module_id, int cc_id, int sfn);
+
 void update_harq_status(NR_UE_MAC_INST_t *mac, uint8_t harq_pid, int tb_idx, uint8_t ack_nack);
 
 #endif

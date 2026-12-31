@@ -975,7 +975,6 @@ void *UE_thread(void *arg)
   int duration_rx_to_tx = get_nrUE_params()->ue_capability_rx2tx;
   int timing_advance = UE->timing_advance + UE->timing_advance_ntn;
   UE->N_TA_offset = determine_N_TA_offset(UE);
-  NR_UE_MAC_INST_t *mac = get_mac_inst(UE->Mod_id);
 
   bool syncRunning = false;
   const int nb_slot_frame = fp->slots_per_frame;
@@ -1022,10 +1021,11 @@ void *UE_thread(void *arg)
           if (UE->sl_mode == SL_MODE2_SUPPORTED)
             decoded_frame_rx = UE->SL_UE_PHY_PARAMS.sync_params.DFN;
           else {
-            // Wait for RRC to send the decoded MIB with the frame number. Messages
-            // RRC queued during the search come first: process them in order.
+            // Wait for MAC to apply the MIB decoded by RRC and to provide the frame number.
+            // Messages RRC queued during the search come first: process them in order.
             bool mib_received = false;
             while (!mib_received) {
+              NR_UE_MAC_INST_t *mac = get_mac_inst(UE->Mod_id);
               notifiedFIFO_elt_t *elt = pullNotifiedFIFO(&mac->input_nf);
               AssertFatal(elt != NULL, "fifo error while waiting for MIB");
               nr_mac_rrc_message_t *msg = NotifiedFifoData(elt);
@@ -1033,7 +1033,7 @@ void *UE_thread(void *arg)
               process_msg_rcc_to_mac(msg, UE->Mod_id);
               delNotifiedFIFO_elt(elt);
             }
-            decoded_frame_rx = mac->mib_frame;
+            decoded_frame_rx = UE->mib_sfn;
           }
           int decoded_frame_offset = 0;
           if (UE->sl_mode == SL_MODE2_SUPPORTED) {

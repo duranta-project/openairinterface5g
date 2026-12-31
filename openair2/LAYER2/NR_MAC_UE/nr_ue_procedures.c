@@ -172,6 +172,7 @@ void nr_ue_decode_mib(NR_UE_MAC_INST_t *mac, int cc_id)
 
   frame = frame << 4;
   mac->mib_frame = frame | frame_number_4lsb;
+  mac->if_module->sfn_config(mac->ue_id, cc_id, mac->mib_frame);
   if (mac->frequency_range == FR1) {
     if(ssb_subcarrier_offset_msb)
       ssb_subcarrier_offset = ssb_subcarrier_offset | 0x10;
