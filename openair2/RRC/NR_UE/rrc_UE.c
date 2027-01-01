@@ -280,7 +280,9 @@ static int get_ntn_timervalues(NR_UE_RRC_SI_INFO *SI_info, NR_NTN_Config_r17_t *
 static void nr_rrc_process_ntnconfig(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *SI_info, NR_NTN_Config_r17_t *ntncfg, int frame, bool is_targetcell)
 {
   // A terrestrial cell may send SIB19 for its neighbours. An NTN UE still needs serving-cell assistance.
-  SI_info->SInfo_r17.sib19_validity = true;
+  // The target ntn-Config supplies access timing, not the contents of the target SIB19.
+  if (!is_targetcell)
+    SI_info->SInfo_r17.sib19_validity = true;
   if (!ntncfg) {
     if (rrc->is_NTN_UE) {
       nr_timer_stop(&rrc->timers_and_constants.T430);
@@ -301,6 +303,9 @@ static void nr_rrc_process_ntnconfig(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *S
     // T430 expiry in RRC idle or inactive states does nothing.
     nr_timer_setup(&rrc->timers_and_constants.T430, val430_ms, 10);
     nr_timer_start(&rrc->timers_and_constants.T430);
+    // A dedicated SIB19 can already have an earlier refresh deadline from a neighbour.
+    if (is_targetcell)
+      return;
     // SIB19 should be received before T430 expires
     // SIB19 validity timer should expire before T430 expiry such that new SIB19 is read
     if (sib19_timer_ms > 0) {
@@ -309,7 +314,7 @@ static void nr_rrc_process_ntnconfig(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *S
     } else
       // This makes sure that SIB19 is read again in the next window
       SI_info->SInfo_r17.sib19_validity = false;
-  } else
+  } else if (!is_targetcell)
     nr_timer_start(&SI_info->SInfo_r17.sib19_timer);
 }
 
@@ -1236,6 +1241,11 @@ static void nr_rrc_process_reconfigurationWithSync(NR_UE_RRC_INST_t *rrc,
 
   // 3GPP TS38.331 section 5.3.5.5.2
   nr_timer_stop(&tac->T430);
+  // Discard the source cell's SI request before processing any dedicated SI for the target.
+  rrc->sched_reconfsync_sib1 = false;
+  rrcNB->SInfo.sib_pending = false;
+  rrcNB->SInfo.sib1_validity = false;
+  rrcNB->SInfo.SInfo_r17.sib19_validity = false;
 
   if (rrc->target_ntncfg) {
     ASN_STRUCT_FREE(asn_DEF_NR_NTN_Config_r17, rrc->target_ntncfg);
@@ -1250,6 +1260,8 @@ static void nr_rrc_process_reconfigurationWithSync(NR_UE_RRC_INST_t *rrc,
     AssertFatal(ntncfg->epochTime_r17, "NTN-CONFIG sent in dedicated mode should have EPOCHTIME\n");
     const int copy_result = asn_copy(&asn_DEF_NR_NTN_Config_r17, (void **)&rrc->target_ntncfg, ntncfg);
     AssertFatal(copy_result == 0, "unable to copy NR_NTN_Config_r17_t\n");
+    // T430 can expire before the first target SIB1, even when the source was terrestrial.
+    rrc->is_NTN_UE = true;
   }
 }
 
@@ -2303,6 +2315,13 @@ static int check_si_status(NR_UE_RRC_SI_INFO *SI_info)
   return 0;
 }
 
+// TS 38.331 5.3.5.3 and 5.2.2.6: wait for target access unless T430 expires during access.
+// In that case the UE needs fresh assistance to resume uplink transmission.
+static bool can_acquire_si(const NR_UE_Timers_Constants_t *timers)
+{
+  return !nr_timer_is_active(&timers->T304) || (nr_timer_elapsed_time(&timers->T430) > 0 && nr_timer_expired(&timers->T430));
+}
+
 /*brief decode BCCH-BCH (MIB) message*/
 static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
                                                  const uint8_t gNB_index,
@@ -2349,11 +2368,8 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
       finish_reestablishment_cell_selection(rrc);
   }
   int get_sib = 0;
-  if (IS_SA_MODE(get_softmodem_params())
-      && !SI_info->sib_pending
-      && bcch_message->message.present == NR_BCCH_BCH_MessageType_PR_mib
-      && !barred
-      && rrc->nrRrcState != RRC_STATE_DETACH_NR) {
+  if (IS_SA_MODE(get_softmodem_params()) && !SI_info->sib_pending && can_acquire_si(&rrc->timers_and_constants)
+      && bcch_message->message.present == NR_BCCH_BCH_MessageType_PR_mib && !barred && rrc->nrRrcState != RRC_STATE_DETACH_NR) {
     // to schedule MAC to get SI if required
     get_sib = check_si_status(SI_info);
   }
@@ -2481,6 +2497,8 @@ static void nr_rrc_ue_decode_NR_BCCH_DL_SCH_Message(NR_UE_RRC_INST_t *rrc,
                                                     int slot)
 {
   NR_UE_RRC_SI_INFO *SI_info = &rrc->perNB[gNB_index].SInfo;
+  if (!can_acquire_si(&rrc->timers_and_constants))
+    return;
   // A decode from the previous search can finish after MAC reset or T311 expiry.
   if (!SI_info->sib_pending && (!SI_info->sib1_validity || nr_timer_is_active(&rrc->timers_and_constants.T311)))
     return;
@@ -4004,7 +4022,9 @@ void handle_t304_expiry(NR_UE_RRC_INST_t *rrc)
     asn1cFreeStruc(asn_DEF_NR_SIB1, SI_info->sib1);
     SI_info->sib1 = rrc->ho_source.sib1;
     rrc->ho_source.sib1 = NULL;
-    if (SI_info->sib1 && SI_info->sib1_validity) {
+    // Restore the source carrier for cell selection. The target's SI validity does not apply to the source.
+    SI_info->sib1_validity = false;
+    if (SI_info->sib1) {
       NR_SIB1_t *sib1 = NULL;
       const int copy_result = asn_copy(&asn_DEF_NR_SIB1, (void **)&sib1, SI_info->sib1);
       AssertFatal(copy_result == 0, "unable to copy NR_SIB1_t\n");

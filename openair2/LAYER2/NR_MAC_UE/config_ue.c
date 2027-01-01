@@ -2298,9 +2298,9 @@ void nr_rrc_mac_config_req_sib1(module_id_t module_id, int cc_idP, NR_SIB1_t *si
     configure_common_BWP_dl(mac, bwp_id, &scc->downlinkConfigCommon.initialDownlinkBWP);
     if (scc->uplinkConfigCommon)
       configure_common_BWP_ul(mac, bwp_id, &scc->uplinkConfigCommon->initialUplinkBWP);
-    // set current BWP only if coming from non-connected state
-    // otherwise it is just a periodically update of the SIB1 content
-    if (mac->state < UE_CONNECTED) {
+    // T430 expiry can require fresh SI while the handover BWPs are already active.
+    const bool resume_ntn = mac->sc_info.ntn_config_pending && mac->current_DL_BWP && mac->current_UL_BWP;
+    if (mac->state < UE_CONNECTED && !resume_ntn) {
       mac->current_DL_BWP = get_dl_bwp_structure(mac, 0, false);
       AssertFatal(mac->current_DL_BWP, "Couldn't find DL-BWP0\n");
       mac->current_UL_BWP = get_ul_bwp_structure(mac, 0, false);
@@ -2340,7 +2340,9 @@ void nr_rrc_mac_config_other_sib(module_id_t module_id, NR_SIB19_r17_t *sib19, i
   fapi_nr_ntn_config_t *ntn = &mac->phy_config.config_req.ntn_config;
   if (sib19 && (sib19->ntn_Config_r17 || ntn->is_ntn)) {
     UPDATE_IE(mac->sc_info.ntn_Config_r17, sib19->ntn_Config_r17, NR_NTN_Config_r17_t);
-    configure_ntn_ta(ntn, mac->sc_info.ntn_Config_r17, hfn, frame, false);
+    // A SIB19 delivered with the handover command still needs the target SFN to resolve its epoch.
+    const bool target = mac->state == UE_NOT_SYNC_RECONF && ntn->is_ntn;
+    configure_ntn_ta(ntn, mac->sc_info.ntn_Config_r17, hfn, frame, target);
     if (!mac->sc_info.ntn_Config_r17 && can_start_ra && (mac->state == UE_PERFORMING_RA || mac->state == UE_CONNECTED))
       handle_ulsync_loss(mac);
     mac->if_module->phy_config_request(&mac->phy_config);
@@ -2412,8 +2414,7 @@ static void handle_reconfiguration_with_sync(NR_UE_MAC_INST_t *mac,
     mac->update_pdcch_config = IS_SA_MODE(get_softmodem_params());
   }
 
-  mac->state = UE_NOT_SYNC_RECONF;
-  ra->ra_state = nrRA_UE_IDLE;
+  nr_ue_reset_sync_state(mac, true);
   nr_ue_mac_default_configs(mac);
 
   // PHY CONFIG request should be sent, ahead of SYNC request
