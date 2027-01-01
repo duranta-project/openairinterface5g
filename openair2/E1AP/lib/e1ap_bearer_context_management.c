@@ -112,9 +112,13 @@ static bool e1_decode_up_tnl_info(const E1AP_UP_TNL_Information_t *in, UP_TL_inf
 {
   /* NG UL UP Transport Layer Information (M) (9.3.2.1 of 3GPP TS 38.463) */
   // GTP Tunnel
-  struct E1AP_GTPTunnel *gTPTunnel = in->choice.gTPTunnel;
-  AssertFatal(gTPTunnel != NULL, "item->nG_UL_UP_TNL_Information.choice.gTPTunnel is a mandatory IE");
   _EQ_CHECK_INT(in->present, E1AP_UP_TNL_Information_PR_gTPTunnel);
+  struct E1AP_GTPTunnel *gTPTunnel = in->choice.gTPTunnel;
+  // the address comes from the peer (in the end from the AMF for N3): only IPv4 is handled
+  if (gTPTunnel == NULL || gTPTunnel->transportLayerAddress.size != 4 || gTPTunnel->transportLayerAddress.bits_unused != 0) {
+    PRINT_ERROR("UP transport layer information without an IPv4 GTP tunnel address\n");
+    return false;
+  }
   BIT_STRING_TO_TRANSPORT_LAYER_ADDRESS_IPv4(&gTPTunnel->transportLayerAddress, out->tlAddress);
   // GTP-TEID
   OCTET_STRING_TO_UINT32(&gTPTunnel->gTP_TEID, out->teId);
@@ -143,6 +147,10 @@ static bool e1_decode_pdcp_config(const E1AP_PDCP_Configuration_t *in, bearer_co
 {
   out->pDCP_SN_Size_UL = in->pDCP_SN_Size_UL;
   out->pDCP_SN_Size_DL = in->pDCP_SN_Size_DL;
+  // the DRB PDCP entity supports 12 and 18 bit SN (TS 38.323 6.3.2), the same in both directions; the extended sizes are
+  // sidelink/IAB values
+  CHECK_E1AP_DEC(out->pDCP_SN_Size_UL == E1AP_PDCP_SN_Size_s_12 || out->pDCP_SN_Size_UL == E1AP_PDCP_SN_Size_s_18);
+  CHECK_E1AP_DEC(out->pDCP_SN_Size_DL == out->pDCP_SN_Size_UL);
   if (in->discardTimer) {
     out->discardTimer = *in->discardTimer;
   }
@@ -419,6 +427,8 @@ static bool e1_decode_drb_to_setup_list(const E1AP_DRB_To_Setup_List_NG_RAN_t *i
     E1AP_DRB_To_Setup_Item_NG_RAN_t *drb2Setup = in->list.array[j];
     // DRB ID (M)
     drb->id = drb2Setup->dRB_ID;
+    // DRB-ID is extensible (1..maxnoofDRBs, ...): the PDCP entities are indexed by it
+    CHECK_E1AP_DEC(drb->id >= 1 && drb->id <= E1AP_MAX_NUM_DRBS);
     // SDAP Configuration (M)
     CHECK_E1AP_DEC(e1_decode_sdap_config(&drb2Setup->sDAP_Configuration, &drb->sdap_config));
     // PDCP Configuration (M)
@@ -1809,6 +1819,8 @@ static bool e1_decode_pdu_session_to_setup_mod_item(const E1AP_PDU_Session_Resou
     const E1AP_DRB_To_Setup_Mod_Item_NG_RAN_t *drb2Setup = drb2SetupList->list.array[j];
     // DRB ID (M)
     drb->id = drb2Setup->dRB_ID;
+    // DRB-ID is extensible (1..maxnoofDRBs, ...): the PDCP entities are indexed by it
+    CHECK_E1AP_DEC(drb->id >= 1 && drb->id <= E1AP_MAX_NUM_DRBS);
     // SDAP Configuration (M)
     CHECK_E1AP_DEC(e1_decode_sdap_config(&drb2Setup->sDAP_Configuration, &drb->sdap_config));
     // PDCP Configuration (M)
@@ -1844,6 +1856,8 @@ static bool e1_decode_drb_to_modify_list(const E1AP_DRB_To_Modify_List_NG_RAN_t 
     // DRB to modify item
     const E1AP_DRB_To_Modify_Item_NG_RAN_t *drb2Mod = in->list.array[j];
     drb->id = drb2Mod->dRB_ID;
+    // DRB-ID is extensible (1..maxnoofDRBs, ...): the PDCP entities are indexed by it
+    CHECK_E1AP_DEC(drb->id >= 1 && drb->id <= E1AP_MAX_NUM_DRBS);
     // PDCP Config (O)
     if (drb2Mod->pDCP_Configuration) {
       drb->pdcp_config = calloc_or_fail(1, sizeof(*drb->pdcp_config));
@@ -1919,6 +1933,8 @@ static bool e1_decode_pdu_session_to_mod_item(const E1AP_PDU_Session_Resource_To
     for (int r = 0; r < out->n_drb_to_remove; r++) {
       E1AP_DRB_To_Remove_Item_NG_RAN_t *item = rm->list.array[r];
       out->drbs_to_remove[r].id = item->dRB_ID;
+      // DRB-ID is extensible (1..maxnoofDRBs, ...): the PDCP entities are indexed by it
+      CHECK_E1AP_DEC(out->drbs_to_remove[r].id >= 1 && out->drbs_to_remove[r].id <= E1AP_MAX_NUM_DRBS);
     }
   }
   return true;

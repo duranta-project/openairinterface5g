@@ -44,6 +44,16 @@ static E1AP_CriticalityDiagnostics_t encode_criticality_diagnostics(const critic
   return out;
 }
 
+static bool e1_tl_address_ipv4(const BIT_STRING_t *in, in_addr_t *out)
+{
+  if (in->size != 4 || in->bits_unused != 0) {
+    PRINT_ERROR("transport layer address of %zu bytes: only IPv4 is handled\n", in->size);
+    return false;
+  }
+  memcpy(out, in->buf, 4);
+  return true;
+}
+
 static bool decode_criticality_diagnostics(const E1AP_CriticalityDiagnostics_t *in, criticality_diagnostics_t *out)
 {
   // Procedure Code (O)
@@ -188,6 +198,13 @@ bool decode_e1ap_cuup_setup_request(const E1AP_E1AP_PDU_t *pdu, e1ap_setup_req_t
         break;
       case E1AP_ProtocolIE_ID_id_SupportedPLMNs:
         _EQ_CHECK_INT(ie->value.present, E1AP_GNB_CU_UP_E1SetupRequestIEs__value_PR_SupportedPLMNs_List);
+        // up to 12 PLMNs in the message, E1AP_MAX_NUM_PLMNS here
+        if (ie->value.choice.SupportedPLMNs_List.list.count > E1AP_MAX_NUM_PLMNS) {
+          PRINT_ERROR("%d supported PLMNs, at most %d handled\n",
+                      ie->value.choice.SupportedPLMNs_List.list.count,
+                      E1AP_MAX_NUM_PLMNS);
+          return false;
+        }
         out->supported_plmns = ie->value.choice.SupportedPLMNs_List.list.count;
         CHECK_E1AP_DEC(out->supported_plmns > 0 && out->supported_plmns <= E1AP_MAX_NUM_PLMNS);
 
@@ -393,7 +410,7 @@ bool decode_e1ap_cuup_setup_response(const E1AP_E1AP_PDU_t *pdu, e1ap_setup_resp
       case E1AP_ProtocolIE_ID_id_Transport_Layer_Address_Info:
         E1AP_LIB_FIND_IE(E1AP_GNB_CU_UP_E1SetupResponseIEs_t, ie, in, E1AP_ProtocolIE_ID_id_Transport_Layer_Address_Info, false);
         out->tnla_info = calloc_or_fail(1, sizeof(*out->tnla_info));
-        // Transport UP Layer Addresses Info to Add List
+        // Both lists and their GTP addresses are optional; the addresses are extensible bit strings
         const E1AP_Transport_UP_Layer_Addresses_Info_To_Add_List_t *a =
             ie->value.choice.Transport_Layer_Address_Info.transport_UP_Layer_Addresses_Info_To_Add_List;
         if (a != NULL) {
@@ -402,19 +419,18 @@ bool decode_e1ap_cuup_setup_response(const E1AP_E1AP_PDU_t *pdu, e1ap_setup_resp
           for (int i = 0; i < a->list.count; i++) {
             const E1AP_Transport_UP_Layer_Addresses_Info_To_Add_Item_t *item = a->list.array[i];
             tnl_address_info_item_t *to_add = &out->tnla_info->addresses_to_add[i];
-            BIT_STRING_TO_TRANSPORT_LAYER_ADDRESS_IPv4(&item->iP_SecTransportLayerAddress, to_add->ipsec_tl_address);
+            CHECK_E1AP_DEC(e1_tl_address_ipv4(&item->iP_SecTransportLayerAddress, &to_add->ipsec_tl_address));
             const E1AP_GTPTLAs_t *gtp_list = item->gTPTransportLayerAddressesToAdd;
             if (gtp_list != NULL) {
               CHECK_E1AP_DEC(gtp_list->list.count > 0 && gtp_list->list.count <= E1AP_MAX_GTP_TL_ADDRESSES);
               to_add->num_gtp_tl_addresses = gtp_list->list.count;
               for (int j = 0; j < gtp_list->list.count; j++) {
                 const E1AP_GTPTLA_Item_t *gtp_item = gtp_list->list.array[j];
-                BIT_STRING_TO_TRANSPORT_LAYER_ADDRESS_IPv4(&gtp_item->gTPTransportLayerAddresses, to_add->gtp_tl_addresses[j]);
+                CHECK_E1AP_DEC(e1_tl_address_ipv4(&gtp_item->gTPTransportLayerAddresses, &to_add->gtp_tl_addresses[j]));
               }
             }
           }
         }
-        // Transport UP Layer Addresses Info to Remove List
         const E1AP_Transport_UP_Layer_Addresses_Info_To_Remove_List_t *r =
             ie->value.choice.Transport_Layer_Address_Info.transport_UP_Layer_Addresses_Info_To_Remove_List;
         if (r != NULL) {
@@ -423,14 +439,14 @@ bool decode_e1ap_cuup_setup_response(const E1AP_E1AP_PDU_t *pdu, e1ap_setup_resp
           for (int i = 0; i < r->list.count; i++) {
             const E1AP_Transport_UP_Layer_Addresses_Info_To_Remove_Item_t *item = r->list.array[i];
             tnl_address_info_item_t *to_remove = &out->tnla_info->addresses_to_remove[i];
-            BIT_STRING_TO_TRANSPORT_LAYER_ADDRESS_IPv4(&item->iP_SecTransportLayerAddress, to_remove->ipsec_tl_address);
+            CHECK_E1AP_DEC(e1_tl_address_ipv4(&item->iP_SecTransportLayerAddress, &to_remove->ipsec_tl_address));
             const E1AP_GTPTLAs_t *gtp_list = item->gTPTransportLayerAddressesToRemove;
             if (gtp_list != NULL) {
               CHECK_E1AP_DEC(gtp_list->list.count > 0 && gtp_list->list.count <= E1AP_MAX_GTP_TL_ADDRESSES);
               to_remove->num_gtp_tl_addresses = gtp_list->list.count;
               for (int j = 0; j < gtp_list->list.count; j++) {
                 const E1AP_GTPTLA_Item_t *gtp_item = gtp_list->list.array[j];
-                BIT_STRING_TO_TRANSPORT_LAYER_ADDRESS_IPv4(&gtp_item->gTPTransportLayerAddresses, to_remove->gtp_tl_addresses[j]);
+                CHECK_E1AP_DEC(e1_tl_address_ipv4(&gtp_item->gTPTransportLayerAddresses, &to_remove->gtp_tl_addresses[j]));
               }
             }
           }

@@ -61,6 +61,7 @@ struct F1AP_F1AP_PDU;
 typedef struct F1AP_F1AP_PDU F1AP_F1AP_PDU_t;
 typedef int (*f1ap_message_processing_t)(instance_t instance, sctp_assoc_t assoc_id, uint32_t stream, F1AP_F1AP_PDU_t *message_p);
 int f1ap_handle_message(instance_t instance,
+                        bool is_du, // the dispatch table serves the DU and the CU
                         sctp_assoc_t assoc_id,
                         int32_t stream,
                         const uint8_t *const data,
