@@ -1180,6 +1180,24 @@ void nr_mac_cell_config_scc(nr_cell_sched_t *cell, NR_ServingCellConfigCommon_t 
 #endif /* E3_AGENT */
 }
 
+// Serving satellite updates can add an epoch, both drift fields and orbital elements.
+// Encode the largest update once, before the scheduler starts using this configuration.
+static int max_sib19_size(NR_NTN_Config_r17_t *serving, NR_SIB19_r17_t sib19)
+{
+  NR_EpochTime_r17_t epoch = {0};
+  long zero = 0;
+  NR_TA_Info_r17_t ta = {.ta_CommonDrift_r17 = &zero, .ta_CommonDriftVariant_r17 = &zero};
+  uint8_t axis = 0;
+  NR_Orbital_r17_t orbit = {.semiMajorAxis_r17 = {.buf = &axis, .size = 1}};
+  NR_EphemerisInfo_r17_t eph = {.present = NR_EphemerisInfo_r17_PR_orbital_r17, .choice.orbital_r17 = &orbit};
+  NR_NTN_Config_r17_t full = *serving;
+  full.epochTime_r17 = &epoch;
+  full.ta_Info_r17 = &ta;
+  full.ephemerisInfo_r17 = &eph;
+  uint8_t buf[NR_MAX_SIB_LENGTH / 8];
+  return encode_SIB19_NR(&full, sib19, buf, sizeof(buf));
+}
+
 bool nr_mac_configure_other_sib(nr_cell_sched_t *cell, int num_cu_sib, const f1ap_sib_msg_t cu_sib[num_cu_sib])
 {
   NR_COMMON_channels_t *cc = &cell->common_channels;
@@ -1192,7 +1210,7 @@ bool nr_mac_configure_other_sib(nr_cell_sched_t *cell, int num_cu_sib, const f1a
 
   int config_sibs[num_cu_sib + num_du_sib];
   NR_SystemInformation_IEs_t *sysInfo = calloc(1, sizeof(*sysInfo)); //for SIB up to 14 included
-  NR_SystemInformation_IEs_t *sysInfov17 = calloc(1, sizeof(*sysInfov17)); // for othersibs
+  cc->other_sib_bcch_length[1] = 0;
   for (int i = 0; i < num_cu_sib; i++) {
     config_sibs[i] = cu_sib[i].SI_type;
     const byte_array_t *container = &cu_sib[i].SI_container;
@@ -1256,11 +1274,16 @@ bool nr_mac_configure_other_sib(nr_cell_sched_t *cell, int num_cu_sib, const f1a
     config_sibs[sib_idx] = si->SIB_type;
     switch (config_sibs[sib_idx]) {
       case NR_SIB_19: {
-        struct NR_SystemInformation_IEs__sib_TypeAndInfo__Member *type_du = calloc(1, sizeof(*type_du));
-        type_du->present = NR_SystemInformation_IEs__sib_TypeAndInfo__Member_PR_sib19_v1700;
-        NR_SIB19_r17_t *sib19 = get_SIB19_NR(cc->ServingCellConfigCommon);
-        type_du->choice.sib19_v1700 = sib19;
-        add_sib_to_systeminformation(sysInfov17, type_du);
+        NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
+        NR_NTN_Config_r17_t *ntn = scc->ext2 ? scc->ext2->ntn_Config_r17 : NULL;
+        int len = encode_SIB19_NR(ntn, cc->sib19, cc->other_sib_bcch_pdu[1], sizeof(cc->other_sib_bcch_pdu[1]));
+        if (cc->sib19.ntn_NeighCellConfigList_r17) {
+          const int max_len = ntn ? max_sib19_size(ntn, cc->sib19) : len;
+          AssertFatal(nr_other_sib_fits(cell, max_len),
+                      "SIB19 with NTN neighbours requires up to %d bytes, too large for this cell's SI allocation\n",
+                      max_len);
+        }
+        cc->other_sib_bcch_length[1] = len;
         break;
       }
       default :
@@ -1274,10 +1297,8 @@ bool nr_mac_configure_other_sib(nr_cell_sched_t *cell, int num_cu_sib, const f1a
 
   // generate otherSIB payloads
   cc->other_sib_bcch_length[0] = encode_sysinfo_ie(sysInfo, cc->other_sib_bcch_pdu[0], sizeof(cc->other_sib_bcch_pdu[0]));
-  cc->other_sib_bcch_length[1] = encode_sysinfo_ie(sysInfov17, cc->other_sib_bcch_pdu[1], sizeof(cc->other_sib_bcch_pdu[1]));
 
   ASN_STRUCT_FREE(asn_DEF_NR_SystemInformation_IEs, sysInfo);
-  ASN_STRUCT_FREE(asn_DEF_NR_SystemInformation_IEs, sysInfov17);
   return true;
 }
 
@@ -1379,16 +1400,9 @@ static void nr_update_sib19_cell(nr_cell_sched_t *cell, const gnb_sat_position_u
     sib19_PosVel->velocityVZ_r17 = vel->Z;
   }
 
-  NR_SystemInformation_IEs_t *sysInfov17 = calloc(1, sizeof(*sysInfov17));
-  struct NR_SystemInformation_IEs__sib_TypeAndInfo__Member *type_du = calloc(1, sizeof(*type_du));
-  type_du->present = NR_SystemInformation_IEs__sib_TypeAndInfo__Member_PR_sib19_v1700;
-  NR_SIB19_r17_t *sib19 = get_SIB19_NR(cc->ServingCellConfigCommon);
-  type_du->choice.sib19_v1700 = sib19;
-  add_sib_to_systeminformation(sysInfov17, type_du);
-
-  cc->other_sib_bcch_length[1] = encode_sysinfo_ie(sysInfov17, cc->other_sib_bcch_pdu[1], sizeof(cc->other_sib_bcch_pdu[1]));
+  cc->other_sib_bcch_length[1] =
+      encode_SIB19_NR(scc->ext2->ntn_Config_r17, cc->sib19, cc->other_sib_bcch_pdu[1], sizeof(cc->other_sib_bcch_pdu[1]));
   AssertFatal(cc->other_sib_bcch_length[1] > 0, "could not encode SIB19\n");
-  ASN_STRUCT_FREE(asn_DEF_NR_SystemInformation_IEs, sysInfov17);
 }
 
 bool nr_update_sib19(const gnb_sat_position_update_t *sat_position)

@@ -370,6 +370,7 @@ typedef struct {
   NR_BCCH_BCH_Message_t *mib;
   NR_BCCH_DL_SCH_Message_t *sib1;
   seq_arr_t *du_SIBs;
+  NR_SIB19_r17_t sib19; // Neighbour lists owned by this cell. The serving NTN configuration belongs to the SCC.
   NR_ServingCellConfigCommon_t *ServingCellConfigCommon;
   /// Outgoing MIB PDU for PHY
   uint8_t MIB_pdu[3];

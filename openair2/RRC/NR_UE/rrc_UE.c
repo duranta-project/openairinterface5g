@@ -15,6 +15,7 @@
 #include "NR_DL-CCCH-Message.h"        //asn_DEF_NR_DL_CCCH_Message
 #include "NR_BCCH-BCH-Message.h"       //asn_DEF_NR_BCCH_BCH_Message
 #include "NR_BCCH-DL-SCH-Message.h"    //asn_DEF_NR_BCCH_DL_SCH_Message
+#include "NR_NTN-NeighCellConfigList-r17.h"
 #include "NR_PCCH-Message.h" //asn_DEF_NR_PCCH_Message
 #include "NR_CellGroupConfig.h"        //asn_DEF_NR_CellGroupConfig
 #include "NR_BWP-Downlink.h"           //asn_DEF_NR_BWP_Downlink
@@ -171,7 +172,7 @@ static void set_DRB_status(NR_UE_RRC_INST_t *rrc, NR_DRB_Identity_t drb_id, NR_R
   rrc->status_DRBs[drb_id - 1] = status;
 }
 
-static int get_ulsyncvalidityduration_timer_value(NR_NTN_Config_r17_t *ntncfg)
+static int get_ulsyncvalidityduration_timer_value(const NR_NTN_Config_r17_t *ntncfg)
 {
   int retval = 0;
   AssertFatal(ntncfg, "NTN-Config IE not present\n");
@@ -222,6 +223,13 @@ static void get_epochtime_from_sib19scheduling(const NR_UE_RRC_SI_INFO *SI_info,
         slot);
 }
 
+// TS 38.331, EpochTime. The serving SFN is current or upcoming, a target or neighbour SFN is nearest.
+static int epoch_frame_offset(int epoch_frame, int frame, bool nearest)
+{
+  int delta = (epoch_frame - frame + 1024) % 1024;
+  return nearest && delta > 512 ? delta - 1024 : delta;
+}
+
 static int eval_epoch_time(const NR_UE_RRC_INST_t *rrc,
                            const NR_UE_RRC_SI_INFO *SI_info,
                            NR_NTN_Config_r17_t *ntncfg,
@@ -229,7 +237,6 @@ static int eval_epoch_time(const NR_UE_RRC_INST_t *rrc,
                            bool is_targetcell)
 {
   int epoch_frame = 0, epoch_subframe = 0;
-  int diff_frames = 0;
   AssertFatal(frame >= 0, "Frame Incorrect, results in incorrect EPOCH time evaluation\n");
   if (ntncfg->epochTime_r17) {
     epoch_frame = ntncfg->epochTime_r17->sfn_r17;
@@ -245,18 +252,7 @@ static int eval_epoch_time(const NR_UE_RRC_INST_t *rrc,
     ntncfg->epochTime_r17->sfn_r17 = epoch_frame;
     ntncfg->epochTime_r17->subFrameNR_r17 = epoch_subframe;
   }
-  if (is_targetcell) {
-    // For Target cell,the SFN nearest to the frame needs to be considered
-    // i.e. Epochframe can be in the past or future
-    int diff1 = (frame - epoch_frame + 1024) % 1024;
-    int diff2 = (epoch_frame - frame + 1024) % 1024;
-    diff_frames = (diff1 < diff2) ? -diff1 : diff2;
-  } else {
-    // For serving cell, the field sfn indicates the current SFN or the next upcoming SFN
-    // after the frame where the message indicating the epochTime is received
-    // i.e. Epochframe can be present or future SFN
-    diff_frames = (epoch_frame - frame + 1024) % 1024;    // According to 38.331 Epochtime is defined for serving cell like this
-  }
+  int diff_frames = epoch_frame_offset(epoch_frame, frame, is_targetcell);
   LOG_I(NR_RRC, "Epoch frame %d ahead by %d frames\n", epoch_frame, diff_frames);
   return diff_frames;
 }
@@ -328,7 +324,83 @@ static void finish_reestablishment_cell_selection(NR_UE_RRC_INST_t *rrc)
   }
 }
 
-static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info, NR_SystemInformation_t *si, NR_UE_RRC_INST_t *rrc, int hfn, int frame)
+// TS 38.331, SIB19 and NTN-Config. Resolve only within the received message.
+// A missing list withdraws its entries. No neighbour state belongs to the serving link.
+static void process_ntn_neighbours(const NR_UE_RRC_INST_t *rrc,
+                                   NR_UE_RRC_SI_INFO *si,
+                                   const NR_SIB19_r17_t *sib19,
+                                   int frame,
+                                   int subframe)
+{
+  const NR_NTN_NeighCellConfigList_r17_t *base = sib19->ntn_NeighCellConfigList_r17;
+  const NR_NTN_NeighCellConfigList_r17_t *list = base;
+  if (!list)
+    return;
+
+  const NR_NTN_Config_r17_t *serving = sib19->ntn_Config_r17;
+  // For a TN cell without a signalled duration, use the shortest duration defined in NTN-Config.
+  int duration = 5;
+  if (rrc->is_NTN_UE)
+    duration = serving ? get_ulsyncvalidityduration_timer_value(serving) : 0;
+  int epoch_frame = frame;
+  int epoch_subframe = 0;
+  bool have_epoch = false;
+  if (rrc->is_NTN_UE && serving && serving->epochTime_r17) {
+    epoch_frame = serving->epochTime_r17->sfn_r17;
+    epoch_subframe = serving->epochTime_r17->subFrameNR_r17;
+    have_epoch = true;
+  } else if (!rrc->is_NTN_UE && si->sib19_windowposition > 0) {
+    get_epochtime_from_sib19scheduling(si, &epoch_frame, &epoch_subframe, rrc->cell_info.scs);
+    have_epoch = true;
+  }
+
+  NR_timer_t *timer = &si->SInfo_r17.sib19_timer;
+  uint32_t next_read_ms = nr_timer_remaining_time(timer);
+  const NR_NTN_Config_r17_t *cfg = NULL;
+  for (int i = 0; i < list->list.count; i++) {
+    const NR_NTN_NeighCellConfig_r17_t *cell = list->list.array[i];
+    // Inherit only the NTN configuration, never the cell identity or carrier.
+    if (cell->ntn_Config_r17)
+      cfg = cell->ntn_Config_r17;
+    if (!cfg || (!cfg->epochTime_r17 && !have_epoch))
+      continue;
+
+    const NR_EpochTime_r17_t *epoch = cfg->epochTime_r17;
+    int seconds = cfg->ntn_UlSyncValidityDuration_r17 ? get_ulsyncvalidityduration_timer_value(cfg) : duration;
+    // An explicit neighbour SFN is the nearest occurrence. An inherited epoch keeps the serving SFN rule.
+    int offset = epoch ? epoch_frame_offset(epoch->sfn_r17, frame, true) : epoch_frame_offset(epoch_frame, frame, false);
+    int epoch_ms = 10 * offset + (epoch ? epoch->subFrameNR_r17 : epoch_subframe);
+    const int expiry_ms = epoch_ms + 1000 * seconds;
+    if (!seconds || expiry_ms <= subframe)
+      continue;
+
+    // Leave one SI period for another reception. Only shorten the SIB19 read timer, never serving T430.
+    if (si->SInfo_r17.sib19_validity && si->sib19_periodicity > 0 && (cfg->ta_Info_r17 || cfg->ephemerisInfo_r17)) {
+      const uint32_t refresh_ms = max(10, (expiry_ms / 10 - si->sib19_periodicity - 1) * 10);
+      if (refresh_ms < next_read_ms)
+        next_read_ms = refresh_ms;
+    }
+
+    LOG_D(NR_RRC,
+          "SIB19 NTN neighbour PCI %ld ARFCN %ld: Koffset %ld, epoch %+d ms from reception frame, validity %d s\n",
+          cell->physCellId_r17 ? *cell->physCellId_r17 : -1L,
+          cell->carrierFreq_r17 ? *cell->carrierFreq_r17 : -1L,
+          cfg->cellSpecificKoffset_r17 ? *cfg->cellSpecificKoffset_r17 : 0L,
+          epoch_ms,
+          seconds);
+  }
+  if (next_read_ms < nr_timer_remaining_time(timer)) {
+    nr_timer_setup(timer, next_read_ms, 10);
+    nr_timer_start(timer);
+  }
+}
+
+static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info,
+                         NR_SystemInformation_t *si,
+                         NR_UE_RRC_INST_t *rrc,
+                         int hfn,
+                         int frame,
+                         int subframe)
 {
   if (si->criticalExtensions.present != NR_SystemInformation__criticalExtensions_PR_systemInformation) {
     LOG_W(NR_RRC, "Not implemented SystemInformation criticalExtension version\n");
@@ -397,7 +469,10 @@ static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info, NR_SystemInformation_t *si,
         sib19 = typeandinfo->choice.sib19_v1700;
         if (g_log->log_component[NR_RRC].level >= OAILOG_DEBUG)
           xer_fprint(stdout, &asn_DEF_NR_SIB19_r17, (const void *)sib19);
+        // A new broadcast can withdraw shorter-lived neighbours. Dedicated handover configuration is separate.
+        nr_timer_setup(&SI_info->SInfo_r17.sib19_timer, 10800000, 10);
         nr_rrc_process_ntnconfig(rrc, SI_info, sib19->ntn_Config_r17, frame, false);
+        process_ntn_neighbours(rrc, SI_info, sib19, frame, subframe);
         break;
       default:
         break;
@@ -495,7 +570,9 @@ static bool verify_NTN_access(const NR_UE_RRC_SI_INFO *SI_info, const NR_SIB1_v1
 
 static void get_sib19_schedinfo(NR_UE_RRC_SI_INFO *SI_info, NR_SI_SchedulingInfo_v1700_t *si_SchedInfo_v1700)
 {
-  // Find the SIB19 periodicity configured in the scheduling info
+  // A terrestrial serving cell can also schedule SIB19 for NTN neighbours.
+  SI_info->sib19_periodicity = 0;
+  SI_info->sib19_windowposition = 0;
   if (si_SchedInfo_v1700) {
     int count_v17 = si_SchedInfo_v1700->schedulingInfoList2_r17.list.count;
     for (int i = 0; i < count_v17; i++) {
@@ -598,8 +675,7 @@ static bool nr_rrc_process_sib1(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *SI_inf
   // configure default SI
   nr_rrc_configure_default_SI(SI_info, sib1->si_SchedulingInfo, si_SchedInfo_v1700);
   rrc->is_NTN_UE = verify_NTN_access(SI_info, sib1_v1700);
-  if (rrc->is_NTN_UE)
-    get_sib19_schedinfo(SI_info, si_SchedInfo_v1700);
+  get_sib19_schedinfo(SI_info, si_SchedInfo_v1700);
 
   // configure timers and constant
   nr_rrc_set_sib1_timers_and_constants(&rrc->timers_and_constants, sib1);
@@ -1330,7 +1406,7 @@ static bool nr_rrc_process_reconfiguration_v1530(NR_UE_RRC_INST_t *rrc, NR_RRCRe
       SEQUENCE_free(&asn_DEF_NR_SystemInformation, si, 1);
     } else {
       RRCLOG_I("Decoding dedicatedSystemInformationDelivery\n");
-      nr_decode_SI(SI_info, si, rrc, rrc->current_hfn, rrc->current_frame);
+      nr_decode_SI(SI_info, si, rrc, rrc->current_hfn, rrc->current_frame, 0);
     }
   }
   if (rec_1530->otherConfig) {
@@ -2433,7 +2509,7 @@ static void nr_rrc_ue_decode_NR_BCCH_DL_SCH_Message(NR_UE_RRC_INST_t *rrc,
           break;
         RRCLOG_I("%d:%d Decoding SI\n", frame, slot);
         NR_SystemInformation_t *si = bcch_message->message.choice.c1->choice.systemInformation;
-        nr_decode_SI(SI_info, si, rrc, hfn, frame);
+        nr_decode_SI(SI_info, si, rrc, hfn, frame, slot >> rrc->cell_info.scs);
         break;
       case NR_BCCH_DL_SCH_MessageType__c1_PR_NOTHING:
       default:

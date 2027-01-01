@@ -39,6 +39,8 @@
 #include "executables/softmodem-common.h"
 #include "f1ap_common.h"
 #include "gnb_paramdef.h"
+#include "NR_asn_constant.h"
+#include "NR_NTN-NeighCellConfigList-r17.h"
 #include "lib/f1ap_interface_management.h"
 #include "F1AP_CauseRadioNetwork.h"
 #include "nfapi/oai_integration/vendor_ext.h"
@@ -391,7 +393,7 @@ static void fix_tdd_pattern(NR_ServingCellConfigCommon_t *scc)
   }
 }
 
-static int get_ulsyncvalidityduration_enum_value(int val)
+static int get_ulsyncvalidityduration_enum_value(long val)
 {
   int retval = -1;
 
@@ -419,7 +421,7 @@ static int get_ulsyncvalidityduration_enum_value(int val)
       retval = 15;
       break;
     default:
-      AssertFatal(1 == 0, "ulsyncvalidityDuration in SIB19 set to invalid value in Conf file\n");
+      CONFIG_PRINTF_ERROR("Invalid " GNB_CONFIG_STRING_ULSYNCVALIDITYDURATION " %ld\n", val);
       break;
   }
   return retval;
@@ -1013,6 +1015,148 @@ static NR_EphemerisInfo_r17_t *get_ephemeris_info(const paramdef_t *params, int 
   return ephemeris;
 }
 
+static void get_ntn_options(NR_NTN_Config_r17_t *ntn, const paramdef_t *p, int np, const char *path)
+{
+  const paramdef_t *kmac = get_set_param(p, np, GNB_CONFIG_STRING_KMAC);
+  const paramdef_t *dl = get_set_param(p, np, GNB_CONFIG_STRING_NTN_POLARIZATION_DL);
+  const paramdef_t *ul = get_set_param(p, np, GNB_CONFIG_STRING_NTN_POLARIZATION_UL);
+  const paramdef_t *report = get_set_param(p, np, GNB_CONFIG_STRING_TA_REPORT);
+  if (!ntn) {
+    const paramdef_t *options[] = {kmac, dl, ul, report};
+    for (int i = 0; i < sizeofArray(options); i++)
+      if (options[i])
+        CONFIG_PRINTF_ERROR("%s.%s requires NTN configuration\n", path, options[i]->optname);
+    return;
+  }
+  if (kmac)
+    asn1cCallocOne(ntn->kmac_r17, get_value_in_range(kmac, path, 1, 512));
+  if (dl)
+    asn1cCallocOne(ntn->ntn_PolarizationDL_r17, get_value_in_range(dl, path, 0, 2));
+  if (ul)
+    asn1cCallocOne(ntn->ntn_PolarizationUL_r17, get_value_in_range(ul, path, 0, 2));
+  if (report) {
+    get_value_in_range(report, path, 1, 1);
+    asn1cCallocOne(ntn->ta_Report_r17, NR_NTN_Config_r17__ta_Report_r17_enabled);
+  }
+}
+
+static NR_NTN_Config_r17_t *get_neighbour_ntn_config(const paramdef_t *p, int np, const char *path)
+{
+  NR_NTN_Config_r17_t *ntn = calloc_or_fail(1, sizeof(*ntn));
+  const paramdef_t *sfn = get_set_param(p, np, GNB_CONFIG_STRING_EPOCH_SFN);
+  const paramdef_t *sf = get_set_param(p, np, GNB_CONFIG_STRING_EPOCH_SUBFRAME);
+  // A fixed SFN would give the same assistance a new epoch on every SFN wrap.
+  if (sfn || sf)
+    CONFIG_PRINTF_ERROR("%s cannot repeat a fixed neighbour epoch (sfn-r17, subFrameNR-r17) in SIB19\n", path);
+  const paramdef_t *duration = get_set_param(p, np, GNB_CONFIG_STRING_ULSYNCVALIDITYDURATION);
+  if (duration)
+    asn1cCallocOne(ntn->ntn_UlSyncValidityDuration_r17, get_ulsyncvalidityduration_enum_value(*duration->i64ptr));
+  const paramdef_t *offset = get_set_param(p, np, GNB_CONFIG_STRING_CELLSPECIFICKOFFSET);
+  if (offset)
+    asn1cCallocOne(ntn->cellSpecificKoffset_r17, get_value_in_range(offset, path, 1, 1023));
+  ntn->ta_Info_r17 = get_ta_info(p, np, path);
+  ntn->ephemerisInfo_r17 = get_ephemeris_info(p, np, path);
+  get_ntn_options(ntn, p, np, path);
+
+  // Without a neighbour update source, the same values must apply at every SI window.
+  if (ntn->ephemerisInfo_r17) {
+    if (ntn->ephemerisInfo_r17->present != NR_EphemerisInfo_r17_PR_positionVelocity_r17)
+      CONFIG_PRINTF_ERROR("%s needs updated neighbour ephemeris for orbital elements\n", path);
+    const NR_PositionVelocity_r17_t *pv = ntn->ephemerisInfo_r17->choice.positionVelocity_r17;
+    if (pv->velocityVX_r17 || pv->velocityVY_r17 || pv->velocityVZ_r17)
+      CONFIG_PRINTF_ERROR("%s needs updated neighbour ephemeris for nonzero velocity\n", path);
+  }
+  const NR_TA_Info_r17_t *ta = ntn->ta_Info_r17;
+  if (ta
+      && ((ta->ta_CommonDrift_r17 && *ta->ta_CommonDrift_r17) || (ta->ta_CommonDriftVariant_r17 && *ta->ta_CommonDriftVariant_r17)))
+    CONFIG_PRINTF_ERROR("%s needs updated neighbour timing for nonzero drift\n", path);
+
+  // Omitting the entire IE selects another entry's configuration. An empty IE would override it.
+  if (!duration && !offset && !ntn->ta_Info_r17 && !ntn->ephemerisInfo_r17 && !ntn->kmac_r17 && !ntn->ntn_PolarizationDL_r17
+      && !ntn->ntn_PolarizationUL_r17 && !ntn->ta_Report_r17)
+    free_and_zero(ntn);
+  return ntn;
+}
+
+static void check_neighbour_identity(const NR_NTN_NeighCellConfigList_r17_t *list,
+                                     const NR_NTN_NeighCellConfig_r17_t *cell,
+                                     const char *path)
+{
+  if (!list || !cell->physCellId_r17)
+    return;
+  for (int i = 0; i < list->list.count; i++) {
+    const NR_NTN_NeighCellConfig_r17_t *other = list->list.array[i];
+    if (other->physCellId_r17 && *other->physCellId_r17 == *cell->physCellId_r17
+        && (!cell->carrierFreq_r17 || !other->carrierFreq_r17 || *cell->carrierFreq_r17 == *other->carrierFreq_r17))
+      CONFIG_PRINTF_ERROR("%s matches the same cell as a previous entry (PCI %ld)\n", path, *cell->physCellId_r17);
+  }
+}
+
+static NR_NTN_NeighCellConfigList_r17_t *get_ntn_neighbours(const char *path,
+                                                            const char *name,
+                                                            const NR_ServingCellConfigCommon_t *scc)
+{
+  paramdef_t params[] = {INT64PARAM(GNB_CONFIG_STRING_NTN_NEIGH_PCI, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         INT64PARAM(GNB_CONFIG_STRING_NTN_NEIGH_FREQ, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         INT64PARAM(GNB_CONFIG_STRING_EPOCH_SFN, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         INT64PARAM(GNB_CONFIG_STRING_EPOCH_SUBFRAME, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         INT64PARAM(GNB_CONFIG_STRING_ULSYNCVALIDITYDURATION, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         INT64PARAM(GNB_CONFIG_STRING_CELLSPECIFICKOFFSET, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         NTN_OPTIONAL_PARAMS};
+  paramlist_def_t list = {0};
+  strncpy(list.listname, name, sizeof(list.listname) - 1);
+  const int np = sizeofArray(params);
+  config_getlist(config_get_if(), &list, params, np, path);
+  if (list.numelt <= 0)
+    return NULL;
+  if (list.numelt > NR_maxCellNTN_r17)
+    CONFIG_PRINTF_ERROR("%s.%s has %d entries, maximum %d\n", path, name, list.numelt, NR_maxCellNTN_r17);
+
+  NR_NTN_NeighCellConfigList_r17_t *result = calloc_or_fail(1, sizeof(*result));
+  for (int i = 0; i < list.numelt; i++) {
+    char row[MAX_OPTNAME_SIZE * 3 + 32];
+    snprintf(row, sizeof(row), "%s.%s.[%d]", path, name, i);
+    const paramdef_t *p = list.paramarray[i];
+    NR_NTN_NeighCellConfig_r17_t *cell = calloc_or_fail(1, sizeof(*cell));
+    cell->ntn_Config_r17 = get_neighbour_ntn_config(p, np, row);
+    // TS 38.331 clause 6.3.1, SIB19. Only ntn-Config is inherited, never the PCI or frequency.
+    const bool can_inherit = i > 0;
+    if (!cell->ntn_Config_r17 && !can_inherit)
+      CONFIG_PRINTF_ERROR("%s has no ntn-Config to inherit\n", row);
+    const paramdef_t *pci = get_set_param(p, np, GNB_CONFIG_STRING_NTN_NEIGH_PCI);
+    const paramdef_t *freq = get_set_param(p, np, GNB_CONFIG_STRING_NTN_NEIGH_FREQ);
+    if (freq)
+      asn1cCallocOne(cell->carrierFreq_r17, get_value_in_range(freq, row, 0, NR_maxNARFCN));
+    if (pci) {
+      asn1cCallocOne(cell->physCellId_r17, get_value_in_range(pci, row, 0, 1007));
+      if (*cell->physCellId_r17 == *scc->physCellId
+          && (!freq || *cell->carrierFreq_r17 == *scc->downlinkConfigCommon->frequencyInfoDL->absoluteFrequencySSB))
+        CONFIG_PRINTF_ERROR("%s identifies the serving cell\n", row);
+    }
+    check_neighbour_identity(result, cell, row);
+    asn1cSeqAdd(&result->list, cell);
+  }
+  return result;
+}
+
+static void get_sib19_neighbours(int idx, NR_COMMON_channels_t *cc)
+{
+  NR_SIB19_r17_t *sib19 = &cc->sib19;
+  const NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
+  char path[MAX_OPTNAME_SIZE * 2 + 16];
+  snprintf(path, sizeof(path), "%s.[%d].%s.[0]", GNB_CONFIG_STRING_GNB_LIST, idx, GNB_CONFIG_STRING_SERVINGCELLCONFIGCOMMON);
+  sib19->ntn_NeighCellConfigList_r17 = get_ntn_neighbours(path, GNB_CONFIG_STRING_NTN_NEIGH_LIST, scc);
+  if (sib19->ntn_NeighCellConfigList_r17) {
+    if (cc->du_SIBs) {
+      FOR_EACH_SEQ_ARR (nr_SIBs_t *, si, cc->du_SIBs) {
+        if (si->SIB_type == NR_SIB_19)
+          return;
+      }
+    }
+    CONFIG_PRINTF_ERROR("%s requires SIB19 in du_sibs for NTN neighbours\n", path);
+  }
+}
+
 static NR_ServingCellConfigCommon_t *get_scc_config(int idx)
 {
   NR_ServingCellConfigCommon_t *scc = calloc_or_fail(1, sizeof(*scc));
@@ -1077,30 +1221,7 @@ static NR_ServingCellConfigCommon_t *get_scc_config(int idx)
       check_ssb_raster(ssb_freq, *frequencyInfoDL->frequencyBandList.list.array[0], *scc->ssbSubcarrierSpacing);
     fix_scc(scc, ssb_bitmap);
 
-    const paramdef_t *kmac = get_set_param(SCCsParams, sizeofArray(SCCsParams), GNB_CONFIG_STRING_KMAC);
-    if (kmac) {
-      if (!scc->ext2 || !scc->ext2->ntn_Config_r17)
-        CONFIG_PRINTF_ERROR("%s.%s requires NTN configuration\n", aprefix, kmac->optname);
-      asn1cCallocOne(scc->ext2->ntn_Config_r17->kmac_r17, get_value_in_range(kmac, aprefix, 1, 512));
-    }
-    const paramdef_t *pol_dl = get_set_param(SCCsParams, sizeofArray(SCCsParams), GNB_CONFIG_STRING_NTN_POLARIZATION_DL);
-    const paramdef_t *pol_ul = get_set_param(SCCsParams, sizeofArray(SCCsParams), GNB_CONFIG_STRING_NTN_POLARIZATION_UL);
-    if (pol_dl || pol_ul) {
-      NR_NTN_Config_r17_t *ntn = scc->ext2 ? scc->ext2->ntn_Config_r17 : NULL;
-      if (!ntn)
-        CONFIG_PRINTF_ERROR("%s.%s requires NTN configuration\n", aprefix, (pol_dl ? pol_dl : pol_ul)->optname);
-      if (pol_dl)
-        asn1cCallocOne(ntn->ntn_PolarizationDL_r17, get_value_in_range(pol_dl, aprefix, 0, 2));
-      if (pol_ul)
-        asn1cCallocOne(ntn->ntn_PolarizationUL_r17, get_value_in_range(pol_ul, aprefix, 0, 2));
-    }
-    const paramdef_t *report = get_set_param(SCCsParams, sizeofArray(SCCsParams), GNB_CONFIG_STRING_TA_REPORT);
-    if (report) {
-      get_value_in_range(report, aprefix, 1, 1);
-      if (!scc->ext2 || !scc->ext2->ntn_Config_r17)
-        CONFIG_PRINTF_ERROR("%s.%s requires NTN configuration\n", aprefix, report->optname);
-      asn1cCallocOne(scc->ext2->ntn_Config_r17->ta_Report_r17, NR_NTN_Config_r17__ta_Report_r17_enabled);
-    }
+    get_ntn_options(scc->ext2 ? scc->ext2->ntn_Config_r17 : NULL, SCCsParams, sizeofArray(SCCsParams), aprefix);
   }
 
   // the gNB uses the servingCellConfigCommon everywhere, even when it should use the servingCellConfigCommonSIB.
@@ -2213,6 +2334,7 @@ void RCconfig_nr_macrlc(configmodule_interface_t *cfg)
   cell->plmn = info.plmn;
   NR_COMMON_channels_t *cc = &cell->common_channels;
   cc->du_SIBs = fill_du_sibs(GNBParamList.paramarray[idx]);
+  get_sib19_neighbours(idx, cc);
   // read F1 Setup information from config and generated MIB/SIB1
   // and store it at MAC for sending later
   req->cell[idx].info = info;

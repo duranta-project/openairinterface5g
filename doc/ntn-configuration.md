@@ -259,6 +259,47 @@ The gNB signals the configured fields in SIB19 and in the handover target cell
 configuration. The nrUE logs the effective polarization. This does not control
 the antenna hardware.
 
+### NTN neighbours in SIB19
+
+Include `19` in `du_sibs` and keep at least one regular SIB, for example
+`cu_sibs = [2];`. Add the neighbour list to `servingCellConfigCommon`.
+A terrestrial cell can advertise NTN neighbours without configuring NTN for itself.
+
+```cfg
+ntn-NeighCellConfigList-r17 = (
+  {
+    physCellId-r17 = 11;
+    carrierFreq-r17 = 497770;
+    ntn-UlSyncValidityDuration-r17 = 240;
+    positionX-r17 = 32433846; positionY-r17 = 0; positionZ-r17 = 0;
+    velocityVX-r17 = 0; velocityVY-r17 = 0; velocityVZ-r17 = 0;
+  },
+  { physCellId-r17 = 12; carrierFreq-r17 = 497770; }
+);
+```
+
+The first entry supplies its own NTN configuration. The second uses the
+previous entry's configuration. Each list holds up to four cells.
+Only the NTN configuration is inherited. An omitted PCI or carrier stays absent.
+
+Use the same field names and units as for the serving cell. The gNB repeats
+the list unchanged when it updates the serving satellite. Configure only
+Earth-fixed positions with zero velocity and constant common TA. A fixed
+epoch would recur every 10.24 s, so the gNB rejects explicit neighbour epochs,
+orbital elements, nonzero velocity and nonzero TA drift or drift variation.
+
+The nrUE uses the nearest SFN for an explicit neighbour epoch. On an NTN cell
+it takes an omitted epoch or validity duration from the serving cell. On a
+terrestrial cell it uses the end of the SI window and a five-second fallback
+duration. If neighbour assistance expires sooner, RRC brings forward the next
+SIB19 read without changing serving-cell T430. This does not adjust the PHY
+search for neighbouring cells. On a terrestrial cell, set the validity duration
+explicitly to avoid reading SIB19 every five seconds for static assistance.
+
+At startup the gNB checks that SIB19 fits an otherwise empty SI slot, including
+the largest serving satellite update. On a narrow carrier, schedule SIB19 clear
+of SSB and SIB1 or limit the list to leave room for those transmissions.
+
 ### Timing Advance Reports
 
 Set `ta-Report-r17 = 1;` in an NTN cell's `servingCellConfigCommon` to request

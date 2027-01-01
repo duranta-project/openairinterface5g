@@ -3383,13 +3383,16 @@ int encode_SIB_NR(NR_BCCH_DL_SCH_Message_t *sib, uint8_t *buffer, int max_buffer
   return (enc_rval.encoded + 7) / 8;
 }
 
-NR_SIB19_r17_t *get_SIB19_NR(const NR_ServingCellConfigCommon_t *scc)
+// Encode the configured lists with the latest serving-cell information. Both are borrowed for this call.
+int encode_SIB19_NR(NR_NTN_Config_r17_t *serving, NR_SIB19_r17_t sib19, uint8_t *buf, int len)
 {
-  NR_SIB19_r17_t *sib19 = calloc(1, sizeof(*sib19));
-  // use ntn-config from NR_ServingCellConfigCommon_t
-  const int copy_result = asn_copy(&asn_DEF_NR_NTN_Config_r17, (void **) &sib19->ntn_Config_r17, scc->ext2->ntn_Config_r17);
-  AssertFatal(copy_result == 0, "Was unable to copy ntn_Config_r17 from scc to SIB19 structure\n");
-  return sib19;
+  sib19.ntn_Config_r17 = serving;
+  struct NR_SystemInformation_IEs__sib_TypeAndInfo__Member type = {
+      .present = NR_SystemInformation_IEs__sib_TypeAndInfo__Member_PR_sib19_v1700,
+      .choice.sib19_v1700 = &sib19};
+  struct NR_SystemInformation_IEs__sib_TypeAndInfo__Member *entry = &type;
+  NR_SystemInformation_IEs_t si = {.sib_TypeAndInfo.list = {.array = &entry, .count = 1, .size = 1}};
+  return encode_sysinfo_ie(&si, buf, len);
 }
 
 void free_SIB19_NR(NR_BCCH_DL_SCH_Message_t *sib19)

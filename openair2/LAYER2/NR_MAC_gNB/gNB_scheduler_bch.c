@@ -536,6 +536,32 @@ struct NR_SchedulingInfo2_r17 *find_sib19_sched_info(const struct NR_SI_Scheduli
   return NULL;
 }
 
+static NR_sched_pdsch_t get_other_sib_pdsch(nr_cell_sched_t *cell, int beam_idx)
+{
+  NR_ServingCellConfigCommon_t *scc = cell->common_channels.ServingCellConfigCommon;
+  NR_PDSCH_ConfigCommon_t *pdsch_ConfigCommon = scc->downlinkConfigCommon->initialDownlinkBWP->pdsch_ConfigCommon->choice.setup;
+  int time_domain_allocation = 1;
+  NR_tda_info_t tda_info = set_tda_info_from_list(pdsch_ConfigCommon->pdsch_TimeDomainAllocationList, time_domain_allocation);
+  NR_pdsch_dmrs_t dmrs_parms = get_dl_dmrs_params(scc, NULL, &tda_info, 1);
+  const uint16_t *sidx = cell->radio_config.spatial_stream_index;
+  return (NR_sched_pdsch_t){.time_domain_allocation = time_domain_allocation,
+                            .bwp_info = get_pdsch_bwp_start_size(cell, NULL),
+                            .dmrs_parms = dmrs_parms,
+                            .tda_info = tda_info,
+                            .nrOfLayers = 1,
+                            .pm_index = 0,
+                            .mcs = 0, // starting from mcs 0
+                            .ant_port_idx = {.numSpatialStreamIndices = 1, .spatialStreamIndices[0] = sidx[beam_idx]}};
+}
+
+// Check the same allocation as the scheduler on an otherwise empty slot.
+bool nr_other_sib_fits(nr_cell_sched_t *cell, int bytes)
+{
+  NR_sched_pdsch_t pdsch = get_other_sib_pdsch(cell, 0);
+  uint16_t vrb_map[MAX_BWP_SIZE] = {0};
+  return update_rb_mcs_tbs(&pdsch, bytes, vrb_map);
+}
+
 static void other_sib_sched_control(nr_cell_sched_t *cell,
                                     frame_t frame,
                                     slot_t slot,
@@ -560,13 +586,6 @@ static void other_sib_sched_control(nr_cell_sched_t *cell,
   LOG_D(NR_MAC, "(%d.%d) otherSIB payload %d transmission for SSB index %d\n", frame, slot, payload_idx, ssb_index);
 
   NR_COMMON_channels_t *cc = &cell->common_channels;
-  NR_PDSCH_ConfigCommon_t *pdsch_ConfigCommon = scc->downlinkConfigCommon->initialDownlinkBWP->pdsch_ConfigCommon->choice.setup;
-  int time_domain_allocation = 1;
-  NR_tda_info_t tda_info = set_tda_info_from_list(pdsch_ConfigCommon->pdsch_TimeDomainAllocationList, time_domain_allocation);
-  LOG_D(NR_MAC,"tda_info.startSymbolIndex: %d, tda_info.nrOfSymbols: %d\n", tda_info.startSymbolIndex, tda_info.nrOfSymbols);
-
-  NR_pdsch_dmrs_t dmrs_parms = get_dl_dmrs_params(scc, NULL, &tda_info, 1);
-
   int aggregation_level = 0;
   int nr_of_candidates = 0;
   for (int i = 0; i < 5; i++) {
@@ -595,17 +614,8 @@ static void other_sib_sched_control(nr_cell_sched_t *cell,
   // Mark the corresponding RBs as used
   fill_pdcch_vrb_map(cell, cell->sched_pdcch_otherSI, cce_index, aggregation_level, beam.idx);
 
-  const uint16_t *sidx = cell->radio_config.spatial_stream_index;
-  NR_sched_pdsch_t sched_pdsch_otherSI = {
-      .time_domain_allocation = time_domain_allocation,
-      .bwp_info = get_pdsch_bwp_start_size(cell, NULL),
-      .dmrs_parms = dmrs_parms,
-      .tda_info = tda_info,
-      .nrOfLayers = 1,
-      .pm_index = 0,
-      .mcs = 0, // starting from mcs 0
-      .ant_port_idx = {.numSpatialStreamIndices = 1, .spatialStreamIndices[0] = sidx[beam.idx]}};
-
+  NR_sched_pdsch_t sched_pdsch_otherSI = get_other_sib_pdsch(cell, beam.idx);
+  const NR_tda_info_t tda_info = sched_pdsch_otherSI.tda_info;
   uint16_t *vrb_map = cc->vrb_map[beam.idx];
   uint8_t *sib_bcch_pdu = cc->other_sib_bcch_pdu[payload_idx];
   int num_total_bytes = cc->other_sib_bcch_length[payload_idx];
