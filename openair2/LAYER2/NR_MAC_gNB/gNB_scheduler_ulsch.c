@@ -820,6 +820,26 @@ static void nr_rx_ra_sdu_crc(gNB_MAC_INST *mac, const nfapi_nr_crc_t *crc)
     UE->UE_sched_ctrl.ta_update = crc->timing_advance;
 }
 
+bool nr_mac_complete_cfra(gNB_MAC_INST *mac, nr_cell_sched_t *cell, NR_UE_info_t *UE, frame_t frame)
+{
+  NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
+  reset_dl_harq_list(sched_ctrl);
+  reset_ul_harq_list(sched_ctrl);
+  // we configure the UE using dedicated search space: In SA (CFRA used for
+  // handover) and NSA (or do-ra), the UE has the full config already.
+  int ss_type = NR_SearchSpace__searchSpaceType_PR_ue_Specific;
+  configure_UE_BWP(cell, cell->common_channels.ServingCellConfigCommon, UE, false, ss_type, -1, -1);
+  // initialize ta_frame in case there is no Msg3 received
+  sched_ctrl->ta_frame = (frame + 100) % MAX_FRAME_NUMBER;
+  if (!transition_ra_connected_nr_ue(mac, UE)) {
+    LOG_E(NR_MAC, "cannot add UE %04x: list is full\n", UE->rnti);
+    release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
+    return false;
+  }
+  LOG_A(NR_MAC, "(rnti 0x%04x) CFRA procedure succeeded!\n", UE->rnti);
+  return true;
+}
+
 static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
                             nr_cell_sched_t *cell,
                             const frame_t frame,
@@ -836,36 +856,32 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
   NR_ServingCellConfigCommon_t *scc = cell->common_channels.ServingCellConfigCommon;
   NR_RA_t *ra = UE->ra;
 
+  bool no_sig = true;
+  for (int k = 0; rx->pdu && k < rx->pdu_length; k++) {
+    if (rx->pdu[k] != 0) {
+      no_sig = false;
+      break;
+    }
+  }
+
   // CFRA: we scheduled Msg3 (which does not exist in CFRA, see also
   // nr_generate_Msg2()). We did not mark RA as complete right away, as the
   // DLSCH scheduler might schedule in the same slot as Msg2 if RLC has data
   // (which can only happen in do-ra), so we mark it as complete now.
+  // Nothing received on the grant may mean that the UE missed the RAR: keep the
+  // RA process, so that a repeated dedicated preamble gets a new RAR, until the
+  // RA timer completes it in nr_schedule_RA().
   // RA is free and zero when CFRA, store values before free for later usage
   bool cfra = ra->cfra;
   int ra_type = ra->ra_type;
   if (cfra) {
-    NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
-    reset_dl_harq_list(sched_ctrl);
-    reset_ul_harq_list(sched_ctrl);
-    // we configure the UE using dedicated search space: In SA (CFRA used for
-    // handover) and NSA (or do-ra), the UE has the full config already.
-    int ss_type = NR_SearchSpace__searchSpaceType_PR_ue_Specific;
-    configure_UE_BWP(cell, scc, UE, false, ss_type, -1, -1);
-    // initialize ta_frame in case there is no Msg3 received
-    UE->UE_sched_ctrl.ta_frame = (frame + 100) % MAX_FRAME_NUMBER;
-    if (!transition_ra_connected_nr_ue(mac, UE)) {
-      LOG_E(NR_MAC, "cannot add UE %04x: list is full\n", UE->rnti);
-      release_nr_ue_inst(&mac->UE_info.uid_allocator, UE);
+    if (no_sig)
       return;
-    } else {
-      LOG_A(NR_MAC, "(rnti 0x%04x) CFRA procedure succeeded!\n", UE->rnti);
-    }
+    if (!nr_mac_complete_cfra(mac, cell, UE, frame))
+      return;
   }
 
   if (rx->pdu == NULL || rx->pdu_length == 0) { // NACK
-    if (cfra)  // no Msg3 on CFRA, no problem
-      return;
-
     if (ra_type == RA_4_STEP && ra->ra_state != nrRA_WAIT_Msg3)
       return;
 
@@ -880,14 +896,6 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
   }
 
 
-  bool no_sig = true;
-  for (uint32_t k = 0; k < rx->pdu_length; k++) {
-    if (rx->pdu[k] != 0) {
-      no_sig = false;
-      break;
-    }
-  }
-
   T(T_GNB_MAC_UL_PDU_WITH_DATA, T_INT(mac->Mod_id), T_INT(cell->nr_cellid),
     T_INT(UE->rnti), T_INT(frame), T_INT(slot), T_INT(-1) /* harq_pid */,
     T_BUFFER(rx->pdu, rx->pdu_length));
@@ -895,8 +903,7 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
 
   if (no_sig) {
     LOG_W(NR_MAC, "%s ULSCH with no signal\n", ra_type == RA_2_STEP ? "MsgA-PUSCH" : "MSG3");
-    if (!cfra)
-      handle_msg3_failed_rx(mac, ra, UE->rnti, cell->ul_bler.harq_round_max);
+    handle_msg3_failed_rx(mac, ra, UE->rnti, cell->ul_bler.harq_round_max);
     return;
   }
   if (!cfra && ra_type == RA_2_STEP) {
@@ -933,6 +940,12 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
     // Replace the current UE by the UE identified by C-RNTI
     NR_UE_info_t *old_UE = find_connected_nr_ue(&mac->UE_info, crnti);
     if (!old_UE) {
+      // a CFRA UE completed RA on the RAR even if its PUSCH on the RAR grant was not received (TS 38.321 §5.1.4)
+      NR_UE_info_t *cfra_UE = find_ra_ue(&mac->UE_info, crnti);
+      if (cfra_UE && cfra_UE->ra->cfra && nr_mac_complete_cfra(mac, cell, cfra_UE, frame))
+        old_UE = cfra_UE;
+    }
+    if (!old_UE) {
       // The UE identified by C-RNTI no longer exists at the gNB
       // Let's abort the current RA, so the UE will trigger a new RA later but using RRCSetupRequest instead. A better
       // solution may be implemented
@@ -957,6 +970,11 @@ static void nr_rx_ra_sdu_rx(gNB_MAC_INST *mac,
     // reconfigCellGroup: same-DU re-establishment, reestablish_rlc: cross-DU re-establishment
     if (!old_UE->reconfigCellGroup && !old_UE->reestablish_rlc) {
       LOG_I(NR_MAC, "Received UL_SCH_LCID_C_RNTI with C-RNTI 0x%04x, triggering RRC Reconfiguration\n", crnti);
+      // The reconfigurationWithSync of a handover stays in the CellGroup until RRCReconfigurationComplete: sent
+      // again, it would start a second CFRA at the UE, with a dedicated preamble that is no longer reserved.
+      const NR_SpCellConfig_t *spCell = old_UE->CellGroup->spCellConfig;
+      if (spCell && spCell->reconfigurationWithSync)
+        nr_mac_clean_cellgroup(old_UE->CellGroup);
       // Trigger RRCReconfiguration
       nr_mac_trigger_reconfiguration(mac, cell, old_UE, -1, -1);
       // we configure the UE using common search space with DCIX0 while waiting for a reconfiguration

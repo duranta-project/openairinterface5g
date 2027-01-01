@@ -416,7 +416,10 @@ void add_srb(int is_gnb,
   nr_pdcp_ue_t *ue;
 
   int srb_id = s->srb_Identity;
-  int t_Reordering = -1; // infinity as per default SRB configuration in 9.2.1 of 38.331
+  /* infinity as per default SRB configuration in 9.2.1 of 38.331, for the UE. The CU has its own value: a PDU lost with the
+   * RLC of the source DU leaves a gap at a F1 handover without PDCP re-establishment of SRB1, and nothing would be delivered
+   * anymore, starting with the RRCReconfigurationComplete. */
+  int t_Reordering = is_gnb ? 100 : -1;
   if (s->pdcp_Config != NULL && s->pdcp_Config->t_Reordering != NULL)
     t_Reordering = decode_t_reordering(*s->pdcp_Config->t_Reordering);
 
