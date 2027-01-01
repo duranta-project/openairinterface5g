@@ -1094,7 +1094,8 @@ static void check_neighbour_identity(const NR_NTN_NeighCellConfigList_r17_t *lis
 
 static NR_NTN_NeighCellConfigList_r17_t *get_ntn_neighbours(const char *path,
                                                             const char *name,
-                                                            const NR_ServingCellConfigCommon_t *scc)
+                                                            const NR_ServingCellConfigCommon_t *scc,
+                                                            const NR_NTN_NeighCellConfigList_r17_t *base)
 {
   paramdef_t params[] = {INT64PARAM(GNB_CONFIG_STRING_NTN_NEIGH_PCI, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
                          INT64PARAM(GNB_CONFIG_STRING_NTN_NEIGH_FREQ, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
@@ -1120,7 +1121,7 @@ static NR_NTN_NeighCellConfigList_r17_t *get_ntn_neighbours(const char *path,
     NR_NTN_NeighCellConfig_r17_t *cell = calloc_or_fail(1, sizeof(*cell));
     cell->ntn_Config_r17 = get_neighbour_ntn_config(p, np, row);
     // TS 38.331 clause 6.3.1, SIB19. Only ntn-Config is inherited, never the PCI or frequency.
-    const bool can_inherit = i > 0;
+    const bool can_inherit = base ? i < base->list.count && base->list.array[i]->ntn_Config_r17 : i > 0;
     if (!cell->ntn_Config_r17 && !can_inherit)
       CONFIG_PRINTF_ERROR("%s has no ntn-Config to inherit\n", row);
     const paramdef_t *pci = get_set_param(p, np, GNB_CONFIG_STRING_NTN_NEIGH_PCI);
@@ -1134,6 +1135,7 @@ static NR_NTN_NeighCellConfigList_r17_t *get_ntn_neighbours(const char *path,
         CONFIG_PRINTF_ERROR("%s identifies the serving cell\n", row);
     }
     check_neighbour_identity(result, cell, row);
+    check_neighbour_identity(base, cell, row);
     asn1cSeqAdd(&result->list, cell);
   }
   return result;
@@ -1145,8 +1147,15 @@ static void get_sib19_neighbours(int idx, NR_COMMON_channels_t *cc)
   const NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
   char path[MAX_OPTNAME_SIZE * 2 + 16];
   snprintf(path, sizeof(path), "%s.[%d].%s.[0]", GNB_CONFIG_STRING_GNB_LIST, idx, GNB_CONFIG_STRING_SERVINGCELLCONFIGCOMMON);
-  sib19->ntn_NeighCellConfigList_r17 = get_ntn_neighbours(path, GNB_CONFIG_STRING_NTN_NEIGH_LIST, scc);
-  if (sib19->ntn_NeighCellConfigList_r17) {
+  sib19->ntn_NeighCellConfigList_r17 = get_ntn_neighbours(path, GNB_CONFIG_STRING_NTN_NEIGH_LIST, scc, NULL);
+  const NR_NTN_NeighCellConfigList_r17_t empty = {0};
+  const NR_NTN_NeighCellConfigList_r17_t *base = sib19->ntn_NeighCellConfigList_r17;
+  NR_NTN_NeighCellConfigList_r17_t *ext = get_ntn_neighbours(path, GNB_CONFIG_STRING_NTN_NEIGH_LIST_EXT, scc, base ? base : &empty);
+  if (ext) {
+    sib19->ext1 = calloc_or_fail(1, sizeof(*sib19->ext1));
+    sib19->ext1->ntn_NeighCellConfigListExt_v1720 = ext;
+  }
+  if (sib19->ntn_NeighCellConfigList_r17 || ext) {
     if (cc->du_SIBs) {
       FOR_EACH_SEQ_ARR (nr_SIBs_t *, si, cc->du_SIBs) {
         if (si->SIB_type == NR_SIB_19)

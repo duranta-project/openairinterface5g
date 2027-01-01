@@ -122,6 +122,7 @@
 #define GNB_CONFIG_STRING_NTN_POLARIZATION_DL                            "ntn-PolarizationDL-r17"
 #define GNB_CONFIG_STRING_NTN_POLARIZATION_UL                            "ntn-PolarizationUL-r17"
 #define GNB_CONFIG_STRING_NTN_NEIGH_LIST                                 "ntn-NeighCellConfigList-r17"
+#define GNB_CONFIG_STRING_NTN_NEIGH_LIST_EXT                             "ntn-NeighCellConfigListExt-v1720"
 #define GNB_CONFIG_STRING_NTN_NEIGH_PCI                                  "physCellId-r17"
 #define GNB_CONFIG_STRING_NTN_NEIGH_FREQ                                 "carrierFreq-r17"
 #define GNB_CONFIG_STRING_EPOCH_SFN                                      "sfn-r17"

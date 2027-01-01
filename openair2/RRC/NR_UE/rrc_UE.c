@@ -330,10 +330,11 @@ static void process_ntn_neighbours(const NR_UE_RRC_INST_t *rrc,
                                    NR_UE_RRC_SI_INFO *si,
                                    const NR_SIB19_r17_t *sib19,
                                    int frame,
-                                   int subframe)
+                                   int subframe,
+                                   bool extended)
 {
   const NR_NTN_NeighCellConfigList_r17_t *base = sib19->ntn_NeighCellConfigList_r17;
-  const NR_NTN_NeighCellConfigList_r17_t *list = base;
+  const NR_NTN_NeighCellConfigList_r17_t *list = extended ? sib19->ext1->ntn_NeighCellConfigListExt_v1720 : base;
   if (!list)
     return;
 
@@ -362,6 +363,14 @@ static void process_ntn_neighbours(const NR_UE_RRC_INST_t *rrc,
     // Inherit only the NTN configuration, never the cell identity or carrier.
     if (cell->ntn_Config_r17)
       cfg = cell->ntn_Config_r17;
+    else if (extended) {
+      // The corresponding ordinary entry may itself inherit from an earlier entry.
+      cfg = NULL;
+      if (base && i < base->list.count) {
+        for (int j = i; j >= 0 && !cfg; --j)
+          cfg = base->list.array[j]->ntn_Config_r17;
+      }
+    }
     if (!cfg || (!cfg->epochTime_r17 && !have_epoch))
       continue;
 
@@ -472,7 +481,9 @@ static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info,
         // A new broadcast can withdraw shorter-lived neighbours. Dedicated handover configuration is separate.
         nr_timer_setup(&SI_info->SInfo_r17.sib19_timer, 10800000, 10);
         nr_rrc_process_ntnconfig(rrc, SI_info, sib19->ntn_Config_r17, frame, false);
-        process_ntn_neighbours(rrc, SI_info, sib19, frame, subframe);
+        process_ntn_neighbours(rrc, SI_info, sib19, frame, subframe, false);
+        if (sib19->ext1)
+          process_ntn_neighbours(rrc, SI_info, sib19, frame, subframe, true);
         break;
       default:
         break;

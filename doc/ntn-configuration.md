@@ -276,10 +276,19 @@ ntn-NeighCellConfigList-r17 = (
   },
   { physCellId-r17 = 12; carrierFreq-r17 = 497770; }
 );
+ntn-NeighCellConfigListExt-v1720 = (
+  { physCellId-r17 = 13; carrierFreq-r17 = 499210; }
+);
 ```
 
 The first entry supplies its own NTN configuration. The second uses the
 previous entry's configuration. Each list holds up to four cells.
+An extension entry without a configuration uses the same position in the
+ordinary list. In this example cell 13 uses cell 11's configuration.
+The gNB requires an explicit configuration in at least one of the two positions.
+When receiving a list from another gNB, the nrUE also handles an ordinary
+entry that inherits its configuration. Put neighbours needed by older UEs
+in the ordinary list.
 Only the NTN configuration is inherited. An omitted PCI or carrier stays absent.
 
 Use the same field names and units as for the serving cell. The gNB repeats
