@@ -268,7 +268,7 @@ typedef struct NR_UE_RRC_INST_s {
   // NTN params
   bool is_NTN_UE;
   NR_NTN_Config_r17_t *target_ntncfg;
-  bool process_target_ntncfg;
+  uint32_t sync_id;
   notifiedFIFO_t *mac_input_nf;
   /* NAS PDU deferred until UL-DCCH exists: consumed in RRCSetupComplete/RRCResumeComplete dedicatedNAS-Message */
   as_nas_info_t pending_initial_nas;

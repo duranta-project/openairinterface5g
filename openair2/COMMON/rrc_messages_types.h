@@ -411,6 +411,7 @@ typedef struct nrrrc_frame_process_s {
   int hfn;
   int frame;
   int gnb_id;
+  uint32_t sync_id;
 } NRRrcFrameProcess;
 
 typedef enum NR_Release_Cause_e {
@@ -448,6 +449,7 @@ typedef struct {
   NR_UE_NR_Capability_t *UE_NR_Capability;
   int hfn;
   int frame;
+  uint32_t sync_id;
 } nr_mac_rrc_config_cg_t;
 typedef struct {
   NR_BCCH_BCH_Message_t *bcch;

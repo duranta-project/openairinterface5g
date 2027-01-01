@@ -836,7 +836,7 @@ static void syncInFrame(PHY_VARS_NR_UE *UE, openair0_timestamp_t *timestamp, int
 static void out_of_sync_rrc_timer_tick(PHY_VARS_NR_UE *UE, int num_frames, int *frame, int *hfn)
 {
   for (int i = 0; i < num_frames; i++) {
-    nr_ue_rrc_timer_trigger(UE->Mod_id, *hfn, *frame, 0);
+    nr_ue_rrc_timer_trigger(UE->Mod_id, *hfn, *frame, 0, 0);
     *frame = (*frame + 1) % MAX_FRAME_NUMBER;
     if (*frame == 0)
       (*hfn)++;
@@ -979,6 +979,7 @@ void *UE_thread(void *arg)
   NR_UE_MAC_INST_t *mac = get_mac_inst(UE->Mod_id);
 
   bool syncRunning = false;
+  uint32_t sync_id = 0;
   const int nb_slot_frame = fp->slots_per_frame;
   int absolute_slot = 0, decoded_frame_rx = MAX_FRAME_NUMBER - 1, skipped_frames = 0;
   int tx_wait_for_dlsch[NR_MAX_SLOTS_PER_FRAME];
@@ -1104,6 +1105,8 @@ void *UE_thread(void *arg)
         out_of_sync_rrc_tick_hfn = (absolute_slot / nb_slot_frame) / MAX_FRAME_NUMBER;
         out_of_sync_rrc_tick_seeded = true;
       }
+      // Keep the request that launched this search, even if a new command arrives with the MIB.
+      sync_id = UE->synch_request.synch_req.sync_id;
       int sz = compute_sync_size(UE);
       for (int i = 0; i < fp->nb_antennas_rx; i++)
         sync_buf[i] = malloc(sz * sizeof(**sync_buf));
@@ -1326,8 +1329,11 @@ void *UE_thread(void *arg)
       writeBlockSize = 0;
     }
 
-    if (curMsg.proc.nr_slot_rx == 0)
-      nr_ue_rrc_timer_trigger(UE->Mod_id, curMsg.proc.hfn_rx, curMsg.proc.frame_rx, curMsg.proc.gNB_id);
+    if (curMsg.proc.nr_slot_rx == 0) {
+      uint32_t id = fp->Nid_cell == UE->target_Nid_cell ? sync_id : 0;
+      nr_ue_rrc_timer_trigger(UE->Mod_id, curMsg.proc.hfn_rx, curMsg.proc.frame_rx, curMsg.proc.gNB_id, id);
+      sync_id = 0;
+    }
 
     // RX slot processing. We launch and forget.
     notifiedFIFO_elt_t *newRx = newNotifiedFIFO_elt(sizeof(nr_rxtx_thread_data_t), curMsg.proc.nr_slot_tx, NULL, UE_dl_processing);

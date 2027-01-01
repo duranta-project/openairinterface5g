@@ -755,6 +755,7 @@ typedef struct {
 typedef struct {
   int16_t target_Nid_cell;
   bool ssb_bw_scan;
+  uint32_t sync_id; // Identifies the reconfiguration even if consecutive searches use the same PCI.
 } fapi_nr_synch_request_t;
 
 typedef struct {

@@ -301,6 +301,14 @@ static void nr_rrc_process_ntnconfig(NR_UE_RRC_INST_t *rrc, NR_UE_RRC_SI_INFO *S
     // Inorder to avoid starting T430 when entering connected mode, T430 is started as soon as
     // SIB19 is received, and if UE enters connected mode T430 will be in running.
     // T430 expiry in RRC idle or inactive states does nothing.
+    // A long search can outlast the target assistance. Do not convert a negative lifetime to an unsigned timer.
+    if (val430_ms <= 0) {
+      nr_timer_setup(&rrc->timers_and_constants.T430, 0, 10);
+      nr_timer_start(&rrc->timers_and_constants.T430);
+      nr_timer_tick(&rrc->timers_and_constants.T430);
+      handle_t430_expiry(rrc);
+      return;
+    }
     nr_timer_setup(&rrc->timers_and_constants.T430, val430_ms, 10);
     nr_timer_start(&rrc->timers_and_constants.T430);
     // A dedicated SIB19 can already have an earlier refresh deadline from a neighbour.
@@ -1241,6 +1249,8 @@ static void nr_rrc_process_reconfigurationWithSync(NR_UE_RRC_INST_t *rrc,
 
   // 3GPP TS38.331 section 5.3.5.5.2
   nr_timer_stop(&tac->T430);
+  if (++rrc->sync_id == 0) // zero denotes a frame tick without a matching search
+    rrc->sync_id++;
   // Discard the source cell's SI request before processing any dedicated SI for the target.
   rrc->sched_reconfsync_sib1 = false;
   rrcNB->SInfo.sib_pending = false;
@@ -1250,7 +1260,6 @@ static void nr_rrc_process_reconfigurationWithSync(NR_UE_RRC_INST_t *rrc,
   if (rrc->target_ntncfg) {
     ASN_STRUCT_FREE(asn_DEF_NR_NTN_Config_r17, rrc->target_ntncfg);
     rrc->target_ntncfg = NULL;
-    rrc->process_target_ntncfg = false;
   }
   if (reconfigurationWithSync->spCellConfigCommon &&
       reconfigurationWithSync->spCellConfigCommon->ext2 &&
@@ -1370,6 +1379,7 @@ static bool nr_rrc_ue_process_masterCellGroup(NR_UE_RRC_INST_t *rrc,
   mac_msg->UE_NR_Capability = rrc->UECap.UE_NR_Capability;
   mac_msg->hfn = rrc->current_hfn;
   mac_msg->frame = rrc->current_frame;
+  mac_msg->sync_id = rrc->sync_id;
   nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
   return true;
 }
@@ -2013,6 +2023,7 @@ static void nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_
           config_cg->UE_NR_Capability = rrc->UECap.UE_NR_Capability;
           config_cg->hfn = rrc->current_hfn;
           config_cg->frame = rrc->current_frame;
+          config_cg->sync_id = rrc->sync_id;
           nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
         }
       }
@@ -2331,10 +2342,6 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
                                                  const uint8_t buffer_len)
 {
   rrc_cell_info_t *info = &rrc->cell_info;
-  // MIB received on the target cell. Now process target ntncfg once new timing is received.
-  if (phycellid == info->phyCellID && rrc->target_ntncfg) {
-    rrc->process_target_ntncfg = true;
-  }
 
   NR_BCCH_BCH_Message_t *bcch_message = NULL;
   const bool cell_changed = info->phyCellID != phycellid || info->arfcn_ssb != ssb_arfcn;
@@ -3676,12 +3683,11 @@ void *rrc_nrue(void *notUsed)
     nr_rrc_handle_timers(rrc);
     NR_UE_RRC_SI_INFO *SInfo = &rrc->perNB[NRRRC_FRAME_PROCESS(msg_p).gnb_id].SInfo;
     nr_rrc_SI_timers(SInfo);
-    if (rrc->process_target_ntncfg) {
-      // Process target NTNCFG as the target cells timing is acquired
-      nr_rrc_process_ntnconfig(rrc, &rrc->perNB[NRRRC_FRAME_PROCESS(msg_p).gnb_id].SInfo, rrc->target_ntncfg, rrc->current_frame, true);
+    // Search ticks advance T304, but only the target SFN can date the epoch of this command (TS 38.331 5.3.5.5.2).
+    if (rrc->target_ntncfg && NRRRC_FRAME_PROCESS(msg_p).sync_id == rrc->sync_id) {
+      nr_rrc_process_ntnconfig(rrc, SInfo, rrc->target_ntncfg, rrc->current_frame, true);
       ASN_STRUCT_FREE(asn_DEF_NR_NTN_Config_r17, rrc->target_ntncfg);
       rrc->target_ntncfg = NULL;
-      rrc->process_target_ntncfg = false;
     }
     break;
 
@@ -3923,7 +3929,6 @@ static void nr_rrc_initiate_rrcReestablishment(NR_UE_RRC_INST_t *rrc, NR_Reestab
   if (rrc->target_ntncfg) {
     ASN_STRUCT_FREE(asn_DEF_NR_NTN_Config_r17, rrc->target_ntncfg);
     rrc->target_ntncfg = NULL;
-    rrc->process_target_ntncfg = false;
   }
 
   // release the MCG SCell(s), if configured
@@ -4197,7 +4202,6 @@ void nr_rrc_going_to_IDLE(NR_UE_RRC_INST_t *rrc,
   if (rrc->target_ntncfg) {
     ASN_STRUCT_FREE(asn_DEF_NR_NTN_Config_r17, rrc->target_ntncfg);
     rrc->target_ntncfg = NULL;
-    rrc->process_target_ntncfg = false;
   }
 
   // reset MAC

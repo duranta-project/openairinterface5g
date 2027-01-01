@@ -116,6 +116,7 @@ void process_msg_rcc_to_mac(nr_mac_rrc_message_t *msg, int instance_id)
       nr_rrc_mac_config_req_reset(instance_id, msg->payload.config_reset.cause);
       break;
     case NR_MAC_RRC_CONFIG_CG:
+      get_mac_inst(instance_id)->synch_request.synch_req.sync_id = msg->payload.config_cg.sync_id;
       nr_rrc_mac_config_req_cg(instance_id,
                                0,
                                msg->payload.config_cg.hfn,
@@ -187,13 +188,14 @@ void nr_mac_rrc_msg3_ind(const module_id_t mod_id, const int rnti, bool prepare_
   itti_send_msg_to_task(TASK_RRC_NRUE, GNB_MODULE_ID_TO_INSTANCE(mod_id), message_p);
 }
 
-void nr_ue_rrc_timer_trigger(int instance, int hfn, int frame, int gnb_id)
+void nr_ue_rrc_timer_trigger(int instance, int hfn, int frame, int gnb_id, uint32_t sync_id)
 {
   MessageDef *message_p;
   message_p = itti_alloc_new_message(TASK_RRC_NRUE, 0, NRRRC_FRAME_PROCESS);
   NRRRC_FRAME_PROCESS(message_p).hfn = hfn;
   NRRRC_FRAME_PROCESS(message_p).frame = frame;
   NRRRC_FRAME_PROCESS(message_p).gnb_id = gnb_id;
+  NRRRC_FRAME_PROCESS(message_p).sync_id = sync_id;
   LOG_D(NR_MAC, "MAC/PHY send to RRC we have a new frame %d\n", frame);
   itti_send_msg_to_task(TASK_RRC_NRUE, instance, message_p);
 }

@@ -108,10 +108,10 @@ static void fd_tick_time(const NR_DL_FRAME_PARMS *fp)
 
 // RRC timers advance one tick per frame up to (excluding) frame, also over frames
 // skipped or spent out of sync (out_of_sync_rrc_timer_tick() in nr-ue.c).
-static void fd_tick_rrc(fd_ue_t *f, uint64_t frame)
+static void fd_tick_rrc(fd_ue_t *f, uint64_t frame, uint32_t sync_id)
 {
   for (; f->rrc_next_frame < frame; f->rrc_next_frame++)
-    nr_ue_rrc_timer_trigger(f->UE->Mod_id, f->rrc_next_frame / MAX_FRAME_NUMBER, f->rrc_next_frame % MAX_FRAME_NUMBER, 0);
+    nr_ue_rrc_timer_trigger(f->UE->Mod_id, f->rrc_next_frame / MAX_FRAME_NUMBER, f->rrc_next_frame % MAX_FRAME_NUMBER, 0, sync_id);
 }
 
 static uint64_t fd_radio_frame(const NR_DL_FRAME_PARMS *fp)
@@ -301,6 +301,7 @@ static void *UE_fd_thread(void *arg)
   uint32_t ta_samples = UINT32_MAX;
   uint32_t sync_req = 0;
   uint64_t next_slot = 0;
+  uint32_t sync_id = 0;
   f->rrc_next_frame = fd_radio_frame(fp);
 
   while (!oai_exit) {
@@ -319,7 +320,7 @@ static void *UE_fd_thread(void *arg)
       const int rc = ue_low_phy_client_sync_result(c, sync_req, &cell, 10000);
       fd_tick_time(fp);
       if (rc <= 0)
-        fd_tick_rrc(f, fd_radio_frame(fp));
+        fd_tick_rrc(f, fd_radio_frame(fp), 0);
       if (rc == 0)
         continue;
       sync_req = 0;
@@ -329,6 +330,8 @@ static void *UE_fd_thread(void *arg)
       next_slot = ue_low_phy_client_next_published_slot(c);
       if (next_slot < cell.first_slot)
         next_slot = cell.first_slot;
+      // Low-PHY can return its original anchor even when the requested PCI differs.
+      sync_id = cell.pci == UE->target_Nid_cell ? UE->synch_request.synch_req.sync_id : 0;
       fd_apply_cell(UE, &cell, next_slot);
       f->rrc_next_frame = next_slot / nb_slot_frame;
       stream_status = STREAM_STATUS_UNSYNC;
@@ -429,7 +432,8 @@ static void *UE_fd_thread(void *arg)
     // The Low-PHY places the UL in time (TA included); no timestamp here.
     curMsg.proc.timestamp_tx = 0;
 
-    fd_tick_rrc(f, abs_frame_rx + 1);
+    fd_tick_rrc(f, abs_frame_rx + 1, sync_id);
+    sync_id = 0;
 
     notifiedFIFO_elt_t *newRx = newNotifiedFIFO_elt(sizeof(nr_rxtx_thread_data_t), curMsg.proc.nr_slot_tx, NULL, UE_dl_processing);
     nr_rxtx_thread_data_t *curMsgRx = NotifiedFifoData(newRx);
