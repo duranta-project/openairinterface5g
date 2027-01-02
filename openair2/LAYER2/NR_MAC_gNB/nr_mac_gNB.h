@@ -45,6 +45,7 @@
 #include "collection/linear_alloc.h"
 
 /* RRC */
+#include "NR_asn_constant.h"
 #include "NR_BCCH-BCH-Message.h"
 #include "NR_CellGroupConfig.h"
 #include "NR_BCCH-DL-SCH-Message.h"
@@ -364,12 +365,40 @@ typedef struct {
   bool cfra;
 } NR_RA_t;
 
+typedef struct {
+  int64_t epoch_ms; // Unwrapped time on the serving cell's radio clock
+  vector_t position;
+  vector_t velocity;
+  long delay, drift, variant;
+} nr_ntn_state_t;
+
+typedef struct {
+  int64_t until_ms;
+  int len;
+  uint8_t pdu[NR_MAX_SIB_LENGTH / 8];
+} nr_sib19_pdu_t;
+
+typedef struct {
+  NR_NTN_Config_r17_t *config;
+  nr_ntn_state_t state;
+  int64_t until_ms;
+} nr_ntn_neighbour_t;
+
+typedef struct {
+  int64_t time_ms;
+  nr_ntn_neighbour_t neighbour[2 * NR_maxCellNTN_r17];
+  nr_sib19_pdu_t window;
+  int count;
+  nr_sib19_pdu_t payload[2 * NR_maxCellNTN_r17];
+} nr_sib19_updates_t;
+
 /*! \brief gNB common channels */
 typedef struct {
   frame_type_t frame_type;
   NR_BCCH_BCH_Message_t *mib;
   NR_BCCH_DL_SCH_Message_t *sib1;
   seq_arr_t *du_SIBs;
+  nr_sib19_updates_t sib19_updates;
   NR_SIB19_r17_t sib19; // Neighbour lists owned by this cell. The serving NTN configuration belongs to the SCC.
   NR_ServingCellConfigCommon_t *ServingCellConfigCommon;
   /// Outgoing MIB PDU for PHY

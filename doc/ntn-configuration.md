@@ -291,11 +291,44 @@ entry that inherits its configuration. Put neighbours needed by older UEs
 in the ordinary list.
 Only the NTN configuration is inherited. An omitted PCI or carrier stays absent.
 
-Use the same field names and units as for the serving cell. The gNB repeats
-the list unchanged when it updates the serving satellite. Configure only
-Earth-fixed positions with zero velocity and constant common TA. A fixed
-epoch would recur every 10.24 s, so the gNB rejects explicit neighbour epochs,
-orbital elements, nonzero velocity and nonzero TA drift or drift variation.
+Use the same field names and units as for the serving cell. For static
+assistance, configure only Earth-fixed positions with zero velocity and
+constant common TA. A fixed epoch would recur every 10.24 s, so the gNB
+rejects explicit neighbour epochs, orbital elements, nonzero velocity and
+nonzero TA drift or drift variation in the configuration file.
+
+For a moving neighbour, configure its PCI, carrier and validity duration
+without a static position or common TA. For example, on serving PCI 0,
+use this entry in the neighbour list.
+
+```
+{ physCellId-r17 = 1; carrierFreq-r17 = 497770; ntn-UlSyncValidityDuration-r17 = 5; }
+```
+
+Start the DU or integrated gNB with
+`--telnetsrv --telnetsrv.shrmod ci --telnetsrv.listenaddr 127.0.0.1`.
+On the local OAI command interface, `ci sib19_neighbour 0` returns the
+serving cell's radio time in milliseconds across SFN wraps. Date the state
+at its actual epoch on that clock. For example, for a state at 10237 ms
+the complete update is
+
+```
+ci sib19_neighbour 0 1 497770 10237 0 0 5136687 1 0 0 245580 0 0
+```
+
+The arguments are serving PCI, neighbour PCI, SSB ARFCN, epoch in ms,
+position X/Y/Z, velocity X/Y/Z, common TA, drift and drift variation.
+Use the same integer units as in the configuration file. Use the serving
+SSB ARFCN if the entry omits its carrier. An entry that inherits its NTN
+configuration follows the source entry. Update that source directly.
+
+Send fresh states regularly, for example once per second. The gNB checks
+the entire update before accepting it. It selects a single version for
+all beams at the start of each SI window. It omits the timed fields if
+they would expire or their SFN would become ambiguous during the window
+(512 frames from the epoch). The list and the other entries stay in place.
+A UE can use previously received assistance until its signalled validity
+expires. Use five seconds for prompt withdrawal and reacquisition.
 
 The nrUE uses the nearest SFN for an explicit neighbour epoch. On an NTN cell
 it takes an omitted epoch or validity duration from the serving cell. On a
@@ -319,8 +352,9 @@ leaves the ordinary measurement procedure in use. SIB19 alone does not
 request measurements or identify an unknown PCI.
 
 At startup the gNB checks that SIB19 fits an otherwise empty SI slot, including
-the largest serving satellite update. On a narrow carrier, schedule SIB19 clear
-of SSB and SIB1 or limit the list to leave room for those transmissions.
+the largest serving satellite update. If an SSB or SIB1 leaves too little
+room, the gNB retries on the next occasion of the same beam in the SI window.
+The cell still needs enough free occasions for all beams.
 
 ### Timing Advance Reports
 

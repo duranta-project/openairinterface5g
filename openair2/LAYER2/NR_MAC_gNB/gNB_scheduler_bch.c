@@ -627,6 +627,11 @@ static bool other_sib_sched_control(nr_cell_sched_t *cell,
   uint8_t *sib_bcch_pdu = cc->other_sib_bcch_pdu[payload_idx];
   int num_total_bytes = cc->other_sib_bcch_length[payload_idx];
 
+  if (payload_idx == 1) {
+    sib_bcch_pdu = cc->sib19_updates.window.pdu;
+    num_total_bytes = cc->sib19_updates.window.len;
+  }
+
   // An SSB can leave too few contiguous RBs for SIB19. Do not reserve a PDCCH without its PDSCH.
   uint16_t saved[MAX_BWP_SIZE];
   memcpy(saved, vrb_map, sizeof(saved));
@@ -741,6 +746,19 @@ void schedule_nr_other_sib(nr_cell_sched_t *cell,
     // At most one warning per 64 missed windows, even on a persistently overloaded cell.
     if (cc->si_pending_ssb && cc->missed_si_windows++ % 64 == 0)
       LOG_W(NR_MAC, "SI window ended without a grant for %d SSB(s)\n", __builtin_popcountll(cc->si_pending_ssb));
+    if (payload == 1) {
+      // Use the same SIB19 on every beam, even when a new state arrives between grants.
+      nr_sib19_updates_t *updates = &cc->sib19_updates;
+      const int64_t last_ms = updates->time_ms + (slot * 10 % slots + (window - 1) * 10) / slots;
+      updates->window.len = cc->other_sib_bcch_length[1];
+      memcpy(updates->window.pdu, cc->other_sib_bcch_pdu[1], updates->window.len);
+      for (int i = 0; i < updates->count; i++) {
+        if (last_ms < updates->payload[i].until_ms) {
+          updates->window = updates->payload[i];
+          break;
+        }
+      }
+    }
     cc->si_pending_ssb = UINT64_MAX >> (MAX_NUM_OF_SSB - num_ssb);
     cc->si_occasion = 0;
   }

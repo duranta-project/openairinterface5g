@@ -19,6 +19,8 @@
 #include "NR_MIB.h"
 #include "nr_mac_gNB.h"
 #include "NR_BCCH-BCH-Message.h"
+#include "NR_NTN-NeighCellConfigList-r17.h"
+#include "NR_NTN-NeighCellConfig-r17.h"
 #include "NR_ServingCellConfigCommon.h"
 #include "NR_MIB.h"
 #include "SCHED_NR/phy_frame_config_nr.h"
@@ -1198,6 +1200,135 @@ static int max_sib19_size(NR_NTN_Config_r17_t *serving, NR_SIB19_r17_t sib19)
   return encode_SIB19_NR(&full, sib19, buf, sizeof(buf));
 }
 
+// Only temporarily attach the time-dependent fields. The configured lists (including
+// inherited entries) and the fallback message never own data from an update.
+static bool prepare_neighbour_sib19(nr_cell_sched_t *cell, NR_NTN_Config_r17_t *serving, bool check_size)
+{
+  NR_COMMON_channels_t *cc = &cell->common_channels;
+  nr_sib19_updates_t *updates = &cc->sib19_updates;
+  if (!check_size && !updates->count)
+    return true;
+  NR_EpochTime_r17_t epoch[2 * NR_maxCellNTN_r17];
+  NR_PositionVelocity_r17_t pv[2 * NR_maxCellNTN_r17];
+  NR_EphemerisInfo_r17_t eph[2 * NR_maxCellNTN_r17];
+  NR_TA_Info_r17_t ta[2 * NR_maxCellNTN_r17];
+  int64_t now = updates->time_ms;
+  for (int i = 0; i < sizeofArray(updates->neighbour); i++) {
+    if (updates->neighbour[i].until_ms <= now)
+      continue;
+    nr_ntn_state_t *n = &updates->neighbour[i].state;
+    NR_NTN_Config_r17_t *cfg = updates->neighbour[i].config;
+    epoch[i] = (NR_EpochTime_r17_t){.sfn_r17 = n->epoch_ms / 10 % MAX_FRAME_NUMBER, .subFrameNR_r17 = n->epoch_ms % 10};
+    pv[i] = (NR_PositionVelocity_r17_t){.positionX_r17 = n->position.X,
+                                        .positionY_r17 = n->position.Y,
+                                        .positionZ_r17 = n->position.Z,
+                                        .velocityVX_r17 = n->velocity.X,
+                                        .velocityVY_r17 = n->velocity.Y,
+                                        .velocityVZ_r17 = n->velocity.Z};
+    eph[i] =
+        (NR_EphemerisInfo_r17_t){.present = NR_EphemerisInfo_r17_PR_positionVelocity_r17, .choice.positionVelocity_r17 = &pv[i]};
+    ta[i] =
+        (NR_TA_Info_r17_t){.ta_Common_r17 = n->delay, .ta_CommonDrift_r17 = &n->drift, .ta_CommonDriftVariant_r17 = &n->variant};
+    cfg->epochTime_r17 = &epoch[i];
+    cfg->ephemerisInfo_r17 = &eph[i];
+    cfg->ta_Info_r17 = &ta[i];
+  }
+
+  // A silent source cannot announce its own expiry. Prepare one message per distinct
+  // expiry here so the slot scheduler only has to select a buffer.
+  int count = 0;
+  bool fits = true;
+  if (check_size) {
+    // Allow for a later serving update even if the serving ephemeris is absent now.
+    const int size = serving ? max_sib19_size(serving, cc->sib19)
+                             : encode_SIB19_NR(NULL, cc->sib19, (uint8_t[NR_MAX_SIB_LENGTH / 8]){0}, NR_MAX_SIB_LENGTH / 8);
+    fits = nr_other_sib_fits(cell, size);
+  }
+  while (true) {
+    int64_t until = INT64_MAX;
+    for (int i = 0; i < sizeofArray(updates->neighbour); i++) {
+      const int64_t end = updates->neighbour[i].until_ms;
+      if (end > now && end < until)
+        until = end;
+    }
+    if (until == INT64_MAX)
+      break;
+    if (fits) {
+      nr_sib19_pdu_t *payload = &updates->payload[count++];
+      payload->until_ms = until;
+      payload->len = encode_SIB19_NR(serving, cc->sib19, payload->pdu, sizeof(payload->pdu));
+    }
+    for (int i = 0; i < sizeofArray(updates->neighbour); i++) {
+      if (updates->neighbour[i].until_ms != until)
+        continue;
+      NR_NTN_Config_r17_t *cfg = updates->neighbour[i].config;
+      cfg->epochTime_r17 = NULL;
+      cfg->ephemerisInfo_r17 = NULL;
+      cfg->ta_Info_r17 = NULL;
+    }
+    now = until;
+  }
+  if (fits)
+    updates->count = count;
+  return fits;
+}
+
+// Caller holds sched_lock. An inherited entry follows its source and cannot be changed independently.
+const char *nr_update_sib19_neighbour(nr_cell_sched_t *cell, int pci, int arfcn, const nr_ntn_state_t *state)
+{
+  NR_COMMON_channels_t *cc = &cell->common_channels;
+  NR_SIB19_r17_t *sib = &cc->sib19;
+  NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
+  const NR_NTN_NeighCellConfigList_r17_t *lists[] = {sib->ntn_NeighCellConfigList_r17,
+                                                     sib->ext1 ? sib->ext1->ntn_NeighCellConfigListExt_v1720 : NULL};
+  nr_sib19_updates_t *updates = &cc->sib19_updates;
+  const int64_t now = updates->time_ms;
+  if (!cc->other_sib_bcch_length[1] || !now)
+    return "SIB19 not running";
+  if (state->epoch_ms < 0 || state->epoch_ms / 10 - now / 10 >= MAX_FRAME_NUMBER / 2)
+    return "invalid or ambiguous epoch";
+  if (!(state->position.X || state->position.Y || state->position.Z))
+    return "invalid position";
+  const vector_t p = state->position;
+  const vector_t v = state->velocity;
+  if (p.X < -33554432 || p.X > 33554431 || p.Y < -33554432 || p.Y > 33554431 || p.Z < -33554432 || p.Z > 33554431 || v.X < -131072
+      || v.X > 131071 || v.Y < -131072 || v.Y > 131071 || v.Z < -131072 || v.Z > 131071 || state->delay < 0
+      || state->delay > 66485757 || state->drift < -257303 || state->drift > 257303 || state->variant < 0 || state->variant > 28949)
+    return "state outside SIB19 range";
+  for (int l = 0; l < sizeofArray(lists); l++) {
+    for (int i = 0; lists[l] && i < lists[l]->list.count; i++) {
+      const NR_NTN_NeighCellConfig_r17_t *row = lists[l]->list.array[i];
+      const long *freq =
+          row->carrierFreq_r17 ? row->carrierFreq_r17 : scc->downlinkConfigCommon->frequencyInfoDL->absoluteFrequencySSB;
+      if (!row->physCellId_r17 || *row->physCellId_r17 != pci || !freq || *freq != arfcn)
+        continue;
+      NR_NTN_Config_r17_t *cfg = row->ntn_Config_r17;
+      if (!cfg || !cfg->ntn_UlSyncValidityDuration_r17 || cfg->ta_Info_r17 || cfg->ephemerisInfo_r17)
+        return "need a dedicated validity duration without static TA or ephemeris";
+
+      // TS 38.331, EpochTime: a neighbour SFN is the nearest occurrence. At half a
+      // cycle it is ambiguous. Only s5 expires sooner than that.
+      int64_t until = (state->epoch_ms / 10 + MAX_FRAME_NUMBER / 2) * 10;
+      if (*cfg->ntn_UlSyncValidityDuration_r17 == NR_NTN_Config_r17__ntn_UlSyncValidityDuration_r17_s5)
+        until = state->epoch_ms + 5000;
+      const int idx = l * NR_maxCellNTN_r17 + i;
+      if (until <= now || (updates->neighbour[idx].config && state->epoch_ms <= updates->neighbour[idx].state.epoch_ms))
+        return "expired or non-increasing epoch";
+
+      const nr_ntn_neighbour_t old = updates->neighbour[idx];
+      updates->neighbour[idx].config = cfg;
+      updates->neighbour[idx].state = *state;
+      updates->neighbour[idx].until_ms = until;
+      if (!prepare_neighbour_sib19(cell, scc->ext2 ? scc->ext2->ntn_Config_r17 : NULL, true)) {
+        updates->neighbour[idx] = old;
+        return "SIB19 does not fit";
+      }
+      return NULL;
+    }
+  }
+  return "unknown neighbour PCI or frequency";
+}
+
 bool nr_mac_configure_other_sib(nr_cell_sched_t *cell, int num_cu_sib, const f1ap_sib_msg_t cu_sib[num_cu_sib])
 {
   NR_COMMON_channels_t *cc = &cell->common_channels;
@@ -1283,6 +1414,7 @@ bool nr_mac_configure_other_sib(nr_cell_sched_t *cell, int num_cu_sib, const f1a
                       "SIB19 with NTN neighbours requires up to %d bytes, too large for this cell's SI allocation\n",
                       max_len);
         }
+        prepare_neighbour_sib19(cell, ntn, false);
         cc->other_sib_bcch_length[1] = len;
         break;
       }
@@ -1402,6 +1534,7 @@ static void nr_update_sib19_cell(nr_cell_sched_t *cell, const gnb_sat_position_u
 
   cc->other_sib_bcch_length[1] =
       encode_SIB19_NR(scc->ext2->ntn_Config_r17, cc->sib19, cc->other_sib_bcch_pdu[1], sizeof(cc->other_sib_bcch_pdu[1]));
+  prepare_neighbour_sib19(cell, scc->ext2->ntn_Config_r17, false);
   AssertFatal(cc->other_sib_bcch_length[1] > 0, "could not encode SIB19\n");
 }
 

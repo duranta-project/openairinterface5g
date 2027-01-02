@@ -397,7 +397,20 @@ static void process_ntn_neighbours(const NR_UE_RRC_INST_t *rrc,
     int offset = epoch ? epoch_frame_offset(epoch->sfn_r17, frame, true) : epoch_frame_offset(epoch_frame, frame, false);
     int epoch_ms = 10 * offset + (epoch ? epoch->subFrameNR_r17 : epoch_subframe);
     const int expiry_ms = epoch_ms + 1000 * seconds;
-    if (!seconds || expiry_ms <= subframe)
+    if (!seconds)
+      continue;
+
+    // Leave one SI period for another reception. Only shorten the SIB19 read timer, never serving T430.
+    // A neighbour with its own validity duration may receive new assistance after a gap.
+    if (si->SInfo_r17.sib19_validity && si->sib19_periodicity > 0
+        && (cfg->ta_Info_r17 || cfg->ephemerisInfo_r17 || cfg->ntn_UlSyncValidityDuration_r17)) {
+      const int valid_ms = expiry_ms > subframe ? expiry_ms : seconds * 1000;
+      const uint32_t refresh_ms = max(10, (valid_ms / 10 - si->sib19_periodicity - 1) * 10);
+      if (refresh_ms < next_read_ms)
+        next_read_ms = refresh_ms;
+    }
+
+    if (expiry_ms <= subframe)
       continue;
 
     // A neighbour SFN half a cycle away is ambiguous. Do not extrapolate its satellite from a guessed epoch.
@@ -412,13 +425,6 @@ static void process_ntn_neighbours(const NR_UE_RRC_INST_t *rrc,
           .epoch_ms = epoch_ms,
           .expiry_ms = min(expiry_ms, serving_expiry_ms),
       };
-    }
-
-    // Leave one SI period for another reception. Only shorten the SIB19 read timer, never serving T430.
-    if (si->SInfo_r17.sib19_validity && si->sib19_periodicity > 0 && (cfg->ta_Info_r17 || cfg->ephemerisInfo_r17)) {
-      const uint32_t refresh_ms = max(10, (expiry_ms / 10 - si->sib19_periodicity - 1) * 10);
-      if (refresh_ms < next_read_ms)
-        next_read_ms = refresh_ms;
     }
 
     LOG_D(NR_RRC,

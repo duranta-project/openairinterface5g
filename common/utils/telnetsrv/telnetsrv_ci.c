@@ -7,6 +7,8 @@
  * \note  This file contains telnet-related functions specific to 5G gNB.
  */
 
+#include <limits.h>
+#include <inttypes.h>
 #include <sys/types.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -475,7 +477,67 @@ static int get_ul_mu_mimo_cosched(char *buf, int debug, telnet_printfunc_t prnt)
   return 0;
 }
 
+// Query the cell clock before supplying an epoch. SFN alone repeats every 10.24 seconds.
+static int sib19_neighbour(char *buf, int debug, telnet_printfunc_t prnt)
+{
+  if (!RC.nrmac || !RC.nrmac[0])
+    ERROR_MSG_RET("no local MAC\n");
+  int64_t v[13];
+  int n = 0;
+  while (buf && *buf) {
+    buf += strspn(buf, " \r\n");
+    if (!*buf)
+      break;
+    char *end;
+    errno = 0;
+    int64_t value = strtoll(buf, &end, 10);
+    if (n == sizeofArray(v) || buf == end || errno || (*end && !strchr(" \r\n", *end))
+        || (n != 3 && (value < INT_MIN || value > INT_MAX)))
+      ERROR_MSG_RET("invalid SIB19 arguments\n");
+    v[n++] = value;
+    buf = end;
+  }
+  if (n != 1 && n != sizeofArray(v))
+    ERROR_MSG_RET("expected serving PCI alone or a complete neighbour update\n");
+
+  gNB_MAC_INST *mac = RC.nrmac[0];
+  NR_SCHED_LOCK(&mac->sched_lock);
+  nr_cell_sched_t *cell = NULL;
+  FOR_EACH_SEQ_ARR (nr_cell_sched_t *, c, &mac->cells) {
+    const NR_ServingCellConfigCommon_t *scc = c->common_channels.ServingCellConfigCommon;
+    if (scc && scc->physCellId && *scc->physCellId == v[0]) {
+      if (cell) {
+        cell = NULL;
+        break;
+      }
+      cell = c;
+    }
+  }
+
+  int64_t now = 0;
+  const char *reason = "unknown or ambiguous serving PCI";
+  if (cell) {
+    now = cell->common_channels.sib19_updates.time_ms;
+    reason = now ? NULL : "no running neighbour list";
+    if (n == sizeofArray(v)) {
+      const nr_ntn_state_t state = {.epoch_ms = v[3],
+                                    .position = {v[4], v[5], v[6]},
+                                    .velocity = {v[7], v[8], v[9]},
+                                    .delay = v[10],
+                                    .drift = v[11],
+                                    .variant = v[12]};
+      reason = nr_update_sib19_neighbour(cell, v[1], v[2], &state);
+    }
+  }
+  NR_SCHED_UNLOCK(&mac->sched_lock);
+  if (reason)
+    ERROR_MSG_RET("SIB19: %s\n", reason);
+  prnt("SIB19 time_ms=%" PRId64 "\n", now);
+  return 0;
+}
+
 static telnetshell_cmddef_t cicmds[] = {
+    {"sib19_neighbour", "servingPCI [PCI ARFCN epoch_ms X Y Z VX VY VZ TA drift variant]", sib19_neighbour},
     {"get_single_rnti", "", get_single_rnti},
     {"force_reestab", "[rnti(hex,opt)]", trigger_reestab},
     {"get_reestab_count", "[rnti(hex,opt)]", get_reestab_count},
