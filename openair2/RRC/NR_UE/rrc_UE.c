@@ -29,6 +29,7 @@
 #include "rrc_proto.h"
 #include "verify_RRC.h"
 #include "L2_interface_ue.h"
+#include "LAYER2/NR_MAC_COMMON/nr_mac_common.h"
 #include "LAYER2/NR_MAC_UE/mac_proto.h"
 
 #include "intertask_interface.h"
@@ -441,6 +442,83 @@ static void process_ntn_neighbours(const NR_UE_RRC_INST_t *rrc,
   }
 }
 
+static void set_idle_measurements(NR_UE_RRC_INST_t *rrc, bool enable)
+{
+  nr_idle_measurements_t *idle = &rrc->idle_meas;
+  nr_mac_rrc_message_t msg = {.payload_type = NR_MAC_RRC_CONFIG_MEAS};
+  for (int i = 0; i < idle->count; i++) {
+    nr_idle_neighbor_t *cell = &idle->cell[i];
+    if (enable)
+      msg.payload.neighbours[i] =
+          (nr_neighbor_cell_info_t){.Nid_cell = cell->pci, .ssb_freq = rrc->cell_info.arfcn_ssb, .active = 1};
+    else
+      *cell = (nr_idle_neighbor_t){.pci = cell->pci};
+  }
+  idle->measuring = enable;
+  RRCLOG_D("RRC_IDLE: measuring %d SIB19 neighbours\n", enable ? idle->count : 0);
+  nr_rrc_send_msg_to_mac(rrc, &msg);
+}
+
+static void reset_idle_measurements(NR_UE_RRC_INST_t *rrc)
+{
+  if (rrc->idle_meas.measuring)
+    set_idle_measurements(rrc, false);
+  rrc->idle_meas = (nr_idle_measurements_t){0};
+}
+
+static int idle_neighbor_index(const nr_idle_measurements_t *idle, int pci)
+{
+  for (int i = 0; i < idle->count; i++)
+    if (idle->cell[i].pci == pci)
+      return i;
+  return -1;
+}
+
+static void update_idle_neighbors(NR_UE_RRC_INST_t *rrc, const NR_SIB19_r17_t *sib19)
+{
+  // Only NTN-Config can be inherited. An expired ephemeris still leaves a known PCI for ordinary SSB search.
+  const NR_NTN_NeighCellConfigList_r17_t *lists[] = {sib19->ntn_NeighCellConfigList_r17,
+                                                     sib19->ext1 ? sib19->ext1->ntn_NeighCellConfigListExt_v1720 : NULL};
+  nr_idle_measurements_t *idle = &rrc->idle_meas;
+  nr_idle_measurements_t next = {0};
+  for (int l = 0; l < sizeofArray(lists); l++) {
+    const NR_NTN_NeighCellConfigList_r17_t *list = lists[l];
+    for (int i = 0; list && i < list->list.count && next.count < sizeofArray(next.cell); i++) {
+      const NR_NTN_NeighCellConfig_r17_t *cell = list->list.array[i];
+      if (!cell->carrierFreq_r17 || *cell->carrierFreq_r17 != rrc->cell_info.arfcn_ssb || !cell->physCellId_r17)
+        continue;
+      const int pci = *cell->physCellId_r17;
+      if (pci != rrc->cell_info.phyCellID && idle_neighbor_index(&next, pci) < 0)
+        next.cell[next.count++].pci = pci;
+    }
+  }
+
+  // PHY tracks cells by list position. Keep their slots and samples across SIB19 refreshes and reorderings.
+  bool changed = next.count != idle->count;
+  for (int i = 0; i < min(idle->count, next.count); i++) {
+    int j = idle_neighbor_index(&next, idle->cell[i].pci);
+    if (j < 0) {
+      changed = true;
+      continue;
+    }
+    next.cell[j] = next.cell[i];
+    next.cell[i] = idle->cell[i];
+  }
+  if (!next.count) {
+    reset_idle_measurements(rrc);
+    return;
+  }
+  // Without a UTC reference, start as soon as the serving cell announces t-Service (TS 38.133 clause 4.2C.2.2).
+  idle->has_t_service = sib19->t_Service_r17 != NULL;
+  const bool start = !idle->count || idle->measuring || idle->has_t_service;
+  if (!changed && start == idle->measuring)
+    return;
+  idle->count = next.count;
+  memcpy(idle->cell, next.cell, sizeof(idle->cell));
+  if (start)
+    set_idle_measurements(rrc, true);
+}
+
 static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info,
                          NR_SystemInformation_t *si,
                          NR_UE_RRC_INST_t *rrc,
@@ -461,6 +539,7 @@ static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info,
     LOG_A(NR_RRC, "Found SIB%d\n", typeandinfo->present + 1);
     switch(typeandinfo->present) {
       case NR_SystemInformation_IEs__sib_TypeAndInfo__Member_PR_sib2:
+        SI_info->s_intra_search_p = 2 * typeandinfo->choice.sib2->intraFreqCellReselectionInfo.s_IntraSearchP;
         SI_info->sib2_validity = true;
         nr_timer_start(&SI_info->sib2_timer);
         break;
@@ -545,6 +624,8 @@ static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info,
     if (sib19_msg->can_start_ra && sib19->ntn_Config_r17)
       finish_reestablishment_cell_selection(rrc);
     nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
+    if (rrc->nrRrcState == RRC_STATE_IDLE_NR && rrc->is_NTN_UE && broadcast_pci == rrc->cell_info.phyCellID)
+      update_idle_neighbors(rrc, sib19);
   }
 }
 
@@ -2003,10 +2084,21 @@ static void nr_rrc_ue_process_measConfig(rrcPerNB_t *rrc, NR_MeasConfig_t *const
   }
 }
 
-static void send_neighbor_cells(NR_UE_RRC_INST_t *rrc, int gNB_index)
+static void send_neighbor_cells(NR_UE_RRC_INST_t *rrc, int gNB_index, bool force)
 {
   nr_mac_rrc_message_t msg = {.payload_type = NR_MAC_RRC_CONFIG_MEAS};
   get_neighbor_cells(&rrc->perNB[gNB_index], msg.payload.neighbours, sizeofArray(msg.payload.neighbours), rrc->cell_info.phyCellID);
+  l3_measurements_t *l3 = &rrc->perNB[gNB_index].l3_measurements;
+  bool changed = false;
+  for (int i = 0; i < sizeofArray(l3->requested); i++) {
+    const nr_neighbor_cell_info_t *old = &l3->requested[i];
+    const nr_neighbor_cell_info_t *cell = &msg.payload.neighbours[i];
+    if (cell->active != old->active || cell->Nid_cell != old->Nid_cell || cell->ssb_freq != old->ssb_freq)
+      changed = true;
+  }
+  if (!force && !changed)
+    return;
+  memcpy(l3->requested, msg.payload.neighbours, sizeof(l3->requested));
   nr_rrc_send_msg_to_mac(rrc, &msg);
 }
 
@@ -2078,7 +2170,7 @@ static void nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_
       }
       // The target may retain the measurement objects without sending a new measConfig.
       if (ie->measConfig || rrc->sync_id != previous_sync_id)
-        send_neighbor_cells(rrc, gNB_index);
+        send_neighbor_cells(rrc, gNB_index, rrc->sync_id != previous_sync_id);
       if (ie->lateNonCriticalExtension) {
         RRCLOG_E("RRCReconfiguration includes lateNonCriticalExtension. Not handled.\n");
       }
@@ -2383,6 +2475,8 @@ static void nr_rrc_ue_decode_NR_BCCH_BCH_Message(NR_UE_RRC_INST_t *rrc,
   NR_BCCH_BCH_Message_t *bcch_message = NULL;
   const bool cell_changed = info->phyCellID != phycellid || info->arfcn_ssb != ssb_arfcn;
   if (cell_changed) {
+    if (rrc->nrRrcState == RRC_STATE_IDLE_NR)
+      reset_idle_measurements(rrc);
     RRCLOG_I("BCCH update: phyCellID %d->%u, arfcn_ssb %ld->%ld\n", info->phyCellID, phycellid, info->arfcn_ssb, ssb_arfcn);
   }
   info->phyCellID = phycellid;
@@ -2737,6 +2831,7 @@ static void nr_rrc_process_rrcsetup(NR_UE_RRC_INST_t *rrc, const NR_RRCSetup_t *
 
   // if the RRCSetup is received in response to an RRCResumeRequest, RRCResumeRequest1 or RRCSetupRequest
   // enter RRC_CONNECTED
+  reset_idle_measurements(rrc);
   rrc->nrRrcState = RRC_STATE_CONNECTED_NR;
 
   // Indicate to NAS that the RRC connection has been established (5.3.1.3 of 3GPP TS 24.501)
@@ -3103,7 +3198,7 @@ static void nr_rrc_ue_process_rrcReestablishment(NR_UE_RRC_INST_t *rrc,
   rrc->ra_trigger = RA_NOT_RUNNING;
   // to flag 1st reconfiguration after reestablishment
   rrc->reconfig_after_reestab = true;
-  send_neighbor_cells(rrc, gNB_index);
+  send_neighbor_cells(rrc, gNB_index, true);
 
   // submit the RRCReestablishmentComplete message to lower layers for transmission
   nr_rrc_ue_generate_rrcReestablishmentComplete(rrc, rrcReestablishment);
@@ -3630,11 +3725,104 @@ static void nr_rrc_handle_ra_indication(NR_UE_RRC_INST_t *rrc, bool ra_succeeded
   }
 }
 
+static void record_idle_rsrp(NR_UE_RRC_INST_t *rrc, const NRRrcMacMeasDataInd *ind)
+{
+  nr_idle_measurements_t *idle = &rrc->idle_meas;
+  if (!idle->count || ind->is_csi_meas)
+    return;
+
+  nr_idle_rsrp_t *samples = &idle->serving;
+  if (ind->is_neighboring_cell) {
+    int i = idle_neighbor_index(idle, ind->Nid_cell);
+    if (!idle->measuring || i < 0)
+      return;
+    samples = &idle->cell[i].samples;
+  } else if (ind->Nid_cell != rrc->cell_info.phyCellID) {
+    return;
+  }
+  if (ind->rsrp_dBm == INT_MAX) {
+    *samples = (nr_idle_rsrp_t){0};
+    return;
+  }
+  if (!samples->count)
+    samples->first_frame = idle->frame;
+  samples->last_frame = idle->frame;
+  samples->sum += ind->rsrp_dBm;
+  samples->count++;
+}
+
+// TS 38.133 clauses 4.2C.2.2 and 4.2C.2.3 require two samples at least half a measurement period apart.
+static bool idle_rsrp_valid(const nr_idle_rsrp_t *samples, int period)
+{
+  return samples->last_frame - samples->first_frame >= period / 2;
+}
+
+static bool need_idle_measurements(const NR_UE_RRC_INST_t *rrc, const NR_UE_RRC_SI_INFO *si, int drx)
+{
+  if (rrc->idle_meas.has_t_service)
+    return true;
+
+  // TS 38.304 clause 5.2.4.2 permits skipping only if both thresholds are exceeded. Without q-QualMin,
+  // Qqualmin is minus infinity. Otherwise we cannot establish Squal because the UE does not report SS-RSRQ.
+  const NR_SIB1_t *sib1 = si->sib1;
+  const nr_idle_rsrp_t *serving = &rrc->idle_meas.serving;
+  if (!si->sib2_validity || !sib1->cellSelectionInfo || sib1->cellSelectionInfo->q_QualMin || !idle_rsrp_valid(serving, drx))
+    return true;
+
+  // Srxlev uses the serving cell minimum from SIB1 and the same power class 3 assumption as the UE power control.
+  const NR_UplinkConfigCommonSIB_t *ul = sib1->servingCellConfigCommon->uplinkConfigCommon;
+  int p_compensation = 0;
+  if (ul && ul->frequencyInfoUL.p_Max && get_freq_range_from_arfcn(rrc->cell_info.arfcn_ssb) == FR1)
+    p_compensation = max(*ul->frequencyInfoUL.p_Max - 23, 0);
+  const int threshold = 2 * sib1->cellSelectionInfo->q_RxLevMin + p_compensation + si->s_intra_search_p;
+  return serving->sum <= threshold * serving->count;
+}
+
+static void evaluate_idle_measurements(NR_UE_RRC_INST_t *rrc, const NR_UE_RRC_SI_INFO *si)
+{
+  nr_idle_measurements_t *idle = &rrc->idle_meas;
+  if (!idle->count)
+    return;
+  if (!rrc->is_NTN_UE || !si->sib1_validity || !si->sib1) {
+    reset_idle_measurements(rrc);
+    return;
+  }
+
+  const int drx = nr_pcch_default_paging_cycle_rf(&si->sib1->servingCellConfigCommon->downlinkConfigCommon.pcch_Config);
+  if (++idle->frame % drx == 0) {
+    bool measure = need_idle_measurements(rrc, si, drx);
+    idle->serving = (nr_idle_rsrp_t){0};
+    if (measure != idle->measuring)
+      set_idle_measurements(rrc, measure);
+  }
+
+  // Tmeasure for one intra-frequency SSB timing configuration (TS 38.133 Table 4.2C.2.3-1), in radio frames.
+  const int period = max(128, drx);
+  if (idle->frame < period)
+    return;
+  idle->frame = 0;
+  for (int i = 0; i < idle->count; i++) {
+    nr_idle_neighbor_t *cell = &idle->cell[i];
+    bool valid = idle_rsrp_valid(&cell->samples, period);
+    if (valid) {
+      cell->rsrp_dBm = lround((double)cell->samples.sum / cell->samples.count);
+      if (!cell->detected)
+        RRCLOG_I("RRC_IDLE: neighbour PCI %d SS-RSRP %d dBm\n", cell->pci, cell->rsrp_dBm);
+    } else if (cell->detected) {
+      RRCLOG_I("RRC_IDLE: no valid SS-RSRP for neighbour PCI %d\n", cell->pci);
+    }
+    cell->detected = valid;
+    cell->samples = (nr_idle_rsrp_t){0};
+  }
+}
+
 static void nr_rrc_handle_meas_indication(NR_UE_RRC_INST_t *rrc, NRRrcMacMeasDataInd *meas_ind)
 {
-  // A worker can finish after RRCRelease, even after MAC has received the empty list.
-  if (IS_SA_MODE(get_softmodem_params()) && rrc->nrRrcState != RRC_STATE_CONNECTED_NR)
+  if (IS_SA_MODE(get_softmodem_params()) && rrc->nrRrcState != RRC_STATE_CONNECTED_NR) {
+    if (rrc->nrRrcState == RRC_STATE_IDLE_NR)
+      record_idle_rsrp(rrc, meas_ind);
     return;
+  }
 
   rrcPerNB_t *rrcNB = rrc->perNB + meas_ind->gnb_index;
   l3_measurements_t *l3_measurements = &rrcNB->l3_measurements;
@@ -3645,12 +3833,26 @@ static void nr_rrc_handle_meas_indication(NR_UE_RRC_INST_t *rrc, NRRrcMacMeasDat
     if (nr_timer_is_active(&rrc->timers_and_constants.T304) || meas_ind->Nid_cell == rrc->cell_info.phyCellID)
       return;
     uint16_t target_nid_cell = meas_ind->Nid_cell;
+    // An idle job can finish after RRCSetup. Only a current request (including blind search) admits a result.
+    bool requested = false;
+    for (int i = 0; i < sizeofArray(l3_measurements->requested); i++) {
+      const nr_neighbor_cell_info_t *cell = &l3_measurements->requested[i];
+      if (cell->active && (cell->Nid_cell == -1 || cell->Nid_cell == target_nid_cell)
+          && (!cell->ssb_freq || cell->ssb_freq == rrc->cell_info.arfcn_ssb)) {
+        requested = true;
+        break;
+      }
+    }
+    if (!requested && meas_ind->rsrp_dBm != INT_MAX)
+      return;
     for (int i = 0; i < NUMBER_OF_NEIGHBORING_CELLS_MAX; i++) {
       if (l3_measurements->neighboring_cell[i].Nid_cell == target_nid_cell) {
         meas_cell = &l3_measurements->neighboring_cell[i];
         break;
       }
     }
+    if (!meas_cell && meas_ind->rsrp_dBm == INT_MAX)
+      return;
     if (!meas_cell) {
       for (int i = 0; i < NUMBER_OF_NEIGHBORING_CELLS_MAX; i++) {
         if (!l3_measurements->neighboring_cell[i].ss_rsrp_dBm.init && !l3_measurements->neighboring_cell[i].csi_rsrp_dBm.init) {
@@ -3729,6 +3931,8 @@ void *rrc_nrue(void *notUsed)
     nr_rrc_handle_timers(rrc);
     NR_UE_RRC_SI_INFO *SInfo = &rrc->perNB[NRRRC_FRAME_PROCESS(msg_p).gnb_id].SInfo;
     nr_rrc_SI_timers(SInfo);
+    if (rrc->nrRrcState == RRC_STATE_IDLE_NR)
+      evaluate_idle_measurements(rrc, SInfo);
     // Search ticks advance T304, but only the target SFN can date the epoch of this command (TS 38.331 5.3.5.5.2).
     if (rrc->target_ntncfg && NRRRC_FRAME_PROCESS(msg_p).sync_id == rrc->sync_id) {
       nr_rrc_process_ntnconfig(rrc, SInfo, rrc->target_ntncfg, rrc->current_frame, true);
@@ -4170,6 +4374,7 @@ void nr_rrc_going_to_IDLE(NR_UE_RRC_INST_t *rrc,
 
   // TS 38.331 clause 5.3.11: discard the dedicated measurement configuration.
   nr_rrc_release_meas_config(rrc);
+  rrc->idle_meas = (nr_idle_measurements_t){0};
 
   // discard the UE Inactive AS context
   // TODO there is no inactive AS context
@@ -4214,7 +4419,7 @@ void nr_rrc_going_to_IDLE(NR_UE_RRC_INST_t *rrc,
                                        && (!rrcReleaseIEs || !rrcReleaseIEs->redirectedCarrierInfo);
   // Neither staying camped for paging nor detaching starts the cell search that clears the PHY list.
   if (preserve_camped_context || rrc->nrRrcState == RRC_STATE_DETACH_NR)
-    send_neighbor_cells(rrc, 0);
+    send_neighbor_cells(rrc, 0, true);
   for (int i = 0; i < NB_CNX_UE; i++) {
     rrcPerNB_t *nb = &rrc->perNB[i];
     NR_UE_RRC_SI_INFO *SI_info = &nb->SInfo;

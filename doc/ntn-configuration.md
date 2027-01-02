@@ -348,8 +348,18 @@ The serving cell still determines the uplink timing and frequency.
 This assumes the same SSB occasion, index and period at the two reference
 points and a fixed UE position. The time-domain receiver searches within
 10 microseconds of the prediction. An absent, expired or ambiguous match
-leaves the ordinary measurement procedure in use. SIB19 alone does not
-request measurements or identify an unknown PCI.
+leaves the ordinary measurement procedure in use.
+
+In RRC_IDLE on an NTN cell, the nrUE measures neighbours in either SIB19
+list with an explicit PCI and the same SSB ARFCN as the serving cell.
+Each paging cycle it checks the serving SS-RSRP against the minimum in
+SIB1 and `s-IntraSearchP` in SIB2 (TS 38.304 clause 5.2.4.2). It can skip
+the search only above the threshold. It keeps measuring if samples or
+thresholds are missing, or if SIB1 includes `q-QualMin`, because the nrUE
+does not yet supply SS-RSRQ. When SIB19 includes `t-Service`, the nrUE
+starts measuring immediately because it has no UTC reference for the
+radio samples. Idle results stay local to the UE. They do not trigger
+measurement reports or cell reselection.
 
 At startup the gNB checks that SIB19 fits an otherwise empty SI slot, including
 the largest serving satellite update. If an SSB or SIB1 leaves too little
