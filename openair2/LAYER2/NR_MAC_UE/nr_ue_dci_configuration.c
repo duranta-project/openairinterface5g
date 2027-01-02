@@ -343,7 +343,18 @@ static bool search_space_monitoring_ocasion_other_si(NR_UE_MAC_INST_t *mac,
       int N = mac->ssb_list.nb_tx_ssb;
       int K = mac->ssb_list.nb_ssb_per_index[mac->mib_ssb];
       // numbering current frame and slot in terms of monitoring occasions in window
-      int rel_slot = abs_slot - mac->si_SchedInfo.si_window_start;
+      const int cycle = MAX_FRAME_NUMBER * slots_per_frame;
+      const int rel_slot = (abs_slot - mac->si_SchedInfo.si_window_start + cycle) % cycle;
+      const frame_structure_t *fs = &mac->frame_structure;
+      // The gNB configures monitoring in every slot. Across a TDD gap only downlink
+      // occasions advance the SSB index, even when an earlier grant did not fit.
+      if (period == 1 && N > 1 && fs->frame_type == TDD) {
+        const int slots = fs->numb_slots_period;
+        int occasion = (rel_slot / slots) * fs->period_cfg.num_dl_slots;
+        for (int j = 1; j <= rel_slot % slots; j++)
+          occasion += is_dl_slot((slot + slots_per_frame - j) % slots_per_frame, fs);
+        return occasion % N == K;
+      }
       int current_monitor_occasion = (rel_slot % period) + (duration * rel_slot / period);
       return current_monitor_occasion % N == K;
     }

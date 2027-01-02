@@ -562,7 +562,7 @@ bool nr_other_sib_fits(nr_cell_sched_t *cell, int bytes)
   return update_rb_mcs_tbs(&pdsch, bytes, vrb_map);
 }
 
-static void other_sib_sched_control(nr_cell_sched_t *cell,
+static bool other_sib_sched_control(nr_cell_sched_t *cell,
                                     frame_t frame,
                                     slot_t slot,
                                     int ssb_index,
@@ -578,11 +578,11 @@ static void other_sib_sched_control(nr_cell_sched_t *cell,
   int n_slots_frame = cell->frame_structure.numb_slots_frame;
   int beam_index = get_beam_from_ssbidx(cell, ssb_index);
   NR_Type0_PDCCH_CSS_config_t *type0_PDCCH_CSS_config = &cell->type0_PDCCH_CSS_config[ssb_index];
-  if (type0_PDCCH_CSS_config->num_rbs == 0) {
-    return;
-  }
+  if (type0_PDCCH_CSS_config->num_rbs == 0)
+    return false;
   NR_beam_alloc_t beam = beam_allocation_procedure(&cell->beam_info, frame, slot, beam_index, n_slots_frame);
-  AssertFatal(beam.idx >= 0, "Cannot allocate otherSIB corresponding for SSB index %d in any available beam\n", ssb_index);
+  if (beam.idx < 0)
+    return false;
   LOG_D(NR_MAC, "(%d.%d) otherSIB payload %d transmission for SSB index %d\n", frame, slot, payload_idx, ssb_index);
 
   NR_COMMON_channels_t *cc = &cell->common_channels;
@@ -609,18 +609,33 @@ static void other_sib_sched_control(nr_cell_sched_t *cell,
                                        coreset,
                                        0);
 
-  AssertFatal(cce_index >= 0, "Could not find CCE for otherSIB DCI\n");
-
-  // Mark the corresponding RBs as used
-  fill_pdcch_vrb_map(cell, cell->sched_pdcch_otherSI, cce_index, aggregation_level, beam.idx);
+  if (cce_index < 0) {
+    reset_beam_status(&cell->beam_info, frame, slot, beam_index, n_slots_frame, beam.new_beam);
+    return false;
+  }
 
   NR_sched_pdsch_t sched_pdsch_otherSI = get_other_sib_pdsch(cell, beam.idx);
   const NR_tda_info_t tda_info = sched_pdsch_otherSI.tda_info;
+  if (is_mixed_slot(slot, &cell->frame_structure)) {
+    const int s = get_slot_idx_in_period(slot, &cell->frame_structure);
+    if (tda_info.startSymbolIndex + tda_info.nrOfSymbols > cell->frame_structure.period_cfg.tdd_slot_bitmap[s].num_dl_symbols) {
+      reset_beam_status(&cell->beam_info, frame, slot, beam_index, n_slots_frame, beam.new_beam);
+      return false;
+    }
+  }
   uint16_t *vrb_map = cc->vrb_map[beam.idx];
   uint8_t *sib_bcch_pdu = cc->other_sib_bcch_pdu[payload_idx];
   int num_total_bytes = cc->other_sib_bcch_length[payload_idx];
-  bool success = update_rb_mcs_tbs(&sched_pdsch_otherSI, num_total_bytes, vrb_map);
-  AssertFatal(success, "Couldn't allocate TBS for other SIB\n");
+
+  // An SSB can leave too few contiguous RBs for SIB19. Do not reserve a PDCCH without its PDSCH.
+  uint16_t saved[MAX_BWP_SIZE];
+  memcpy(saved, vrb_map, sizeof(saved));
+  fill_pdcch_vrb_map(cell, cell->sched_pdcch_otherSI, cce_index, aggregation_level, beam.idx);
+  if (!update_rb_mcs_tbs(&sched_pdsch_otherSI, num_total_bytes, vrb_map)) {
+    memcpy(vrb_map, saved, sizeof(saved));
+    reset_beam_status(&cell->beam_info, frame, slot, beam_index, n_slots_frame, beam.new_beam);
+    return false;
+  }
 
   for (int rb = 0; rb < sched_pdsch_otherSI.rbSize; rb++) {
     vrb_map[sched_pdsch_otherSI.bwp_info.bwpStart + sched_pdsch_otherSI.rbStart + rb] |=
@@ -667,24 +682,7 @@ static void other_sib_sched_control(nr_cell_sched_t *cell,
     T_INT(slot),
     T_INT(0), // harq_pid
     T_BUFFER(sib_bcch_pdu, num_total_bytes));
-}
-
-// This function verifies if we need to schedule otherSIB in frame and slot
-static bool test_other_sib_sched_occasion(int window_pos,
-                                          int window_len,
-                                          int period,
-                                          int n_slots_frame,
-                                          int frame,
-                                          int slot,
-                                          int rel_frame,
-                                          int rel_slot)
-{
-  int x = (window_pos - 1) * window_len;
-  int T = 8 << period;
-  int test_frame = (frame - rel_frame) % MAX_FRAME_NUMBER;
-  int si_slot = (x % n_slots_frame) + rel_slot;
-  bool res = ((test_frame % T) != (x / n_slots_frame)) || (si_slot != slot);
-  return res;
+  return true;
 }
 
 void schedule_nr_other_sib(nr_cell_sched_t *cell,
@@ -719,65 +717,42 @@ void schedule_nr_other_sib(nr_cell_sched_t *cell,
     }
   }
 
-  int n_slots_frame = cell->frame_structure.numb_slots_frame;
-  int window_length_sl = 5 << schedInfo->si_WindowLength;
-  int window_length_f = (window_length_sl / n_slots_frame) + ((window_length_sl % n_slots_frame) > 0);
-  int num_ssb = cc->num_active_ssb;
-  // number of PDCCH monitoring occasions in SI-window
-  int period, offset;
-  get_monitoring_period_offset(ss, &period, &offset);
-  // The UE assumes that, in the SI window, PDCCH for an SI message is transmitted
-  // in at least one PDCCH monitoring occasion corresponding to each transmitted SSB
-  // frame and slot relative to start of window
-  // The [x×N+K]th PDCCH monitoring occasion(s) for SI message in SI-window corresponds to the Kth transmitted SSB
-  // in our implmentation we transmit only once per SSB per window so N = 1
-  // Section 5.2.2.3.2 of 38.331
-  int temp_slot = offset % n_slots_frame;
-  int temp_frame = offset / n_slots_frame;
-  int rel_slot[num_ssb];
-  int rel_frame[num_ssb];
-  int ssb = 0;
-  while (ssb < num_ssb) {
-    AssertFatal(temp_frame < window_length_f, "Couldn't fit %d SSB in window length of %d slots\n", num_ssb, window_length_sl);
-    if (is_dl_slot(temp_slot, &cell->frame_structure)) {
-      rel_slot[ssb] = temp_slot;
-      rel_frame[ssb] = temp_frame;
-      ssb++;
-    }
-    temp_frame += (temp_slot + period) / n_slots_frame;
-    temp_slot = (temp_slot + period) % n_slots_frame;
+  const int slots = cell->frame_structure.numb_slots_frame;
+  const int window = 5 << schedInfo->si_WindowLength;
+  // OAI groups SIB2-14 in one message and SIB19 in a separate, non-overlapping window.
+  int payload = 0;
+  if (!schedInfo->schedulingInfoList.list.count)
+    return;
+  int relative = (frame % (8 << schedInfo->schedulingInfoList.list.array[0]->si_Periodicity)) * slots + slot;
+  if (relative >= window) {
+    const NR_SchedulingInfo2_r17_t *si = schedInfo17 ? find_sib19_sched_info(schedInfo17) : NULL;
+    if (!si)
+      return;
+    relative = (frame % (8 << si->si_Periodicity_r17)) * slots + slot - (si->si_WindowPosition_r17 - 1) * window;
+    if (relative < 0 || relative >= window)
+      return;
+    payload = 1;
   }
 
-  for (int ssb = 0; ssb < num_ssb; ssb++) {
-    for (int i = 0; i < schedInfo->schedulingInfoList.list.count; i++) {
-      NR_SchedulingInfo_t *schedulingInfo = schedInfo->schedulingInfoList.list.array[i];
-      if (test_other_sib_sched_occasion(i + 1,
-                                        window_length_sl,
-                                        schedulingInfo->si_Periodicity,
-                                        n_slots_frame,
-                                        frame,
-                                        slot,
-                                        rel_frame[ssb],
-                                        rel_slot[ssb]))
-        continue;
-
-      other_sib_sched_control(cell, frame, slot, cc->ssb_index[ssb], ss, DL_req, TX_req, 0);
-    }
-    if (!schedInfo17)
-      continue;
-    for (int i = 0; i < schedInfo17->schedulingInfoList2_r17.list.count; i++) {
-      NR_SchedulingInfo2_r17_t *schedulingInfo2_r17 = schedInfo17->schedulingInfoList2_r17.list.array[i];
-      if (test_other_sib_sched_occasion(schedulingInfo2_r17->si_WindowPosition_r17,
-                                        window_length_sl,
-                                        schedulingInfo2_r17->si_Periodicity_r17,
-                                        n_slots_frame,
-                                        frame,
-                                        slot,
-                                        rel_frame[ssb],
-                                        rel_slot[ssb]))
-        continue;
-
-      other_sib_sched_control(cell, frame, slot, cc->ssb_index[ssb], ss, DL_req, TX_req, 1);
-    }
+  const int num_ssb = cc->num_active_ssb;
+  if (!num_ssb)
+    return;
+  if (relative == 0) {
+    // At most one warning per 64 missed windows, even on a persistently overloaded cell.
+    if (cc->si_pending_ssb && cc->missed_si_windows++ % 64 == 0)
+      LOG_W(NR_MAC, "SI window ended without a grant for %d SSB(s)\n", __builtin_popcountll(cc->si_pending_ssb));
+    cc->si_pending_ssb = UINT64_MAX >> (MAX_NUM_OF_SSB - num_ssb);
+    cc->si_occasion = 0;
   }
+  if (!cc->si_pending_ssb || !is_dl_slot(slot, &cell->frame_structure))
+    return;
+  if (!is_ss_monitor_occasion(frame, slot, slots, ss))
+    return;
+
+  // TS 38.331, 5.2.2.3.2: every Nth monitoring occasion belongs to the same SSB.
+  // Count successful and missed occasions alike, but send only once per SSB and window.
+  const int ssb = cc->si_occasion++ % num_ssb;
+  const uint64_t bit = UINT64_C(1) << ssb;
+  if ((cc->si_pending_ssb & bit) && other_sib_sched_control(cell, frame, slot, cc->ssb_index[ssb], ss, DL_req, TX_req, payload))
+    cc->si_pending_ssb &= ~bit;
 }

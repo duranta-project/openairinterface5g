@@ -139,6 +139,12 @@ void gNB_dlsch_ulsch_scheduler(gNB_MAC_INST *gNB, nr_cell_sched_t *cell, frame_t
   int slots_frame = cell->frame_structure.numb_slots_frame;
   clear_beam_information(&cell->beam_info, frame, slot, slots_frame);
 
+  // Do not carry reservations or the SSB index over a missed SI window start.
+  const int current = frame * slots_frame + slot;
+  if (current != cc->si_next_slot)
+    cc->si_pending_ssb = 0;
+  cc->si_next_slot = (current + 1) % (MAX_FRAME_NUMBER * slots_frame);
+
   gNB->frame = frame;
 
   int num_beams = 1;

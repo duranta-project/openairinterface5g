@@ -380,6 +380,11 @@ typedef struct {
   /// used for otherSIB data
   uint8_t other_sib_bcch_pdu[2][NR_MAX_SIB_LENGTH / 8];
   int other_sib_bcch_length[2];
+  /// Monitoring occasions and SSBs still waiting for a grant in the current SI window.
+  int si_occasion;
+  int si_next_slot;
+  unsigned int missed_si_windows;
+  uint64_t si_pending_ssb;
   /// VRB map for common channels
   uint16_t vrb_map[MAX_NUM_BEAM_PERIODS][275];
   /// VRB map for common channels and PUSCH, dynamically allocated because
