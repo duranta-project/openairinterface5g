@@ -45,11 +45,11 @@
 #include "RRC/NR_UE/nr_mac_rrc_types.h"
 
 #define NB_CNX_UE 2//MAX_MANAGED_RG_PER_MOBILE
-#define NR_MAX_MEAS_OBJ 64
-#define NR_MAX_MEAS_CONFIG 64
-#define NR_MAX_MEAS_ID 64
+// These tables are indexed by the one-based ASN.1 identifiers.
+#define NR_MAX_MEAS_OBJ (max_val_NR_MeasObjectId + 1)
+#define NR_MAX_MEAS_CONFIG (max_val_NR_ReportConfigId + 1)
+#define NR_MAX_MEAS_ID (max_val_NR_MeasId + 1)
 #define MAX_QUANTITY_CONFIG 2
-#define NUMBER_OF_NEIGHBORING_CELLS_MAX 8
 
 typedef enum {
   nr_SecondaryCellGroupConfig_r15=0,

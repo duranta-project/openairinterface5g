@@ -485,7 +485,8 @@ enum payload_type {
   NR_MAC_RRC_START_RA,
   NR_MAC_RRC_SCHED_SIB,
   NR_MAC_RRC_RESUME_RB,
-  NR_MAC_RRC_TA_REPORT
+  NR_MAC_RRC_TA_REPORT,
+  NR_MAC_RRC_CONFIG_MEAS
 };
 
 typedef struct {
@@ -502,6 +503,7 @@ typedef struct {
     nr_mac_rrc_config_sib1_t config_sib1;
     nr_mac_rrc_sched_sib_t sched_sib;
     nr_mac_rrc_config_other_sib_t config_other_sib;
+    nr_neighbor_cell_info_t neighbours[NUMBER_OF_NEIGHBORING_CELLS_MAX];
     nr_mac_rrc_start_ra_t start_ra;
     nr_mac_rrc_resume_rb_t resume_rb;
     nr_mac_rrc_ta_report_t ta_report;

@@ -1528,9 +1528,9 @@ static void handle_measobj_remove(rrcPerNB_t *rrc, struct NR_MeasObjectToRemoveL
     // for each measObjectId included in the received measObjectToRemoveList
     // that is part of measObjectList in the configuration
     NR_MeasObjectId_t id = *remove_list->list.array[i];
-    if (rrc->MeasObj[id - 1]) {
+    if (rrc->MeasObj[id]) {
       // remove the entry with the matching measObjectId from the measObjectList
-      asn1cFreeStruc(asn_DEF_NR_MeasObjectToAddMod, rrc->MeasObj[id - 1]);
+      asn1cFreeStruc(asn_DEF_NR_MeasObjectToAddMod, rrc->MeasObj[id]);
       // remove all measId associated with this measObjectId from the measIdList
       for (int j = 0; j < NR_MAX_MEAS_ID; j++) {
         if (rrc->MeasId[j] && rrc->MeasId[j]->measObjectId == id) {
@@ -1860,13 +1860,38 @@ static void extract_neighbor_cells_from_measObject(NR_MeasObjectNR_t *obj_nr,
   }
 }
 
-static void handle_measid_addmod(rrcPerNB_t *rrc,
-                                 struct NR_MeasIdToAddModList *addmod_list,
-                                 NR_UE_Timers_Constants_t *timers,
-                                 nr_neighbor_cell_info_t *neighbor_cells,
-                                 int *num_neighbors,
-                                 int max_neighbors,
-                                 uint32_t serving_cell_pci)
+/// @brief Neighbor cells of all measurements that the UE has, not only of the ones in the last message (TS 38.331 clause 5.5.2.1).
+///        Event A3 and the periodical reports need them
+static void get_neighbor_cells(const rrcPerNB_t *rrc,
+                               nr_neighbor_cell_info_t *neighbor_cells,
+                               int max_neighbors,
+                               uint32_t serving_cell_pci)
+{
+  int num_neighbors = 0;
+  for (int id = 0; id < NR_MAX_MEAS_ID; id++) {
+    const NR_MeasIdToAddMod_t *meas_id = rrc->MeasId[id];
+    if (!meas_id || !rrc->ReportConfig[meas_id->reportConfigId] || !rrc->MeasObj[meas_id->measObjectId])
+      continue;
+    const NR_ReportConfigToAddMod_t *report = rrc->ReportConfig[meas_id->reportConfigId];
+    const NR_MeasObjectToAddMod_t *obj = rrc->MeasObj[meas_id->measObjectId];
+    if (report->reportConfig.present != NR_ReportConfigToAddMod__reportConfig_PR_reportConfigNR
+        || obj->measObject.present != NR_MeasObjectToAddMod__measObject_PR_measObjectNR)
+      continue;
+    const NR_ReportConfigNR_t *report_nr = report->reportConfig.choice.reportConfigNR;
+    const bool periodical = report_nr->reportType.present == NR_ReportConfigNR__reportType_PR_periodical;
+    const bool event_a3 =
+        report_nr->reportType.present == NR_ReportConfigNR__reportType_PR_eventTriggered
+        && report_nr->reportType.choice.eventTriggered->eventId.present == NR_EventTriggerConfig__eventId_PR_eventA3;
+    if (periodical || event_a3)
+      extract_neighbor_cells_from_measObject(obj->measObject.choice.measObjectNR,
+                                             neighbor_cells,
+                                             &num_neighbors,
+                                             max_neighbors,
+                                             serving_cell_pci);
+  }
+}
+
+static void handle_measid_addmod(rrcPerNB_t *rrc, struct NR_MeasIdToAddModList *addmod_list, NR_UE_Timers_Constants_t *timers)
 {
   for (int i = 0; i < addmod_list->list.count; i++) {
     NR_MeasId_t id = addmod_list->list.array[i]->measId;
@@ -1900,24 +1925,11 @@ static void handle_measid_addmod(rrcPerNB_t *rrc,
           nr_timer_start(&timers->T321);
         }
       }
-      // Check for A3 event and extract neighbor cell info for MAC
-      else if (reportNR->reportType.present == NR_ReportConfigNR__reportType_PR_eventTriggered) {
-        NR_EventTriggerConfig_t *eventTriggerConfig = reportNR->reportType.choice.eventTriggered;
-        if (eventTriggerConfig->eventId.present == NR_EventTriggerConfig__eventId_PR_eventA3) {
-          if (rrc->MeasObj[measObjectId]
-              && rrc->MeasObj[measObjectId]->measObject.present == NR_MeasObjectToAddMod__measObject_PR_measObjectNR) {
-            NR_MeasObjectNR_t *obj_nr = rrc->MeasObj[measObjectId]->measObject.choice.measObjectNR;
-            extract_neighbor_cells_from_measObject(obj_nr, neighbor_cells, num_neighbors, max_neighbors, serving_cell_pci);
-          }
-        }
-      }
-      // Check for periodical report and extract neighbor cell info for MAC
+      // Check for periodical report
       else if (reportNR->reportType.present == NR_ReportConfigNR__reportType_PR_periodical) {
         NR_PeriodicalReportConfig_t *periodical_config = reportNR->reportType.choice.periodical;
         if (rrc->MeasObj[measObjectId]
             && rrc->MeasObj[measObjectId]->measObject.present == NR_MeasObjectToAddMod__measObject_PR_measObjectNR) {
-          NR_MeasObjectNR_t *obj_nr = rrc->MeasObj[measObjectId]->measObject.choice.measObjectNR;
-          extract_neighbor_cells_from_measObject(obj_nr, neighbor_cells, num_neighbors, max_neighbors, serving_cell_pci);
           // Initialize periodical report (first report sent when measurements available)
           start_periodical_report(rrc, periodical_config, id);
         }
@@ -1926,13 +1938,7 @@ static void handle_measid_addmod(rrcPerNB_t *rrc,
   }
 }
 
-static void nr_rrc_ue_process_measConfig(rrcPerNB_t *rrc,
-                                         NR_MeasConfig_t *const measConfig,
-                                         NR_UE_Timers_Constants_t *timers,
-                                         nr_neighbor_cell_info_t *neighbor_cells,
-                                         int *num_neighbors,
-                                         int max_neighbors,
-                                         uint32_t serving_cell_pci)
+static void nr_rrc_ue_process_measConfig(rrcPerNB_t *rrc, NR_MeasConfig_t *const measConfig, NR_UE_Timers_Constants_t *timers)
 {
   if (measConfig->measObjectToRemoveList)
     handle_measobj_remove(rrc, measConfig->measObjectToRemoveList, timers);
@@ -1953,7 +1959,7 @@ static void nr_rrc_ue_process_measConfig(rrcPerNB_t *rrc,
     handle_measid_remove(rrc, measConfig->measIdToRemoveList, timers);
 
   if (measConfig->measIdToAddModList)
-    handle_measid_addmod(rrc, measConfig->measIdToAddModList, timers, neighbor_cells, num_neighbors, max_neighbors, serving_cell_pci);
+    handle_measid_addmod(rrc, measConfig->measIdToAddModList, timers);
 
   LOG_W(NR_RRC, "Measurement gaps not yet supported!\n");
 
@@ -1966,6 +1972,13 @@ static void nr_rrc_ue_process_measConfig(rrcPerNB_t *rrc,
   }
 }
 
+static void send_neighbor_cells(NR_UE_RRC_INST_t *rrc, int gNB_index)
+{
+  nr_mac_rrc_message_t msg = {.payload_type = NR_MAC_RRC_CONFIG_MEAS};
+  get_neighbor_cells(&rrc->perNB[gNB_index], msg.payload.neighbours, sizeofArray(msg.payload.neighbours), rrc->cell_info.phyCellID);
+  nr_rrc_send_msg_to_mac(rrc, &msg);
+}
+
 static void nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_index, NR_RRCReconfiguration_t *reconfiguration)
 {
   rrcPerNB_t *rrcNB = rrc->perNB + gNB_index;
@@ -1974,6 +1987,7 @@ static void nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_
     case NR_RRCReconfiguration__criticalExtensions_PR_rrcReconfiguration: {
       NR_RRCReconfiguration_IEs_t *ie = reconfiguration->criticalExtensions.choice.rrcReconfiguration;
 
+      const uint32_t previous_sync_id = rrc->sync_id;
       bool dedicatedsib1 = false;
       if (ie->nonCriticalExtension)
         dedicatedsib1 = nr_rrc_process_reconfiguration_v1530(rrc, ie->nonCriticalExtension, gNB_index);
@@ -2029,19 +2043,11 @@ static void nr_rrc_ue_process_rrcReconfiguration(NR_UE_RRC_INST_t *rrc, int gNB_
       }
       if (ie->measConfig) {
         RRCLOG_I("RRCReconfiguration includes Measurement Configuration\n");
-        nr_neighbor_cell_info_t neighbor_cells[NUMBER_OF_NEIGHBORING_CELLS_MAX];
-        int num_neighbors = 0;
-        nr_rrc_ue_process_measConfig(rrcNB,
-                                     ie->measConfig,
-                                     &rrc->timers_and_constants,
-                                     neighbor_cells,
-                                     &num_neighbors,
-                                     NUMBER_OF_NEIGHBORING_CELLS_MAX,
-                                     rrc->cell_info.phyCellID);
-        if (num_neighbors > 0) {
-          nr_rrc_mac_config_req_meas(rrc->ue_id, neighbor_cells, num_neighbors);
-        }
+        nr_rrc_ue_process_measConfig(rrcNB, ie->measConfig, &rrc->timers_and_constants);
       }
+      // The target may retain the measurement objects without sending a new measConfig.
+      if (ie->measConfig || rrc->sync_id != previous_sync_id)
+        send_neighbor_cells(rrc, gNB_index);
       if (ie->lateNonCriticalExtension) {
         RRCLOG_E("RRCReconfiguration includes lateNonCriticalExtension. Not handled.\n");
       }
@@ -3065,6 +3071,7 @@ static void nr_rrc_ue_process_rrcReestablishment(NR_UE_RRC_INST_t *rrc,
   rrc->ra_trigger = RA_NOT_RUNNING;
   // to flag 1st reconfiguration after reestablishment
   rrc->reconfig_after_reestab = true;
+  send_neighbor_cells(rrc, gNB_index);
 
   // submit the RRCReestablishmentComplete message to lower layers for transmission
   nr_rrc_ue_generate_rrcReestablishmentComplete(rrc, rrcReestablishment);
@@ -3598,6 +3605,9 @@ static void nr_rrc_handle_meas_indication(NR_UE_RRC_INST_t *rrc, NRRrcMacMeasDat
   meas_t *meas_cell = NULL;
 
   if (meas_ind->is_neighboring_cell) {
+    // A measurement queued before reconfiguration must not repopulate the source list during handover.
+    if (nr_timer_is_active(&rrc->timers_and_constants.T304) || meas_ind->Nid_cell == rrc->cell_info.phyCellID)
+      return;
     uint16_t target_nid_cell = meas_ind->Nid_cell;
     for (int i = 0; i < NUMBER_OF_NEIGHBORING_CELLS_MAX; i++) {
       if (l3_measurements->neighboring_cell[i].Nid_cell == target_nid_cell) {
