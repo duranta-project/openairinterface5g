@@ -338,14 +338,15 @@ static void finish_reestablishment_cell_selection(NR_UE_RRC_INST_t *rrc)
 }
 
 // TS 38.331, SIB19 and NTN-Config. Resolve only within the received message.
-// A missing list withdraws its entries. No neighbour state belongs to the serving link.
+// The resolved configuration pointers belong to the SIB19 copy in the MAC message.
 static void process_ntn_neighbours(const NR_UE_RRC_INST_t *rrc,
                                    NR_UE_RRC_SI_INFO *si,
-                                   const NR_SIB19_r17_t *sib19,
-                                   int frame,
                                    int subframe,
-                                   bool extended)
+                                   bool extended,
+                                   nr_mac_rrc_config_other_sib_t *msg)
 {
+  const NR_SIB19_r17_t *sib19 = msg->sib19;
+  const int frame = msg->frame;
   const NR_NTN_NeighCellConfigList_r17_t *base = sib19->ntn_NeighCellConfigList_r17;
   const NR_NTN_NeighCellConfigList_r17_t *list = extended ? sib19->ext1->ntn_NeighCellConfigListExt_v1720 : base;
   if (!list)
@@ -367,6 +368,9 @@ static void process_ntn_neighbours(const NR_UE_RRC_INST_t *rrc,
     get_epochtime_from_sib19scheduling(si, &epoch_frame, &epoch_subframe, rrc->cell_info.scs);
     have_epoch = true;
   }
+  const int serving_expiry_ms = have_epoch && duration > 0 && serving && serving->ephemerisInfo_r17
+                                    ? 10 * epoch_frame_offset(epoch_frame, frame, false) + epoch_subframe + 1000 * duration
+                                    : 0;
 
   NR_timer_t *timer = &si->SInfo_r17.sib19_timer;
   uint32_t next_read_ms = nr_timer_remaining_time(timer);
@@ -396,6 +400,20 @@ static void process_ntn_neighbours(const NR_UE_RRC_INST_t *rrc,
     if (!seconds || expiry_ms <= subframe)
       continue;
 
+    // A neighbour SFN half a cycle away is ambiguous. Do not extrapolate its satellite from a guessed epoch.
+    // Both common delays must be known to align the two SSBs. A signalled zero is valid.
+    if (!(epoch && offset == 512) && rrc->is_NTN_UE && msg->serving_pci >= 0 && serving_expiry_ms > subframe && cell->physCellId_r17
+        && *cell->physCellId_r17 != msg->serving_pci && cfg->ephemerisInfo_r17 && serving->ta_Info_r17 && cfg->ta_Info_r17
+        && msg->num_neighbours < sizeofArray(msg->neighbour)) {
+      msg->neighbour[msg->num_neighbours++] = (nr_mac_rrc_ntn_neigh_t){
+          .config = cfg,
+          .pci = *cell->physCellId_r17,
+          .arfcn = cell->carrierFreq_r17 ? *cell->carrierFreq_r17 : -1,
+          .epoch_ms = epoch_ms,
+          .expiry_ms = min(expiry_ms, serving_expiry_ms),
+      };
+    }
+
     // Leave one SI period for another reception. Only shorten the SIB19 read timer, never serving T430.
     if (si->SInfo_r17.sib19_validity && si->sib19_periodicity > 0 && (cfg->ta_Info_r17 || cfg->ephemerisInfo_r17)) {
       const uint32_t refresh_ms = max(10, (expiry_ms / 10 - si->sib19_periodicity - 1) * 10);
@@ -422,7 +440,8 @@ static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info,
                          NR_UE_RRC_INST_t *rrc,
                          int hfn,
                          int frame,
-                         int subframe)
+                         int subframe,
+                         int broadcast_pci)
 {
   if (si->criticalExtensions.present != NR_SystemInformation__criticalExtensions_PR_systemInformation) {
     LOG_W(NR_RRC, "Not implemented SystemInformation criticalExtension version\n");
@@ -494,9 +513,6 @@ static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info,
         // A new broadcast can withdraw shorter-lived neighbours. Dedicated handover configuration is separate.
         nr_timer_setup(&SI_info->SInfo_r17.sib19_timer, 10800000, 10);
         nr_rrc_process_ntnconfig(rrc, SI_info, sib19->ntn_Config_r17, frame, false);
-        process_ntn_neighbours(rrc, SI_info, sib19, frame, subframe, false);
-        if (sib19->ext1)
-          process_ntn_neighbours(rrc, SI_info, sib19, frame, subframe, true);
         break;
       default:
         break;
@@ -507,10 +523,19 @@ static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info,
     nr_mac_rrc_message_t rrc_msg = {0};
     rrc_msg.payload_type = NR_MAC_RRC_CONFIG_OTHER_SIB;
     nr_mac_rrc_config_other_sib_t *sib19_msg = &rrc_msg.payload.config_other_sib;
-    asn_copy(&asn_DEF_NR_SIB19_r17, (void **)&sib19_msg->sib19, sib19);
+    const int copy_result = asn_copy(&asn_DEF_NR_SIB19_r17, (void **)&sib19_msg->sib19, sib19);
+    if (copy_result != 0) {
+      asn1cFreeStruc(asn_DEF_NR_SIB19_r17, sib19_msg->sib19);
+      RRCLOG_W("Could not copy SIB19\n");
+      return;
+    }
     sib19_msg->hfn = hfn;
     sib19_msg->frame = frame;
     sib19_msg->can_start_ra = rrc->is_NTN_UE;
+    sib19_msg->serving_pci = broadcast_pci;
+    process_ntn_neighbours(rrc, SI_info, subframe, false, sib19_msg);
+    if (sib19_msg->sib19->ext1)
+      process_ntn_neighbours(rrc, SI_info, subframe, true, sib19_msg);
     if (sib19_msg->can_start_ra && sib19->ntn_Config_r17)
       finish_reestablishment_cell_selection(rrc);
     nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
@@ -1439,7 +1464,7 @@ static bool nr_rrc_process_reconfiguration_v1530(NR_UE_RRC_INST_t *rrc, NR_RRCRe
       SEQUENCE_free(&asn_DEF_NR_SystemInformation, si, 1);
     } else {
       RRCLOG_I("Decoding dedicatedSystemInformationDelivery\n");
-      nr_decode_SI(SI_info, si, rrc, rrc->current_hfn, rrc->current_frame, 0);
+      nr_decode_SI(SI_info, si, rrc, rrc->current_hfn, rrc->current_frame, 0, -1);
     }
   }
   if (rec_1530->otherConfig) {
@@ -2507,7 +2532,8 @@ static void nr_rrc_ue_decode_NR_BCCH_DL_SCH_Message(NR_UE_RRC_INST_t *rrc,
                                                     const uint32_t Sdu_len,
                                                     int hfn,
                                                     int frame,
-                                                    int slot)
+                                                    int slot,
+                                                    int pci)
 {
   NR_UE_RRC_SI_INFO *SI_info = &rrc->perNB[gNB_index].SInfo;
   if (!can_acquire_si(&rrc->timers_and_constants))
@@ -2551,7 +2577,7 @@ static void nr_rrc_ue_decode_NR_BCCH_DL_SCH_Message(NR_UE_RRC_INST_t *rrc,
           break;
         RRCLOG_I("%d:%d Decoding SI\n", frame, slot);
         NR_SystemInformation_t *si = bcch_message->message.choice.c1->choice.systemInformation;
-        nr_decode_SI(SI_info, si, rrc, hfn, frame, slot >> rrc->cell_info.scs);
+        nr_decode_SI(SI_info, si, rrc, hfn, frame, slot >> rrc->cell_info.scs, pci);
         break;
       case NR_BCCH_DL_SCH_MessageType__c1_PR_NOTHING:
       default:
@@ -3736,7 +3762,14 @@ void *rrc_nrue(void *notUsed)
     if (bcch->is_bch)
       nr_rrc_ue_decode_NR_BCCH_BCH_Message(rrc, bcch->gnb_index, bcch->phycellid, bcch->ssb_arfcn, bcch->sdu, bcch->sdu_size);
     else
-      nr_rrc_ue_decode_NR_BCCH_DL_SCH_Message(rrc, bcch->gnb_index, bcch->sdu, bcch->sdu_size, bcch->hfn, bcch->frame, bcch->slot);
+      nr_rrc_ue_decode_NR_BCCH_DL_SCH_Message(rrc,
+                                              bcch->gnb_index,
+                                              bcch->sdu,
+                                              bcch->sdu_size,
+                                              bcch->hfn,
+                                              bcch->frame,
+                                              bcch->slot,
+                                              bcch->phycellid);
     break;
 
   case NR_RRC_MAC_SBCCH_DATA_IND:

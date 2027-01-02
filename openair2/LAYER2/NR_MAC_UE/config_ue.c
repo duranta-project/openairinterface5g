@@ -551,6 +551,53 @@ static void configure_ntn_ta(fapi_nr_ntn_config_t *ntn_ta,
   }
 }
 
+static void configure_ntn_neighbours(NR_UE_MAC_INST_t *mac, const nr_mac_rrc_config_other_sib_t *msg)
+{
+  nr_ntn_neigh_config_t *neigh = &mac->phy_config.ntn_neigh;
+  neigh->num_cells = 0;
+  if (msg->num_neighbours == 0 || !msg->can_start_ra || msg->serving_pci < 0 || !mac->phy_config.config_req.ntn_config.has_ephemeris
+      || mac->state < UE_RECEIVING_SIB || mac->state > UE_CONNECTED)
+    return;
+
+  neigh->serving_pci = msg->serving_pci;
+  const int subframes_per_hfn = MAX_FRAME_NUMBER * NR_NUMBER_OF_SUBFRAMES_PER_FRAME;
+  const int reception_frame_ms = msg->frame * NR_NUMBER_OF_SUBFRAMES_PER_FRAME;
+  const int64_t reception_ms = (int64_t)msg->hfn * subframes_per_hfn + reception_frame_ms;
+  for (int i = 0; i < msg->num_neighbours && i < sizeofArray(neigh->cell); i++) {
+    const nr_mac_rrc_ntn_neigh_t *source = &msg->neighbour[i];
+    const NR_EphemerisInfo_r17_t *ephemeris = source->config->ephemerisInfo_r17;
+    if (ephemeris->present == NR_EphemerisInfo_r17_PR_positionVelocity_r17) {
+      const NR_PositionVelocity_r17_t *state = ephemeris->choice.positionVelocity_r17;
+      if (state->positionX_r17 == 0 && state->positionY_r17 == 0 && state->positionZ_r17 == 0)
+        continue; // the Earth's centre is not an orbital position
+    }
+    // An explicit neighbour epoch can precede reception and cross the previous HFN.
+    const int epoch_ms = reception_frame_ms + source->epoch_ms + subframes_per_hfn;
+    const int epoch_hfn = msg->hfn + epoch_ms / subframes_per_hfn - 1;
+    NR_EpochTime_r17_t epoch = {
+        .sfn_r17 = (epoch_ms % subframes_per_hfn) / NR_NUMBER_OF_SUBFRAMES_PER_FRAME,
+        .subFrameNR_r17 = epoch_ms % NR_NUMBER_OF_SUBFRAMES_PER_FRAME,
+    };
+    NR_NTN_Config_r17_t config = *source->config;
+    config.epochTime_r17 = &epoch;
+    nr_ntn_neigh_cell_t *cell = &neigh->cell[neigh->num_cells];
+    *cell = (nr_ntn_neigh_cell_t){.pci = source->pci, .arfcn = source->arfcn, .valid_until = reception_ms + source->expiry_ms};
+    configure_ntn_ta(&cell->ntn, &config, epoch_hfn, epoch.sfn_r17, false);
+    // The ephemeris is for measurement and does not request a PHY timing update.
+    cell->ntn.params_changed = false;
+    if (cell->ntn.has_ephemeris)
+      neigh->num_cells++;
+  }
+}
+
+static void clear_ntn_neighbours(NR_UE_MAC_INST_t *mac)
+{
+  if (mac->phy_config.ntn_neigh.num_cells == 0)
+    return;
+  mac->phy_config.ntn_neigh.num_cells = 0;
+  mac->if_module->phy_config_request(&mac->phy_config);
+}
+
 static void config_common_ue(NR_UE_MAC_INST_t *mac, NR_ServingCellConfigCommon_t *scc, int cc_idP, int hfn, int frame)
 {
   fapi_nr_config_request_t *cfg = &mac->phy_config.config_req;
@@ -2044,6 +2091,7 @@ void nr_rrc_mac_config_req_reset(module_id_t module_id, NR_UE_MAC_reset_cause_t 
       break;
     case DETACH:
       LOG_A(NR_MAC, "Received detach indication\n");
+      clear_ntn_neighbours(mac);
       reset_ra(mac, true);
       reset_mac_inst(mac);
       nr_ue_reset_sync_state(mac, false);
@@ -2069,11 +2117,13 @@ void nr_rrc_mac_config_req_reset(module_id_t module_id, NR_UE_MAC_reset_cause_t 
       // TS 38.331 Section 5.2.2.6, TS 38.321 Section 5.2a
       // Flush all HARQ buffers and Stop UL transmissions
       handle_ulsync_loss(mac);
+      clear_ntn_neighbours(mac);
       break;
     case T304_EXPIRED:
       // TS 38.331 5.3.5.8.3: release rach-ConfigDedicated, revert back to the source PCell
       if (mac->ra.rach_ConfigDedicated)
         asn1cFreeStruc(asn_DEF_NR_RACH_ConfigDedicated, mac->ra.rach_ConfigDedicated);
+      clear_ntn_neighbours(mac);
       mac->physCellId = mac->ho_source.physCellId;
       mac->phy_config.config_req.carrier_config.dl_frequency = mac->ho_source.dl_frequency;
       mac->phy_config.config_req.carrier_config.uplink_frequency = mac->ho_source.uplink_frequency;
@@ -2230,6 +2280,7 @@ static void nr_mac_start_ra(NR_UE_MAC_INST_t *mac, module_id_t module_id, nr_mac
     case NR_MAC_RA_START_REESTABLISHMENT: {
       // cell selection on any PCI, intra-frequency only for now
       LOG_A(NR_MAC, "RA re-establishment: starting cell selection\n");
+      mac->phy_config.ntn_neigh.num_cells = 0;
       fapi_nr_synch_request_t sync_req = {.target_Nid_cell = -1, .ssb_bw_scan = true};
       reset_mac_inst(mac);
       nr_ue_mac_default_configs(mac);
@@ -2283,6 +2334,7 @@ void nr_rrc_mac_config_req_sib1(module_id_t module_id, int cc_idP, NR_SIB1_t *si
   if (scc->uplinkConfigCommon)
     mac->timeAlignmentTimerCommon = scc->uplinkConfigCommon->timeAlignmentTimerCommon;
 
+  const uint32_t previous_dl_frequency = mac->phy_config.config_req.carrier_config.dl_frequency;
   // If dedicatedSIB1-Delivery together with reconfigurationWithSync
   // The field has the same values as the corresponding configuration in servingCellConfigCommon
   if (!dedicated_sib1) {
@@ -2317,17 +2369,28 @@ void nr_rrc_mac_config_req_sib1(module_id_t module_id, int cc_idP, NR_SIB1_t *si
     }
   }
 
+  if (can_start_ra || mac->physCellId != mac->phy_config.ntn_neigh.serving_pci
+      || previous_dl_frequency != mac->phy_config.config_req.carrier_config.dl_frequency)
+    mac->phy_config.ntn_neigh.num_cells = 0;
   mac->if_module->phy_config_request(&mac->phy_config);
   mac->phy_config.config_req.ntn_config.params_changed = false;
   ret = pthread_mutex_unlock(&mac->if_mutex);
   AssertFatal(!ret, "mutex failed %d\n", ret);
 }
 
-void nr_rrc_mac_config_other_sib(module_id_t module_id, NR_SIB19_r17_t *sib19, int hfn, int frame, bool can_start_ra)
+void nr_rrc_mac_config_other_sib(module_id_t module_id, const nr_mac_rrc_config_other_sib_t *msg)
 {
   NR_UE_MAC_INST_t *mac = get_mac_inst(module_id);
   int ret = pthread_mutex_lock(&mac->if_mutex);
   AssertFatal(!ret, "mutex failed %d\n", ret);
+
+  NR_SIB19_r17_t *sib19 = msg->sib19;
+  const bool can_start_ra = msg->can_start_ra;
+  if (msg->serving_pci >= 0 && msg->serving_pci != mac->physCellId) {
+    ret = pthread_mutex_unlock(&mac->if_mutex);
+    AssertFatal(!ret, "mutex failed %d\n", ret);
+    return;
+  }
 
   // For SIB19, RRC sets can_start_ra only on an NTN serving cell.
   if (sib19) {
@@ -2338,15 +2401,23 @@ void nr_rrc_mac_config_other_sib(module_id_t module_id, NR_SIB19_r17_t *sib19, i
   }
   // Re-establishment releases the ASN.1 copy before PHY gets replacement timing.
   fapi_nr_ntn_config_t *ntn = &mac->phy_config.config_req.ntn_config;
+  bool publish = false;
   if (sib19 && (sib19->ntn_Config_r17 || ntn->is_ntn)) {
     UPDATE_IE(mac->sc_info.ntn_Config_r17, sib19->ntn_Config_r17, NR_NTN_Config_r17_t);
     // A SIB19 delivered with the handover command still needs the target SFN to resolve its epoch.
     const bool target = mac->state == UE_NOT_SYNC_RECONF && ntn->is_ntn;
-    configure_ntn_ta(ntn, mac->sc_info.ntn_Config_r17, hfn, frame, target);
+    configure_ntn_ta(ntn, mac->sc_info.ntn_Config_r17, msg->hfn, msg->frame, target);
     if (!mac->sc_info.ntn_Config_r17 && can_start_ra && (mac->state == UE_PERFORMING_RA || mac->state == UE_CONNECTED))
       handle_ulsync_loss(mac);
-    mac->if_module->phy_config_request(&mac->phy_config);
-    ntn->params_changed = false;
+    publish = true;
+  }
+  if (sib19) {
+    const bool had_neighbours = mac->phy_config.ntn_neigh.num_cells > 0;
+    configure_ntn_neighbours(mac, msg);
+    if (publish || had_neighbours || mac->phy_config.ntn_neigh.num_cells > 0) {
+      mac->if_module->phy_config_request(&mac->phy_config);
+      ntn->params_changed = false;
+    }
   }
   if (mac->state == UE_RECEIVING_SIB && can_start_ra && mac->sc_info.ntn_Config_r17) {
     // After uplink sync loss, resume C-RNTI monitoring for a PDCCH order.
@@ -2365,6 +2436,7 @@ static void handle_reconfiguration_with_sync(NR_UE_MAC_INST_t *mac,
   mac->ho_source.physCellId = mac->physCellId;
   mac->ho_source.dl_frequency = mac->phy_config.config_req.carrier_config.dl_frequency;
   mac->ho_source.uplink_frequency = mac->phy_config.config_req.carrier_config.uplink_frequency;
+  mac->phy_config.ntn_neigh.num_cells = 0;
 
   reset_mac_inst(mac);
   mac->crnti = reconfWithSync->newUE_Identity;

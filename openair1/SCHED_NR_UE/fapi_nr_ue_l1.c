@@ -377,11 +377,16 @@ void nr_ue_phy_config_request(nr_phy_config_t *phy_config)
     phy->measurements.new_cells = cfg->meas_config;
     phy->measurements.replace_cells = true;
   }
+  if (phy->ntn_neigh.num_cells || phy_config->ntn_neigh.num_cells) {
+    phy->ntn_neigh = phy_config->ntn_neigh;
+    phy->measurements.discard_measurements = true;
+  }
 }
 
 void nr_ue_synch_request(nr_synch_request_t *synch_request)
 {
   PHY_VARS_NR_UE *phy = nrPHY_vars_UE_g[synch_request->Mod_id][synch_request->CC_id];
+  phy->ntn_neigh.num_cells = 0;
   phy->measurements.new_cells = (fapi_nr_meas_config_t){0};
   phy->measurements.replace_cells = true;
   fapi_nr_synch_request_t *synch_req = &phy->synch_request.synch_req;

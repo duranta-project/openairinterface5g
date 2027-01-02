@@ -301,9 +301,22 @@ The nrUE uses the nearest SFN for an explicit neighbour epoch. On an NTN cell
 it takes an omitted epoch or validity duration from the serving cell. On a
 terrestrial cell it uses the end of the SI window and a five-second fallback
 duration. If neighbour assistance expires sooner, RRC brings forward the next
-SIB19 read without changing serving-cell T430. This does not adjust the PHY
-search for neighbouring cells. On a terrestrial cell, set the validity duration
-explicitly to avoid reading SIB19 every five seconds for static assistance.
+SIB19 read without changing serving-cell T430. On a terrestrial cell, set the
+validity duration explicitly to avoid reading SIB19 every five seconds for
+static assistance.
+
+For a connected nrUE, configure the neighbour PCI in the intra-frequency
+measurement object as well as in SIB19. Provide ephemeris and common TA for
+both cells, signalling zero explicitly where applicable. The nrUE predicts
+the difference in one-way delay and Doppler. It searches
+around the predicted SSB arrival and corrects only the measurement samples.
+The serving cell still determines the uplink timing and frequency.
+
+This assumes the same SSB occasion, index and period at the two reference
+points and a fixed UE position. The time-domain receiver searches within
+10 microseconds of the prediction. An absent, expired or ambiguous match
+leaves the ordinary measurement procedure in use. SIB19 alone does not
+request measurements or identify an unknown PCI.
 
 At startup the gNB checks that SIB19 fits an otherwise empty SI slot, including
 the largest serving satellite update. On a narrow carrier, schedule SIB19 clear

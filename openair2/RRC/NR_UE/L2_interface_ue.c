@@ -141,11 +141,7 @@ void process_msg_rcc_to_mac(nr_mac_rrc_message_t *msg, int instance_id)
       SEQUENCE_free(&asn_DEF_NR_SIB1, msg->payload.config_sib1.sib1, ASFM_FREE_EVERYTHING);
     } break;
     case NR_MAC_RRC_CONFIG_OTHER_SIB: {
-      nr_rrc_mac_config_other_sib(instance_id,
-                                  msg->payload.config_other_sib.sib19,
-                                  msg->payload.config_other_sib.hfn,
-                                  msg->payload.config_other_sib.frame,
-                                  msg->payload.config_other_sib.can_start_ra);
+      nr_rrc_mac_config_other_sib(instance_id, &msg->payload.config_other_sib);
       // UPDATE_IE swapped the serving configuration into MAC. The message now owns the previous one.
       ASN_STRUCT_FREE(asn_DEF_NR_SIB19_r17, msg->payload.config_other_sib.sib19);
     } break;

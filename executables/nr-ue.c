@@ -1179,6 +1179,7 @@ void *UE_thread(void *arg)
         absolute_slot += UE->SL_UE_PHY_PARAMS.sync_params.slot_offset;
       }
       // With the correct frame and slot numbers, we can now fix the UL timing
+      UE->rx_first_slot = absolute_slot + 1;
       fix_ntn_epoch_hfn(UE, decoded_hfn_rx, decoded_frame_rx);
       if (UE->nrUE_config.ntn_config.params_changed) {
         apply_ntn_config(UE,

@@ -435,7 +435,14 @@ static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
   nr_neighboring_cell->is_candidate = false;
   neighboring_cell_info->consec_fail = 0;
   neighboring_cell_info->valid_meas = true;
-  track_neighbor(frame_parms, neighboring_cell_info, ssb_time_offset + frame_parms->nb_prefix_samples, slot);
+  if (neighboring_cell_info->assisted)
+    LOG_D(NR_PHY,
+          "SIB19 measured PCI %d, PSS at sample %d of a %d-sample search\n",
+          known_pci,
+          pss_res.pos,
+          length - frame_parms->ofdm_symbol_size);
+  else
+    track_neighbor(frame_parms, neighboring_cell_info, ssb_time_offset + frame_parms->nb_prefix_samples, slot);
 
   return true;
 }
@@ -531,26 +538,117 @@ static void search_new_neighboring_cell(UE_nr_rxtx_proc_t *proc, PHY_VARS_NR_UE 
   }
 }
 
-static nr_meas_task_args_t *create_meas_task_args(const UE_nr_rxtx_proc_t *proc, PHY_VARS_NR_UE *ue, unsigned int mask)
+// SIB19 assists an already configured intra-frequency measurement. There is no
+// unambiguous satellite to follow without the PCI or with two matching entries.
+static const nr_ntn_neigh_cell_t *find_ntn_neighbor(const PHY_VARS_NR_UE *ue, int pci, int arfcn, int64_t now_ms)
+{
+  const fapi_nr_ntn_config_t *serving = &ue->nrUE_config.ntn_config;
+  const nr_ntn_neigh_config_t *list = &ue->ntn_neigh;
+  if (!serving->is_ntn || !serving->has_ephemeris || serving->is_targetcell || list->serving_pci != ue->frame_parms.Nid_cell)
+    return NULL;
+
+  const nr_ntn_neigh_cell_t *match = NULL;
+  for (int i = 0; i < list->num_cells; ++i) {
+    const nr_ntn_neigh_cell_t *cell = &list->cell[i];
+    if (cell->pci != pci || (cell->arfcn != -1 && cell->arfcn != arfcn))
+      continue;
+    if (match)
+      return NULL;
+    match = cell;
+  }
+  return match && now_ms < match->valid_until ? match : NULL;
+}
+
+typedef struct {
+  int start; // relative to the beginning of this slot, can be negative
+  int size;
+  int radius;
+  double freq;
+} neighbor_window_t;
+
+// For synchronized cells, use the same SSB occasion at the reference point.
+// The difference in one-way delay shifts it at the receiver, even across a frame.
+static bool get_ntn_window(const PHY_VARS_NR_UE *ue,
+                           const UE_nr_rxtx_proc_t *proc,
+                           const nr_ntn_neigh_cell_t *cell,
+                           int64_t now,
+                           int period_ms,
+                           int ssb_symbol,
+                           neighbor_window_t *window)
+{
+  const NR_DL_FRAME_PARMS *fp = &ue->frame_parms;
+  int64_t ms = now / fp->slots_per_subframe;
+  double t0, f0, t1, f1;
+  nr_ntn_dl_prediction(&ue->nrUE_config.ntn_config, ue->position, ms, fp->dl_CarrierFreq, &t0, &f0);
+  nr_ntn_dl_prediction(&cell->ntn, ue->position, ms, fp->dl_CarrierFreq, &t1, &f1);
+  const double delay_samples = (t1 - t0) * fp->samples_per_subframe;
+  const double freq = window->freq + f1 - f0;
+  if (!(fabs(delay_samples) <= INT32_MAX) || !isfinite(freq))
+    return false;
+  const int slot = proc->nr_slot_rx;
+  const int ssb_slot = ssb_symbol / fp->symbols_per_slot;
+  const int sym = ssb_symbol % fp->symbols_per_slot;
+  const int fft = fp->ofdm_symbol_size;
+  const int cp = fp->nb_prefix_samples;
+  const int64_t period = (int64_t)period_ms * fp->samples_per_subframe;
+  const int64_t pss = get_samples_slot_timestamp(fp, ssb_slot) + get_samples_symbol_timestamp(fp, ssb_slot, sym)
+                      + get_samples_symbol_duration(fp, ssb_slot, sym, 1) - fft + llround(delay_samples);
+  const int64_t origin = (int64_t)proc->frame_rx * fp->samples_per_frame + get_samples_slot_timestamp(fp, slot);
+
+  // Search +/- 10 us about the prediction, in whole PSS steps. Include the
+  // prefix before the first possible peak and the SSS after the last one.
+  const int radius = ((fp->samples_per_subframe + 100 * PSS_STEP - 1) / (100 * PSS_STEP)) * PSS_STEP;
+  const int size = (2 * radius + 3 * (fft + cp) + 7) & ~7;
+  const int available = get_samples_per_slot(slot, fp) - (slot == fp->slots_per_frame - 1 ? ue->rx_frame_shift : 0);
+  const int64_t last = origin + available - size + cp + radius;
+  const int age = ((last - pss) % period + period) % period;
+  const int start = available - size - age;
+  if (start + size <= -cp || (start < 0 && now == ue->rx_first_slot))
+    return false;
+
+  *window = (neighbor_window_t){.start = start, .size = size, .radius = radius, .freq = freq};
+  LOG_D(NR_PHY,
+        "SIB19 neighbor PCI %d at %d.%d: delay difference %.6f ms, Doppler difference %.2f Hz, correction %.2f Hz\n",
+        cell->pci,
+        proc->frame_rx,
+        slot,
+        t1 - t0,
+        f1 - f0,
+        freq);
+  return true;
+}
+
+static nr_meas_task_args_t *create_meas_task_args(const UE_nr_rxtx_proc_t *proc,
+                                                  PHY_VARS_NR_UE *ue,
+                                                  unsigned int mask,
+                                                  neighbor_window_t window)
 {
   NR_DL_FRAME_PARMS *fp = &ue->frame_parms;
   // Keep the headroom for nr_slot_fep() when the ordinary search ends at the slot boundary.
-  const int size = fp->samples_per_slot_wCP + NR_N_SYMBOLS_SSB * (fp->ofdm_symbol_size + fp->nb_prefix_samples);
+  const int size =
+      window.size ? window.size : fp->samples_per_slot_wCP + NR_N_SYMBOLS_SSB * (fp->ofdm_symbol_size + fp->nb_prefix_samples);
   nr_meas_task_args_t *args = malloc_or_fail(sizeof(*args) + fp->nb_antennas_rx * size * sizeof(c16_t));
-  *args = (nr_meas_task_args_t){.proc = *proc, .ue = ue, .nb_ant = fp->nb_antennas_rx, .rxdata_size = size, .cell_mask = mask};
+  *args = (nr_meas_task_args_t){.proc = *proc,
+                                .ue = ue,
+                                .nb_ant = fp->nb_antennas_rx,
+                                .rxdata_size = size,
+                                .cell_mask = mask,
+                                .frequency_offset = window.freq,
+                                .search_radius = window.radius};
   const int slot = proc->nr_slot_rx;
-  const int start = (int)get_samples_slot_timestamp(fp, slot);
+  const int start = (int)get_samples_slot_timestamp(fp, slot) + window.start;
   const int end = fp->samples_per_frame - (slot == 0 || slot == fp->slots_per_frame - 1 ? ue->rx_frame_shift : 0);
+  const int pos = start < 0 ? end + start : start;
   // UE_thread() has read the current slot and the first symbol of the next one.
   // Leave the rest of the ordinary search buffer zero instead of using stale IQ.
   const int next_slot = (slot + 1) % fp->slots_per_frame;
   const int extra = get_samples_symbol_duration(fp, next_slot, 0, 1);
   const int ready = get_samples_slot_timestamp(fp, slot) + get_samples_per_slot(slot, fp) + extra;
-  const int first = min(size, min(end, ready) - start);
-  const int second = next_slot == 0 ? min(size - first, extra) : 0;
+  const int first = min(size, (start < 0 ? end : min(end, ready)) - pos);
+  const int second = start < 0 ? size - first : next_slot == 0 ? min(size - first, extra) : 0;
   for (int i = 0; i < fp->nb_antennas_rx; i++) {
     c16_t *dst = args->rxdata_ant + i * size;
-    memcpy(dst, ue->common_vars.rxdata[i] + start, first * sizeof(c16_t));
+    memcpy(dst, ue->common_vars.rxdata[i] + pos, first * sizeof(c16_t));
     memcpy(dst + first, ue->common_vars.rxdata[i], second * sizeof(c16_t));
     memset(dst + first + second, 0, (size - first - second) * sizeof(c16_t));
   }
@@ -559,7 +657,7 @@ static nr_meas_task_args_t *create_meas_task_args(const UE_nr_rxtx_proc_t *proc,
 
 // Return the working list to the slot thread only after the worker has released it.
 // A configuration received in the meantime must not inherit another cell's RSRP.
-static void finish_neighbor_measurements(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc)
+static void finish_neighbor_measurements(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, uint32_t arfcn, int64_t ms)
 {
   PHY_NR_MEASUREMENTS *m = &ue->measurements;
   m->reports.gnb_id = proc->gNB_id;
@@ -576,7 +674,9 @@ static void finish_neighbor_measurements(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_pr
       }
     }
     if (m->result[i].ready) {
-      queue_neighbor_report(m, m->result[i].pci, m->result[i].rsrp);
+      if (!info->assisted || m->result[i].rsrp == INT_MAX
+          || (!m->discard_measurements && find_ntn_neighbor(ue, m->result[i].pci, arfcn, ms)))
+        queue_neighbor_report(m, m->result[i].pci, m->result[i].rsrp);
       m->result[i].ready = false;
     }
   }
@@ -584,6 +684,7 @@ static void finish_neighbor_measurements(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_pr
     ue->nrUE_config.meas_config = m->new_cells;
     m->replace_cells = false;
   }
+  m->discard_measurements = false;
 }
 
 void nr_ue_schedule_neighbor_measurements(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, uint32_t arfcn)
@@ -595,16 +696,29 @@ void nr_ue_schedule_neighbor_measurements(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_p
   NR_DL_FRAME_PARMS *fp = &ue->frame_parms;
   const int slot = proc->nr_slot_rx;
   const int64_t now = measurement_slot(proc, fp);
+  const int64_t ms = now / fp->slots_per_subframe;
   const int period_ms = 5 << (ue->received_config_request ? ue->nrUE_config.ssb_table.ssb_period : 2);
   const int period_slots = period_ms * fp->slots_per_subframe;
   const int ssb_symbol = nr_get_ssb_start_symbol(fp, fp->ssb_index);
   const int ssb_slot = ssb_symbol / fp->symbols_per_slot;
 
-  finish_neighbor_measurements(ue, proc);
+  finish_neighbor_measurements(ue, proc, arfcn, ms);
   const int count = NUMBER_OF_NEIGHBORING_CELLS_MAX;
   unsigned int mask = 0;
+  int selected = -1;
   bool blind = false;
-  for (int i = 0; i < count; ++i) {
+  // With continuous compensation rxdata still contains the serving frequency
+  // error. A retuned radio has already removed it. Correct only the private copy.
+  neighbor_window_t window = {.freq = ue->cont_fo_comp ? ue->freq_offset + ue->dl_Doppler_shift : 0};
+  neighbor_window_t assisted_window = window;
+  bool prefer_ordinary = false;
+  // Give the ordinary batch one turn alongside each assisted neighbour.
+  for (int n = 0; n <= count; ++n) {
+    const int i = (m->next_cell + n) % (count + 1);
+    if (i == count) {
+      prefer_ordinary = selected < 0;
+      continue;
+    }
     const fapi_nr_neighboring_cell_t *cell = &ue->nrUE_config.meas_config.nr_neighboring_cell[i];
     if (!cell->active || (cell->ssb_freq && cell->ssb_freq != arfcn) || cell->Nid_cell == fp->Nid_cell)
       continue;
@@ -614,9 +728,19 @@ void nr_ue_schedule_neighbor_measurements(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_p
     }
 
     neighboring_cell_info_t *info = &m->neighboring_cell_info[i];
+    const nr_ntn_neigh_cell_t *sat = cell->Nid_cell_was_configured ? find_ntn_neighbor(ue, cell->Nid_cell, arfcn, ms) : NULL;
+    if (info->assisted != (sat != NULL)) {
+      if (info->valid_meas)
+        queue_neighbor_report(m, cell->Nid_cell, INT_MAX);
+      *info = (neighboring_cell_info_t){.assisted = sat != NULL};
+    }
+
     if (now < info->next_meas_slot)
       continue;
-    if (info->valid_meas || cell->is_candidate) {
+    if (sat) {
+      if (selected < 0 && get_ntn_window(ue, proc, sat, now, period_ms, ssb_symbol, &assisted_window))
+        selected = i;
+    } else if (info->valid_meas || cell->is_candidate) {
       if ((now - info->next_meas_slot) % period_slots == 0)
         mask |= 1U << i;
     } else if (info->next_meas_slot || now % period_slots == ssb_slot % period_slots) {
@@ -632,11 +756,18 @@ void nr_ue_schedule_neighbor_measurements(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_p
     if (slot >= CIRCULAR_INC(m->last_blind_slot, 1, fp->slots_per_frame)) {
       m->search_new_cells_pending = true;
       m->last_blind_slot = slot;
-      nr_meas_task_args_t *args = create_meas_task_args(proc, ue, 0);
+      nr_meas_task_args_t *args = create_meas_task_args(proc, ue, 0, window);
       m->last_slot = slot;
       pushTpool(&get_nrUE_params()->Tpool, (task_t){.func = nr_ue_search_new_neighboring_cell, .args = args});
       return;
     }
+  }
+  if (selected >= 0 && (!mask || !prefer_ordinary)) {
+    mask = 1U << selected;
+    m->next_cell = selected + 1;
+    window = assisted_window;
+  } else if (mask) {
+    m->next_cell = 0;
   }
   if (mask) {
     // Preserve the phase of the SSB when the measurement interval is not a multiple of its period.
@@ -645,7 +776,7 @@ void nr_ue_schedule_neighbor_measurements(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_p
       if (mask & (1U << i))
         m->neighboring_cell_info[i].next_meas_slot = now + ((interval + period_slots - 1) / period_slots) * period_slots;
     m->meas_request_pending = true;
-    nr_meas_task_args_t *args = create_meas_task_args(proc, ue, mask);
+    nr_meas_task_args_t *args = create_meas_task_args(proc, ue, mask, window);
     pushTpool(&get_nrUE_params()->Tpool, (task_t){.func = nr_ue_meas_neighboring_cell, .args = args});
   } else if (m->reports.count) {
     m->meas_request_pending = true;
@@ -678,7 +809,10 @@ static void do_neighboring_cell_measurements(nr_meas_task_args_t *args, c16_t **
       continue;
     fapi_nr_neighboring_cell_t *neighbor_cell = &ue->nrUE_config.meas_config.nr_neighboring_cell[cell_idx];
     neighboring_cell_info_t *neighboring_cell_info = &m->neighboring_cell_info[cell_idx];
-    if (neighboring_cell_info->pss_search_length == 0) {
+    if (args->search_radius) {
+      neighboring_cell_info->pss_search_start = frame_parms->nb_prefix_samples;
+      neighboring_cell_info->pss_search_length = frame_parms->ofdm_symbol_size + 2 * args->search_radius;
+    } else if (neighboring_cell_info->pss_search_length == 0) {
       neighboring_cell_info->pss_search_length = frame_parms->samples_per_slot_wCP + frame_parms->ofdm_symbol_size;
       neighboring_cell_info->ssb_slot = -1;
     }
@@ -693,7 +827,7 @@ static void do_neighboring_cell_measurements(nr_meas_task_args_t *args, c16_t **
                             proc->nr_slot_rx,
                             args->rxdata_size)) {
       LOG_D(NR_PHY, "Known PCI validation failed for PCI=%d at %d.%d\n", neighbor_cell->Nid_cell, proc->frame_rx, proc->nr_slot_rx);
-      if (!neighboring_cell_info->valid_meas && !neighbor_cell->is_candidate)
+      if (!neighboring_cell_info->valid_meas && !neighbor_cell->is_candidate && !args->search_radius)
         neighboring_cell_info->next_meas_slot++;
       // An unconfirmed blind-search candidate must also expire after repeated failures.
       if ((neighboring_cell_info->valid_meas || neighbor_cell->is_candidate)
@@ -722,13 +856,21 @@ static void do_neighboring_cell_measurements(nr_meas_task_args_t *args, c16_t **
   }
 }
 
+static void prepare_neighbor_samples(nr_meas_task_args_t *args, c16_t **rx)
+{
+  for (int i = 0; i < args->nb_ant; i++) {
+    rx[i] = args->rxdata_ant + i * args->rxdata_size;
+    if (args->frequency_offset != 0)
+      nr_fo_compensation(args->frequency_offset, args->ue->frame_parms.samples_per_subframe, 0, rx[i], rx[i], args->rxdata_size);
+  }
+}
+
 void nr_ue_meas_neighboring_cell(void *arg)
 {
-  nr_meas_task_args_t *args = (nr_meas_task_args_t *)arg;
+  nr_meas_task_args_t *args = arg;
   publish_neighbor_reports(args->ue);
   c16_t *rx[args->nb_ant];
-  for (int i = 0; i < args->nb_ant; i++)
-    rx[i] = args->rxdata_ant + i * args->rxdata_size;
+  prepare_neighbor_samples(args, rx);
   do_neighboring_cell_measurements(args, rx);
 
   args->ue->measurements.meas_request_pending = false;
@@ -737,11 +879,10 @@ void nr_ue_meas_neighboring_cell(void *arg)
 
 void nr_ue_search_new_neighboring_cell(void *arg)
 {
-  nr_meas_task_args_t *args = (nr_meas_task_args_t *)arg;
+  nr_meas_task_args_t *args = arg;
   publish_neighbor_reports(args->ue);
   c16_t *rx[args->nb_ant];
-  for (int i = 0; i < args->nb_ant; i++)
-    rx[i] = args->rxdata_ant + i * args->rxdata_size;
+  prepare_neighbor_samples(args, rx);
   search_new_neighboring_cell(&args->proc, args->ue, rx, args->rxdata_size);
 
   args->ue->measurements.search_new_cells_pending = false;

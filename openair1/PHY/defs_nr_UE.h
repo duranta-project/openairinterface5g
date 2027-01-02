@@ -94,6 +94,7 @@ typedef struct {
   int ssb_rsrp_dBm;
   int consec_fail; // Counter for consecutive detection failures
   bool valid_meas;
+  bool assisted;
   int64_t next_meas_slot; // absolute slot, including HFN
 } neighboring_cell_info_t;
 
@@ -159,6 +160,8 @@ typedef struct {
   // The slot thread owns the configuration. Only one neighbour job can use the live list at a time.
   fapi_nr_meas_config_t new_cells;
   bool replace_cells;
+  bool discard_measurements;
+  int next_cell;
   struct {
     bool ready;
     int pci;
@@ -397,6 +400,8 @@ typedef struct PHY_VARS_NR_UE_s {
   nr_ue_if_module_t *if_inst;
   bool received_config_request;
   fapi_nr_config_request_t nrUE_config;
+  nr_ntn_neigh_config_t ntn_neigh;
+  int64_t rx_first_slot; // no samples from before resynchronization
   int rx_frame_shift; // samples removed from the last slot of the frame
   nr_synch_request_t synch_request;
 

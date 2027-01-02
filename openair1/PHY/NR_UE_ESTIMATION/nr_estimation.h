@@ -100,6 +100,8 @@ typedef struct {
   int nb_ant;
   uint32_t rxdata_size;
   unsigned int cell_mask;
+  double frequency_offset;
+  int search_radius; // in samples, zero for an unassisted measurement
   c16_t rxdata_ant[];
 } nr_meas_task_args_t;
 

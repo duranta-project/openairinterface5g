@@ -26,6 +26,7 @@
 #include "NR_ServingCellConfig.h"
 #include "NR_SIB1.h"
 #include "NR_SIB19-r17.h"
+#include "NR_asn_constant.h"
 #include "NR_CellGroupConfig.h"
 #include "NR_BCCH-BCH-Message.h"
 #include "NR_ReestablishmentCause.h"
@@ -463,10 +464,21 @@ typedef struct {
   bool is_dedicated_sib1;
 } nr_mac_rrc_config_sib1_t;
 typedef struct {
+  const struct NR_NTN_Config_r17 *config; // points into the queued SIB19 copy
+  int pci;
+  int arfcn;
+  int epoch_ms; // relative to the frame containing SIB19
+  int expiry_ms; // relative to the same frame, capped by serving validity
+} nr_mac_rrc_ntn_neigh_t;
+
+typedef struct nr_mac_rrc_config_other_sib {
   NR_SIB19_r17_t *sib19;
   int hfn;
   int frame;
   bool can_start_ra;
+  int serving_pci; // -1 for dedicated SI delivery
+  int num_neighbours;
+  nr_mac_rrc_ntn_neigh_t neighbour[2 * NR_maxCellNTN_r17]; // ordinary and extended lists
 } nr_mac_rrc_config_other_sib_t;
 typedef struct {
   int get_sib;

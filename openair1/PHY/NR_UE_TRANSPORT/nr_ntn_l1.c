@@ -75,6 +75,29 @@ static void get_service_link_geometry(const fapi_nr_ntn_config_t *ntn_config_par
   *vel_sat_ue = *distance > 0 ? (vel_sat.X * dir_sat_ue.X + vel_sat.Y * dir_sat_ue.Y + vel_sat.Z * dir_sat_ue.Z) / *distance : 0;
 }
 
+// Common TA and the service-link round trip are both in ms. Keep the same
+// calculation for serving-cell uplink timing and neighbour downlink prediction.
+static double get_round_trip_ms(const fapi_nr_ntn_config_t *ntn, double distance, int ms)
+{
+  return 2000 * distance / SPEED_OF_LIGHT + ntn->N_common_ta_adj + ntn->N_common_ta_drift * ms / 1e6
+         + ntn->N_common_ta_drift_variant * ((int64_t)ms * ms) / 1e9;
+}
+
+void nr_ntn_dl_prediction(const fapi_nr_ntn_config_t *ntn,
+                          position_t position,
+                          int64_t subframe,
+                          double dl_freq,
+                          double *delay_ms,
+                          double *doppler_hz)
+{
+  const int64_t epoch = ntn->epoch_subframe + ntn->epoch_sfn * 10 + (int64_t)ntn->epoch_hfn * 10240;
+  const int ms = subframe - epoch; // a future epoch gives a negative interval
+  double distance, velocity;
+  get_service_link_geometry(ntn, position, ms, &distance, &velocity);
+  *delay_ms = get_round_trip_ms(ntn, distance, ms) / 2;
+  *doppler_hz = (velocity / (SPEED_OF_LIGHT - velocity)) * dl_freq;
+}
+
 // calculate TA and Doppler based on the NTN-Config, if abs_subframe_tx < 0 then apply only Doppler
 void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_PARMS *fp, int abs_subframe_tx)
 {
@@ -106,18 +129,8 @@ void apply_ntn_timing_advance_and_doppler(PHY_VARS_NR_UE *UE, const NR_DL_FRAME_
   // calculate UL Doppler shift (moving target)
   const double ul_Doppler_shift = (vel_sat_ue / SPEED_OF_LIGHT) * fp->ul_CarrierFreq;
 
-  // calculate round-trip-time (factor 2) between SAT and UE in ms (factor 1000)
-  const double N_UE_TA_adj = 2000 * distance / SPEED_OF_LIGHT;
-
-  const double N_common_ta_adj = ntn_config_params->N_common_ta_adj;
-  const double N_common_ta_drift = ntn_config_params->N_common_ta_drift;
-  const double N_common_ta_drift_variant = ntn_config_params->N_common_ta_drift_variant;
-
-  if (abs_subframe_tx >= 0) {
-    UE->timing_advance_ntn = (N_UE_TA_adj + N_common_ta_adj + N_common_ta_drift * ms_since_epoch / 1e6
-                              + N_common_ta_drift_variant * ((int64_t)ms_since_epoch * ms_since_epoch) / 1e9)
-                             * fp->samples_per_subframe;
-  }
+  if (abs_subframe_tx >= 0)
+    UE->timing_advance_ntn = get_round_trip_ms(ntn_config_params, distance, ms_since_epoch) * fp->samples_per_subframe;
 
   UE->freq_offset -= dl_Doppler_shift - UE->dl_Doppler_shift;
   UE->dl_Doppler_shift = dl_Doppler_shift;

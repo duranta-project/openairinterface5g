@@ -143,6 +143,19 @@ typedef struct {
 } nr_scheduled_response_t;
 
 typedef struct {
+  int pci;
+  int arfcn; // -1 when SIB19 does not provide the carrier frequency
+  int64_t valid_until; // exclusive absolute subframe in serving-cell timing
+  fapi_nr_ntn_config_t ntn;
+} nr_ntn_neigh_cell_t;
+
+typedef struct {
+  int serving_pci;
+  int num_cells;
+  nr_ntn_neigh_cell_t cell[NUMBER_OF_NEIGHBORING_CELLS_MAX];
+} nr_ntn_neigh_config_t;
+
+typedef struct {
     /// module id
     uint8_t Mod_id;
     /// component carrier id
@@ -151,8 +164,9 @@ typedef struct {
     /// NR UE FAPI-like P5 message
     /// physical layer configuration request structure
     fapi_nr_config_request_t config_req;
-
+    nr_ntn_neigh_config_t ntn_neigh;
     bool meas_config_changed;
+
 } nr_phy_config_t;
 
 typedef struct {
