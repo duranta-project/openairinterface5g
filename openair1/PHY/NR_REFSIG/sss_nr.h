@@ -34,6 +34,11 @@ typedef struct {
   const uint16_t *exclude_nid_cells;
   int num_exclude_nid_cells;
 } nr_sss_params_t;
+
+uint32_t nr_sss_rsrp(const nr_sss_params_t *params,
+                     int pci,
+                     const c16_t rxdataF[][params->nb_antennas_rx][params->ofdm_symbol_size]);
+
 sss_detection_result_t rx_sss_nr(nr_sss_params_t *params,
                                  pss_detection_result_t *pss,
                                  int target_Nid_cell,

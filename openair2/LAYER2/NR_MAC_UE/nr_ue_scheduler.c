@@ -156,24 +156,51 @@ void handle_ulsync_loss(NR_UE_MAC_INST_t *mac)
   if (mac->ul_config_request)
     clear_ul_config_request(mac);
 
-  // Need to receive SIB19 again after loosing UL SYNC
-  mac->state = UE_RECEIVING_SIB;
-  // gNB needs to send PDCCH ORDER triggering RA after detecting ULSYNC LOSS
-  LOG_W(NR_MAC, "Wait for PDCCH ORDER, RACH needs to performed to obtain ULSYNC.\n");
+  // Keep the dedicated SR and SRS resources. On retry, init_RA() uses the original
+  // access trigger to request fresh CCCH data or to send the C-RNTI in Msg3.
+  if (mac->state == UE_PERFORMING_RA) {
+    RA_config_t *ra = &mac->ra;
+    nr_timer_stop(&ra->response_window_timer);
+    nr_timer_stop(&ra->RA_backoff_timer);
+    nr_timer_stop(&ra->contention_resolution_timer);
+    nr_timer_stop(&mac->time_alignment_timer);
+    if (ra->Msg3_buffer && ra->Msg3_ta_report)
+      mac->ta_reporting.triggered = true;
+    free_and_zero(ra->Msg3_buffer);
+    ra->t_crnti = 0;
+    ra->RA_active = false;
+    ra->pending_window = nrRA_UE_IDLE;
+    ra->ra_state = nrRA_UE_IDLE;
+  }
+  free_and_zero(mac->ra.ra_pucch);
+  mac->ul_time_alignment.ta_apply = no_ta;
+  mac->sc_info.ntn_config_pending = true;
+  // Do not complete an ongoing cell search on expiry of the old cell's T430.
+  if (mac->state != UE_NOT_SYNC_RECONF && mac->state != UE_NOT_SYNC && mac->state != UE_BARRED)
+    mac->state = UE_RECEIVING_SIB;
+  LOG_I(NR_MAC, "Uplink synchronization lost, waiting for SIB19\n");
+}
+
+// A DCI suspends expiry until the scheduled PDSCH is decoded. Bound the
+// wait if PHY drops that PDSCH, without extending the monitoring window.
+static bool tick_ra_timer(NR_timer_t *timer, int slots_per_frame, const char *msg)
+{
+  if (timer->active && timer->suspended && timer->counter >= timer->target + slots_per_frame) {
+    LOG_W(NR_MAC, "%s PDSCH not received, resuming the timer\n", msg);
+    nr_timer_suspension(timer, false);
+  }
+  return nr_timer_tick(timer);
 }
 
 void update_mac_dl_timers(NR_UE_MAC_INST_t *mac)
 {
-  NR_timer_t *rw = &mac->ra.response_window_timer;
-  /* Suspended on the RA-RNTI DCI until its PDSCH is processed; resume if that PDSCH never reaches MAC
-     (dropped by a late decode), else RA would wait forever. */
-  if (rw->active && rw->suspended && rw->counter >= rw->target + mac->frame_structure.numb_slots_frame) {
-    LOG_W(NR_MAC, "[UE %d] RAR PDSCH not received, resuming the RA response window\n", mac->ue_id);
-    nr_timer_suspension(rw, false);
-  }
-  bool ra_window_expired = nr_timer_tick(rw);
-  if (ra_window_expired) // consider the Random Access Response reception not successful
+  const int slots = mac->frame_structure.numb_slots_frame;
+  if (tick_ra_timer(&mac->ra.response_window_timer, slots, "RAR"))
     nr_rar_not_successful(mac);
+  if (mac->sc_info.ntn_Config_r17 && mac->ra.ra_type == RA_4_STEP
+      && tick_ra_timer(&mac->ra.contention_resolution_timer, slots, "Msg4")
+      && mac->ra.pending_window != nrRA_WAIT_CONTENTION_RESOLUTION)
+    nr_ra_contention_resolution_failed(mac);
   bool alignment_timer_expired = nr_timer_tick(&mac->time_alignment_timer);
   if (alignment_timer_expired)
     handle_time_alignment_timer_expired(mac);
@@ -186,8 +213,7 @@ void update_mac_ul_timers(NR_UE_MAC_INST_t *mac)
     if (inactivity_timer_expired)
       nr_mac_rrc_inactivity_timer_ind(mac->ue_id);
   }
-  bool contention_resolution_expired = nr_timer_tick(&mac->ra.contention_resolution_timer);
-  if (contention_resolution_expired)
+  if ((!mac->sc_info.ntn_Config_r17 || mac->ra.ra_type != RA_4_STEP) && nr_timer_tick(&mac->ra.contention_resolution_timer))
     nr_ra_contention_resolution_failed(mac);
   for (int j = 0; j < NR_MAX_SR_ID; j++)
     nr_timer_tick(&mac->scheduling_info.sr_info[j].prohibitTimer);
@@ -375,6 +401,11 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
   pusch_config_pdu->Tpmi = 0;
   pusch_config_pdu->rnti = rnti;
   pusch_config_pdu->dmrs_ports = 1;
+  // RAR and MsgA grants carry UL-SCH even if the previous use of this slot carried only CSI.
+  pusch_config_pdu->ulsch_indicator = dci ? dci->ulsch_indicator : 1;
+  pusch_config_pdu->pusch_uci.csi_payload.p1_bits = 0;
+  pusch_config_pdu->pusch_uci.csi_payload.p2_bits = 0;
+  pusch_config_pdu->pusch_uci.harq_ack_bit_length = 0;
   pusch_dmrs_AdditionalPosition_t add_pos = pusch_dmrs_pos2;
   int dmrslength = 1;
   NR_PUSCH_Config_t *pusch_Config = current_UL_BWP->pusch_Config;
@@ -555,16 +586,10 @@ int nr_config_pusch_pdu(NR_UE_MAC_INST_t *mac,
 
   } else if (dci) {
     pusch_config_pdu->subcarrier_spacing = scs;
-    pusch_config_pdu->ulsch_indicator = dci->ulsch_indicator;
     if (dci->csi_request.nbits > 0 && dci->csi_request.val > 0) {
       AssertFatal(csi_report, "CSI report needs to be present in case of CSI request\n");
       fill_pusch_uci_struct(pusch_Config, csi_report, pusch_config_pdu);
-    } else {
-      pusch_config_pdu->pusch_uci.csi_payload.p1_bits = 0;
-      pusch_config_pdu->pusch_uci.csi_payload.p2_bits = 0;
     }
-
-    pusch_config_pdu->pusch_uci.harq_ack_bit_length = 0;
 
     pusch_config_pdu->bwp_start = current_UL_BWP->BWPStart;
     if (dci_format == NR_UL_DCI_FORMAT_0_0 && ss_type == NR_SearchSpace__searchSpaceType_PR_common) {
@@ -1490,6 +1515,27 @@ void nr_ue_dl_scheduler(NR_UE_MAC_INST_t *mac, nr_downlink_indication_t *dl_info
     LOG_E(NR_MAC, "Internal error, no scheduled_response function\n");
 }
 
+// DCI 0_0 has no UL-SCH indicator. Only DCI 0_1 can schedule CSI without a transport block.
+static bool has_ulsch(const nfapi_nr_ue_pusch_pdu_t *pusch)
+{
+  return pusch->ulsch_indicator || !pusch->pusch_uci.csi_payload.p1_bits;
+}
+
+bool nr_ue_ulsch_overlaps(const NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot, int start, int length)
+{
+  const fapi_nr_ul_config_request_t *ul = &mac->ul_config_request[slot];
+  if (ul->frame != frame || ul->slot != slot)
+    return false;
+  for (int i = 0; i < ul->number_pdus; i++) {
+    const fapi_nr_ul_config_request_pdu_t *pdu = &ul->ul_config_list[i];
+    const nfapi_nr_ue_pusch_pdu_t *pusch = &pdu->pusch_config_pdu;
+    if (pdu->pdu_type == FAPI_NR_UL_CONFIG_TYPE_PUSCH && has_ulsch(pusch)
+        && start < pusch->start_symbol_index + pusch->nr_of_symbols && start + length > pusch->start_symbol_index)
+      return true;
+  }
+  return false;
+}
+
 static bool check_pucchres_for_pending_SR(NR_PUCCH_Config_t *pucch_Config, int target_sr_id)
 {
   if (!pucch_Config || !pucch_Config->schedulingRequestResourceToAddModList)
@@ -1522,6 +1568,64 @@ void schedule_RA_after_SR_failure(NR_UE_MAC_INST_t *mac)
   // TODO we don't have semi-persistent CSI reporting
 }
 
+// A BSR and a timing report can share an SR resource and counter. Cancel only the cause that was served.
+static void cancel_sr(nr_sr_info_t *sr, bool *cause)
+{
+  *cause = false;
+  nr_timer_stop(&sr->prohibitTimer);
+  if (!sr->pending && !sr->pending_ta_report)
+    sr->counter = 0;
+}
+
+// TS 38.321 clause 5.4.8 counts a received grant even if its PUSCH is in a later slot.
+static bool has_grant_for_ta_report(const NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot)
+{
+  // Both UL scheduling and grant reception run under mac->if_mutex. Ignore stale slots, including across SFN wrap.
+  for (int s = 0; s < mac->frame_structure.numb_slots_frame; s++) {
+    const fapi_nr_ul_config_request_t *ul = &mac->ul_config_request[s];
+    if (!ul->number_pdus || ul->slot != s)
+      continue;
+    const int frames = (ul->frame - frame + MAX_FRAME_NUMBER) % MAX_FRAME_NUMBER;
+    if (frames >= MAX_FRAME_NUMBER / 2 || (frames == 0 && s <= slot))
+      continue;
+    for (int i = 0; i < ul->number_pdus; i++) {
+      const fapi_nr_ul_config_request_pdu_t *pdu = &ul->ul_config_list[i];
+      const nfapi_nr_ue_pusch_pdu_t *pusch = &pdu->pusch_config_pdu;
+      if (pdu->pdu_type == FAPI_NR_UL_CONFIG_TYPE_PUSCH && pusch->pusch_data.new_data_indicator && has_ulsch(pusch)
+          && nr_ue_ta_report_fits(mac, pusch->pusch_data.tb_size))
+        return true;
+    }
+  }
+  return false;
+}
+
+static void nr_update_sr_for_ta_report(NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot)
+{
+  // A buffer status report may already have started random access in this slot.
+  if (!mac->ta_reporting.sr_enabled || mac->state != UE_CONNECTED || !mac->ta_reporting.triggered
+      || mac->ta_reporting.empty_tx_slot)
+    return;
+  // Use the first active SR configuration with a PUCCH resource.
+  NR_PUCCH_Config_t *pucch_Config = mac->current_UL_BWP ? mac->current_UL_BWP->pucch_Config : NULL;
+  nr_sr_info_t *sr = NULL;
+  for (int id = 0; id < NR_MAX_SR_ID && !sr; id++)
+    if (mac->scheduling_info.sr_info[id].active_SR_ID && check_pucchres_for_pending_SR(pucch_Config, id))
+      sr = &mac->scheduling_info.sr_info[id];
+  if (sr ? sr->pending_ta_report : mac->ra.ra_pucch != NULL)
+    return;
+  if (has_grant_for_ta_report(mac, frame, slot))
+    return;
+  if (sr) {
+    LOG_D(NR_MAC, "Triggering SR for a Timing Advance Report\n");
+    sr->pending_ta_report = true;
+    if (!sr->pending)
+      sr->counter = 0;
+  } else {
+    // no valid PUCCH resource: random access, as in nr_update_sr()
+    schedule_RA_after_SR_failure(mac);
+  }
+}
+
 static void nr_update_sr(NR_UE_MAC_INST_t *mac, bool BSRsent)
 {
   NR_UE_SCHEDULING_INFO *sched_info = &mac->scheduling_info;
@@ -1548,11 +1652,9 @@ static void nr_update_sr(NR_UE_MAC_INST_t *mac, bool BSRsent)
     sched_info->BSR_reporting_active &= ~NR_BSR_TRIGGER_REGULAR;
     for (int i = 0; i < NR_MAX_SR_ID; i++) {
       nr_sr_info_t *sr = &sched_info->sr_info[i];
-      if (sr->active_SR_ID) {
+      if (sr->active_SR_ID && sr->pending) {
         LOG_D(NR_MAC, "No pending data available -> Canceling pending SRs\n");
-        sr->pending = false;
-        sr->counter = 0;
-        nr_timer_stop(&sr->prohibitTimer);
+        cancel_sr(sr, &sr->pending);
       }
     }
     return;
@@ -1588,7 +1690,8 @@ static void nr_update_sr(NR_UE_MAC_INST_t *mac, bool BSRsent)
         LOG_D(NR_MAC, "Triggering SR for ID %d\n", lc_info->sr_id);
         mac->sr_fallback_ra_triggered = false;
         sr->pending = true;
-        sr->counter = 0;
+        if (!sr->pending_ta_report)
+          sr->counter = 0;
       } else if (!mac->sr_fallback_ra_triggered && !mac->ra.ra_pucch) {
         // initiate a Random Access procedure on the SpCell and cancel the pending SR
         // if the MAC entity has no valid PUCCH resource configured for the pending SR
@@ -1776,6 +1879,28 @@ static void nr_ue_prach_scheduler(NR_UE_MAC_INST_t *mac, frame_t frameP, slot_t 
       const int n_slots_frame = mac->frame_structure.numb_slots_frame;
       if (ra->ra_type == RA_4_STEP) {
         ra->ra_state = nrRA_WAIT_RAR;
+        if (mac->sc_info.ntn_Config_r17) {
+          const int bwp = mac->current_DL_BWP->bwp_id;
+          const NR_SearchSpace_t *ss = get_common_search_space(mac, mac->config_BWP_PDCCH[bwp].ra_SS_id);
+          const fsn_t prach = {frameP, slotP, mac->current_DL_BWP->scs};
+          const int delay = nr_rar_window_offset(prach,
+                                                 prach_occasion_info->format & 0xff,
+                                                 prach_occasion_info->start_symbol,
+                                                 prach_occasion_info->num_symbols,
+                                                 mac->sc_info.ntn_Config_r17,
+                                                 &mac->frame_structure,
+                                                 ss);
+          nr_timer_stop(&ra->response_window_timer);
+          if (delay < 0) {
+            LOG_W(NR_MAC, "No DL monitoring occasion for the random access response\n");
+            nr_rar_not_successful(mac);
+            return;
+          }
+          ra->window_start = fsn_add_delta(prach, delay / NR_SYMBOLS_PER_SLOT);
+          ra->window_start_symbol = delay % NR_SYMBOLS_PER_SLOT;
+          ra->pending_window = nrRA_WAIT_RAR;
+          return;
+        }
         // we start to monitor DCI for RAR in the first valid occasion after transmitting RACH
         // the response window timer should be started at that time
         // but for processing reasons it is better to start it here and to add the slot difference
@@ -2148,19 +2273,51 @@ static uint8_t nr_locate_BsrIndexByBufferSize(int size, int value)
   }
 }
 
-void nr_ue_get_sdu_mac_ce_pre(NR_UE_MAC_INST_t *mac,
-                                     frame_t frame,
-                                     slot_t slot,
-                                     uint8_t *ulsch_buffer,
-                                     uint32_t buflen,
-                                     uint32_t *LCG_bytes,
-                                     NR_UE_MAC_CE_INFO *mac_ce_p,
-                                     int tx_power,
-                                     int P_CMAX)
+bool nr_ue_ta_report_fits(const NR_UE_MAC_INST_t *mac, int len)
 {
+  const int size = sizeof(NR_MAC_SUBHEADER_FIXED) + sizeof(NR_MAC_CE_TA_REPORT);
+  return mac->ta_reporting.triggered && !mac->ta_reporting.empty_tx_slot && len >= size;
+}
+
+uint8_t *nr_ue_fill_ta_report(NR_UE_MAC_INST_t *mac, uint8_t *pdu)
+{
+  nr_ue_ta_reporting_t *tar = &mac->ta_reporting;
+  // TS 38.321 clause 6.1.3.56: round up to a 15 kHz slot and encode the result in 14 bits.
+  const int ta = min((max(tar->ta, 0) + NR_TC_PER_MS - 1) / NR_TC_PER_MS, (1 << 14) - 1);
+  *(NR_MAC_SUBHEADER_FIXED *)pdu = (NR_MAC_SUBHEADER_FIXED){.R = 0, .LCID = UL_SCH_LCID_TIMING_ADVANCE_REPORT};
+  pdu += sizeof(NR_MAC_SUBHEADER_FIXED);
+  *(NR_MAC_CE_TA_REPORT *)pdu = (NR_MAC_CE_TA_REPORT){.TA_MSB = ta >> 8, .TA_LSB = ta & 0xff};
+  tar->triggered = false;
+  tar->last_ta = tar->ta;
+  tar->has_last_ta = tar->reported_to_cell = true;
+  for (int id = 0; id < NR_MAX_SR_ID; id++) {
+    nr_sr_info_t *sr = &mac->scheduling_info.sr_info[id];
+    if (sr->pending_ta_report)
+      cancel_sr(sr, &sr->pending_ta_report);
+  }
+  LOG_I(NR_MAC, "[UE %d] Timing Advance Report: %d ms\n", mac->ue_id, ta);
+  return pdu + sizeof(NR_MAC_CE_TA_REPORT);
+}
+
+void nr_ue_get_sdu_mac_ce_pre(NR_UE_MAC_INST_t *mac,
+                              frame_t frame,
+                              slot_t slot,
+                              uint8_t *ulsch_buffer,
+                              const nfapi_nr_ue_pusch_pdu_t *pusch,
+                              uint32_t *LCG_bytes,
+                              NR_UE_MAC_CE_INFO *mac_ce_p,
+                              int P_CMAX)
+{
+  uint32_t buflen = pusch->pusch_data.tb_size;
   // Preparing the MAC CEs sub-PDUs and get the total size
   *mac_ce_p = (NR_UE_MAC_CE_INFO){.pdu_end = ulsch_buffer + buflen, .cur_ptr = ulsch_buffer};
   memset(mac_ce_p->lcids_data_status, 1, NR_MAX_NUM_LCID);
+
+  // Reserve the report before BSR and PHR (TS 38.321 clause 5.4.3.1.3).
+  if (nr_ue_ta_report_fits(mac, buflen) && has_ulsch(pusch)) {
+    mac_ce_p->ta_report_len = sizeof(NR_MAC_SUBHEADER_FIXED) + sizeof(NR_MAC_CE_TA_REPORT);
+    buflen -= mac_ce_p->ta_report_len;
+  }
 
   // Compute BSR Length if Regular or Periodic BSR is triggered
   // If we decide here to send BSR long, we may decide later to use BSR short
@@ -2192,11 +2349,11 @@ void nr_ue_get_sdu_mac_ce_pre(NR_UE_MAC_INST_t *mac,
     if (buflen >= bsr_len + needed) {
       if (mac->scheduling_info.phr_info.phr_reporting) {
         mac_ce_p->phr_len = needed;
-        nr_ue_fill_phr(mac, &mac_ce_p->phr, P_CMAX, tx_power, frame, slot);
+        nr_ue_fill_phr(mac, &mac_ce_p->phr, P_CMAX, pusch->tx_power, frame, slot);
       }
     }
   }
-  mac_ce_p->end_for_tailer = mac_ce_p->pdu_end - bsr_len - mac_ce_p->phr_len;
+  mac_ce_p->end_for_tailer = mac_ce_p->pdu_end - bsr_len - mac_ce_p->phr_len - mac_ce_p->ta_report_len;
 }
 
 /*
@@ -2220,6 +2377,8 @@ static void nr_ue_get_sdu_mac_ce_post(NR_UE_MAC_INST_t *mac,
                                       uint32_t *LCG_bytes,
                                       bool *BSRsent)
 {
+  if (mac_ce_p->ta_report_len)
+    mac_ce_p->cur_ptr = nr_ue_fill_ta_report(mac, mac_ce_p->cur_ptr);
   // Compute BSR Values and update Nb LCGID with data after multiplexing
   int lcg_id_bsr_max = 0;
   NR_UE_SCHEDULING_INFO *sched_info = &mac->scheduling_info;
@@ -2338,9 +2497,7 @@ static void nr_ue_get_sdu_mac_ce_post(NR_UE_MAC_INST_t *mac,
       if (lc_info->sr_id >= 0 && lc_info->sr_id < NR_MAX_SR_ID) {
         LOG_D(NR_MAC, "[UE %d][SR] Gave SDU to PHY, clearing scheduling request with ID %d\n", mac->ue_id, lc_info->sr_id);
         nr_sr_info_t *sr = &sched_info->sr_info[lc_info->sr_id];
-        sr->pending = false;
-        sr->counter = 0;
-        nr_timer_stop(&sr->prohibitTimer);
+        cancel_sr(sr, &sr->pending);
       }
     }
   }
@@ -2580,17 +2737,17 @@ static bool fill_mac_sdu(NR_UE_MAC_INST_t *mac,
  * @frame         current UL frame
  * @slot          current UL slot
  * @ulsch_buffer  Pointer to ULSCH PDU
- * @buflen        TBS
+ * @pusch         Scheduled PUSCH
  */
 static bool nr_ue_get_sdu(NR_UE_MAC_INST_t *mac,
                           frame_t frame,
                           slot_t slot,
                           uint8_t *ulsch_buffer,
-                          const uint32_t buflen,
-                          int tx_power,
+                          const nfapi_nr_ue_pusch_pdu_t *pusch,
                           int P_CMAX,
                           bool *BSRsent)
 {
+  const uint32_t buflen = pusch->pusch_data.tb_size;
   NR_UE_MAC_CE_INFO mac_ce_info;
 
   // in the first run all the lc are allocated as per bj and prioritized bit rate but in subsequent runs, no need to consider
@@ -2603,7 +2760,7 @@ static bool nr_ue_get_sdu(NR_UE_MAC_INST_t *mac,
   uint32_t LCG_bytes[NR_MAX_NUM_LCGID] = {0};
   nr_update_bsr(mac, LCG_bytes);
 
-  nr_ue_get_sdu_mac_ce_pre(mac, frame, slot, ulsch_buffer, buflen, LCG_bytes, &mac_ce_info, tx_power, P_CMAX);
+  nr_ue_get_sdu_mac_ce_pre(mac, frame, slot, ulsch_buffer, pusch, LCG_bytes, &mac_ce_info, P_CMAX);
 
   LOG_D(NR_MAC,
         "[UE %d] [%d.%d] process UL transport block with size TBS = %d bytes, number of existing LCids %d \n",
@@ -2729,6 +2886,12 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
   int cc_id = ul_info->cc_id;
   frame_t frame_tx = ul_info->frame;
   slot_t slot_tx = ul_info->slot;
+  nr_ue_ta_reporting_t *tar = &mac->ta_reporting;
+  tar->ta = ul_info->ta_tc;
+  tar->empty_tx_slot = ul_info->empty_tx_slot;
+  if (tar->offset_threshold && (!tar->has_last_ta || llabs(tar->ta - tar->last_ta) >= tar->offset_threshold))
+    tar->triggered = true;
+
   RA_config_t *ra = &mac->ra;
 
   if (mac->state == UE_PERFORMING_RA && ra->ra_state == nrRA_UE_IDLE) {
@@ -2770,7 +2933,15 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
               TBS_bytes,
               ra->ra_state);
         pdu->tx_request_body.fapiTxPdu = NULL;
-        if ((ra->ra_state == nrRA_WAIT_RAR || ra->ra_state == nrRA_WAIT_MSGB) && !ra->cfra) {
+        // A C-RNTI grant can predate the preamble. Only the RAR's temporary C-RNTI identifies Msg3.
+        const bool msg3 = !ra->cfra && ra->t_crnti && pdu->rnti == ra->t_crnti;
+        const bool other_grant = mac->state == UE_PERFORMING_RA && ra->ra_type == RA_4_STEP && !ra->cfra && !msg3;
+        if (other_grant && (pdu->rnti != mac->crnti || !nr_timer_is_active(&mac->time_alignment_timer))) {
+          ulcfg_pdu->pdu_type = FAPI_NR_UL_CONFIG_TYPE_DONE;
+          ulcfg_pdu++;
+          continue;
+        }
+        if ((ra->ra_state == nrRA_WAIT_RAR && msg3) || (ra->ra_state == nrRA_WAIT_MSGB && !ra->cfra)) {
           nr_get_Msg3_MsgA_PUSCH_payload(mac, ulsch_input_buffer, TBS_bytes);
           for (int k = 0; k < TBS_bytes; k++) {
             LOG_D(NR_MAC, "(%i): 0x%x\n", k, ulsch_input_buffer[k]);
@@ -2786,7 +2957,7 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
             T_BUFFER(ulsch_input_buffer, TBS_bytes));
         } else {
           if (ulcfg_pdu->pusch_config_pdu.pusch_data.new_data_indicator
-              && (mac->state == UE_CONNECTED || (ra->ra_state == nrRA_WAIT_RAR && ra->cfra))) {
+              && (mac->state == UE_CONNECTED || other_grant || (ra->ra_state == nrRA_WAIT_RAR && ra->cfra))) {
             if (!nr_timer_is_active(&mac->time_alignment_timer) && mac->state == UE_CONNECTED
                 && !get_softmodem_params()->phy_test) {
               // UL data arrival during RRC_CONNECTED when UL synchronisation status is "non-synchronised"
@@ -2795,7 +2966,6 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
               return;
             }
             // Getting IP traffic to be transmitted
-            int tx_power = pdu->tx_power;
             bool tp_enabled = pdu->transform_precoding == NR_PUSCH_Config__transformPrecoder_enabled;
             int P_CMAX = nr_get_Pcmax(mac->p_Max,
                                       mac->nr_band,
@@ -2809,7 +2979,7 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
                                       tp_enabled,
                                       pdu->rb_size,
                                       pdu->rb_start);
-            if (nr_ue_get_sdu(mac, frame_tx, slot_tx, ulsch_input_buffer, TBS_bytes, tx_power, P_CMAX, &BSRsent)) {
+            if (nr_ue_get_sdu(mac, frame_tx, slot_tx, ulsch_input_buffer, pdu, P_CMAX, &BSRsent)) {
               pdu->tx_request_body.fapiTxPdu = ulsch_input_buffer;
               pdu->tx_request_body.pdu_length = TBS_bytes;
               number_of_pdus++;
@@ -2828,13 +2998,13 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
           }
         }
 
-        if (ra->ra_state == nrRA_WAIT_CONTENTION_RESOLUTION && !ra->cfra) {
+        if (ra->ra_state == nrRA_WAIT_CONTENTION_RESOLUTION && msg3) {
           LOG_I(NR_MAC, "[RAPROC][%d.%d] RA-Msg3 retransmitted\n", frame_tx, slot_tx);
           // 38.321 restart the ra-ContentionResolutionTimer at each HARQ retransmission in the first symbol after the end of the
           // Msg3 transmission
           nr_Msg3_transmitted(mac);
         }
-        if (ra->ra_state == nrRA_WAIT_RAR && !ra->cfra) {
+        if (ra->ra_state == nrRA_WAIT_RAR && msg3) {
           LOG_A(NR_MAC, "[RAPROC][%d.%d] RA-Msg3 transmitted\n", frame_tx, slot_tx);
           nr_Msg3_transmitted(mac);
         }
@@ -2860,8 +3030,10 @@ void nr_ue_ul_scheduler(NR_UE_MAC_INST_t *mac, nr_uplink_indication_t *ul_info)
     mac->if_module->scheduled_response(&scheduled_response);
   }
 
-  if(mac->state == UE_CONNECTED)
+  if (mac->state == UE_CONNECTED) {
     nr_update_sr(mac, BSRsent);
+    nr_update_sr_for_ta_report(mac, frame_tx, slot_tx);
+  }
   // Triggered BSRs stay pending until a BSR is included in a transmitted MAC PDU (TS 38.321 5.4.5)
   if (BSRsent) {
     mac->scheduling_info.BSR_reporting_active = NR_BSR_TRIGGER_NONE;

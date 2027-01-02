@@ -609,6 +609,8 @@ typedef struct {
 
   bool is_targetcell;
   bool params_changed;
+  bool is_ntn; // ntn-Config is present even when cellSpecificKoffset is absent
+  bool has_ephemeris;
 } fapi_nr_ntn_config_t;
 
 typedef struct {
@@ -753,6 +755,7 @@ typedef struct {
 typedef struct {
   int16_t target_Nid_cell;
   bool ssb_bw_scan;
+  uint32_t sync_id; // Identifies the reconfiguration even if consecutive searches use the same PCI.
 } fapi_nr_synch_request_t;
 
 typedef struct {

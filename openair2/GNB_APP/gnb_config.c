@@ -15,6 +15,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include "BIT_STRING.h"
+#include "conversions.h"
 #include "L1_nr_paramdef.h"
 #include "MACRLC_nr_paramdef.h"
 #ifdef ENABLE_AERIAL
@@ -39,6 +40,8 @@
 #include "executables/softmodem-common.h"
 #include "f1ap_common.h"
 #include "gnb_paramdef.h"
+#include "NR_asn_constant.h"
+#include "NR_NTN-NeighCellConfigList-r17.h"
 #include "lib/f1ap_interface_management.h"
 #include "F1AP_CauseRadioNetwork.h"
 #include "nfapi/oai_integration/vendor_ext.h"
@@ -159,21 +162,6 @@ void prepare_scc(NR_ServingCellConfigCommon_t *scc)
   scc->ext2->ntn_Config_r17 = calloc_or_fail(1, sizeof(*scc->ext2->ntn_Config_r17));
   scc->ext2->ntn_Config_r17->ntn_UlSyncValidityDuration_r17 = calloc_or_fail(1, sizeof(long));
   scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17 = calloc_or_fail(1, sizeof(*scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17));
-
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17 = calloc_or_fail(1, sizeof(*scc->ext2->ntn_Config_r17->ephemerisInfo_r17));
-  scc->ext2->ntn_Config_r17->ta_Info_r17 = calloc_or_fail(1, sizeof(*scc->ext2->ntn_Config_r17->ta_Info_r17));
-  scc->ext2->ntn_Config_r17->ta_Info_r17->ta_Common_r17 = -1;
-  scc->ext2->ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17 = calloc_or_fail(1, sizeof(*scc->ext2->ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17));
-
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->present = NR_EphemerisInfo_r17_PR_positionVelocity_r17;
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17 =
-      calloc_or_fail(1, sizeof(*scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17));
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionX_r17 = LONG_MAX;
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionY_r17 = LONG_MAX;
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionZ_r17 = LONG_MAX;
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVX_r17 = LONG_MAX;
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVY_r17 = LONG_MAX;
-  scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVZ_r17 = LONG_MAX;
 }
 void prepare_msgA_scc(NR_ServingCellConfigCommon_t *scc) {
   NR_BWP_UplinkCommon_t *initialUplinkBWP = scc->uplinkConfigCommon->initialUplinkBWP;
@@ -406,7 +394,7 @@ static void fix_tdd_pattern(NR_ServingCellConfigCommon_t *scc)
   }
 }
 
-static int get_ulsyncvalidityduration_enum_value(int val)
+static int get_ulsyncvalidityduration_enum_value(long val)
 {
   int retval = -1;
 
@@ -434,7 +422,7 @@ static int get_ulsyncvalidityduration_enum_value(int val)
       retval = 15;
       break;
     default:
-      AssertFatal(1 == 0, "ulsyncvalidityDuration in SIB19 set to invalid value in Conf file\n");
+      CONFIG_PRINTF_ERROR("Invalid " GNB_CONFIG_STRING_ULSYNCVALIDITYDURATION " %ld\n", val);
       break;
   }
   return retval;
@@ -559,25 +547,6 @@ void fix_scc(NR_ServingCellConfigCommon_t *scc, uint64_t ssbmap)
   if (*scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17 == 0) {
     free(scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17);
     scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17 = NULL;
-  }
-  if (*scc->ext2->ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17 == 0) {
-    free(scc->ext2->ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17);
-    scc->ext2->ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17 = NULL;
-  }
-  if (scc->ext2->ntn_Config_r17->ta_Info_r17->ta_Common_r17 == -1) {
-    free(scc->ext2->ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17);
-    free(scc->ext2->ntn_Config_r17->ta_Info_r17);
-    scc->ext2->ntn_Config_r17->ta_Info_r17 = NULL;
-  }
-  if (scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionX_r17 == LONG_MAX
-      && scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionY_r17 == LONG_MAX
-      && scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionZ_r17 == LONG_MAX
-      && scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVX_r17 == LONG_MAX
-      && scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVY_r17 == LONG_MAX
-      && scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVZ_r17 == LONG_MAX) {
-    free(scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17);
-    free(scc->ext2->ntn_Config_r17->ephemerisInfo_r17);
-    scc->ext2->ntn_Config_r17->ephemerisInfo_r17 = NULL;
   }
 
   if (!scc->ext2->ntn_Config_r17->ntn_UlSyncValidityDuration_r17 &&
@@ -932,6 +901,313 @@ bool is_pattern2_config(paramdef_t *param)
   return true;
 }
 
+// An explicit zero and an absent optional field have different ASN.1 encodings.
+static const paramdef_t *get_set_param(const paramdef_t *params, int np, const char *name)
+{
+  const paramdef_t *pd = gpd(params, np, name);
+  return (pd->paramflags & PARAMFLAG_PARAMSET) ? pd : NULL;
+}
+
+// semiMajorAxis-r17 and t-Service-r17 exceed the 32-bit range of config_check_intrange().
+static long get_value_in_range(const paramdef_t *pd, const char *path, long lower, long upper)
+{
+  const long value = *pd->i64ptr;
+  if (value < lower || value > upper) {
+    const char *hint = upper > INT_MAX ? " (older libconfig versions need an L suffix for values above INT_MAX in files)" : "";
+    CONFIG_PRINTF_ERROR("%s.%s %ld is not in %ld..%ld%s\n", path, pd->optname, value, lower, upper, hint);
+  }
+  return value;
+}
+
+// TS 38.331 clause 6.3.2, TA-Info-r17. Only ta-Common is mandatory when the IE is present.
+static NR_TA_Info_r17_t *get_ta_info(const paramdef_t *params, int np, const char *path)
+{
+  const paramdef_t *common = get_set_param(params, np, GNB_CONFIG_STRING_TA_COMMON);
+  const paramdef_t *drift = get_set_param(params, np, GNB_CONFIG_STRING_TA_COMMONDRIFT);
+  const paramdef_t *variant = get_set_param(params, np, GNB_CONFIG_STRING_TA_COMMONDRIFTVARIANT);
+  if (!common) {
+    const paramdef_t *coefficient = drift ? drift : variant;
+    if (coefficient)
+      CONFIG_PRINTF_ERROR("%s.%s is set without " GNB_CONFIG_STRING_TA_COMMON "\n", path, coefficient->optname);
+    return NULL;
+  }
+
+  NR_TA_Info_r17_t *ta_info = calloc_or_fail(1, sizeof(*ta_info));
+  ta_info->ta_Common_r17 = get_value_in_range(common, path, 0, 66485757);
+  if (drift)
+    asn1cCallocOne(ta_info->ta_CommonDrift_r17, get_value_in_range(drift, path, -257303, 257303));
+  if (variant)
+    asn1cCallocOne(ta_info->ta_CommonDriftVariant_r17, get_value_in_range(variant, path, 0, 28949));
+  return ta_info;
+}
+
+// TS 38.331 clause 6.3.2, EphemerisInfo-r17 field limits.
+typedef struct {
+  const char *name;
+  long lower;
+  long upper;
+} ephemeris_param_t;
+
+// Check all six fields, even if the first is absent. A partial set must not look like an omitted ephemeris.
+static bool get_ephemeris_params(const paramdef_t *params, int np, const char *path, const ephemeris_param_t six[6], long values[6])
+{
+  const char *set = NULL;
+  const char *missing = NULL;
+  for (int i = 0; i < 6; i++) {
+    const paramdef_t *pd = get_set_param(params, np, six[i].name);
+    if (pd) {
+      values[i] = get_value_in_range(pd, path, six[i].lower, six[i].upper);
+      set = six[i].name;
+    } else if (!missing) {
+      missing = six[i].name;
+    }
+  }
+  if (set && missing)
+    CONFIG_PRINTF_ERROR("%s: the ephemeris is either a complete state vector or six orbital elements. %s is set, %s is missing\n",
+                        path,
+                        set,
+                        missing);
+  return set != NULL;
+}
+
+static NR_EphemerisInfo_r17_t *get_ephemeris_info(const paramdef_t *params, int np, const char *path)
+{
+  static const ephemeris_param_t state_vector[] = {{GNB_CONFIG_STRING_EPHEMERIS_POSITION_X, -33554432, 33554431},
+                                                   {GNB_CONFIG_STRING_EPHEMERIS_POSITION_Y, -33554432, 33554431},
+                                                   {GNB_CONFIG_STRING_EPHEMERIS_POSITION_Z, -33554432, 33554431},
+                                                   {GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VX, -131072, 131071},
+                                                   {GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VY, -131072, 131071},
+                                                   {GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VZ, -131072, 131071}};
+  static const ephemeris_param_t orbit[] = {{GNB_CONFIG_STRING_ORBITAL_SEMIMAJORAXIS, 0, 8589934591},
+                                            {GNB_CONFIG_STRING_ORBITAL_ECCENTRICITY, 0, 1048575},
+                                            {GNB_CONFIG_STRING_ORBITAL_PERIAPSIS, 0, 268435455},
+                                            {GNB_CONFIG_STRING_ORBITAL_LONGITUDE, 0, 268435455},
+                                            {GNB_CONFIG_STRING_ORBITAL_INCLINATION, -67108864, 67108863},
+                                            {GNB_CONFIG_STRING_ORBITAL_MEANANOMALY, 0, 268435455}};
+  long sv[6], orb[6];
+  const bool has_sv = get_ephemeris_params(params, np, path, state_vector, sv);
+  const bool has_orb = get_ephemeris_params(params, np, path, orbit, orb);
+  if (has_sv && has_orb)
+    CONFIG_PRINTF_ERROR("%s: the ephemeris is either a state vector or an orbit, but both are set\n", path);
+  if (!has_sv && !has_orb)
+    return NULL;
+
+  NR_EphemerisInfo_r17_t *ephemeris = calloc_or_fail(1, sizeof(*ephemeris));
+  if (has_sv) {
+    ephemeris->present = NR_EphemerisInfo_r17_PR_positionVelocity_r17;
+    asn1cCalloc(ephemeris->choice.positionVelocity_r17, pv);
+    pv->positionX_r17 = sv[0];
+    pv->positionY_r17 = sv[1];
+    pv->positionZ_r17 = sv[2];
+    pv->velocityVX_r17 = sv[3];
+    pv->velocityVY_r17 = sv[4];
+    pv->velocityVZ_r17 = sv[5];
+  } else {
+    ephemeris->present = NR_EphemerisInfo_r17_PR_orbital_r17;
+    asn1cCalloc(ephemeris->choice.orbital_r17, orbital);
+    int rc = asn_long2INTEGER(&orbital->semiMajorAxis_r17, orb[0]);
+    AssertFatal(rc == 0, "%s: could not encode semiMajorAxis-r17\n", path);
+    orbital->eccentricity_r17 = orb[1];
+    orbital->periapsis_r17 = orb[2];
+    orbital->longitude_r17 = orb[3];
+    orbital->inclination_r17 = orb[4];
+    orbital->meanAnomaly_r17 = orb[5];
+  }
+  return ephemeris;
+}
+
+static void get_ntn_options(NR_NTN_Config_r17_t *ntn, const paramdef_t *p, int np, const char *path)
+{
+  const paramdef_t *kmac = get_set_param(p, np, GNB_CONFIG_STRING_KMAC);
+  const paramdef_t *dl = get_set_param(p, np, GNB_CONFIG_STRING_NTN_POLARIZATION_DL);
+  const paramdef_t *ul = get_set_param(p, np, GNB_CONFIG_STRING_NTN_POLARIZATION_UL);
+  const paramdef_t *report = get_set_param(p, np, GNB_CONFIG_STRING_TA_REPORT);
+  if (!ntn) {
+    const paramdef_t *options[] = {kmac, dl, ul, report};
+    for (int i = 0; i < sizeofArray(options); i++)
+      if (options[i])
+        CONFIG_PRINTF_ERROR("%s.%s requires NTN configuration\n", path, options[i]->optname);
+    return;
+  }
+  if (kmac)
+    asn1cCallocOne(ntn->kmac_r17, get_value_in_range(kmac, path, 1, 512));
+  if (dl)
+    asn1cCallocOne(ntn->ntn_PolarizationDL_r17, get_value_in_range(dl, path, 0, 2));
+  if (ul)
+    asn1cCallocOne(ntn->ntn_PolarizationUL_r17, get_value_in_range(ul, path, 0, 2));
+  if (report) {
+    get_value_in_range(report, path, 1, 1);
+    asn1cCallocOne(ntn->ta_Report_r17, NR_NTN_Config_r17__ta_Report_r17_enabled);
+  }
+}
+
+static NR_NTN_Config_r17_t *get_neighbour_ntn_config(const paramdef_t *p, int np, const char *path)
+{
+  NR_NTN_Config_r17_t *ntn = calloc_or_fail(1, sizeof(*ntn));
+  const paramdef_t *sfn = get_set_param(p, np, GNB_CONFIG_STRING_EPOCH_SFN);
+  const paramdef_t *sf = get_set_param(p, np, GNB_CONFIG_STRING_EPOCH_SUBFRAME);
+  // A fixed SFN would give the same assistance a new epoch on every SFN wrap.
+  if (sfn || sf)
+    CONFIG_PRINTF_ERROR("%s cannot repeat a fixed neighbour epoch (sfn-r17, subFrameNR-r17) in SIB19\n", path);
+  const paramdef_t *duration = get_set_param(p, np, GNB_CONFIG_STRING_ULSYNCVALIDITYDURATION);
+  if (duration)
+    asn1cCallocOne(ntn->ntn_UlSyncValidityDuration_r17, get_ulsyncvalidityduration_enum_value(*duration->i64ptr));
+  const paramdef_t *offset = get_set_param(p, np, GNB_CONFIG_STRING_CELLSPECIFICKOFFSET);
+  if (offset)
+    asn1cCallocOne(ntn->cellSpecificKoffset_r17, get_value_in_range(offset, path, 1, 1023));
+  ntn->ta_Info_r17 = get_ta_info(p, np, path);
+  ntn->ephemerisInfo_r17 = get_ephemeris_info(p, np, path);
+  get_ntn_options(ntn, p, np, path);
+
+  // Without a neighbour update source, the same values must apply at every SI window.
+  if (ntn->ephemerisInfo_r17) {
+    if (ntn->ephemerisInfo_r17->present != NR_EphemerisInfo_r17_PR_positionVelocity_r17)
+      CONFIG_PRINTF_ERROR("%s needs updated neighbour ephemeris for orbital elements\n", path);
+    const NR_PositionVelocity_r17_t *pv = ntn->ephemerisInfo_r17->choice.positionVelocity_r17;
+    if (pv->velocityVX_r17 || pv->velocityVY_r17 || pv->velocityVZ_r17)
+      CONFIG_PRINTF_ERROR("%s needs updated neighbour ephemeris for nonzero velocity\n", path);
+  }
+  const NR_TA_Info_r17_t *ta = ntn->ta_Info_r17;
+  if (ta
+      && ((ta->ta_CommonDrift_r17 && *ta->ta_CommonDrift_r17) || (ta->ta_CommonDriftVariant_r17 && *ta->ta_CommonDriftVariant_r17)))
+    CONFIG_PRINTF_ERROR("%s needs updated neighbour timing for nonzero drift\n", path);
+
+  // Omitting the entire IE selects another entry's configuration. An empty IE would override it.
+  if (!duration && !offset && !ntn->ta_Info_r17 && !ntn->ephemerisInfo_r17 && !ntn->kmac_r17 && !ntn->ntn_PolarizationDL_r17
+      && !ntn->ntn_PolarizationUL_r17 && !ntn->ta_Report_r17)
+    free_and_zero(ntn);
+  return ntn;
+}
+
+static void check_neighbour_identity(const NR_NTN_NeighCellConfigList_r17_t *list,
+                                     const NR_NTN_NeighCellConfig_r17_t *cell,
+                                     const char *path)
+{
+  if (!list || !cell->physCellId_r17)
+    return;
+  for (int i = 0; i < list->list.count; i++) {
+    const NR_NTN_NeighCellConfig_r17_t *other = list->list.array[i];
+    if (other->physCellId_r17 && *other->physCellId_r17 == *cell->physCellId_r17
+        && (!cell->carrierFreq_r17 || !other->carrierFreq_r17 || *cell->carrierFreq_r17 == *other->carrierFreq_r17))
+      CONFIG_PRINTF_ERROR("%s matches the same cell as a previous entry (PCI %ld)\n", path, *cell->physCellId_r17);
+  }
+}
+
+static NR_NTN_NeighCellConfigList_r17_t *get_ntn_neighbours(const char *path,
+                                                            const char *name,
+                                                            const NR_ServingCellConfigCommon_t *scc,
+                                                            const NR_NTN_NeighCellConfigList_r17_t *base)
+{
+  paramdef_t params[] = {INT64PARAM(GNB_CONFIG_STRING_NTN_NEIGH_PCI, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         INT64PARAM(GNB_CONFIG_STRING_NTN_NEIGH_FREQ, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         INT64PARAM(GNB_CONFIG_STRING_EPOCH_SFN, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         INT64PARAM(GNB_CONFIG_STRING_EPOCH_SUBFRAME, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         INT64PARAM(GNB_CONFIG_STRING_ULSYNCVALIDITYDURATION, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         INT64PARAM(GNB_CONFIG_STRING_CELLSPECIFICKOFFSET, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         NTN_OPTIONAL_PARAMS};
+  paramlist_def_t list = {0};
+  strncpy(list.listname, name, sizeof(list.listname) - 1);
+  const int np = sizeofArray(params);
+  config_getlist(config_get_if(), &list, params, np, path);
+  if (list.numelt <= 0)
+    return NULL;
+  if (list.numelt > NR_maxCellNTN_r17)
+    CONFIG_PRINTF_ERROR("%s.%s has %d entries, maximum %d\n", path, name, list.numelt, NR_maxCellNTN_r17);
+
+  NR_NTN_NeighCellConfigList_r17_t *result = calloc_or_fail(1, sizeof(*result));
+  for (int i = 0; i < list.numelt; i++) {
+    char row[MAX_OPTNAME_SIZE * 3 + 32];
+    snprintf(row, sizeof(row), "%s.%s.[%d]", path, name, i);
+    const paramdef_t *p = list.paramarray[i];
+    NR_NTN_NeighCellConfig_r17_t *cell = calloc_or_fail(1, sizeof(*cell));
+    cell->ntn_Config_r17 = get_neighbour_ntn_config(p, np, row);
+    // TS 38.331 clause 6.3.1, SIB19. Only ntn-Config is inherited, never the PCI or frequency.
+    const bool can_inherit = base ? i < base->list.count && base->list.array[i]->ntn_Config_r17 : i > 0;
+    if (!cell->ntn_Config_r17 && !can_inherit)
+      CONFIG_PRINTF_ERROR("%s has no ntn-Config to inherit\n", row);
+    const paramdef_t *pci = get_set_param(p, np, GNB_CONFIG_STRING_NTN_NEIGH_PCI);
+    const paramdef_t *freq = get_set_param(p, np, GNB_CONFIG_STRING_NTN_NEIGH_FREQ);
+    if (freq)
+      asn1cCallocOne(cell->carrierFreq_r17, get_value_in_range(freq, row, 0, NR_maxNARFCN));
+    if (pci) {
+      asn1cCallocOne(cell->physCellId_r17, get_value_in_range(pci, row, 0, 1007));
+      if (*cell->physCellId_r17 == *scc->physCellId
+          && (!freq || *cell->carrierFreq_r17 == *scc->downlinkConfigCommon->frequencyInfoDL->absoluteFrequencySSB))
+        CONFIG_PRINTF_ERROR("%s identifies the serving cell\n", row);
+    }
+    check_neighbour_identity(result, cell, row);
+    check_neighbour_identity(base, cell, row);
+    asn1cSeqAdd(&result->list, cell);
+  }
+  return result;
+}
+
+// ReferenceLocation-r17 contains an unaligned PER Ellipsoid-Point (TS 37.355, coordinates in TS 23.032 clause 6.1).
+static OCTET_STRING_t *get_reference_location(const char *path, double latitude, double longitude)
+{
+  if (!isfinite(latitude) || fabs(latitude) > 90 || !isfinite(longitude) || fabs(longitude) > 180)
+    CONFIG_PRINTF_ERROR("%s: invalid reference location (%g, %g) in degrees\n", path, latitude, longitude);
+
+  // Latitude uses a sign bit and 23 magnitude bits. PER encodes longitude relative to its lower bound (-2^23).
+  const int scale = 1 << 23;
+  const int lat = (latitude < 0 ? scale : 0) | min((int)(fabs(latitude) * scale / 90), scale - 1);
+  const int lon = longitude == 180 ? 0 : scale + (int)floor(longitude * scale / 180);
+  uint8_t point[6];
+  INT24_TO_BUFFER(lat, point);
+  INT24_TO_BUFFER(lon, point + 3);
+  return OCTET_STRING_new_fromBuf(&asn_DEF_OCTET_STRING, (const char *)point, sizeof(point));
+}
+
+static void get_sib19_config(int idx, NR_COMMON_channels_t *cc)
+{
+  NR_SIB19_r17_t *sib19 = &cc->sib19;
+  const NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
+  char path[MAX_OPTNAME_SIZE * 2 + 16];
+  snprintf(path, sizeof(path), "%s.[%d].%s.[0]", GNB_CONFIG_STRING_GNB_LIST, idx, GNB_CONFIG_STRING_SERVINGCELLCONFIGCOMMON);
+  paramdef_t params[] = {DOUBLEPARAM(GNB_CONFIG_STRING_REF_LATITUDE, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         DOUBLEPARAM(GNB_CONFIG_STRING_REF_LONGITUDE, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         INT64PARAM(GNB_CONFIG_STRING_DISTANCE_THRESH, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         INT64PARAM(GNB_CONFIG_STRING_T_SERVICE, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0)};
+  const int np = sizeofArray(params);
+  config_get(config_get_if(), params, np, path);
+  const paramdef_t *lat = get_set_param(params, np, GNB_CONFIG_STRING_REF_LATITUDE);
+  const paramdef_t *lon = get_set_param(params, np, GNB_CONFIG_STRING_REF_LONGITUDE);
+  const paramdef_t *distance = get_set_param(params, np, GNB_CONFIG_STRING_DISTANCE_THRESH);
+  const paramdef_t *service = get_set_param(params, np, GNB_CONFIG_STRING_T_SERVICE);
+  if ((lat || lon || distance || service) && (!scc->ext2 || !scc->ext2->ntn_Config_r17))
+    CONFIG_PRINTF_ERROR("%s: SIB19 measurement parameters require an NTN serving cell\n", path);
+  if ((lat == NULL) != (lon == NULL))
+    CONFIG_PRINTF_ERROR("%s: set both referenceLocationLatitude and referenceLocationLongitude in degrees\n", path);
+  if (lat)
+    sib19->referenceLocation_r17 = get_reference_location(path, *lat->dblptr, *lon->dblptr);
+  if (distance)
+    asn1cCallocOne(sib19->distanceThresh_r17, get_value_in_range(distance, path, 0, 65525));
+
+  if (service) {
+    const long end = get_value_in_range(service, path, 0, 549755813887L);
+    asn1cCalloc(sib19->t_Service_r17, t_service);
+    AssertFatal(asn_long2INTEGER(t_service, end) == 0, "%s: could not encode t-Service-r17\n", path);
+  }
+
+  sib19->ntn_NeighCellConfigList_r17 = get_ntn_neighbours(path, GNB_CONFIG_STRING_NTN_NEIGH_LIST, scc, NULL);
+  const NR_NTN_NeighCellConfigList_r17_t empty = {0};
+  const NR_NTN_NeighCellConfigList_r17_t *base = sib19->ntn_NeighCellConfigList_r17;
+  NR_NTN_NeighCellConfigList_r17_t *ext = get_ntn_neighbours(path, GNB_CONFIG_STRING_NTN_NEIGH_LIST_EXT, scc, base ? base : &empty);
+  if (ext) {
+    sib19->ext1 = calloc_or_fail(1, sizeof(*sib19->ext1));
+    sib19->ext1->ntn_NeighCellConfigListExt_v1720 = ext;
+  }
+  if (lat || distance || service || sib19->ntn_NeighCellConfigList_r17 || ext) {
+    if (cc->du_SIBs) {
+      FOR_EACH_SEQ_ARR (nr_SIBs_t *, si, cc->du_SIBs) {
+        if (si->SIB_type == NR_SIB_19)
+          return;
+      }
+    }
+    CONFIG_PRINTF_ERROR("%s requires SIB19 in du_sibs\n", path);
+  }
+}
+
 static NR_ServingCellConfigCommon_t *get_scc_config(int idx)
 {
   NR_ServingCellConfigCommon_t *scc = calloc_or_fail(1, sizeof(*scc));
@@ -948,20 +1224,22 @@ static NR_ServingCellConfigCommon_t *get_scc_config(int idx)
     snprintf(aprefix, sizeof(aprefix), "%s.[%i].%s.[%i]", GNB_CONFIG_STRING_GNB_LIST, idx, GNB_CONFIG_STRING_SERVINGCELLCONFIGCOMMON, 0);
     GET_PARAMS(SCCsParams, SCCPARAMS_DESC(scc), aprefix);
     GET_PARAMS(MsgASCCsParams, MSGASCCPARAMS_DESC(scc), aprefix);
+    scc->ext2->ntn_Config_r17->ta_Info_r17 = get_ta_info(SCCsParams, sizeofArray(SCCsParams), aprefix);
+    scc->ext2->ntn_Config_r17->ephemerisInfo_r17 = get_ephemeris_info(SCCsParams, sizeofArray(SCCsParams), aprefix);
     // NR_TDD-UL-DL-ConfigCommon pattern2 (optional IE)
     // fetch params
     struct NR_TDD_UL_DL_Pattern p2;
     paramdef_t pattern2Params[] = SCC_PATTERN2_PARAMS_DESC(p2);
-    char aprefix[MAX_OPTNAME_SIZE * 2 + 8];
-    snprintf(aprefix,
-             sizeof(aprefix),
+    char pattern2_prefix[MAX_OPTNAME_SIZE * 2 + 8];
+    snprintf(pattern2_prefix,
+             sizeof(pattern2_prefix),
              "%s.[%i].%s.[%i].%s",
              GNB_CONFIG_STRING_GNB_LIST,
              idx,
              GNB_CONFIG_STRING_SERVINGCELLCONFIGCOMMON,
              0,
              SCC_PATTERN2_STRING_CONFIG);
-    config_get(config_get_if(), pattern2Params, sizeofArray(pattern2Params), aprefix);
+    config_get(config_get_if(), pattern2Params, sizeofArray(pattern2Params), pattern2_prefix);
     // check validity
     bool is_pattern2 = false;
     for (int i = 0; i < sizeofArray(pattern2Params); i++) {
@@ -993,6 +1271,8 @@ static NR_ServingCellConfigCommon_t *get_scc_config(int idx)
     if (IS_SA_MODE(get_softmodem_params()))
       check_ssb_raster(ssb_freq, *frequencyInfoDL->frequencyBandList.list.array[0], *scc->ssbSubcarrierSpacing);
     fix_scc(scc, ssb_bitmap);
+
+    get_ntn_options(scc->ext2 ? scc->ext2->ntn_Config_r17 : NULL, SCCsParams, sizeofArray(SCCsParams), aprefix);
   }
 
   // the gNB uses the servingCellConfigCommon everywhere, even when it should use the servingCellConfigCommonSIB.
@@ -1230,6 +1510,36 @@ static nr_redcap_config_t *get_redcap_config(int gnb_idx)
         rc->cellBarredRedCap2Rx_r17,
         rc->intraFreqReselectionRedCap_r17);
   return rc;
+}
+
+static void get_tar_config(int idx, const NR_ServingCellConfigCommon_t *scc, nr_mac_config_t *config)
+{
+  char path[MAX_OPTNAME_SIZE * 2 + 8];
+  snprintf(path, sizeof(path), "%s.[%d].%s", GNB_CONFIG_STRING_GNB_LIST, idx, GNB_CONFIG_STRING_TAR_CONFIG);
+  paramdef_t params[] = {{.optname = GNB_CONFIG_STRING_OFFSETTHRESHOLDTA,
+                          .helpstr = "TA report threshold in ms (0.5, 1, 2, ..., 15)",
+                          .paramflags = PARAMFLAG_OMITDEFAULT,
+                          .type = TYPE_DOUBLE},
+                         {.optname = GNB_CONFIG_STRING_TIMINGADVANCESR,
+                          .helpstr = "1 = enable scheduling requests for TA reports",
+                          .paramflags = PARAMFLAG_OMITDEFAULT,
+                          .type = TYPE_INT64}};
+  config_get(config_get_if(), params, sizeofArray(params), path);
+  const paramdef_t *threshold = get_set_param(params, sizeofArray(params), GNB_CONFIG_STRING_OFFSETTHRESHOLDTA);
+  const paramdef_t *sr = get_set_param(params, sizeofArray(params), GNB_CONFIG_STRING_TIMINGADVANCESR);
+  if (!threshold && !sr)
+    return;
+  if (!scc->ext2 || !scc->ext2->ntn_Config_r17)
+    CONFIG_PRINTF_ERROR("%s requires NTN configuration\n", path);
+
+  if (threshold) {
+    const double ms = *threshold->dblptr;
+    if (!(ms == 0.5 || (ms >= 1 && ms <= 15 && ms == (int)ms)))
+      CONFIG_PRINTF_ERROR("%s.%s %g is not 0.5 or an integer from 1 to 15 ms\n", path, threshold->optname, ms);
+    config->ta_report_threshold_half_ms = (uint8_t)(2 * ms);
+  }
+  if (sr)
+    config->ta_report_sr = get_value_in_range(sr, path, 1, 1) == 1;
 }
 
 static seq_arr_t *fill_du_sibs(paramdef_t *GNBparamarray)
@@ -2061,6 +2371,7 @@ void RCconfig_nr_macrlc(configmodule_interface_t *cfg)
     nr_mac_config_t config =
         get_mac_config(cfg, &num_tx, idx, GNBParamList.paramarray[idx], Timers_Params, macrlc_p, macrlc_np, bw);
     config_aoa_beams(macrlc_p, macrlc_np, scc, &config);
+    get_tar_config(idx, scc, &config);
 
     nrmac->stats_max_ue = *gpd(macrlc_p, macrlc_np, MACRLC_STATS_MAX_UE)->iptr;
     nrmac->print_ue_stats = nrmac->stats_max_ue > 0;
@@ -2074,6 +2385,7 @@ void RCconfig_nr_macrlc(configmodule_interface_t *cfg)
   cell->plmn = info.plmn;
   NR_COMMON_channels_t *cc = &cell->common_channels;
   cc->du_SIBs = fill_du_sibs(GNBParamList.paramarray[idx]);
+  get_sib19_config(idx, cc);
   // read F1 Setup information from config and generated MIB/SIB1
   // and store it at MAC for sending later
   req->cell[idx].info = info;

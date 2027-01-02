@@ -26,6 +26,7 @@
 #include "NR_ServingCellConfig.h"
 #include "NR_SIB1.h"
 #include "NR_SIB19-r17.h"
+#include "NR_asn_constant.h"
 #include "NR_CellGroupConfig.h"
 #include "NR_BCCH-BCH-Message.h"
 #include "NR_ReestablishmentCause.h"
@@ -411,6 +412,7 @@ typedef struct nrrrc_frame_process_s {
   int hfn;
   int frame;
   int gnb_id;
+  uint32_t sync_id;
 } NRRrcFrameProcess;
 
 typedef enum NR_Release_Cause_e {
@@ -448,10 +450,13 @@ typedef struct {
   NR_UE_NR_Capability_t *UE_NR_Capability;
   int hfn;
   int frame;
+  uint32_t sync_id;
 } nr_mac_rrc_config_cg_t;
 typedef struct {
   NR_BCCH_BCH_Message_t *bcch;
   bool access_barred;
+  /// false: RRC acquires system information of the cell before the random access
+  bool can_start_ra;
 } nr_mac_rrc_config_mib_t;
 typedef struct {
   NR_SIB1_t *sib1;
@@ -459,10 +464,21 @@ typedef struct {
   bool is_dedicated_sib1;
 } nr_mac_rrc_config_sib1_t;
 typedef struct {
+  const struct NR_NTN_Config_r17 *config; // points into the queued SIB19 copy
+  int pci;
+  int arfcn;
+  int epoch_ms; // relative to the frame containing SIB19
+  int expiry_ms; // relative to the same frame, capped by serving validity
+} nr_mac_rrc_ntn_neigh_t;
+
+typedef struct nr_mac_rrc_config_other_sib {
   NR_SIB19_r17_t *sib19;
   int hfn;
   int frame;
   bool can_start_ra;
+  int serving_pci; // -1 for dedicated SI delivery
+  int num_neighbours;
+  nr_mac_rrc_ntn_neigh_t neighbour[2 * NR_maxCellNTN_r17]; // ordinary and extended lists
 } nr_mac_rrc_config_other_sib_t;
 typedef struct {
   int get_sib;
@@ -480,8 +496,15 @@ enum payload_type {
   NR_MAC_RRC_CONFIG_OTHER_SIB,
   NR_MAC_RRC_START_RA,
   NR_MAC_RRC_SCHED_SIB,
-  NR_MAC_RRC_RESUME_RB
+  NR_MAC_RRC_RESUME_RB,
+  NR_MAC_RRC_TA_REPORT,
+  NR_MAC_RRC_CONFIG_MEAS
 };
+
+typedef struct {
+  /// true: RRC has read ta-Report of the dedicated ServingCellConfigCommon, false: ta-Report of SIB19 applies
+  bool dedicated;
+} nr_mac_rrc_ta_report_t;
 
 typedef struct {
   enum payload_type payload_type;
@@ -492,8 +515,10 @@ typedef struct {
     nr_mac_rrc_config_sib1_t config_sib1;
     nr_mac_rrc_sched_sib_t sched_sib;
     nr_mac_rrc_config_other_sib_t config_other_sib;
+    nr_neighbor_cell_info_t neighbours[NUMBER_OF_NEIGHBORING_CELLS_MAX];
     nr_mac_rrc_start_ra_t start_ra;
     nr_mac_rrc_resume_rb_t resume_rb;
+    nr_mac_rrc_ta_report_t ta_report;
   } payload;
 } nr_mac_rrc_message_t;
 

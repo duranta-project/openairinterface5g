@@ -26,6 +26,7 @@
 #include "bits.h"
 
 #include "NR_MeasurementTimingConfiguration.h"
+#include "NR_TAR-Config-r17.h"
 #include "uper_decoder.h"
 #include "uper_encoder.h"
 #include "utils.h"
@@ -3382,13 +3383,16 @@ int encode_SIB_NR(NR_BCCH_DL_SCH_Message_t *sib, uint8_t *buffer, int max_buffer
   return (enc_rval.encoded + 7) / 8;
 }
 
-NR_SIB19_r17_t *get_SIB19_NR(const NR_ServingCellConfigCommon_t *scc)
+// Encode the configured lists with the latest serving-cell information. Both are borrowed for this call.
+int encode_SIB19_NR(NR_NTN_Config_r17_t *serving, NR_SIB19_r17_t sib19, uint8_t *buf, int len)
 {
-  NR_SIB19_r17_t *sib19 = calloc(1, sizeof(*sib19));
-  // use ntn-config from NR_ServingCellConfigCommon_t
-  const int copy_result = asn_copy(&asn_DEF_NR_NTN_Config_r17, (void **) &sib19->ntn_Config_r17, scc->ext2->ntn_Config_r17);
-  AssertFatal(copy_result == 0, "Was unable to copy ntn_Config_r17 from scc to SIB19 structure\n");
-  return sib19;
+  sib19.ntn_Config_r17 = serving;
+  struct NR_SystemInformation_IEs__sib_TypeAndInfo__Member type = {
+      .present = NR_SystemInformation_IEs__sib_TypeAndInfo__Member_PR_sib19_v1700,
+      .choice.sib19_v1700 = &sib19};
+  struct NR_SystemInformation_IEs__sib_TypeAndInfo__Member *entry = &type;
+  NR_SystemInformation_IEs_t si = {.sib_TypeAndInfo.list = {.array = &entry, .count = 1, .size = 1}};
+  return encode_sysinfo_ie(&si, buf, len);
 }
 
 void free_SIB19_NR(NR_BCCH_DL_SCH_Message_t *sib19)
@@ -4285,6 +4289,51 @@ void release_stale_ho_source_bwps(NR_ServingCellConfig_t *target_cd, const NR_Se
   }
 }
 
+// TS 38.306 clause 4.2.7.2: uplink-TA-Reporting-r17 is a per-band capability.
+static bool ue_supports_ta_reporting(const NR_UE_NR_Capability_t *uecap, long serving_band)
+{
+  for (int i = 0; i < uecap->rf_Parameters.supportedBandListNR.list.count; ++i) {
+    const NR_BandNR_t *band = uecap->rf_Parameters.supportedBandListNR.list.array[i];
+    if (band->bandNR == serving_band)
+      return band->ext12 && band->ext12->uplink_TA_Reporting_r17;
+  }
+  return false;
+}
+
+// TS 38.306 clause 4.2.6: sr-TriggeredBy-TA-Report-r17 is a UE MAC capability.
+static bool ue_supports_sr_for_ta_report(const NR_UE_NR_Capability_t *uecap)
+{
+  const NR_MAC_ParametersCommon_t *mac = uecap->mac_Parameters ? uecap->mac_Parameters->mac_ParametersCommon : NULL;
+  return mac && mac->ext5 && mac->ext5->sr_TriggeredBy_TA_Report_r17;
+}
+
+static void set_tar_config(NR_MAC_CellGroupConfig_t *mac_cg,
+                           const nr_mac_config_t *config,
+                           const NR_UE_NR_Capability_t *uecap,
+                           const NR_ServingCellConfigCommon_t *scc)
+{
+  const uint8_t threshold = config->ta_report_threshold_half_ms;
+  if ((!threshold && !config->ta_report_sr) || !uecap || !mac_cg || (mac_cg->ext4 && mac_cg->ext4->tar_Config_r17))
+    return;
+  const long serving_band = *scc->downlinkConfigCommon->frequencyInfoDL->frequencyBandList.list.array[0];
+  if (!ue_supports_ta_reporting(uecap, serving_band))
+    return;
+  const bool sr = config->ta_report_sr && ue_supports_sr_for_ta_report(uecap);
+  if (!threshold && !sr)
+    return;
+
+  if (!mac_cg->ext4)
+    mac_cg->ext4 = calloc_or_fail(1, sizeof(*mac_cg->ext4));
+  asn1cCalloc(mac_cg->ext4->tar_Config_r17, tar);
+  tar->present = NR_SetupRelease_TAR_Config_r17_PR_setup;
+  asn1cCalloc(tar->choice.setup, setup);
+  // TS 38.331 clause 6.3.2: enum 0 means 0.5 ms, and values 1 through 15 are in ms.
+  if (threshold)
+    asn1cCallocOne(setup->offsetThresholdTA_r17, threshold / 2);
+  if (sr)
+    asn1cCallocOne(setup->timingAdvanceSR_r17, NR_TAR_Config_r17__timingAdvanceSR_r17_enabled);
+}
+
 void update_cellGroupConfig(NR_CellGroupConfig_t *cellGroupConfig,
                             const int uid,
                             const NR_UE_NR_Capability_t *uecap,
@@ -4402,6 +4451,7 @@ void update_cellGroupConfig(NR_CellGroupConfig_t *cellGroupConfig,
     set_dl_mcs_table(scs, configuration->force_256qam_off ? NULL : uecap, bwp_Dedicated, scc);
     update_cqitables(bwp_Dedicated->pdsch_Config, csi_MeasConfig);
   }
+  set_tar_config(cellGroupConfig->mac_CellGroupConfig, configuration, uecap, scc);
 }
 
 int encode_cellGroupConfig(NR_CellGroupConfig_t *cellGroupConfig, uint8_t *buffer, int max_buffer_size)

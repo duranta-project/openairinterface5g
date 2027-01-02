@@ -94,6 +94,8 @@ typedef struct {
   int ssb_rsrp_dBm;
   int consec_fail; // Counter for consecutive detection failures
   bool valid_meas;
+  bool assisted;
+  int64_t next_meas_slot; // absolute slot, including HFN
 } neighboring_cell_info_t;
 
 typedef struct {
@@ -155,8 +157,24 @@ typedef struct {
   _Atomic(bool) search_new_cells_pending;
   int last_blind_slot;
   int last_slot;
-  /// slot of the frame cycle (frame * slots_per_frame + slot) of the last neighboring cell measurement, -1 if none
-  int last_meas_slot;
+  // The slot thread owns the configuration. Only one neighbour job can use the live list at a time.
+  fapi_nr_meas_config_t new_cells;
+  bool replace_cells;
+  bool discard_measurements;
+  int next_cell;
+  struct {
+    bool ready;
+    int pci;
+    int rsrp;
+  } result[NUMBER_OF_NEIGHBORING_CELLS_MAX];
+  struct {
+    uint8_t count;
+    uint8_t gnb_id;
+    struct {
+      int pci;
+      int rsrp;
+    } entry[2 * NUMBER_OF_NEIGHBORING_CELLS_MAX]; // a retraction and a result per entry
+  } reports;
 } PHY_NR_MEASUREMENTS;
 
 typedef struct {
@@ -382,6 +400,9 @@ typedef struct PHY_VARS_NR_UE_s {
   nr_ue_if_module_t *if_inst;
   bool received_config_request;
   fapi_nr_config_request_t nrUE_config;
+  nr_ntn_neigh_config_t ntn_neigh;
+  int64_t rx_first_slot; // no samples from before resynchronization
+  int rx_frame_shift; // samples removed from the last slot of the frame
   nr_synch_request_t synch_request;
 
   NR_UE_PRACH *prach_vars[NUMBER_OF_CONNECTED_gNB_MAX];
@@ -669,6 +690,7 @@ typedef struct nr_rxtx_thread_data_s {
   UE_nr_rxtx_proc_t proc;
   PHY_VARS_NR_UE *UE;
   int writeBlockSize;
+  int64_t ta_tc; // Timing advance estimate for this TX job, in units of Tc
   nr_phy_data_t phy_data;
   dynamic_barrier_t* next_barrier;
   uint64_t absolute_deadline_us;

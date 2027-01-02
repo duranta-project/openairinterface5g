@@ -76,6 +76,11 @@ void release_dl_BWP(NR_UE_MAC_INST_t *mac, int index);
 void release_ul_BWP(NR_UE_MAC_INST_t *mac, int index);
 void nr_release_mac_config_logicalChannelBearer(NR_UE_MAC_INST_t *mac, long channel_identity);
 
+void nr_rrc_mac_ta_report(module_id_t module_id, bool dedicated);
+uint8_t *nr_ue_fill_ta_report(NR_UE_MAC_INST_t *mac, uint8_t *pdu);
+bool nr_ue_ta_report_fits(const NR_UE_MAC_INST_t *mac, int len);
+bool nr_ue_ulsch_overlaps(const NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot, int start, int length);
+
 void nr_rrc_mac_config_req_cg(module_id_t module_id,
                               int cc_idP,
                               int hfn,
@@ -83,22 +88,17 @@ void nr_rrc_mac_config_req_cg(module_id_t module_id,
                               NR_CellGroupConfig_t *cell_group_config,
                               NR_UE_NR_Capability_t *ue_Capability);
 
-void nr_rrc_mac_config_req_mib(module_id_t module_id, int cc_idP, NR_MIB_t *mibP, bool barred);
+void nr_rrc_mac_config_req_mib(module_id_t module_id, int cc_idP, NR_MIB_t *mibP, bool barred, bool can_start_ra);
 void nr_rrc_mac_sched_sib(module_id_t module_id, int sched_sib);
 void nr_rrc_mac_config_req_sib1(module_id_t module_id, int cc_idP, NR_SIB1_t *sib1, bool can_start_ra, bool dedicated_sib1);
 void nr_rrc_mac_config_req_paging_ue_id(module_id_t module_id, uint64_t fiveG_S_TMSI);
 void nr_rrc_mac_start_ra(module_id_t module_id, nr_mac_ra_start_cause_t cause);
 
 struct position; /* forward declaration */
-void nr_rrc_mac_config_other_sib(module_id_t module_id, NR_SIB19_r17_t *sib19_r17, int hfn, int frame, bool can_start_ra);
+struct nr_mac_rrc_config_other_sib;
+void nr_rrc_mac_config_other_sib(module_id_t module_id, const struct nr_mac_rrc_config_other_sib *msg);
 void nr_rrc_mac_resume_rb(module_id_t module_id, bool is_srb, int rb_id);
 void nr_rrc_mac_config_req_reset(module_id_t module_id, NR_UE_MAC_reset_cause_t cause);
-
-typedef struct nr_neighbor_cell_info {
-  int16_t Nid_cell; // Physical Cell ID
-  uint32_t ssb_freq; // SSB frequency (ARFCN)
-  uint8_t active; // 1 = active, 0 = inactive
-} nr_neighbor_cell_info_t;
 
 void nr_rrc_mac_config_req_meas(module_id_t module_id, const nr_neighbor_cell_info_t *neighbor_cells, int num_neighbors);
 
@@ -170,6 +170,7 @@ typedef struct {
 int nr_write_ce_ulsch_pdu(uint8_t *mac_ce, NR_SINGLE_ENTRY_PHR_MAC_CE *power_headroom, const type_bsr_t *bsr, uint8_t *mac_ce_end);
 
 typedef struct {
+  uint8_t ta_report_len;
   uint8_t phr_len;
   uint sdu_length_total;
   NR_SINGLE_ENTRY_PHR_MAC_CE phr;
@@ -281,7 +282,6 @@ void configure_initial_pucch(PUCCH_sched_t *pucch, int res_ind, int pucch_Resour
 void release_PUCCH_SRS(NR_UE_MAC_INST_t *mac);
 void nr_ue_reset_sync_state(NR_UE_MAC_INST_t *mac, bool reconf);
 void nr_ue_send_synch_request(NR_UE_MAC_INST_t *mac, module_id_t module_id, int cc_id, const fapi_nr_synch_request_t *sync_req);
-bool is_ss_monitor_occasion(const int frame, const int slot, const int slots_per_frame, const NR_SearchSpace_t *ss);
 
 /**
  * @brief   Get UE sync state
@@ -294,6 +294,8 @@ int16_t get_prach_tx_power(NR_UE_MAC_INST_t *mac);
 void schedule_RA_after_SR_failure(NR_UE_MAC_INST_t *mac);
 void nr_rar_not_successful(NR_UE_MAC_INST_t *mac);
 void ra_resource_selection(NR_UE_MAC_INST_t *mac);
+void nr_schedule_msg3_timer(NR_UE_MAC_INST_t *mac, frame_t frame, int slot, const NR_tda_info_t *tda);
+uint16_t nr_ra_monitoring_symbols(NR_UE_MAC_INST_t *mac, frame_t frame, int slot, const NR_SearchSpace_t *ss);
 void nr_Msg3_transmitted(NR_UE_MAC_INST_t *mac);
 void trigger_MAC_UE_RA(NR_UE_MAC_INST_t *mac, dci_pdu_rel15_t *pdcch_order);
 void nr_get_Msg3_MsgA_PUSCH_payload(NR_UE_MAC_INST_t *mac, uint8_t *buf, int TBS_max);
@@ -636,14 +638,13 @@ uint32_t compute_FRIV(uint8_t sl_max_num_per_reserve,
                       uint8_t N_sl_subch);
 
 void nr_ue_get_sdu_mac_ce_pre(NR_UE_MAC_INST_t *mac,
-                                     frame_t frame,
-                                     slot_t slot,
-                                     uint8_t *ulsch_buffer,
-                                     uint32_t buflen,
-                                     uint32_t *LCG_bytes,
-                                     NR_UE_MAC_CE_INFO *mac_ce_p,
-                                     int tx_power,
-                                     int P_CMAX);
+                              frame_t frame,
+                              slot_t slot,
+                              uint8_t *ulsch_buffer,
+                              const nfapi_nr_ue_pusch_pdu_t *pusch,
+                              uint32_t *LCG_bytes,
+                              NR_UE_MAC_CE_INFO *mac_ce_p,
+                              int P_CMAX);
 
 #endif
 /** @}*/

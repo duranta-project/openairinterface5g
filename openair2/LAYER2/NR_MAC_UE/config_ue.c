@@ -21,6 +21,7 @@
 #include "nr_csi_pmi.h"
 
 #define EARTH_MU          3.986004418e14   // m^3/s^2
+#define EARTH_OMEGA 7.2921150e-5 // rad/s
 #define SMA_OFFSET_M      6500000.0
 #define SMA_STEP_M        4.249e-3
 #define ECC_STEP           1.431e-8
@@ -373,6 +374,8 @@ static void prepare_ue_sat_ta_from_orbital(const NR_Orbital_r17_t *sat_pos, fapi
   const double arg_periapsis = (double)sat_pos->periapsis_r17 * ANGLE_STEP_RAD;
   const double raan = (double)sat_pos->longitude_r17 * ANGLE_STEP_RAD;
   double inclination = sat_pos->inclination_r17 * ANGLE_STEP_RAD;
+  if (sat_pos->inclination_r17 < 0)
+    inclination += M_PI; // TS 38.331 clause 6.3.2, EphemerisInfo, inclination
   const double mean_anomaly = (double)sat_pos->meanAnomaly_r17 * ANGLE_STEP_RAD;
 
   LOG_I(NR_MAC,
@@ -415,7 +418,11 @@ static void prepare_ue_sat_ta_from_orbital(const NR_Orbital_r17_t *sat_pos, fapi
   /* PQW -> ECI */
   position_t pos_sat = rotate_orbital_to_eci(pos_pf, raan, inclination, arg_periapsis);
 
-  position_t vel_sat = rotate_orbital_to_eci(vel_pf, raan, inclination, arg_periapsis);
+  const position_t vel_eci = rotate_orbital_to_eci(vel_pf, raan, inclination, arg_periapsis);
+
+  // TS 38.331 clause 6.3.2, EphemerisInfo. The axes coincide at the epoch. Only the velocity needs correction.
+  // v_ECEF = v_ECI - omega x position.
+  const position_t vel_sat = {vel_eci.X + EARTH_OMEGA * pos_sat.Y, vel_eci.Y - EARTH_OMEGA * pos_sat.X, vel_eci.Z};
 
   /* Calculate TA helper values */
   const double radius_m = sqrt(pos_sat.X * pos_sat.X + pos_sat.Y * pos_sat.Y + pos_sat.Z * pos_sat.Z);
@@ -442,8 +449,8 @@ static void prepare_ue_sat_ta_from_orbital(const NR_Orbital_r17_t *sat_pos, fapi
 
   LOG_I(NR_MAC,
         "Satellite orbital radius %f m\n"
-        "Position ECI {%f,%f,%f} m\n"
-        "Velocity ECI {%f,%f,%f} m/s\n",
+        "Position ECEF {%f,%f,%f} m\n"
+        "Velocity ECEF {%f,%f,%f} m/s\n",
         radius_m,
         pos_sat.X,
         pos_sat.Y,
@@ -459,6 +466,12 @@ static void prepare_ue_sat_ta_from_orbital(const NR_Orbital_r17_t *sat_pos, fapi
   ntn_ta->vel_sat_90 = vel_sat_90;
 }
 
+static const char *ntn_polarization_name(const long *polarization)
+{
+  static const char *const names[] = {"RHCP", "LHCP", "linear"};
+  return polarization && (unsigned long)*polarization < sizeofArray(names) ? names[*polarization] : "not provided";
+}
+
 // populate ntn_ta structure from mac
 static void configure_ntn_ta(fapi_nr_ntn_config_t *ntn_ta,
                              const NR_NTN_Config_r17_t *ntn_Config_r17,
@@ -466,6 +479,11 @@ static void configure_ntn_ta(fapi_nr_ntn_config_t *ntn_ta,
                              int frame,
                              bool is_targetcell)
 {
+  if (!ntn_Config_r17 && !ntn_ta->is_ntn)
+    return;
+
+  // Replace the previous configuration, including any optional fields no longer broadcast (Need R).
+  *ntn_ta = (fapi_nr_ntn_config_t){.is_targetcell = is_targetcell, .params_changed = true, .is_ntn = ntn_Config_r17 != NULL};
   if (!ntn_Config_r17)
     return;
 
@@ -482,8 +500,6 @@ static void configure_ntn_ta(fapi_nr_ntn_config_t *ntn_ta,
   // handle cellSpecificKoffset_r17
   if (ntn_Config_r17->cellSpecificKoffset_r17)
     ntn_ta->cell_specific_k_offset = *ntn_Config_r17->cellSpecificKoffset_r17;
-  else // Need R - Release if not present
-    ntn_ta->cell_specific_k_offset = 0;
 
   // Check if ta_Info_r17 is present and convert the time units
   if (ntn_Config_r17->ta_Info_r17) {
@@ -492,29 +508,28 @@ static void configure_ntn_ta(fapi_nr_ntn_config_t *ntn_ta,
     // ta_CommonDrift_r17 (is in units of 0.2e-3 µs/s)
     if (ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17)
       ntn_ta->N_common_ta_drift = *ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17 * 0.2e-3;
-    else // Need R - Release if not present
-      ntn_ta->N_common_ta_drift = 0;
     // ta_CommonDriftVariant_r17 (is in units of 0.2e-4 µs/s²)
     if (ntn_Config_r17->ta_Info_r17->ta_CommonDriftVariant_r17)
       ntn_ta->N_common_ta_drift_variant = *ntn_Config_r17->ta_Info_r17->ta_CommonDriftVariant_r17 * 0.2e-4;
-    else // Need R - Release if not present
-      ntn_ta->N_common_ta_drift_variant = 0;
-  } else { // Need R - Release if not present
-    ntn_ta->N_common_ta_adj = 0;
-    ntn_ta->N_common_ta_drift = 0;
-    ntn_ta->N_common_ta_drift_variant = 0;
   }
 
+  const long *pol_dl = ntn_Config_r17->ntn_PolarizationDL_r17;
+  const long *pol_ul = ntn_Config_r17->ntn_PolarizationUL_r17;
+  // TS 38.331, NTN-Config: use this cell's DL when the UL field is absent.
+  const bool ul_from_dl = !pol_ul && pol_dl;
   LOG_I(NR_MAC,
         "NTN Config Rxd. Epoch HFN: %d, Epoch SFN: %d, Epoch Subframe: %d, k_offset: %ldms, "
-        "N_Common_Ta: %fms, drift: %fµs/s, variant: %fµs/s²\n",
+        "N_Common_Ta: %fms, drift: %fµs/s, variant: %fµs/s², polarization DL: %s, UL: %s%s\n",
         ntn_ta->epoch_hfn,
         ntn_ta->epoch_sfn,
         ntn_ta->epoch_subframe,
         ntn_ta->cell_specific_k_offset,
         ntn_ta->N_common_ta_adj,
         ntn_ta->N_common_ta_drift,
-        ntn_ta->N_common_ta_drift_variant);
+        ntn_ta->N_common_ta_drift_variant,
+        ntn_polarization_name(pol_dl),
+        ntn_polarization_name(ul_from_dl ? pol_dl : pol_ul),
+        ul_from_dl ? " (from DL)" : "");
 
   // handle ephemerisInfo_r17
   const NR_EphemerisInfo_r17_t *ephemeris_info = ntn_Config_r17->ephemerisInfo_r17;
@@ -523,29 +538,64 @@ static void configure_ntn_ta(fapi_nr_ntn_config_t *ntn_ta,
       const NR_PositionVelocity_r17_t *position_velocity = ephemeris_info->choice.positionVelocity_r17;
       AssertFatal(position_velocity, "position_velocity should not be NULL here\n");
       prepare_ue_sat_ta(position_velocity, ntn_ta);
+      ntn_ta->has_ephemeris = true;
     } else if (ephemeris_info->present == NR_EphemerisInfo_r17_PR_orbital_r17) {
       LOG_I(NR_MAC, "NTN Config orbital_r17\n");
       const NR_Orbital_r17_t *orbital = ephemeris_info->choice.orbital_r17;
       AssertFatal(orbital, "orbital should not be NULL here\n");
       prepare_ue_sat_ta_from_orbital(orbital, ntn_ta);
+      ntn_ta->has_ephemeris = true;
     } else {
       LOG_W(NR_MAC, "NR UE currently supports only ephemerisInfo_r17 of type positionVelocity_r17 or orbital_r17\n");
-      ntn_ta->omega = 0;
-      ntn_ta->pos_sat_0 = (position_t){0, 0, 0};
-      ntn_ta->pos_sat_90 = (position_t){0, 0, 0};
-      ntn_ta->vel_sat_0 = (position_t){0, 0, 0};
-      ntn_ta->vel_sat_90 = (position_t){0, 0, 0};
     }
-  } else { // Need R - Release if not present
-    ntn_ta->omega = 0;
-    ntn_ta->pos_sat_0 = (position_t){0, 0, 0};
-    ntn_ta->pos_sat_90 = (position_t){0, 0, 0};
-    ntn_ta->vel_sat_0 = (position_t){0, 0, 0};
-    ntn_ta->vel_sat_90 = (position_t){0, 0, 0};
   }
+}
 
-  ntn_ta->is_targetcell = is_targetcell;
-  ntn_ta->params_changed = true;
+static void configure_ntn_neighbours(NR_UE_MAC_INST_t *mac, const nr_mac_rrc_config_other_sib_t *msg)
+{
+  nr_ntn_neigh_config_t *neigh = &mac->phy_config.ntn_neigh;
+  neigh->num_cells = 0;
+  if (msg->num_neighbours == 0 || !msg->can_start_ra || msg->serving_pci < 0 || !mac->phy_config.config_req.ntn_config.has_ephemeris
+      || mac->state < UE_RECEIVING_SIB || mac->state > UE_CONNECTED)
+    return;
+
+  neigh->serving_pci = msg->serving_pci;
+  const int subframes_per_hfn = MAX_FRAME_NUMBER * NR_NUMBER_OF_SUBFRAMES_PER_FRAME;
+  const int reception_frame_ms = msg->frame * NR_NUMBER_OF_SUBFRAMES_PER_FRAME;
+  const int64_t reception_ms = (int64_t)msg->hfn * subframes_per_hfn + reception_frame_ms;
+  for (int i = 0; i < msg->num_neighbours && i < sizeofArray(neigh->cell); i++) {
+    const nr_mac_rrc_ntn_neigh_t *source = &msg->neighbour[i];
+    const NR_EphemerisInfo_r17_t *ephemeris = source->config->ephemerisInfo_r17;
+    if (ephemeris->present == NR_EphemerisInfo_r17_PR_positionVelocity_r17) {
+      const NR_PositionVelocity_r17_t *state = ephemeris->choice.positionVelocity_r17;
+      if (state->positionX_r17 == 0 && state->positionY_r17 == 0 && state->positionZ_r17 == 0)
+        continue; // the Earth's centre is not an orbital position
+    }
+    // An explicit neighbour epoch can precede reception and cross the previous HFN.
+    const int epoch_ms = reception_frame_ms + source->epoch_ms + subframes_per_hfn;
+    const int epoch_hfn = msg->hfn + epoch_ms / subframes_per_hfn - 1;
+    NR_EpochTime_r17_t epoch = {
+        .sfn_r17 = (epoch_ms % subframes_per_hfn) / NR_NUMBER_OF_SUBFRAMES_PER_FRAME,
+        .subFrameNR_r17 = epoch_ms % NR_NUMBER_OF_SUBFRAMES_PER_FRAME,
+    };
+    NR_NTN_Config_r17_t config = *source->config;
+    config.epochTime_r17 = &epoch;
+    nr_ntn_neigh_cell_t *cell = &neigh->cell[neigh->num_cells];
+    *cell = (nr_ntn_neigh_cell_t){.pci = source->pci, .arfcn = source->arfcn, .valid_until = reception_ms + source->expiry_ms};
+    configure_ntn_ta(&cell->ntn, &config, epoch_hfn, epoch.sfn_r17, false);
+    // The ephemeris is for measurement and does not request a PHY timing update.
+    cell->ntn.params_changed = false;
+    if (cell->ntn.has_ephemeris)
+      neigh->num_cells++;
+  }
+}
+
+static void clear_ntn_neighbours(NR_UE_MAC_INST_t *mac)
+{
+  if (mac->phy_config.ntn_neigh.num_cells == 0)
+    return;
+  mac->phy_config.ntn_neigh.num_cells = 0;
+  mac->if_module->phy_config_request(&mac->phy_config);
 }
 
 static void config_common_ue(NR_UE_MAC_INST_t *mac, NR_ServingCellConfigCommon_t *scc, int cc_idP, int hfn, int frame)
@@ -741,12 +791,12 @@ static void config_common_ue(NR_UE_MAC_INST_t *mac, NR_ServingCellConfigCommon_t
   }
 
   // NTN Config
-  if (scc->ext2) {
+  mac->sc_info.ntn_config_pending = false;
+  if (scc->ext2)
     UPDATE_IE(mac->sc_info.ntn_Config_r17, scc->ext2->ntn_Config_r17, NR_NTN_Config_r17_t);
-    configure_ntn_ta(&mac->phy_config.config_req.ntn_config, mac->sc_info.ntn_Config_r17, hfn, frame, true);
-  } else {
+  else
     asn1cFreeStruc(asn_DEF_NR_NTN_Config_r17, mac->sc_info.ntn_Config_r17);
-  }
+  configure_ntn_ta(&cfg->ntn_config, mac->sc_info.ntn_Config_r17, hfn, frame, true);
 }
 
 static void free_coreset(NR_ControlResourceSet_t *coreset)
@@ -1246,7 +1296,7 @@ void nr_rrc_mac_sched_sib(module_id_t module_id, int sched_sib)
     mac->state = UE_RECEIVING_SIB;
 }
 
-void nr_rrc_mac_config_req_mib(module_id_t module_id, int cc_idP, NR_MIB_t *mib, bool barred)
+void nr_rrc_mac_config_req_mib(module_id_t module_id, int cc_idP, NR_MIB_t *mib, bool barred, bool can_start_ra)
 {
   NR_UE_MAC_INST_t *mac = get_mac_inst(module_id);
   int ret = pthread_mutex_lock(&mac->if_mutex);
@@ -1268,9 +1318,13 @@ void nr_rrc_mac_config_req_mib(module_id_t module_id, int cc_idP, NR_MIB_t *mib,
   nr_ue_decode_mib(mac, cc_idP);
   if (get_softmodem_params()->phy_test)
     mac->state = UE_CONNECTED;
-  else if (mac->state == UE_NOT_SYNC_RECONF)
-    // cell other than the serving cell: wait for its SIB1 before RA
-    mac->state = mac->physCellId == mac->phy_config.config_req.cell_config.phy_cell_id ? UE_PERFORMING_RA : UE_NOT_SYNC;
+  else if (mac->state == UE_NOT_SYNC_RECONF) {
+    // A different cell needs SIB1. On the same cell, timing may still be missing.
+    if (mac->physCellId != mac->phy_config.config_req.cell_config.phy_cell_id)
+      mac->state = UE_NOT_SYNC;
+    else
+      mac->state = can_start_ra && !mac->sc_info.ntn_config_pending ? UE_PERFORMING_RA : UE_RECEIVING_SIB;
+  }
 
   ret = pthread_mutex_unlock(&mac->if_mutex);
   AssertFatal(!ret, "mutex failed %d\n", ret);
@@ -2037,6 +2091,7 @@ void nr_rrc_mac_config_req_reset(module_id_t module_id, NR_UE_MAC_reset_cause_t 
       break;
     case DETACH:
       LOG_A(NR_MAC, "Received detach indication\n");
+      clear_ntn_neighbours(mac);
       reset_ra(mac, true);
       reset_mac_inst(mac);
       nr_ue_reset_sync_state(mac, false);
@@ -2062,11 +2117,13 @@ void nr_rrc_mac_config_req_reset(module_id_t module_id, NR_UE_MAC_reset_cause_t 
       // TS 38.331 Section 5.2.2.6, TS 38.321 Section 5.2a
       // Flush all HARQ buffers and Stop UL transmissions
       handle_ulsync_loss(mac);
+      clear_ntn_neighbours(mac);
       break;
     case T304_EXPIRED:
       // TS 38.331 5.3.5.8.3: release rach-ConfigDedicated, revert back to the source PCell
       if (mac->ra.rach_ConfigDedicated)
         asn1cFreeStruc(asn_DEF_NR_RACH_ConfigDedicated, mac->ra.rach_ConfigDedicated);
+      clear_ntn_neighbours(mac);
       mac->physCellId = mac->ho_source.physCellId;
       mac->phy_config.config_req.carrier_config.dl_frequency = mac->ho_source.dl_frequency;
       mac->phy_config.config_req.carrier_config.uplink_frequency = mac->ho_source.uplink_frequency;
@@ -2087,6 +2144,18 @@ bool is_lcid_suspended(NR_UE_MAC_INST_t *mac, int lcid)
   }
   LOG_E(NR_MAC, "LCID %d not found in the MAC list\n", lcid);
   return false;
+}
+
+void nr_rrc_mac_ta_report(module_id_t module_id, bool dedicated)
+{
+  NR_UE_MAC_INST_t *mac = get_mac_inst(module_id);
+  int ret = pthread_mutex_lock(&mac->if_mutex);
+  AssertFatal(!ret, "mutex failed %d\n", ret);
+  const NR_NTN_Config_r17_t *ntn = mac->sc_info.ntn_Config_r17;
+  if (dedicated || (ntn && ntn->ta_Report_r17))
+    mac->ta_reporting.triggered = true;
+  ret = pthread_mutex_unlock(&mac->if_mutex);
+  AssertFatal(!ret, "mutex failed %d\n", ret);
 }
 
 void nr_rrc_mac_resume_rb(module_id_t module_id, bool is_srb, int rb_id)
@@ -2201,14 +2270,17 @@ static void nr_mac_start_ra(NR_UE_MAC_INST_t *mac, module_id_t module_id, nr_mac
   switch (cause) {
     case NR_MAC_RA_START_SETUP:
     case NR_MAC_RA_START_T300:
-      reset_ra(mac, false);
+      // T300 can expire after contention resolution but before RRCSetup. Clear the previous RA result
+      // now and wait for serving-cell timing before transmitting the new preamble.
       reset_mac_inst(mac);
-      mac->msg3_C_RNTI = false;
-      mac->state = UE_PERFORMING_RA;
+      reset_ra(mac, false);
+      if (mac->state != UE_RECEIVING_SIB)
+        mac->state = mac->sc_info.ntn_config_pending ? UE_RECEIVING_SIB : UE_PERFORMING_RA;
       break;
     case NR_MAC_RA_START_REESTABLISHMENT: {
       // cell selection on any PCI, intra-frequency only for now
       LOG_A(NR_MAC, "RA re-establishment: starting cell selection\n");
+      mac->phy_config.ntn_neigh.num_cells = 0;
       fapi_nr_synch_request_t sync_req = {.target_Nid_cell = -1, .ssb_bw_scan = true};
       reset_mac_inst(mac);
       nr_ue_mac_default_configs(mac);
@@ -2262,6 +2334,7 @@ void nr_rrc_mac_config_req_sib1(module_id_t module_id, int cc_idP, NR_SIB1_t *si
   if (scc->uplinkConfigCommon)
     mac->timeAlignmentTimerCommon = scc->uplinkConfigCommon->timeAlignmentTimerCommon;
 
+  const uint32_t previous_dl_frequency = mac->phy_config.config_req.carrier_config.dl_frequency;
   // If dedicatedSIB1-Delivery together with reconfigurationWithSync
   // The field has the same values as the corresponding configuration in servingCellConfigCommon
   if (!dedicated_sib1) {
@@ -2277,9 +2350,9 @@ void nr_rrc_mac_config_req_sib1(module_id_t module_id, int cc_idP, NR_SIB1_t *si
     configure_common_BWP_dl(mac, bwp_id, &scc->downlinkConfigCommon.initialDownlinkBWP);
     if (scc->uplinkConfigCommon)
       configure_common_BWP_ul(mac, bwp_id, &scc->uplinkConfigCommon->initialUplinkBWP);
-    // set current BWP only if coming from non-connected state
-    // otherwise it is just a periodically update of the SIB1 content
-    if (mac->state < UE_CONNECTED) {
+    // T430 expiry can require fresh SI while the handover BWPs are already active.
+    const bool resume_ntn = mac->sc_info.ntn_config_pending && mac->current_DL_BWP && mac->current_UL_BWP;
+    if (mac->state < UE_CONNECTED && !resume_ntn) {
       mac->current_DL_BWP = get_dl_bwp_structure(mac, 0, false);
       AssertFatal(mac->current_DL_BWP, "Couldn't find DL-BWP0\n");
       mac->current_UL_BWP = get_ul_bwp_structure(mac, 0, false);
@@ -2287,30 +2360,69 @@ void nr_rrc_mac_config_req_sib1(module_id_t module_id, int cc_idP, NR_SIB1_t *si
       configure_timeAlignmentTimer(&mac->time_alignment_timer, mac->timeAlignmentTimerCommon, mac->current_UL_BWP->scs);
     }
   }
-  if (mac->state == UE_RECEIVING_SIB && can_start_ra)
-    mac->state = UE_PERFORMING_RA;
+  if (can_start_ra) {
+    mac->sc_info.ntn_config_pending = false;
+    if (mac->state == UE_RECEIVING_SIB) {
+      // A terrestrial cell does not send new NTN timing to replace the previous cell's.
+      mac->phy_config.config_req.ntn_config = (fapi_nr_ntn_config_t){.params_changed = true};
+      mac->state = UE_PERFORMING_RA;
+    }
+  }
 
+  if (can_start_ra || mac->physCellId != mac->phy_config.ntn_neigh.serving_pci
+      || previous_dl_frequency != mac->phy_config.config_req.carrier_config.dl_frequency)
+    mac->phy_config.ntn_neigh.num_cells = 0;
   mac->if_module->phy_config_request(&mac->phy_config);
   mac->phy_config.config_req.ntn_config.params_changed = false;
   ret = pthread_mutex_unlock(&mac->if_mutex);
   AssertFatal(!ret, "mutex failed %d\n", ret);
 }
 
-void nr_rrc_mac_config_other_sib(module_id_t module_id, NR_SIB19_r17_t *sib19, int hfn, int frame, bool can_start_ra)
+void nr_rrc_mac_config_other_sib(module_id_t module_id, const nr_mac_rrc_config_other_sib_t *msg)
 {
   NR_UE_MAC_INST_t *mac = get_mac_inst(module_id);
   int ret = pthread_mutex_lock(&mac->if_mutex);
   AssertFatal(!ret, "mutex failed %d\n", ret);
 
-  if (sib19) {
-    // update ntn_Config_r17 with received values
-    UPDATE_IE(mac->sc_info.ntn_Config_r17, sib19->ntn_Config_r17, NR_NTN_Config_r17_t);
-    configure_ntn_ta(&mac->phy_config.config_req.ntn_config, mac->sc_info.ntn_Config_r17, hfn, frame, false);
-    mac->if_module->phy_config_request(&mac->phy_config);
-    mac->phy_config.config_req.ntn_config.params_changed = false;
+  NR_SIB19_r17_t *sib19 = msg->sib19;
+  const bool can_start_ra = msg->can_start_ra;
+  if (msg->serving_pci >= 0 && msg->serving_pci != mac->physCellId) {
+    ret = pthread_mutex_unlock(&mac->if_mutex);
+    AssertFatal(!ret, "mutex failed %d\n", ret);
+    return;
   }
-  if (mac->state == UE_RECEIVING_SIB && can_start_ra)
-    mac->state = UE_PERFORMING_RA;
+
+  // For SIB19, RRC sets can_start_ra only on an NTN serving cell.
+  if (sib19) {
+    const bool pending = can_start_ra && !sib19->ntn_Config_r17;
+    if (pending && !mac->sc_info.ntn_config_pending)
+      LOG_W(NR_MAC, "SIB19 has no serving-cell NTN configuration, waiting for uplink timing\n");
+    mac->sc_info.ntn_config_pending = pending;
+  }
+  // Re-establishment releases the ASN.1 copy before PHY gets replacement timing.
+  fapi_nr_ntn_config_t *ntn = &mac->phy_config.config_req.ntn_config;
+  bool publish = false;
+  if (sib19 && (sib19->ntn_Config_r17 || ntn->is_ntn)) {
+    UPDATE_IE(mac->sc_info.ntn_Config_r17, sib19->ntn_Config_r17, NR_NTN_Config_r17_t);
+    // A SIB19 delivered with the handover command still needs the target SFN to resolve its epoch.
+    const bool target = mac->state == UE_NOT_SYNC_RECONF && ntn->is_ntn;
+    configure_ntn_ta(ntn, mac->sc_info.ntn_Config_r17, msg->hfn, msg->frame, target);
+    if (!mac->sc_info.ntn_Config_r17 && can_start_ra && (mac->state == UE_PERFORMING_RA || mac->state == UE_CONNECTED))
+      handle_ulsync_loss(mac);
+    publish = true;
+  }
+  if (sib19) {
+    const bool had_neighbours = mac->phy_config.ntn_neigh.num_cells > 0;
+    configure_ntn_neighbours(mac, msg);
+    if (publish || had_neighbours || mac->phy_config.ntn_neigh.num_cells > 0) {
+      mac->if_module->phy_config_request(&mac->phy_config);
+      ntn->params_changed = false;
+    }
+  }
+  if (mac->state == UE_RECEIVING_SIB && can_start_ra && mac->sc_info.ntn_Config_r17) {
+    // After uplink sync loss, resume C-RNTI monitoring for a PDCCH order.
+    mac->state = mac->ra.ra_state == nrRA_SUCCEEDED ? UE_CONNECTED : UE_PERFORMING_RA;
+  }
   ret = pthread_mutex_unlock(&mac->if_mutex);
   AssertFatal(!ret, "mutex failed %d\n", ret);
 }
@@ -2324,6 +2436,7 @@ static void handle_reconfiguration_with_sync(NR_UE_MAC_INST_t *mac,
   mac->ho_source.physCellId = mac->physCellId;
   mac->ho_source.dl_frequency = mac->phy_config.config_req.carrier_config.dl_frequency;
   mac->ho_source.uplink_frequency = mac->phy_config.config_req.carrier_config.uplink_frequency;
+  mac->phy_config.ntn_neigh.num_cells = 0;
 
   reset_mac_inst(mac);
   mac->crnti = reconfWithSync->newUE_Identity;
@@ -2354,6 +2467,10 @@ static void handle_reconfiguration_with_sync(NR_UE_MAC_INST_t *mac,
     mac->dmrs_TypeA_Position = scc->dmrs_TypeA_Position;
     UPDATE_IE(mac->tdd_UL_DL_ConfigurationCommon, scc->tdd_UL_DL_ConfigurationCommon, NR_TDD_UL_DL_ConfigCommon_t);
     config_common_ue(mac, scc, cc_idP, hfn, frame);
+    // Reconfiguring the same cell preserves its report history.
+    if (mac->physCellId != mac->ho_source.physCellId
+        || mac->phy_config.config_req.carrier_config.dl_frequency != mac->ho_source.dl_frequency)
+      mac->ta_reporting.reported_to_cell = false;
     // Build the list of all the valid/transmitted SSBs according to the config
     LOG_D(NR_MAC,"Build SSB list\n");
     build_ssb_list(mac);
@@ -2369,8 +2486,7 @@ static void handle_reconfiguration_with_sync(NR_UE_MAC_INST_t *mac,
     mac->update_pdcch_config = IS_SA_MODE(get_softmodem_params());
   }
 
-  mac->state = UE_NOT_SYNC_RECONF;
-  ra->ra_state = nrRA_UE_IDLE;
+  nr_ue_reset_sync_state(mac, true);
   nr_ue_mac_default_configs(mac);
 
   // PHY CONFIG request should be sent, ahead of SYNC request
@@ -2588,6 +2704,23 @@ static uint32_t get_data_inactivity_timer(long setup)
   return timer_s;
 }
 
+// TAR-Config fields are released when absent in a new setup (TS 38.331 clause 6.3.2).
+static void configure_ta_reporting(NR_UE_MAC_INST_t *mac, const struct NR_SetupRelease_TAR_Config_r17 *tar_config)
+{
+  nr_ue_ta_reporting_t *tar = &mac->ta_reporting;
+  tar->offset_threshold = 0;
+  const bool setup = tar_config->present == NR_SetupRelease_TAR_Config_r17_PR_setup;
+  tar->sr_enabled = setup && tar_config->choice.setup->timingAdvanceSR_r17;
+  const long *threshold = setup ? tar_config->choice.setup->offsetThresholdTA_r17 : NULL;
+  if (!threshold || *threshold > NR_TAR_Config_r17__offsetThresholdTA_r17_ms15)
+    return;
+  // ms0dot5, ms1, ms2 ... ms15
+  const int half_ms = *threshold == NR_TAR_Config_r17__offsetThresholdTA_r17_ms0dot5 ? 1 : 2 * *threshold;
+  tar->offset_threshold = half_ms * (NR_TC_PER_MS / 2);
+  if (!tar->reported_to_cell)
+    mac->ta_reporting.triggered = true;
+}
+
 static void configure_maccellgroup(NR_UE_MAC_INST_t *mac, const NR_MAC_CellGroupConfig_t *mcg)
 {
   NR_UE_SCHEDULING_INFO *si = &mac->scheduling_info;
@@ -2699,6 +2832,9 @@ static void configure_maccellgroup(NR_UE_MAC_INST_t *mac, const NR_MAC_CellGroup
       nr_timer_setup(mac->data_inactivity_timer, (timer_s * 1000) << scs, 1); // 1 slot update rate
     }
   }
+
+  if (mcg->ext4 && mcg->ext4->tar_Config_r17)
+    configure_ta_reporting(mac, mcg->ext4->tar_Config_r17);
 }
 
 static void configure_csirs_resource(NR_NZP_CSI_RS_Resource_t *target, NR_NZP_CSI_RS_Resource_t *source)
@@ -3032,13 +3168,13 @@ void release_PUCCH_SRS(NR_UE_MAC_INST_t *mac)
   for (int bwp = 0; bwp < mac->ul_BWPs.count; bwp++) {
     // release SchedulingRequestResourceConfig instances configured in PUCCH-Config
     NR_PUCCH_Config_t *pucch_Config = mac->ul_BWPs.array[bwp]->pucch_Config;
-    if (pucch_Config)
+    if (pucch_Config && pucch_Config->schedulingRequestResourceToAddModList)
       for (int j = pucch_Config->schedulingRequestResourceToAddModList->list.count; j > 0 ; j--)
         asn_sequence_del(&pucch_Config->schedulingRequestResourceToAddModList->list, j - 1, 1);
     // release SRS-Resource instances configured in SRS-Config
     // TODO not clear if only SRS-Resources or also the ResourceSet should be released
     NR_SRS_Config_t *srs_Config = mac->ul_BWPs.array[bwp]->srs_Config;
-    if (srs_Config)
+    if (srs_Config && srs_Config->srs_ResourceToAddModList)
       for (int j = srs_Config->srs_ResourceToAddModList->list.count; j > 0 ; j--)
         asn_sequence_del(&srs_Config->srs_ResourceToAddModList->list, j - 1, 1);
   }
@@ -3213,14 +3349,20 @@ void nr_rrc_mac_config_req_cg(module_id_t module_id,
 void nr_rrc_mac_config_req_meas(module_id_t module_id, const nr_neighbor_cell_info_t *neighbor_cells, int num_neighbors)
 {
   NR_UE_MAC_INST_t *mac = get_mac_inst(module_id);
+  int ret = pthread_mutex_lock(&mac->if_mutex);
+  AssertFatal(!ret, "mutex failed %d\n", ret);
 
   for (int i = 0; i < num_neighbors && i < NUMBER_OF_NEIGHBORING_CELLS_MAX; i++) {
     fapi_nr_neighboring_cell_t *phy_cell = &mac->phy_config.config_req.meas_config.nr_neighboring_cell[i];
     phy_cell->Nid_cell = neighbor_cells[i].Nid_cell;
-    phy_cell->Nid_cell_was_configured = phy_cell->Nid_cell == (uint16_t)-1 ? false : true;
+    phy_cell->Nid_cell_was_configured = neighbor_cells[i].Nid_cell >= 0;
     phy_cell->ssb_freq = neighbor_cells[i].ssb_freq;
     phy_cell->active = neighbor_cells[i].active;
   }
 
+  mac->phy_config.meas_config_changed = true;
   mac->if_module->phy_config_request(&mac->phy_config);
+  mac->phy_config.meas_config_changed = false;
+  ret = pthread_mutex_unlock(&mac->if_mutex);
+  AssertFatal(!ret, "mutex failed %d\n", ret);
 }

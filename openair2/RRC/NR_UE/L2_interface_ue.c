@@ -78,7 +78,9 @@ void nr_mac_rrc_data_ind_ue(const module_id_t module_id,
       NR_RRC_MAC_BCCH_DATA_IND (message_p).gnb_index = gNB_index;
       NR_RRC_MAC_BCCH_DATA_IND (message_p).phycellid = cellid;
       NR_RRC_MAC_BCCH_DATA_IND (message_p).ssb_arfcn = arfcn;
-      NR_RRC_MAC_BCCH_DATA_IND (message_p).is_bch = (channel == NR_BCCH_BCH);
+      NRRrcMacBcchDataInd *ind = &NR_RRC_MAC_BCCH_DATA_IND(message_p);
+      ind->is_bch = channel == NR_BCCH_BCH;
+      ind->sync_id = ind->is_bch ? get_mac_inst(module_id)->rrc_sync_id : 0;
       itti_send_msg_to_task(TASK_RRC_NRUE, GNB_MODULE_ID_TO_INSTANCE(module_id), message_p);
       break;
     case NR_SBCCH_SL_BCH:
@@ -115,7 +117,10 @@ void process_msg_rcc_to_mac(nr_mac_rrc_message_t *msg, int instance_id)
     case NR_MAC_RRC_CONFIG_RESET:
       nr_rrc_mac_config_req_reset(instance_id, msg->payload.config_reset.cause);
       break;
-    case NR_MAC_RRC_CONFIG_CG:
+    case NR_MAC_RRC_CONFIG_CG: {
+      NR_UE_MAC_INST_t *mac = get_mac_inst(instance_id);
+      mac->rrc_sync_id = msg->payload.config_cg.sync_id;
+      mac->synch_request.synch_req.sync_id = mac->rrc_sync_id;
       nr_rrc_mac_config_req_cg(instance_id,
                                0,
                                msg->payload.config_cg.hfn,
@@ -124,11 +129,13 @@ void process_msg_rcc_to_mac(nr_mac_rrc_message_t *msg, int instance_id)
                                msg->payload.config_cg.UE_NR_Capability);
       ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, msg->payload.config_cg.cellGroupConfig);
       break;
+    }
     case NR_MAC_RRC_CONFIG_MIB:
       nr_rrc_mac_config_req_mib(instance_id,
                                 0,
                                 msg->payload.config_mib.bcch->message.choice.mib,
-                                msg->payload.config_mib.access_barred);
+                                msg->payload.config_mib.access_barred,
+                                msg->payload.config_mib.can_start_ra);
       ASN_STRUCT_FREE(asn_DEF_NR_BCCH_BCH_Message, msg->payload.config_mib.bcch);
       break;
     case NR_MAC_RRC_CONFIG_SIB1: {
@@ -139,12 +146,13 @@ void process_msg_rcc_to_mac(nr_mac_rrc_message_t *msg, int instance_id)
       SEQUENCE_free(&asn_DEF_NR_SIB1, msg->payload.config_sib1.sib1, ASFM_FREE_EVERYTHING);
     } break;
     case NR_MAC_RRC_CONFIG_OTHER_SIB: {
-      nr_rrc_mac_config_other_sib(instance_id,
-                                  msg->payload.config_other_sib.sib19,
-                                  msg->payload.config_other_sib.hfn,
-                                  msg->payload.config_other_sib.frame,
-                                  msg->payload.config_other_sib.can_start_ra);
+      nr_rrc_mac_config_other_sib(instance_id, &msg->payload.config_other_sib);
+      // UPDATE_IE swapped the serving configuration into MAC. The message now owns the previous one.
+      ASN_STRUCT_FREE(asn_DEF_NR_SIB19_r17, msg->payload.config_other_sib.sib19);
     } break;
+    case NR_MAC_RRC_CONFIG_MEAS:
+      nr_rrc_mac_config_req_meas(instance_id, msg->payload.neighbours, sizeofArray(msg->payload.neighbours));
+      break;
     case NR_MAC_RRC_START_RA:
       nr_rrc_mac_start_ra(instance_id, msg->payload.start_ra.cause);
       break;
@@ -153,6 +161,9 @@ void process_msg_rcc_to_mac(nr_mac_rrc_message_t *msg, int instance_id)
       break;
     case NR_MAC_RRC_RESUME_RB:
       nr_rrc_mac_resume_rb(instance_id, msg->payload.resume_rb.is_srb, msg->payload.resume_rb.rb_id);
+      break;
+    case NR_MAC_RRC_TA_REPORT:
+      nr_rrc_mac_ta_report(instance_id, msg->payload.ta_report.dedicated);
       break;
     default:
       LOG_E(NR_MAC, "Unexpected msg from RRC: %d\n", msg->payload_type);
@@ -181,13 +192,14 @@ void nr_mac_rrc_msg3_ind(const module_id_t mod_id, const int rnti, bool prepare_
   itti_send_msg_to_task(TASK_RRC_NRUE, GNB_MODULE_ID_TO_INSTANCE(mod_id), message_p);
 }
 
-void nr_ue_rrc_timer_trigger(int instance, int hfn, int frame, int gnb_id)
+void nr_ue_rrc_timer_trigger(int instance, int hfn, int frame, int gnb_id, uint32_t sync_id)
 {
   MessageDef *message_p;
   message_p = itti_alloc_new_message(TASK_RRC_NRUE, 0, NRRRC_FRAME_PROCESS);
   NRRRC_FRAME_PROCESS(message_p).hfn = hfn;
   NRRRC_FRAME_PROCESS(message_p).frame = frame;
   NRRRC_FRAME_PROCESS(message_p).gnb_id = gnb_id;
+  NRRRC_FRAME_PROCESS(message_p).sync_id = sync_id;
   LOG_D(NR_MAC, "MAC/PHY send to RRC we have a new frame %d\n", frame);
   itti_send_msg_to_task(TASK_RRC_NRUE, instance, message_p);
 }

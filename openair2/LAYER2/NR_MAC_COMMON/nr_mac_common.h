@@ -5,6 +5,7 @@
 #ifndef __LAYER2_NR_MAC_COMMON_H__
 #define __LAYER2_NR_MAC_COMMON_H__
 
+#include "common/utils/fsn.h"
 #include "NR_MIB.h"
 #include "NR_CellGroupConfig.h"
 #include "NR_UE-NR-Capability.h"
@@ -386,6 +387,19 @@ bool csi_period_offset(const NR_CSI_ReportConfig_t *csirep,
                        const struct NR_CSI_ResourcePeriodicityAndOffset *periodicityAndOffset,
                        int *period,
                        int *offset);
+
+bool is_ss_monitor_occasion(int frame, int slot, int slots_per_frame, const NR_SearchSpace_t *ss);
+int nr_get_rar_window(const NR_RACH_ConfigGeneric_t *cfg);
+int nr_get_kmac(const NR_NTN_Config_r17_t *ntn, int mu);
+uint16_t nr_ra_monitoring_mask(const NR_SearchSpace_t *ss);
+/// First eligible CORESET in symbols from the start of the PRACH slot, or -1 if none.
+int nr_rar_window_offset(fsn_t prach,
+                         int format,
+                         int start_symbol,
+                         int n_dur,
+                         const NR_NTN_Config_r17_t *ntn,
+                         const frame_structure_t *fs,
+                         const NR_SearchSpace_t *ss);
 
 bool is_periodic_occasion(int frame, int slot, int slots_per_frame, int period, int offset);
 

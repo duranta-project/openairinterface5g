@@ -763,6 +763,11 @@ static unsigned int get_slot_RA(const NR_ServingCellConfigCommon_t *scc,
   return slot_RA;
 }
 
+static const NR_NTN_Config_r17_t *get_ra_ntn_config(const NR_ServingCellConfigCommon_t *scc)
+{
+  return scc->ext2 ? scc->ext2->ntn_Config_r17 : NULL;
+}
+
 void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
                          nr_cell_sched_t *cell,
                          frame_t frame,
@@ -880,21 +885,39 @@ void nr_initiate_ra_proc(gNB_MAC_INST *nr_mac,
 
   // Configure RA BWP
   configure_UE_BWP(cell, scc, UE, true, NR_SearchSpace__searchSpaceType_PR_common, -1, -1);
+
+  const NR_NTN_Config_r17_t *ntn = get_ra_ntn_config(scc);
+  if (ntn && ra->ra_type == RA_4_STEP) {
+    const fsn_t prach = {frame, slot, UE->current_DL_BWP.scs};
+    ra->rar_window_offset = nr_rar_window_offset(prach,
+                                                 cc->prach_info.format & 0xff,
+                                                 symbol,
+                                                 cc->prach_info.N_dur,
+                                                 ntn,
+                                                 &cell->frame_structure,
+                                                 UE->UE_sched_ctrl.search_space);
+  }
 }
 
-static void start_ra_contention_resolution_timer(NR_RA_t *ra, const long ra_ContentionResolutionTimer, const int K2, const int scs)
+static int get_ra_contention_resolution_slots(const long ra_ContentionResolutionTimer, const int scs)
 {
-  // 3GPP TS 38.331 Section 6.3.2 Radio resource control information elements
-  // ra-ContentionResolutionTimer ENUMERATED {sf8, sf16, sf24, sf32, sf40, sf48, sf56, sf64}
-  // The initial value for the contention resolution timer.
-  // Value sf8 corresponds to 8 subframes, value sf16 corresponds to 16 subframes, and so on.
-  // We add 2 * K2 because the timer runs from Msg2 transmission till Msg4 ACK reception
-  ra->contention_resolution_timer = ((((int)ra_ContentionResolutionTimer + 1) * 8) << scs) + 2 * K2;
-  LOG_D(NR_MAC,
-        "Starting RA Contention Resolution timer with %d ms + 2 * %d K2 (%d slots) duration\n",
-        ((int)ra_ContentionResolutionTimer + 1) * 8,
-        K2,
-        ra->contention_resolution_timer);
+  // 3GPP TS 38.331 clause 6.3.2. The enum starts at 8 ms with an 8 ms step.
+  return ((ra_ContentionResolutionTimer + 1) * 8) << scs;
+}
+
+static void start_ra_contention_resolution_timer(NR_RA_t *ra,
+                                                 const long ra_ContentionResolutionTimer,
+                                                 const int K2,
+                                                 const NR_NTN_Config_r17_t *ntn,
+                                                 const int delta,
+                                                 const int scs)
+{
+  // Keep the existing feedback allowance. The first NTN Msg3 uses K2 + delta
+  // (TS 38.213 clause 8.3), and expiry is checked before scheduling the slot.
+  const int margin = ntn ? max(K2, delta + 1) : K2;
+  const int duration = get_ra_contention_resolution_slots(ra_ContentionResolutionTimer, scs);
+  ra->contention_resolution_timer = duration + K2 + margin + nr_get_kmac(ntn, scs);
+  LOG_D(NR_MAC, "Starting gNB RA timer: %d slots\n", ra->contention_resolution_timer);
 }
 
 static void nr_generate_Msg3_retransmission(nr_cell_sched_t *cell,
@@ -1106,12 +1129,16 @@ static void nr_generate_Msg3_retransmission(nr_cell_sched_t *cell,
       ra,
       scc->uplinkConfigCommon->initialUplinkBWP->rach_ConfigCommon->choice.setup->ra_ContentionResolutionTimer,
       NTN_gNB_Koffset + tda_info.k2,
+      get_ra_ntn_config(scc),
+      0,
       ul_bwp->scs);
 
   // reset state to wait msg3
   ra->ra_state = nrRA_WAIT_Msg3;
   ra->Msg3_frame = sched.f;
   ra->Msg3_slot = sched.s;
+  ra->msg3_startsymb = tda_info.startSymbolIndex;
+  ra->msg3_nbSymb = tda_info.nrOfSymbols;
 }
 
 static bool get_feasible_msg3_tda(const NR_ServingCellConfigCommon_t *scc,
@@ -1454,48 +1481,13 @@ static bool check_msg2_monitoring(const NR_SearchSpace_t *ss, int slots_per_fram
   return true;
 }
 
-static int get_response_window(e_NR_RACH_ConfigGeneric__ra_ResponseWindow response_window)
-{
-  int slots;
-  switch (response_window) {
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl1:
-      slots = 1;
-      break;
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl2:
-      slots = 2;
-      break;
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl4:
-      slots = 4;
-      break;
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl8:
-      slots = 8;
-      break;
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl10:
-      slots = 10;
-      break;
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl20:
-      slots = 20;
-      break;
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl40:
-      slots = 40;
-      break;
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl80:
-      slots = 80;
-      break;
-    default:
-      AssertFatal(false, "Invalid response window value %d\n", response_window);
-  }
-  return slots;
-}
-
 static bool msg2_in_response_window(int rach_frame,
                                     int rach_slot,
                                     int n_slots_frame,
-                                    long rrc_ra_ResponseWindow,
+                                    int window_slots,
                                     int current_frame,
                                     int current_slot)
 {
-  int window_slots = get_response_window(rrc_ra_ResponseWindow);
   if (window_slots > n_slots_frame)
     LOG_E(NR_MAC, "RA-ResponseWindow need to be configured to a value lower than or equal to 10 ms\n");
   int abs_rach = n_slots_frame * rach_frame + rach_slot;
@@ -1505,13 +1497,12 @@ static bool msg2_in_response_window(int rach_frame,
   bool in_window = diff <= window_slots;
   if (!in_window) {
     LOG_W(NR_MAC,
-          "exceeded RA window: preamble at %d.%2d now %d.%d (diff %d), ra_ResponseWindow %ld/%d slots\n",
+          "exceeded RA window: preamble at %d.%2d now %d.%d (diff %d), ra_ResponseWindow %d slots\n",
           rach_frame,
           rach_slot,
           current_frame,
           current_slot,
           diff,
-          rrc_ra_ResponseWindow,
           window_slots);
   }
   return in_window;
@@ -1672,10 +1663,25 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
   NR_UE_DL_BWP_t *dl_bwp = &UE->current_DL_BWP;
   NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
   NR_RA_t *ra = UE->ra;
-  long rrc_ra_ResponseWindow =
-      scc->uplinkConfigCommon->initialUplinkBWP->rach_ConfigCommon->choice.setup->rach_ConfigGeneric.ra_ResponseWindow;
+  const NR_RACH_ConfigGeneric_t *rach =
+      &scc->uplinkConfigCommon->initialUplinkBWP->rach_ConfigCommon->choice.setup->rach_ConfigGeneric;
+  const int window_slots = nr_get_rar_window(rach);
   const int n_slots_frame = cell->frame_structure.numb_slots_frame;
-  if (!msg2_in_response_window(ra->preamble_frame, ra->preamble_slot, n_slots_frame, rrc_ra_ResponseWindow, frameP, slotP)) {
+  const bool ntn = get_ra_ntn_config(scc) != NULL;
+  bool in_window;
+  if (ntn) {
+    // The UE's window starts in the first eligible PDCCH occasion (TS 38.213 clause 8.2).
+    const fsn_t prach = {ra->preamble_frame, ra->preamble_slot, dl_bwp->scs};
+    const fsn_t now = {frameP, slotP, dl_bwp->scs};
+    const int start = UE->UE_sched_ctrl.sched_pdcch.StartSymbolIndex;
+    const int elapsed = fsn_get_diff(now, prach) * NR_SYMBOLS_PER_SLOT + start - ra->rar_window_offset;
+    if (ra->rar_window_offset >= 0 && elapsed < 0)
+      return false;
+    in_window = ra->rar_window_offset >= 0 && elapsed < window_slots * NR_SYMBOLS_PER_SLOT;
+  } else {
+    in_window = msg2_in_response_window(ra->preamble_frame, ra->preamble_slot, n_slots_frame, window_slots, frameP, slotP);
+  }
+  if (!in_window) {
     LOG_E(NR_MAC,
           "sfn: %d.%d UE RA-RNTI %04x TC-RNTI %04x: exceeded RA window, cannot schedule Msg2\n",
           frameP,
@@ -1687,7 +1693,9 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
 
   NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
   NR_SearchSpace_t *ss = sched_ctrl->search_space;
-  if (!check_msg2_monitoring(ss, n_slots_frame, frameP, slotP)) {
+  const bool monitors_msg2 =
+      ntn ? is_ss_monitor_occasion(frameP, slotP, n_slots_frame, ss) : check_msg2_monitoring(ss, n_slots_frame, frameP, slotP);
+  if (!monitors_msg2) {
     LOG_E(NR_MAC, "UE RA-RNTI %04x TC-RNTI %04x: Msg2 not monitored by UE\n", ra->RA_rnti, UE->rnti);
     return false;
   }
@@ -1875,14 +1883,13 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
           ra->Msg3_frame,
           ra->Msg3_slot);
 
-    // Start RA contention resolution timer in Msg3 transmission slot (current slot + K2)
-    // 3GPP TS 38.321 Section 5.1.5 Contention Resolution
     start_ra_contention_resolution_timer(
         ra,
         scc->uplinkConfigCommon->initialUplinkBWP->rach_ConfigCommon->choice.setup->ra_ContentionResolutionTimer,
         *ul_bwp->tdaList_Common->list.array[ra->Msg3_tda_id]->k2 + get_NTN_Koffset(scc),
+        get_ra_ntn_config(scc),
+        get_delta_for_k2(ul_bwp->scs),
         ul_bwp->scs);
-
   }
 
   tx_req->PDU_index = pduindex;
@@ -1915,6 +1922,27 @@ static bool nr_generate_Msg2(gNB_MAC_INST *nr_mac,
   // In CFRA: in Msg3 handling, will unconditionally mark succeeded
   ra->ra_state = nrRA_WAIT_Msg3;
   return false;
+}
+
+static bool ue_monitors_tc_rnti(const nr_cell_sched_t *cell, const NR_UE_info_t *UE, frame_t frame, slot_t slot)
+{
+  const NR_ServingCellConfigCommon_t *scc = cell->common_channels.ServingCellConfigCommon;
+  const NR_NTN_Config_r17_t *ntn = get_ra_ntn_config(scc);
+  if (!ntn)
+    return true;
+
+  const NR_RA_t *ra = UE->ra;
+  const NR_UE_sched_ctrl_t *sched_ctrl = &UE->UE_sched_ctrl;
+  const int scs = UE->current_DL_BWP.scs;
+  const fsn_t now = {frame, slot, scs};
+  const fsn_t msg3 = {ra->Msg3_frame, ra->Msg3_slot, scs};
+  // Subtracting the UE's transmit advance leaves K_mac in downlink slots (TS 38.321 clauses 3.1 and 5.1.5).
+  const int elapsed = fsn_get_diff(now, msg3) - nr_get_kmac(ntn, scs);
+  const int first = sched_ctrl->sched_pdcch.StartSymbolIndex < ra->msg3_startsymb + ra->msg3_nbSymb;
+  const long timer = scc->uplinkConfigCommon->initialUplinkBWP->rach_ConfigCommon->choice.setup->ra_ContentionResolutionTimer;
+  const int duration = get_ra_contention_resolution_slots(timer, scs);
+  return elapsed >= first && elapsed < first + duration && is_dl_slot(slot, &cell->frame_structure)
+         && is_ss_monitor_occasion(frame, slot, cell->frame_structure.numb_slots_frame, sched_ctrl->search_space);
 }
 
 static void nr_generate_Msg4_MsgB(gNB_MAC_INST *nr_mac,
@@ -2284,6 +2312,9 @@ void nr_schedule_RA(gNB_MAC_INST *mac,
         continue;
       }
     }
+
+    if ((ra->ra_state == nrRA_Msg3_retransmission || ra->ra_state == nrRA_Msg4) && !ue_monitors_tc_rnti(cell, UE, frameP, slotP))
+      continue;
 
     switch (ra->ra_state) {
       case nrRA_Msg2:

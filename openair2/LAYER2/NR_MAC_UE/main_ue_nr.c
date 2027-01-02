@@ -77,11 +77,11 @@ void nr_ue_init_mac(NR_UE_MAC_INST_t *mac)
 {
   LOG_I(NR_MAC, "[UE%d] Initializing MAC\n", mac->ue_id);
   nr_ue_reset_sync_state(mac, false);
-  mac->get_sib1 = false;
-  for (int i = 0; i < MAX_SI_GROUPS; i++)
-    mac->get_otherSI[i] = false;
+  // Keep the release pending even if MAC resets again before PHY receives the next configuration.
+  fapi_nr_ntn_config_t *ntn = &mac->phy_config.config_req.ntn_config;
+  const bool release_ntn = ntn->is_ntn || ntn->params_changed;
   memset(&mac->phy_config, 0, sizeof(mac->phy_config));
-  mac->si_SchedInfo.si_window_start = -1;
+  ntn->params_changed = release_ntn;
   mac->servCellIndex = 0;
   mac->harq_ACK_SpatialBundlingPUCCH = false;
   mac->harq_ACK_SpatialBundlingPUSCH = false;
@@ -91,9 +91,6 @@ void nr_ue_init_mac(NR_UE_MAC_INST_t *mac)
   mac->uecap_maxMIMO_PUSCH_layers_nocb = 1;
   mac->p_Max = INT_MIN;
   mac->p_Max_alt = INT_MIN;
-  mac->msg3_C_RNTI = false;
-  mac->sr_fallback_ra_triggered = false;
-  mac->phy_config.config_req.ntn_config.params_changed = false;
   reset_mac_inst(mac);
   if (get_softmodem_params()->sl_mode != SL_NOT_SUPPORTED)
     nr_ue_init_mac_sl(mac);
@@ -144,9 +141,13 @@ void nr_ue_send_synch_request(NR_UE_MAC_INST_t *mac, module_id_t module_id, int 
 
 void nr_ue_reset_sync_state(NR_UE_MAC_INST_t *mac, bool reconf)
 {
-  // reset synchornization status
   mac->state = reconf ? UE_NOT_SYNC_RECONF : UE_NOT_SYNC;
   mac->ra.ra_state = nrRA_UE_IDLE;
+  // The next cell's SIB1 determines which SI windows to monitor.
+  mac->get_sib1 = false;
+  for (int i = 0; i < MAX_SI_GROUPS; i++)
+    mac->get_otherSI[i] = false;
+  mac->si_SchedInfo.si_window_start = -1;
 }
 
 NR_UE_L2_STATE_t nr_ue_get_sync_state(module_id_t mod_id)
@@ -286,6 +287,9 @@ void reset_mac_inst(NR_UE_MAC_INST_t *nr_mac)
 {
   // MAC reset according to 38.321 Section 5.12
 
+  // cancel a triggered Timing Advance Report
+  nr_mac->ta_reporting.triggered = false;
+
   // initialize Bj for each logical channel to zero
   // TODO reset also other status variables of LC, is this ok?
   for (int i = 0; i < NR_MAX_NUM_LCID; i++) {
@@ -317,10 +321,10 @@ void reset_mac_inst(NR_UE_MAC_INST_t *nr_mac)
   for (int k = 0; k < NR_MAX_HARQ_PROCESSES; k++)
     nr_mac->ul_harq_info[k].last_ndi = -1; // initialize to invalid value
 
-  // stop any ongoing RACH procedure
+  // An access interrupted by loss of NTN timing can still have a pending trigger.
+  nr_mac->msg3_C_RNTI = false;
+  nr_mac->sr_fallback_ra_triggered = false;
   if (nr_mac->ra.RA_active) {
-    nr_mac->msg3_C_RNTI = false;
-    nr_mac->sr_fallback_ra_triggered = false;
     nr_mac->ra.ra_state = nrRA_UE_IDLE;
     nr_mac->ra.RA_active = false;
   }
@@ -334,6 +338,7 @@ void reset_mac_inst(NR_UE_MAC_INST_t *nr_mac)
   // cancel any triggered Scheduling Request procedure
   for (int i = 0; i < NR_MAX_SR_ID; i++) {
     nr_mac->scheduling_info.sr_info[i].pending = false;
+    nr_mac->scheduling_info.sr_info[i].pending_ta_report = false;
     nr_mac->scheduling_info.sr_info[i].counter = 0;
   }
 
@@ -388,6 +393,14 @@ static void release_dedicated_bwp0_config(NR_UE_MAC_INST_t *mac)
 void release_mac_configuration(NR_UE_MAC_INST_t *mac, NR_UE_MAC_reset_cause_t cause)
 {
   nr_ue_sl_mac_free(mac);
+  // TAR-Config is released: the default MAC cell group configuration does not have it (TS 38.331 §9.2). The last Timing Advance
+  // Report belongs to the serving cell that the UE leaves, or, before an RRCSetup, to the Msg3 that this message answers
+  if (cause == RRC_SETUP_REESTAB_RESUME) {
+    mac->ta_reporting.offset_threshold = 0;
+    mac->ta_reporting.sr_enabled = false;
+  } else {
+    mac->ta_reporting = (nr_ue_ta_reporting_t){0};
+  }
   NR_UE_ServingCell_Info_t *sc = &mac->sc_info;
   /* Partial release for normal no-redirection RRCRelease: RRC keeps the current cell selected for idle camping
    * (TS 38.304 §5.2.5), so keep SIB1/common BWP0/paging PDCCH and drop only connected-mode MAC config. */
@@ -431,7 +444,10 @@ void release_mac_configuration(NR_UE_MAC_INST_t *mac, NR_UE_MAC_reset_cause_t ca
   free(sc->xOverhead_PUSCH);
   free(sc->maxMIMO_Layers_PDSCH);
   free(sc->maxMIMO_Layers_PUSCH);
+  // Re-establishment can select the same cell before it restores uplink timing.
+  const bool wait_for_ntn = cause == RE_ESTABLISHMENT && sc->ntn_config_pending;
   memset(&mac->sc_info, 0, sizeof(mac->sc_info));
+  sc->ntn_config_pending = wait_for_ntn;
 
   mac->current_DL_BWP = NULL;
   mac->current_UL_BWP = NULL;

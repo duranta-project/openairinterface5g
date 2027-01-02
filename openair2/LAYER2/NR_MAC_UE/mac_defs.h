@@ -150,6 +150,7 @@
 // PRACH occasion details
 typedef struct prach_occasion_info {
   int start_symbol; // 0 - 13 (14 symbols in a slot)
+  int num_symbols; // Duration of a short PRACH occasion
   int fdm; // 0-7 (possible values of msg1-FDM: 1, 2, 4 or 8)
   int slot;
   int format; // RO preamble format
@@ -212,6 +213,8 @@ typedef struct {
   bool active_SR_ID;
   /// SR pending as defined in 38.321
   bool pending;
+  /// SR pending for a Timing Advance Report. It shares the counter, the timer and the PUCCH resource with the one of a BSR above
+  bool pending_ta_report;
   /// SR_COUNTER as defined in 38.321
   uint32_t counter;
   /// sr ProhibitTimer
@@ -351,6 +354,11 @@ typedef struct {
   /// Random-access response window timer
   NR_timer_t response_window_timer;
   int response_window_setup_time;
+  /// NTN four-step access waits for this DL slot before starting the corresponding timer.
+  fsn_t window_start;
+  uint8_t window_start_symbol;
+  nrRA_UE_state_t pending_window;
+  uint16_t last_slot_mask; // Monitoring before expiry if the active window ends mid-slot
   /// Random-access backoff timer
   NR_timer_t RA_backoff_timer;
   int RA_backoff_limit;
@@ -365,6 +373,7 @@ typedef struct {
   uint8_t Msg3_size;
   /// Msg3 buffer
   uint8_t *Msg3_buffer;
+  bool Msg3_ta_report; // Repeat the report if MAC has to rebuild Msg3 after unsuccessful access.
   // initial Random Access Preamble power
   int preambleRxTargetPower;
   int msg3_deltaPreamble;
@@ -373,6 +382,7 @@ typedef struct {
 
   /// Random-access Contention Resolution Timer
   NR_timer_t contention_resolution_timer;
+  uint8_t msg4_harq_pid; // PDSCH whose decoding defers contention resolution failure
   /// Transmitted UE Contention Resolution Identifier
   uint8_t cont_res_id[6];
 
@@ -800,6 +810,18 @@ typedef struct {
   nr_ue_prs_resource_t resource[];
 } nr_ue_prs_config_t;
 
+// Keep the timing estimates in Tc. The 1 ms report can hide a change as large as the 0.5 ms threshold.
+typedef struct {
+  bool triggered;
+  bool empty_tx_slot;
+  int64_t ta;
+  int64_t offset_threshold; // zero when disabled
+  int64_t last_ta;
+  bool has_last_ta;
+  bool reported_to_cell; // a change of serving cell can require a first report even at unchanged TA
+  bool sr_enabled;
+} nr_ue_ta_reporting_t;
+
 typedef struct NR_UE_MAC_INST_s {
   module_id_t ue_id;
   NR_UE_L2_STATE_t state;
@@ -862,6 +884,7 @@ typedef struct NR_UE_MAC_INST_s {
   nr_ue_if_module_t       *if_module;
   nr_phy_config_t         phy_config;
   nr_synch_request_t      synch_request;
+  uint32_t rrc_sync_id; // last RRC synchronization ID applied by MAC
 
   // order lc info
   A_SEQUENCE_OF(nr_lcordered_info_t) lc_ordered_list;
@@ -937,6 +960,7 @@ typedef struct NR_UE_MAC_INST_s {
   bool pusch_power_control_initialized;
   int delta_msg2;
   bool msg3_C_RNTI;
+  nr_ue_ta_reporting_t ta_reporting;
   bool sr_fallback_ra_triggered; // SR-fallback RA triggered; block re-trigger until PUCCH SR resource is restored
   pthread_mutex_t if_mutex;
   ue_mac_stats_t stats;

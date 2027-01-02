@@ -3770,6 +3770,99 @@ bool is_periodic_occasion(int frame, int slot, int slots_per_frame, int period, 
   return (slots_per_frame * frame + slot - offset) % period == 0;
 }
 
+// TS 38.213 clause 10.1. A monitoring occasion can span consecutive slots.
+bool is_ss_monitor_occasion(int frame, int slot, int slots_per_frame, const NR_SearchSpace_t *ss)
+{
+  if (!ss)
+    return false;
+  int period, offset;
+  get_monitoring_period_offset(ss, &period, &offset);
+  const int duration = ss->duration ? *ss->duration : 1;
+  return period > 0 && (frame * slots_per_frame + slot + period - offset) % period < duration;
+}
+
+int nr_get_rar_window(const NR_RACH_ConfigGeneric_t *cfg)
+{
+  // TS 38.331 RACH-ConfigGeneric. The extension, when present, replaces the base value.
+  static const int slots[] = {1, 2, 4, 8, 10, 20, 40, 80};
+  static const int slots_v1610[] = {60, 160};
+  static const int slots_v1700[] = {240, 320, 640, 960, 1280, 1920, 2560};
+  if (cfg->ext2 && cfg->ext2->ra_ResponseWindow_v1700) {
+    const unsigned long idx = *cfg->ext2->ra_ResponseWindow_v1700;
+    return idx < sizeofArray(slots_v1700) ? slots_v1700[idx] : 0;
+  }
+  if (cfg->ext1 && cfg->ext1->ra_ResponseWindow_v1610) {
+    const unsigned long idx = *cfg->ext1->ra_ResponseWindow_v1610;
+    return idx < sizeofArray(slots_v1610) ? slots_v1610[idx] : 0;
+  }
+  const unsigned long idx = cfg->ra_ResponseWindow;
+  return idx < sizeofArray(slots) ? slots[idx] : 0;
+}
+
+int nr_get_kmac(const NR_NTN_Config_r17_t *ntn, int mu)
+{
+  // TS 38.331 NTN-Config expresses k_mac in slots at 15 kHz.
+  return ntn && ntn->kmac_r17 ? *ntn->kmac_r17 << mu : 0;
+}
+
+uint16_t nr_ra_monitoring_mask(const NR_SearchSpace_t *ss)
+{
+  const BIT_STRING_t *symbols = ss ? ss->monitoringSymbolsWithinSlot : NULL;
+  if (!symbols || !symbols->buf || symbols->size < 2)
+    return 0;
+  return nr_pdcch_monitoring_symbols_mask(symbols, NR_SYMBOLS_PER_SLOT);
+}
+
+// TS 38.213 clause 8.2. The UE transmits slot n T_TA before DL slot n.
+// Expressed in DL slots, only k_mac remains of the additional T_TA + k_mac delay.
+int nr_rar_window_offset(fsn_t prach,
+                         int format,
+                         int start_symbol,
+                         int n_dur,
+                         const NR_NTN_Config_r17_t *ntn,
+                         const frame_structure_t *fs,
+                         const NR_SearchSpace_t *ss)
+{
+  // Long PRACH formats use a 15 kHz time grid. Exclude the guard time (TS 38.211 Table 6.3.3.1-1).
+  static const int long_symbols[] = {13, 32, 47, 13};
+  const int end = format < 4 ? (start_symbol + long_symbols[format]) << prach.mu : start_symbol + n_dur;
+  const uint16_t mask = nr_ra_monitoring_mask(ss);
+  if (!mask)
+    return -1;
+  int delay = (end + 1) / NR_SYMBOLS_PER_SLOT;
+  const NR_TA_Info_r17_t *ta = ntn->ta_Info_r17;
+  if (ntn->ephemerisInfo_r17
+      || (ta
+          && (ta->ta_Common_r17 || (ta->ta_CommonDrift_r17 && *ta->ta_CommonDrift_r17)
+              || (ta->ta_CommonDriftVariant_r17 && *ta->ta_CommonDriftVariant_r17))))
+    delay += nr_get_kmac(ntn, prach.mu);
+
+  // Jump over gaps between monitoring occasions. The TDD pattern repeats within a frame.
+  int period, offset;
+  get_monitoring_period_offset(ss, &period, &offset);
+  const int duration = ss->duration ? *ss->duration : 1;
+  const int slots = fs->numb_slots_frame;
+  const int first = prach.f * slots + prach.s;
+  const int earliest = delay;
+  for (int i = 0; period > 0 && i <= slots; i++) {
+    int pos = (first + delay + period - offset) % period;
+    if (pos >= duration)
+      delay += period - pos;
+    const int slot = (first + delay) % slots;
+    if (is_dl_slot(slot, fs)) {
+      // A later CORESET in the same slot can still fall inside the window.
+      const int from = delay == earliest ? (end + 1) % NR_SYMBOLS_PER_SLOT : 0;
+      const int until = is_mixed_slot(slot, fs) ? fs->period_cfg.tdd_slot_bitmap[slot % fs->numb_slots_period].num_dl_symbols
+                                                : NR_SYMBOLS_PER_SLOT;
+      for (int symbol = from; symbol < until; symbol++)
+        if (mask & (1 << (NR_SYMBOLS_PER_SLOT - 1 - symbol)))
+          return delay * NR_SYMBOLS_PER_SLOT + symbol;
+    }
+    delay++;
+  }
+  return -1;
+}
+
 uint8_t get_BG(uint32_t A, uint16_t R)
 {
   float code_rate = (float) R / 10240.0f;

@@ -25,6 +25,7 @@
 #define PARAMFLAG_CMDLINEONLY             (1 << 6)         // this parameter cannot be specified in config file
 #define PARAMFLAG_VALUE_OPTIONAL          (1 << 7)         // param is set to a default value if no argument provided
 #define PARAMFLAG_DEPRECATED              (1 << 8)         // parameter is deprecated, a warning is printed when it is set
+#define PARAMFLAG_OMITDEFAULT (1 << 9) // save only explicit values when absence has a distinct meaning
 
 /*   Flags used by config modules to return info to calling modules and/or to  for internal usage*/
 #define PARAMFLAG_MALLOCINCONFIG          (1 << 15)        // parameter allocated in config module

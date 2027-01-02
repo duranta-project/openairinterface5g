@@ -119,6 +119,7 @@ typedef struct NRRrcMacBcchDataInd_s {
   uint8_t   rsrp;
   uint32_t  phycellid;
   long      ssb_arfcn;
+  uint32_t  sync_id;
 } NRRrcMacBcchDataInd;
 
 typedef struct NRRrcMacSBcchDataInd_s {

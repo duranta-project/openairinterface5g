@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "common/platform_types.h"
+#include "executables/position_interface.h"
 #include "commonDef.h"
 #include "common/platform_constants.h"
 #include "common/utils/LOG/log.h"
@@ -45,11 +46,11 @@
 #include "RRC/NR_UE/nr_mac_rrc_types.h"
 
 #define NB_CNX_UE 2//MAX_MANAGED_RG_PER_MOBILE
-#define NR_MAX_MEAS_OBJ 64
-#define NR_MAX_MEAS_CONFIG 64
-#define NR_MAX_MEAS_ID 64
+// These tables are indexed by the one-based ASN.1 identifiers.
+#define NR_MAX_MEAS_OBJ (max_val_NR_MeasObjectId + 1)
+#define NR_MAX_MEAS_CONFIG (max_val_NR_ReportConfigId + 1)
+#define NR_MAX_MEAS_ID (max_val_NR_MeasId + 1)
 #define MAX_QUANTITY_CONFIG 2
-#define NUMBER_OF_NEIGHBORING_CELLS_MAX 8
 
 typedef enum {
   nr_SecondaryCellGroupConfig_r15=0,
@@ -109,6 +110,7 @@ typedef struct UE_RRC_SI_INFO_NR_s {
   /// stored SIB1, to revert back to the source PCell upon T304 expiry
   NR_SIB1_t *sib1;
   bool sib2_validity;
+  int s_intra_search_p; // dB
   NR_timer_t sib2_timer;
   bool sib3_validity;
   NR_timer_t sib3_timer;
@@ -190,6 +192,7 @@ typedef struct l3_measurements_s {
   float ssb_filter_coeff_rsrp;
   float csi_RS_filter_coeff_rsrp;
   meas_t serving_cell;
+  nr_neighbor_cell_info_t requested[NUMBER_OF_NEIGHBORING_CELLS_MAX];
   meas_t neighboring_cell[NUMBER_OF_NEIGHBORING_CELLS_MAX];
   meas_report_params_t meas_report[NR_MAX_MEAS_ID];
 } l3_measurements_t;
@@ -214,6 +217,31 @@ typedef struct rrc_cell_info_s {
   int nr_band;
 } rrc_cell_info_t;
 
+typedef struct {
+  int sum;
+  int count;
+  int first_frame;
+  int last_frame;
+} nr_idle_rsrp_t;
+
+typedef struct {
+  int pci;
+  nr_idle_rsrp_t samples;
+  bool detected;
+  int rsrp_dBm;
+} nr_idle_neighbor_t;
+
+typedef struct {
+  nr_idle_rsrp_t serving;
+  int frame;
+  bool measuring;
+  bool outside_area;
+  int64_t t_service; // 10 ms units since 1900, -1 if absent
+  int64_t service_frames_left;
+  int count;
+  nr_idle_neighbor_t cell[NUMBER_OF_NEIGHBORING_CELLS_MAX];
+} nr_idle_measurements_t;
+
 typedef struct NR_UE_RRC_INST_s {
   instance_t ue_id;
   rrcPerNB_t perNB[NB_CNX_UE];
@@ -221,6 +249,8 @@ typedef struct NR_UE_RRC_INST_s {
   rnti_t rnti;
 
   rrc_cell_info_t cell_info;
+  position_t position; // Configured ECEF coordinates in metres
+  nr_idle_measurements_t idle_meas;
   OAI_NR_UECapability_t UECap;
   nr_uecap_config_t uecap_cfg; /* modifications of UECap from the configuration file */
   NR_UE_Timers_Constants_t timers_and_constants;
@@ -268,7 +298,7 @@ typedef struct NR_UE_RRC_INST_s {
   // NTN params
   bool is_NTN_UE;
   NR_NTN_Config_r17_t *target_ntncfg;
-  bool process_target_ntncfg;
+  uint32_t sync_id;
   notifiedFIFO_t *mac_input_nf;
   /* NAS PDU deferred until UL-DCCH exists: consumed in RRCSetupComplete/RRCResumeComplete dedicatedNAS-Message */
   as_nas_info_t pending_initial_nas;

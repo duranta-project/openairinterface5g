@@ -110,6 +110,28 @@
 #define GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VZ                          "velocityVZ-r17"
 #define GNB_CONFIG_STRING_TA_COMMON                                      "ta-Common-r17"
 #define GNB_CONFIG_STRING_TA_COMMONDRIFT                                 "ta-CommonDrift-r17"
+#define GNB_CONFIG_STRING_TA_COMMONDRIFTVARIANT                          "ta-CommonDriftVariant-r17"
+
+#define GNB_CONFIG_STRING_ORBITAL_SEMIMAJORAXIS                          "semiMajorAxis-r17"
+#define GNB_CONFIG_STRING_ORBITAL_ECCENTRICITY                           "eccentricity-r17"
+#define GNB_CONFIG_STRING_ORBITAL_PERIAPSIS                              "periapsis-r17"
+#define GNB_CONFIG_STRING_ORBITAL_LONGITUDE                              "longitude-r17"
+#define GNB_CONFIG_STRING_ORBITAL_INCLINATION                            "inclination-r17"
+#define GNB_CONFIG_STRING_ORBITAL_MEANANOMALY                            "meanAnomaly-r17"
+#define GNB_CONFIG_STRING_KMAC                                           "kmac-r17"
+#define GNB_CONFIG_STRING_NTN_POLARIZATION_DL                            "ntn-PolarizationDL-r17"
+#define GNB_CONFIG_STRING_NTN_POLARIZATION_UL                            "ntn-PolarizationUL-r17"
+#define GNB_CONFIG_STRING_REF_LATITUDE                                   "referenceLocationLatitude"
+#define GNB_CONFIG_STRING_REF_LONGITUDE                                  "referenceLocationLongitude"
+#define GNB_CONFIG_STRING_DISTANCE_THRESH                                "distanceThresh-r17"
+#define GNB_CONFIG_STRING_T_SERVICE                                      "t-Service-r17"
+#define GNB_CONFIG_STRING_NTN_NEIGH_LIST                                 "ntn-NeighCellConfigList-r17"
+#define GNB_CONFIG_STRING_NTN_NEIGH_LIST_EXT                             "ntn-NeighCellConfigListExt-v1720"
+#define GNB_CONFIG_STRING_NTN_NEIGH_PCI                                  "physCellId-r17"
+#define GNB_CONFIG_STRING_NTN_NEIGH_FREQ                                 "carrierFreq-r17"
+#define GNB_CONFIG_STRING_EPOCH_SFN                                      "sfn-r17"
+#define GNB_CONFIG_STRING_EPOCH_SUBFRAME                                 "subFrameNR-r17"
+#define GNB_CONFIG_STRING_TA_REPORT                                      "ta-Report-r17"
 
 /*--------------------------------------------------------------------------------------------------------------------*/
 
@@ -119,6 +141,28 @@
 /*-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
 
+
+// Optional NTN-Config fields shared by the serving cell and its neighbours.
+#define NTN_OPTIONAL_PARAMS \
+{GNB_CONFIG_STRING_EPHEMERIS_POSITION_X,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_EPHEMERIS_POSITION_Y,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_EPHEMERIS_POSITION_Z,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VX,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VY,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VZ,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_ORBITAL_SEMIMAJORAXIS,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_ORBITAL_ECCENTRICITY,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_ORBITAL_PERIAPSIS,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_ORBITAL_LONGITUDE,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_ORBITAL_INCLINATION,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_ORBITAL_MEANANOMALY,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_TA_COMMON,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_TA_COMMONDRIFT,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_TA_COMMONDRIFTVARIANT,NULL,PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_KMAC,"Kmac in ms",PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_NTN_POLARIZATION_DL,"0=RHCP, 1=LHCP, 2=linear",PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_NTN_POLARIZATION_UL,"0=RHCP, 1=LHCP, 2=linear",PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}, \
+{GNB_CONFIG_STRING_TA_REPORT,"1 = enabled",PARAMFLAG_OMITDEFAULT,.i64ptr=NULL,.defint64val=0,TYPE_INT64,0}
 
 #define SCCPARAMS_DESC(scc) { \
 {GNB_CONFIG_STRING_PHYSCELLID,NULL,0,.i64ptr=scc->physCellId,.defint64val=0,TYPE_INT64,0/*0*/}, \
@@ -176,14 +220,7 @@
 {GNB_CONFIG_STRING_SSPBCHBLOCKPOWER,NULL,0,.i64ptr=&scc->ss_PBCH_BlockPower,.defint64val=20,TYPE_INT64,0}, \
 {GNB_CONFIG_STRING_ULSYNCVALIDITYDURATION,NULL,0,.i64ptr=scc->ext2->ntn_Config_r17->ntn_UlSyncValidityDuration_r17,.defint64val=0,TYPE_INT64,0}, \
 {GNB_CONFIG_STRING_CELLSPECIFICKOFFSET,NULL,0,.i64ptr=scc->ext2->ntn_Config_r17->cellSpecificKoffset_r17,.defint64val=0,TYPE_INT64,0}, \
-{GNB_CONFIG_STRING_EPHEMERIS_POSITION_X,NULL,0,.i64ptr=&scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionX_r17,.defint64val=LONG_MAX,TYPE_INT64,0}, \
-{GNB_CONFIG_STRING_EPHEMERIS_POSITION_Y,NULL,0,.i64ptr=&scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionY_r17,.defint64val=LONG_MAX,TYPE_INT64,0}, \
-{GNB_CONFIG_STRING_EPHEMERIS_POSITION_Z,NULL,0,.i64ptr=&scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->positionZ_r17,.defint64val=LONG_MAX,TYPE_INT64,0}, \
-{GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VX,NULL,0,.i64ptr=&scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVX_r17,.defint64val=LONG_MAX,TYPE_INT64,0}, \
-{GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VY,NULL,0,.i64ptr=&scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVY_r17,.defint64val=LONG_MAX,TYPE_INT64,0}, \
-{GNB_CONFIG_STRING_EPHEMERIS_VELOCITY_VZ,NULL,0,.i64ptr=&scc->ext2->ntn_Config_r17->ephemerisInfo_r17->choice.positionVelocity_r17->velocityVZ_r17,.defint64val=LONG_MAX,TYPE_INT64,0}, \
-{GNB_CONFIG_STRING_TA_COMMON,NULL,0,.i64ptr=&scc->ext2->ntn_Config_r17->ta_Info_r17->ta_Common_r17,.defint64val=-1,TYPE_INT64,0}, \
-{GNB_CONFIG_STRING_TA_COMMONDRIFT,NULL,0,.i64ptr=scc->ext2->ntn_Config_r17->ta_Info_r17->ta_CommonDrift_r17,.defint64val=0,TYPE_INT64,0}, \
+NTN_OPTIONAL_PARAMS, \
 {GNB_CONFIG_STRING_MSG1SUBCARRIERSPACING,NULL,0,.i64ptr=scc->uplinkConfigCommon->initialUplinkBWP->rach_ConfigCommon->choice.setup->msg1_SubcarrierSpacing,.defint64val=-1,TYPE_INT64,0}}
 
 #define SCC_PATTERN2_STRING_CONFIG     "pattern2"

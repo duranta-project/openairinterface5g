@@ -139,6 +139,27 @@ void gNB_dlsch_ulsch_scheduler(gNB_MAC_INST *gNB, nr_cell_sched_t *cell, frame_t
   int slots_frame = cell->frame_structure.numb_slots_frame;
   clear_beam_information(&cell->beam_info, frame, slot, slots_frame);
 
+  // Do not carry reservations or the SSB index over a missed SI window start.
+  const int current = frame * slots_frame + slot;
+  if (current != cc->si_next_slot) {
+    cc->si_pending_ssb = 0;
+    nr_sib19_updates_t *updates = &cc->sib19_updates;
+    if (updates->count) {
+      // After a discontinuity the SFN alone cannot tell how long we stopped.
+      updates->count = 0;
+      for (int i = 0; i < sizeofArray(updates->neighbour); i++)
+        updates->neighbour[i].until_ms = 0;
+    }
+  }
+  cc->si_next_slot = (current + 1) % (MAX_FRAME_NUMBER * slots_frame);
+
+  // Keep the serving cell's radio time across SFN wraps, even between SI windows.
+  if (cc->sib19.ntn_NeighCellConfigList_r17 || cc->sib19.ext1) {
+    const int cycle = MAX_FRAME_NUMBER * 10;
+    nr_sib19_updates_t *updates = &cc->sib19_updates;
+    updates->time_ms += (current * 10 / slots_frame + cycle - updates->time_ms % cycle) % cycle;
+  }
+
   gNB->frame = frame;
 
   int num_beams = 1;
@@ -176,7 +197,7 @@ void gNB_dlsch_ulsch_scheduler(gNB_MAC_INST *gNB, nr_cell_sched_t *cell, frame_t
   }
 
   nr_measgap_scheduling(gNB, cell, frame, slot);
-  nr_mac_update_timers(gNB, cell);
+  nr_mac_update_timers(gNB, cell, frame, slot);
 
   if (wait_prach_completed || get_softmodem_params()->phy_test) {
     // This schedules MIB

@@ -412,6 +412,7 @@ static void configure_prach_occasions(NR_UE_MAC_INST_t *mac, int scs)
                                         .frame_info[0] = prach_info.x,
                                         .frame_info[1] = n == 0 ? prach_info.y : prach_info.y2,
                                         .start_symbol = start_symbol,
+                                        .num_symbols = prach_info.N_dur,
                                         .fdm = f,
                                         .format = temp_format};
             LOG_D(NR_MAC,
@@ -610,76 +611,6 @@ static int nr_get_RA_window_2Step_v16(long msgB_ResponseWindow)
   return 0;
 }
 
-static int nr_get_RA_window_4Step_v16(long ra_ResponseWindow)
-{
-  switch (ra_ResponseWindow) {
-    case NR_RACH_ConfigGeneric__ext1__ra_ResponseWindow_v1610_sl60:
-      return 60;
-    case NR_RACH_ConfigGeneric__ext1__ra_ResponseWindow_v1610_sl160:
-      return 160;
-    default:
-      AssertFatal(false, "illegal ra_ResponseWindow value %ld\n", ra_ResponseWindow);
-  }
-  return 0;
-}
-
-static int nr_get_RA_window_4Step_v17(long ra_ResponseWindow)
-{
-  switch (ra_ResponseWindow) {
-    case NR_RACH_ConfigGeneric__ext2__ra_ResponseWindow_v1700_sl240:
-      return 240;
-    case NR_RACH_ConfigGeneric__ext2__ra_ResponseWindow_v1700_sl320:
-      return 320;
-    case NR_RACH_ConfigGeneric__ext2__ra_ResponseWindow_v1700_sl640:
-      return 640;
-    case NR_RACH_ConfigGeneric__ext2__ra_ResponseWindow_v1700_sl960:
-      return 960;
-    case NR_RACH_ConfigGeneric__ext2__ra_ResponseWindow_v1700_sl1280:
-      return 1280;
-    case NR_RACH_ConfigGeneric__ext2__ra_ResponseWindow_v1700_sl1920:
-      return 1920;
-    case NR_RACH_ConfigGeneric__ext2__ra_ResponseWindow_v1700_sl2560:
-      return 2590;
-    default:
-      AssertFatal(false, "illegal msgB_responseWindow value %ld\n", ra_ResponseWindow);
-  }
-  return 0;
-}
-
-static int nr_get_RA_window_4Step(long ra_ResponseWindow)
-{
-  switch (ra_ResponseWindow) {
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl1:
-      return 1;
-      break;
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl2:
-      return 2;
-      break;
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl4:
-      return 4;
-      break;
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl8:
-      return 8;
-      break;
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl10:
-      return 10;
-      break;
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl20:
-      return 20;
-      break;
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl40:
-      return 40;
-      break;
-    case NR_RACH_ConfigGeneric__ra_ResponseWindow_sl80:
-      return 80;
-      break;
-    default:
-      AssertFatal(false, "illegal ra_ResponseWindow value %ld\n", ra_ResponseWindow);
-      break;
-  }
-  return 0;
-}
-
 static void setup_ra_response_window(NR_UE_MAC_INST_t *mac,
                                      RA_config_t *ra,
                                      NR_RACH_ConfigGeneric_t *configGeneric,
@@ -703,15 +634,7 @@ static void setup_ra_response_window(NR_UE_MAC_INST_t *mac,
     AssertFatal(respwind_value != 0 && respwind_value <= slots_40ms, "Invalid MSGB response window value\n");
   } else {
     AssertFatal(ra->ra_type == RA_4_STEP, "Invalid RA type\n");
-    long *response_window = NULL;
-    if (configGeneric->ext1 && configGeneric->ext1->ra_ResponseWindow_v1610)
-      respwind_value = nr_get_RA_window_4Step_v16(*configGeneric->ext1->ra_ResponseWindow_v1610);
-    if (configGeneric->ext2 && configGeneric->ext2->ra_ResponseWindow_v1700) {
-      AssertFatal(response_window == NULL, "ra_ResponseWindow_v1610 and ra_ResponseWindow_v1700 are mutually exclusive\n");
-      respwind_value = nr_get_RA_window_4Step_v17(*configGeneric->ext2->ra_ResponseWindow_v1700);
-    }
-    if (!response_window)
-      respwind_value = nr_get_RA_window_4Step(configGeneric->ra_ResponseWindow);
+    respwind_value = nr_get_rar_window(configGeneric);
     // The network configures a value lower than or equal to 10ms
     AssertFatal(respwind_value != 0, "Invalid RAR response window value\n");
     if (respwind_value > slots_per_frame)
@@ -719,7 +642,7 @@ static void setup_ra_response_window(NR_UE_MAC_INST_t *mac,
   }
 
   const int ntn_ue_koffset = GET_NTN_UE_K_OFFSET(&mac->phy_config.config_req.ntn_config, mac->current_UL_BWP->scs);
-  ra->response_window_setup_time = respwind_value + ntn_ue_koffset;
+  ra->response_window_setup_time = respwind_value + (ra->ra_type == RA_2_STEP ? ntn_ue_koffset : 0);
 }
 
 // Random Access procedure initialization as per 5.1.1 and initialization of variables specific
@@ -729,6 +652,7 @@ bool init_RA(NR_UE_MAC_INST_t *mac)
   RA_config_t *ra = &mac->ra;
   LOG_D(NR_MAC, "Initialization of RA\n");
   ra->ra_state = nrRA_GENERATE_PREAMBLE;
+  ra->pending_window = nrRA_UE_IDLE;
 
   // TODO this piece of code is required to compute MSG3_size that is used by ra_preambles_config function
   // Not a good implementation, it needs improvements
@@ -928,21 +852,76 @@ bool init_RA(NR_UE_MAC_INST_t *mac)
   return true;
 }
 
+// TS 38.321 clauses 3.1 and 5.1.5. Compute the restart from the actual
+// Msg3 allocation, including a retransmission, before the old timer can expire.
+void nr_schedule_msg3_timer(NR_UE_MAC_INST_t *mac, frame_t frame, int slot, const NR_tda_info_t *tda)
+{
+  RA_config_t *ra = &mac->ra;
+  const NR_NTN_Config_r17_t *ntn = mac->sc_info.ntn_Config_r17;
+  if (!ntn || ra->cfra || ra->ra_type != RA_4_STEP)
+    return;
+
+  const int mu = mac->current_DL_BWP->scs;
+  const int end = tda->startSymbolIndex + tda->nrOfSymbols;
+  const int delay = nr_get_kmac(ntn, mu) + end / NR_SYMBOLS_PER_SLOT;
+  ra->window_start = fsn_add_delta((fsn_t){frame, slot, mu}, delay);
+  ra->window_start_symbol = end % NR_SYMBOLS_PER_SLOT;
+  ra->pending_window = nrRA_WAIT_CONTENTION_RESOLUTION;
+}
+
+static int contention_resolution_slots(const NR_UE_MAC_INST_t *mac)
+{
+  const long timer = mac->current_UL_BWP->rach_ConfigCommon->ra_ContentionResolutionTimer;
+  return ((timer + 1) * 8) << mac->current_UL_BWP->scs;
+}
+
+// A pending PDSCH defers failure but must not extend monitoring.
+static uint16_t active_ra_symbols(const NR_timer_t *timer, uint16_t last_slot_mask)
+{
+  if (!nr_timer_is_active(timer) || nr_timer_elapsed_time(timer) >= timer->target)
+    return 0;
+  return last_slot_mask && nr_timer_remaining_time(timer) == 1 ? last_slot_mask : UINT16_MAX;
+}
+
+uint16_t nr_ra_monitoring_symbols(NR_UE_MAC_INST_t *mac, frame_t frame, int slot, const NR_SearchSpace_t *ss)
+{
+  RA_config_t *ra = &mac->ra;
+  if (!mac->sc_info.ntn_Config_r17 || ra->ra_type != RA_4_STEP)
+    return UINT16_MAX;
+
+  const bool rar = ra->ra_state == nrRA_WAIT_RAR;
+  NR_timer_t *timer = rar ? &ra->response_window_timer : &ra->contention_resolution_timer;
+  // A Msg3 retransmission grant does not end the current monitoring window.
+  const uint16_t previous = active_ra_symbols(timer, ra->last_slot_mask);
+  if (ra->pending_window != ra->ra_state)
+    return previous;
+
+  const fsn_t now = {frame, slot, mac->current_DL_BWP->scs};
+  const int elapsed = fsn_get_diff(now, ra->window_start);
+  if (elapsed < 0)
+    return previous;
+
+  // Bit 13 is symbol 0. Split a partial slot between the two ends of the
+  // window. A C-RNTI response can also use a dedicated search space.
+  const uint16_t first = (1 << (NR_SYMBOLS_PER_SLOT - ra->window_start_symbol)) - 1;
+  const uint16_t mask = !rar && mac->msg3_C_RNTI ? (1 << NR_SYMBOLS_PER_SLOT) - 1 : nr_ra_monitoring_mask(ss);
+  ra->last_slot_mask = mask & ~first;
+  const int length = rar ? ra->response_window_setup_time : contention_resolution_slots(mac);
+  // TDD can delay the first DL indication. Count any intervening UL slots.
+  nr_timer_setup(timer, max(length + (ra->last_slot_mask != 0) - elapsed, 0), 1);
+  nr_timer_start(timer);
+  ra->pending_window = nrRA_UE_IDLE;
+  return elapsed == 0 ? previous | first : active_ra_symbols(timer, ra->last_slot_mask);
+}
+
 void nr_Msg3_transmitted(NR_UE_MAC_INST_t *mac)
 {
   RA_config_t *ra = &mac->ra;
-  NR_RACH_ConfigCommon_t *nr_rach_ConfigCommon = mac->current_UL_BWP->rach_ConfigCommon;
-  const int ntn_ue_koffset = GET_NTN_UE_K_OFFSET(&mac->phy_config.config_req.ntn_config, mac->current_UL_BWP->scs);
-  const int slots_per_ms = mac->frame_structure.numb_slots_frame / 10;
-
-  // start contention resolution timer
-  const int RA_contention_resolution_timer_ms = (nr_rach_ConfigCommon->ra_ContentionResolutionTimer + 1) << 3;
-  const int RA_contention_resolution_timer_slots = RA_contention_resolution_timer_ms * slots_per_ms;
-
-  // timer step 1 slot and timer target given by ra_ContentionResolutionTimer + ta-Common-r17
-  nr_timer_setup(&ra->contention_resolution_timer, RA_contention_resolution_timer_slots + ntn_ue_koffset, 1);
-  nr_timer_start(&ra->contention_resolution_timer);
-
+  if (!mac->sc_info.ntn_Config_r17 || ra->ra_type != RA_4_STEP) {
+    const int koffset = GET_NTN_UE_K_OFFSET(&mac->phy_config.config_req.ntn_config, mac->current_UL_BWP->scs);
+    nr_timer_setup(&ra->contention_resolution_timer, contention_resolution_slots(mac) + koffset, 1);
+    nr_timer_start(&ra->contention_resolution_timer);
+  }
   ra->ra_state = nrRA_WAIT_CONTENTION_RESOLUTION;
 }
 
@@ -999,11 +978,15 @@ void nr_get_Msg3_MsgA_PUSCH_payload(NR_UE_MAC_INST_t *mac, uint8_t *buf, int TBS
     pdu = fill_msg3_pdu_from_rlc(mac, pdu, TBS_max);
 
   AssertFatal(TBS_max >= pdu - buf, "Allocated resources are not enough for Msg3/MsgA_PUSCH!\n");
-  // Padding: fill remainder with 0
-  LOG_D(NR_MAC, "Remaining %ld bytes, filling with padding\n", pdu - buf);
-  while (pdu < buf + TBS_max - sizeof(NR_MAC_SUBHEADER_FIXED)) {
-    *(NR_MAC_SUBHEADER_FIXED *)pdu = (NR_MAC_SUBHEADER_FIXED){.LCID = UL_SCH_LCID_PADDING};
-    pdu += sizeof(NR_MAC_SUBHEADER_FIXED);
+  // New Msg3 or MsgA only. A retransmission uses the stored PDU, including its original TA.
+  ra->Msg3_ta_report = nr_ue_ta_report_fits(mac, buf + TBS_max - pdu);
+  if (ra->Msg3_ta_report)
+    pdu = nr_ue_fill_ta_report(mac, pdu);
+
+  // Even a single remaining byte must carry a padding subheader.
+  if (pdu < buf + TBS_max) {
+    *pdu++ = UL_SCH_LCID_PADDING;
+    memset(pdu, 0, buf + TBS_max - pdu);
   }
   ra->Msg3_buffer = calloc_or_fail(TBS_max, sizeof(uint8_t));
   memcpy(ra->Msg3_buffer, buf, sizeof(uint8_t) * TBS_max);
@@ -1038,6 +1021,7 @@ void nr_ra_succeeded(NR_UE_MAC_INST_t *mac, const frame_t frame, const int slot)
 
   ra->RA_active = false;
   mac->msg3_C_RNTI = false;
+  ra->pending_window = nrRA_UE_IDLE;
   ra->ra_state = nrRA_SUCCEEDED;
   mac->state = UE_CONNECTED;
   free_and_zero(ra->Msg3_buffer);
@@ -1058,9 +1042,11 @@ void nr_ra_contention_resolution_failed(NR_UE_MAC_INST_t *mac)
 {
   LOG_W(MAC, "[UE %d] Contention resolution failed\n", mac->ue_id);
   RA_config_t *ra = &mac->ra;
+  ra->pending_window = nrRA_UE_IDLE;
   // discard the TEMPORARY_C-RNTI
   ra->t_crnti = 0;
-  // flush MSG3 buffer
+  if (ra->Msg3_buffer && ra->Msg3_ta_report)
+    mac->ta_reporting.triggered = true;
   free_and_zero(ra->Msg3_buffer);
   // MSG3 with C-RNTI is a L2 procedure, we shouldn't send any indication to RRC
   if (!mac->msg3_C_RNTI) {

@@ -6,6 +6,7 @@
  * \brief functions for NR UE FAPI-like interface
  */
 
+#include <stddef.h>
 #include <stdio.h>
 #include "openair1/PHY/phy_extern_nr_ue.h"
 #include "fapi_nr_ue_interface.h"
@@ -365,17 +366,32 @@ void nr_ue_phy_config_request(nr_phy_config_t *phy_config)
 {
   PHY_VARS_NR_UE *phy = nrPHY_vars_UE_g[phy_config->Mod_id][phy_config->CC_id];
   fapi_nr_config_request_t *nrUE_config = &phy->nrUE_config;
-  if(phy_config != NULL) {
-    phy->received_config_request = true;
-    memcpy(nrUE_config, &phy_config->config_req, sizeof(fapi_nr_config_request_t));
+  const fapi_nr_config_request_t *cfg = &phy_config->config_req;
+  phy->received_config_request = true;
+
+  // An unrelated SIB1 or measurement update must not overwrite pending timing or the epoch corrected by PHY.
+  memcpy(nrUE_config, cfg, offsetof(fapi_nr_config_request_t, ntn_config));
+  if (cfg->ntn_config.params_changed)
+    nrUE_config->ntn_config = cfg->ntn_config;
+  if (phy_config->meas_config_changed) {
+    phy->measurements.new_cells = cfg->meas_config;
+    phy->measurements.replace_cells = true;
+  }
+  if (phy->ntn_neigh.num_cells || phy_config->ntn_neigh.num_cells) {
+    phy->ntn_neigh = phy_config->ntn_neigh;
+    phy->measurements.discard_measurements = true;
   }
 }
 
 void nr_ue_synch_request(nr_synch_request_t *synch_request)
 {
-  fapi_nr_synch_request_t *synch_req = &nrPHY_vars_UE_g[synch_request->Mod_id][synch_request->CC_id]->synch_request.synch_req;
+  PHY_VARS_NR_UE *phy = nrPHY_vars_UE_g[synch_request->Mod_id][synch_request->CC_id];
+  phy->ntn_neigh.num_cells = 0;
+  phy->measurements.new_cells = (fapi_nr_meas_config_t){0};
+  phy->measurements.replace_cells = true;
+  fapi_nr_synch_request_t *synch_req = &phy->synch_request.synch_req;
   memcpy(synch_req, &synch_request->synch_req, sizeof(fapi_nr_synch_request_t));
-  nrPHY_vars_UE_g[synch_request->Mod_id][synch_request->CC_id]->synch_request.received_synch_request = 1;
+  phy->synch_request.received_synch_request = 1;
 }
 
 void nr_ue_sl_phy_config_request(nr_sl_phy_config_t *phy_config)

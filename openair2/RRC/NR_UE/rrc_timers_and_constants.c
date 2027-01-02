@@ -300,7 +300,8 @@ void set_rlf_sib1_timers_and_constants(NR_UE_Timers_Constants_t *tac, NR_UE_Time
       default :
         AssertFatal(false, "Invalid T301 %ld\n", ue_TimersAndConstants->t301);
     }
-    nr_timer_setup(&tac->T301, k, 10); // 10ms step
+    if (!nr_timer_is_active(&tac->T301))
+      nr_timer_setup(&tac->T301, k, 10); // 10ms step
     switch (ue_TimersAndConstants->t310) {
       case NR_UE_TimersAndConstants__t310_ms0 :
         k = 0;
@@ -352,7 +353,8 @@ void set_rlf_sib1_timers_and_constants(NR_UE_Timers_Constants_t *tac, NR_UE_Time
       default :
         AssertFatal(false, "Invalid T311 %ld\n", ue_TimersAndConstants->t311);
     }
-    nr_timer_setup(&tac->T311, k, 10); // 10ms step
+    if (!nr_timer_is_active(&tac->T311))
+      nr_timer_setup(&tac->T311, k, 10); // 10ms step
     switch (ue_TimersAndConstants->n310) {
       case NR_UE_TimersAndConstants__n310_n1 :
         tac->N310_k = 1;

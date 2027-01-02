@@ -49,6 +49,7 @@
 /* Non-static functions from nr-ue.c. */
 extern void UE_dl_processing(void *arg);
 extern void nr_ue_dequeue_rrc_to_mac_msgs(PHY_VARS_NR_UE *UE);
+extern bool nr_ue_wait_for_mib(PHY_VARS_NR_UE *ue);
 extern int UE_dl_preprocessing(PHY_VARS_NR_UE *UE,
                                const UE_nr_rxtx_proc_t *proc,
                                int *tx_wait_for_dlsch,
@@ -108,10 +109,10 @@ static void fd_tick_time(const NR_DL_FRAME_PARMS *fp)
 
 // RRC timers advance one tick per frame up to (excluding) frame, also over frames
 // skipped or spent out of sync (out_of_sync_rrc_timer_tick() in nr-ue.c).
-static void fd_tick_rrc(fd_ue_t *f, uint64_t frame)
+static void fd_tick_rrc(fd_ue_t *f, uint64_t frame, uint32_t sync_id)
 {
   for (; f->rrc_next_frame < frame; f->rrc_next_frame++)
-    nr_ue_rrc_timer_trigger(f->UE->Mod_id, f->rrc_next_frame / MAX_FRAME_NUMBER, f->rrc_next_frame % MAX_FRAME_NUMBER, 0);
+    nr_ue_rrc_timer_trigger(f->UE->Mod_id, f->rrc_next_frame / MAX_FRAME_NUMBER, f->rrc_next_frame % MAX_FRAME_NUMBER, 0, sync_id);
 }
 
 static uint64_t fd_radio_frame(const NR_DL_FRAME_PARMS *fp)
@@ -242,7 +243,7 @@ static void fd_set_mib_sfn(fapiPbch_t *pbch, int sfn)
 // Hands the anchored cell's MIB to the MAC, as a monolithic initial sync does. The
 // MIB was decoded when the Low-PHY anchored, maybe long before this instance
 // joined: its SFN is moved to the frame this instance starts with.
-static void fd_apply_cell(PHY_VARS_NR_UE *UE, const ue_low_phy_cell_t *cell, uint64_t first_slot)
+static bool fd_apply_cell(PHY_VARS_NR_UE *UE, const ue_low_phy_cell_t *cell, uint64_t first_slot)
 {
   NR_DL_FRAME_PARMS *fp = &UE->frame_parms;
   // nr_fill_rx_indication()'s SSB case reads these from frame_parms.
@@ -265,16 +266,17 @@ static void fd_apply_cell(PHY_VARS_NR_UE *UE, const ue_low_phy_cell_t *cell, uin
     UE->if_inst->dl_indication(&dl_indication);
 
   NR_UE_MAC_INST_t *mac = get_mac_inst(UE->Mod_id);
-  notifiedFIFO_elt_t *elt = pullNotifiedFIFO(&mac->input_nf);
-  AssertFatal(elt, "[fd-ue] FIFO error waiting for the MIB (UE %d)\n", UE->Mod_id);
-  process_msg_rcc_to_mac(NotifiedFifoData(elt), UE->Mod_id);
-  delNotifiedFIFO_elt(elt);
+  if (!nr_ue_wait_for_mib(UE)) {
+    UE->is_synchronized = 0;
+    return false;
+  }
   AssertFatal(mac->mib_frame == sfn,
               "[fd-ue] UE %d: MAC decoded SFN %d from a MIB carrying SFN %d\n",
               UE->Mod_id,
               mac->mib_frame,
               sfn);
   LOG_A(NR_PHY, "[fd-ue] UE %d synchronized: PCI %u, SFN %d\n", UE->Mod_id, cell->pci, mac->mib_frame);
+  return true;
 }
 
 static void *UE_fd_thread(void *arg)
@@ -301,6 +303,7 @@ static void *UE_fd_thread(void *arg)
   uint32_t ta_samples = UINT32_MAX;
   uint32_t sync_req = 0;
   uint64_t next_slot = 0;
+  uint32_t sync_id = 0;
   f->rrc_next_frame = fd_radio_frame(fp);
 
   while (!oai_exit) {
@@ -319,7 +322,7 @@ static void *UE_fd_thread(void *arg)
       const int rc = ue_low_phy_client_sync_result(c, sync_req, &cell, 10000);
       fd_tick_time(fp);
       if (rc <= 0)
-        fd_tick_rrc(f, fd_radio_frame(fp));
+        fd_tick_rrc(f, fd_radio_frame(fp), 0);
       if (rc == 0)
         continue;
       sync_req = 0;
@@ -329,7 +332,10 @@ static void *UE_fd_thread(void *arg)
       next_slot = ue_low_phy_client_next_published_slot(c);
       if (next_slot < cell.first_slot)
         next_slot = cell.first_slot;
-      fd_apply_cell(UE, &cell, next_slot);
+      // Low-PHY can return its original anchor even when the requested PCI differs.
+      sync_id = cell.pci == UE->target_Nid_cell ? UE->synch_request.synch_req.sync_id : 0;
+      if (!fd_apply_cell(UE, &cell, next_slot))
+        continue;
       f->rrc_next_frame = next_slot / nb_slot_frame;
       stream_status = STREAM_STATUS_UNSYNC;
       memset(tx_wait_for_dlsch, 0, sizeof(tx_wait_for_dlsch));
@@ -429,7 +435,8 @@ static void *UE_fd_thread(void *arg)
     // The Low-PHY places the UL in time (TA included); no timestamp here.
     curMsg.proc.timestamp_tx = 0;
 
-    fd_tick_rrc(f, abs_frame_rx + 1);
+    fd_tick_rrc(f, abs_frame_rx + 1, sync_id);
+    sync_id = 0;
 
     notifiedFIFO_elt_t *newRx = newNotifiedFIFO_elt(sizeof(nr_rxtx_thread_data_t), curMsg.proc.nr_slot_tx, NULL, UE_dl_processing);
     nr_rxtx_thread_data_t *curMsgRx = NotifiedFifoData(newRx);

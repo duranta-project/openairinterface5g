@@ -121,6 +121,12 @@ typedef struct {
   uint8_t TAGID: 2;       // octet 1 [7:6]
 } __attribute__ ((__packed__)) NR_MAC_CE_TA;
 
+// Timing Advance Report MAC CE, TS 38.321 clause 6.1.3.56. The two high bits of the first octet are reserved.
+typedef struct {
+  uint8_t TA_MSB;
+  uint8_t TA_LSB;
+} NR_MAC_CE_TA_REPORT;
+
 // single Entry PHR MAC CE
 // TS 38.321 ch. 6.1.3.8
 typedef struct {
@@ -584,6 +590,7 @@ typedef struct {
   int dl_bw_tbslbrm;
   int ul_bw_tbslbrm;
   NR_NTN_Config_r17_t *ntn_Config_r17;
+  bool ntn_config_pending; // Wait for fresh serving-cell assistance after withdrawal or T430 expiry, even if the UE stays camped.
   NR_DownlinkHARQ_FeedbackDisabled_r17_t *downlinkHARQ_FeedbackDisabled_r17;
   long *nrofHARQ_ProcessesForPDSCH_v1700;
   long *nrofHARQ_ProcessesForPUSCH_r17;

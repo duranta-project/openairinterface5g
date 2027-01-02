@@ -62,18 +62,24 @@ Or by providing this the the command line parameters:
 The main parameters to cope with the large NTN propagation delay are cellSpecificKoffset, ta-Common, ta-CommonDrift and the ephemeris data (satellite position and velocity vectors).
 
 The parameter `ntn-UlSyncValidityDuration-r17` indicates the maximum time duration from epochtime during which the UE can apply assistance information without having acquired new assistance information. i.e this enables UE to re-read SIB19 before timer with value ulSyncValidityDuration expires. The unit of the field is in seconds. Example values for GEO: 240s, MEO: 20s, LEO: 5s.
-As epochtime is not implemented yet, UE starts the timer from the TTI where SIB19 is received with ntn-UlSyncValidityDuration-r17 IE.
+When SIB19 omits `epochTime-r17`, the UE uses the end of the scheduled SI window,
+even if it received SIB19 in a later frame of that window (TS 38.331, NTN-Config).
 
 The parameter `cellSpecificKoffset_r17` is the scheduling offset used for the timing relationships that are modified for NTN (see TS 38.213).
 The unit of the field Koffset is number of slots for a given subcarrier spacing of 15 kHz.
 
-The parameter `ta-Common-r17` is used to provide the propagation delay between the reference point (at the gNB) and the satellite.
-The granularity of ta-Common is 4.072 × 10^(-3) µs. Values are given in unit of corresponding granularity.
+The gNB reads the following raw values from `servingCellConfigCommon` (TS 38.331, TA-Info-r17).
 
-The parameter `ta-CommonDrift-r17` indicates the drift rate of the common TA.
-The granularity of ta-CommonDrift is 0.2 × 10^(-3) µs/s. Values are given in unit of corresponding granularity.
+- `ta-Common-r17` sets the common timing advance in steps of 4.072 ns (0 to 66485757).
+- `ta-CommonDrift-r17` sets the drift in steps of 0.2 ns/s (-257303 to 257303).
+- `ta-CommonDriftVariant-r17` sets the quadratic coefficient in steps of 0.02 ns/s² (0 to 28949).
 
-The satellite position and velocity vartors are provided using the following parameters:
+The gNB sends either optional coefficient only when configured, including an explicit zero.
+Both require `ta-Common-r17`. The UE uses zero for each missing coefficient.
+At time t in seconds after the epoch, the common timing advance is
+`common + drift * t + variant * t²` in ns after scaling the fields (TS 38.213, clause 4.2).
+
+The following parameters describe the satellite position and velocity:
 
 `positionX-r17`, `positionY-r17`, `positionZ-r17`:
 X, Y, Z coordinate of satellite position state vector in ECEF. Unit is meter.
@@ -83,7 +89,7 @@ Step of 1.3 m. Actual value = field value * 1.3.
 X, Y, Z coordinate of satellite velocity state vector in ECEF. Unit is meter/second.
 Step of 0.06 m/s. Actual value = field value * 0.06.
 
-### Dynamic Keplerian orbital parameters (`orbital-r17`) for LEO satellite
+### Keplerian orbital parameters (`orbital-r17`)
   
 As an alternative to the `positionVelocity-r17` state-vector representation  
 above, `EphemerisInfo-r17` also supports the `orbital-r17` CHOICE, which  
@@ -107,48 +113,44 @@ Longitude of ascending node (RAAN). Unit is radian. Step 2.341e-8 rad.
 Actual value = field value * 2.341e-8.  
   
 `inclination-r17`:  
-Orbit inclination. Unit is radian. Step 2.341e-8 rad. Signed field.  
-Actual value = field value * 2.341e-8.  
+Multiply the signed field by 2.341e-8 rad. For negative field values add π radians.
   
 `meanAnomaly-r17`:  
 Mean anomaly at epoch. Unit is radian. Step 2.341e-8 rad. Unsigned field  
 (range 0..2*pi); negative angles must be wrapped into [0, 2*pi) before  
 conversion to the raw field value.  
   
-These parameters are provided through the same `ephemerisInfo-r17` CHOICE  
-as `positionVelocity-r17`; only one of the two representations can be  
-active for a given cell at a time. Selection between the two is controlled  
-at runtime rather than statically in the `.conf` file: when the rfsimulator  
-channel model computes the satellite orbit itself (see the  
-`--channelmod.use_orbital` option below), it fills in `orbital-r17` instead  
-of `positionVelocity-r17`, and the gNB allocates/frees the corresponding  
-ASN.1 CHOICE member accordingly.  
-  
-To exercise this path with the RFsimulator LEO channel model, add the new  
-boolean option to the `channelmod` configuration on the gNB command line:
---channelmod.use_orbital 1
+In `servingCellConfigCommon`, provide all six position and velocity components,
+all six orbital elements, or neither. The gNB rejects incomplete sets, mixed
+representations and values outside the ASN.1 ranges. In libconfig files, append
+`L` to values above 2147483647 for compatibility with older versions. Use plain
+decimal integers on the command line.
 
-If the option is omitted, it defaults to `false`, and the existing  
-`positionVelocity-r17` behaviour is unchanged.  
-  
-Note: on the UE side, the timing-advance/Doppler computation currently  
-reduces any received ephemeris (whether `positionVelocity-r17` or  
-`orbital-r17`) to a constant-angular-velocity circular-orbit approximation.  
-This matches the channel model for `eccentricity-r17 = 0` under its non-rotating-Earth assumption, but is only an approximation for
-a genuinely elliptical orbit (`eccentricity-r17 > 0`) which is for future development. 
+Older libconfig snapshots may contain placeholders for absent fields. If all six
+position and velocity values are `9223372036854775807L`, remove all six entries.
+If `ta-Common-r17` is `-1` and `ta-CommonDrift-r17` is `0`, remove both entries.
+For a valid common TA, keep a zero drift only if you want to broadcast it.
 
-These parameters can be provided to the gNB in the conf file in the section `servingCellConfigCommon`:
+The RFsimulator LEO model overrides the static ephemeris. It sends a state vector
+by default. Use `--channelmod.use_orbital 1` on the gNB to send orbital elements.
+The built-in model assumes a non-rotating Earth and places the UE at the North Pole.
+For this geometry Earth rotation has no line-of-sight component at the epoch.
 
-Note:
-This new Keplerian orbit feature currently only supports dynamic calculation during channel model simulation.
-So .conf does not currently support adding Keplerian static parameters. The .conf can be left as-is.
-To instead report it using the `orbital-r17` (Keplerian elements) representation, pass:
---channelmod.use_orbital 1 as part of the run gnb command.
-This Keplerian orbit feature is only currently available in LEO satellite with circular orbit scenario.
+The UE position and `positionVelocity-r17` use Earth-fixed coordinates (ECEF).
+The orbital elements describe an inertial frame (ECI) aligned with ECEF at the epoch.
+At that instant the UE subtracts the velocity due to Earth rotation from the inertial
+velocity before computing timing advance and Doppler. The UE then uses circular propagation
+for Earth-fixed speeds above 1000 m/s and constant velocity otherwise.
+
+A static configuration omits `epochTime-r17`. The UE uses the end of the SI window
+as the epoch each time it receives SIB19. Repeating the same values assumes the
+same state at each epoch. A moving satellite needs updated ephemeris and timing
+coefficients during the run.
 
 ```
 ...
 # GEO satellite
+      ntn-UlSyncValidityDuration-r17                                = 240;
       cellSpecificKoffset_r17                                       = 478;
       ta-Common-r17                                                 = 58629666; # 238.74 ms
       positionX-r17                                                 = 0;
@@ -157,6 +159,14 @@ This Keplerian orbit feature is only currently available in LEO satellite with c
       velocityVX-r17                                                = 0;
       velocityVY-r17                                                = 0;
       velocityVZ-r17                                                = 0;
+# Alternative to the six components above. GEO at longitude 0 requires the matching UE location
+# position0 = { x = 6377900.0; y = 0.0; z = 0.0; }; in the UE configuration.
+#      semiMajorAxis-r17                                             = 8393504354L; # 42164000.0 m
+#      eccentricity-r17                                              = 0;
+#      periapsis-r17                                                 = 0;
+#      longitude-r17                                                 = 0;
+#      inclination-r17                                               = 0;
+#      meanAnomaly-r17                                               = 0;
 # LEO satellite
 #      cellSpecificKoffset_r17                                       = 40;
 #      ta-Common-r17                                                 = 4634000; # 18.87 ms
@@ -224,6 +234,208 @@ Using this conf file, an example gNB command for FDD, 5 MHz BW, 15 kHz SCS, tras
 cd cmake_targets
 sudo ./ran_build/build/nr-softmodem -O ../ci-scripts/conf_files/gnb.sa.band254.u0.25prb.rfsim.ntn-leo.conf --rfsim
 ```
+
+### Four-step random access
+
+When the gNB uplink and downlink frame timing differ, set `kmac-r17` in
+`servingCellConfigCommon` to the offset in 15 kHz slots (1 to 512 ms).
+For example, `kmac-r17 = 13;` signals 13 ms in SIB19 and in the target
+cell configuration for handover. Omit the field for zero offset.
+
+The gNB and nrUE use this offset to align the random access response window,
+including for a dedicated handover preamble, and contention resolution after
+Msg3. The offset shifts the start of monitoring without extending the configured
+windows. `cellSpecificKoffset_r17` controls uplink scheduling separately.
+This setting does not shift the radio frame timing or apply to two-step access.
+
+### Service link polarization
+
+Set `ntn-PolarizationDL-r17` and `ntn-PolarizationUL-r17` independently in an NTN
+cell's `servingCellConfigCommon`. Both accept `0` (RHCP), `1` (LHCP) and `2` (linear).
+If only DL is set, the nrUE uses it for UL too. A UL-only setting leaves DL
+unspecified. Omitting both clears any previous polarization information.
+
+The gNB signals the configured fields in SIB19 and in the handover target cell
+configuration. The nrUE logs the effective polarization. This does not control
+the antenna hardware.
+
+### NTN neighbours in SIB19
+
+Include `19` in `du_sibs` and keep at least one regular SIB, for example
+`cu_sibs = [2];`. Add the neighbour list to `servingCellConfigCommon`.
+A terrestrial cell can advertise NTN neighbours without configuring NTN for itself.
+
+```cfg
+ntn-NeighCellConfigList-r17 = (
+  {
+    physCellId-r17 = 11;
+    carrierFreq-r17 = 497770;
+    ntn-UlSyncValidityDuration-r17 = 240;
+    positionX-r17 = 32433846; positionY-r17 = 0; positionZ-r17 = 0;
+    velocityVX-r17 = 0; velocityVY-r17 = 0; velocityVZ-r17 = 0;
+  },
+  { physCellId-r17 = 12; carrierFreq-r17 = 497770; }
+);
+ntn-NeighCellConfigListExt-v1720 = (
+  { physCellId-r17 = 13; carrierFreq-r17 = 499210; }
+);
+```
+
+The first entry supplies its own NTN configuration. The second uses the
+previous entry's configuration. Each list holds up to four cells.
+An extension entry without a configuration uses the same position in the
+ordinary list. In this example cell 13 uses cell 11's configuration.
+The gNB requires an explicit configuration in at least one of the two positions.
+When receiving a list from another gNB, the nrUE also handles an ordinary
+entry that inherits its configuration. Put neighbours needed by older UEs
+in the ordinary list.
+Only the NTN configuration is inherited. An omitted PCI or carrier stays absent.
+
+Use the same field names and units as for the serving cell. For static
+assistance, configure only Earth-fixed positions with zero velocity and
+constant common TA. A fixed epoch would recur every 10.24 s, so the gNB
+rejects explicit neighbour epochs, orbital elements, nonzero velocity and
+nonzero TA drift or drift variation in the configuration file.
+
+For a moving neighbour, configure its PCI, carrier and validity duration
+without a static position or common TA. For example, on serving PCI 0,
+use this entry in the neighbour list.
+
+```
+{ physCellId-r17 = 1; carrierFreq-r17 = 497770; ntn-UlSyncValidityDuration-r17 = 5; }
+```
+
+Start the DU or integrated gNB with
+`--telnetsrv --telnetsrv.shrmod ci --telnetsrv.listenaddr 127.0.0.1`.
+On the local OAI command interface, `ci sib19_neighbour 0` returns the
+serving cell's radio time in milliseconds across SFN wraps. Date the state
+at its actual epoch on that clock. For example, for a state at 10237 ms
+the complete update is
+
+```
+ci sib19_neighbour 0 1 497770 10237 0 0 5136687 1 0 0 245580 0 0
+```
+
+The arguments are serving PCI, neighbour PCI, SSB ARFCN, epoch in ms,
+position X/Y/Z, velocity X/Y/Z, common TA, drift and drift variation.
+Use the same integer units as in the configuration file. Use the serving
+SSB ARFCN if the entry omits its carrier. An entry that inherits its NTN
+configuration follows the source entry. Update that source directly.
+
+Send fresh states regularly, for example once per second. The gNB checks
+the entire update before accepting it. It selects a single version for
+all beams at the start of each SI window. It omits the timed fields if
+they would expire or their SFN would become ambiguous during the window
+(512 frames from the epoch). The list and the other entries stay in place.
+A UE can use previously received assistance until its signalled validity
+expires. Use five seconds for prompt withdrawal and reacquisition.
+
+The nrUE uses the nearest SFN for an explicit neighbour epoch. On an NTN cell
+it takes an omitted epoch or validity duration from the serving cell. On a
+terrestrial cell it uses the end of the SI window and a five-second fallback
+duration. If neighbour assistance expires sooner, RRC brings forward the next
+SIB19 read without changing serving-cell T430. On a terrestrial cell, set the
+validity duration explicitly to avoid reading SIB19 every five seconds for
+static assistance.
+
+For a connected nrUE, configure the neighbour PCI in the intra-frequency
+measurement object as well as in SIB19. Provide ephemeris and common TA for
+both cells, signalling zero explicitly where applicable. The nrUE predicts
+the difference in one-way delay and Doppler. It searches
+around the predicted SSB arrival and corrects only the measurement samples.
+The serving cell still determines the uplink timing and frequency.
+
+This assumes the same SSB occasion, index and period at the two reference
+points and a fixed UE position. The time-domain receiver searches within
+10 microseconds of the prediction. An absent, expired or ambiguous match
+leaves the ordinary measurement procedure in use.
+
+In RRC_IDLE on an NTN cell, the nrUE measures neighbours in either SIB19
+list with an explicit PCI and the same SSB ARFCN as the serving cell.
+Each paging cycle it checks the serving SS-RSRP against the minimum in
+SIB1 and `s-IntraSearchP` in SIB2 (TS 38.304 clause 5.2.4.2). It can skip
+the search only above the threshold. It keeps measuring if samples or
+thresholds are missing, or if SIB1 includes `q-QualMin`, because the nrUE
+does not yet supply SS-RSRQ. Idle results stay local to the UE. They
+do not trigger measurement reports or cell reselection.
+
+For a (quasi-)Earth-fixed NTN cell, the gNB can signal a reference location
+and a distance threshold in SIB19. In `servingCellConfigCommon` set, for example,
+
+```
+referenceLocationLatitude = 49.625;
+referenceLocationLongitude = 6.125;
+distanceThresh-r17 = 50;
+```
+
+Use degrees (north and east positive) and a threshold in steps of 50 m
+(0 to 65525). In this example the nrUE must measure at or beyond 2500 m
+even with a strong serving cell. It uses the configured UE position
+(`position0` for the first UE) in ECEF metres and estimates the WGS 84
+surface distance. It can start measuring early near the boundary, as it
+allows for the reference point's coding uncertainty of less than 3 m
+(TS 23.032 clause 6.1). With no usable position, reference location or
+threshold, the other measurement rules still apply.
+
+Set `t-Service-r17` in the same section to announce when the serving cell
+will stop covering the area. Use an absolute count of 10 ms intervals
+since 1900-01-01 00:00:00 UTC (0 to 549755813887). Append `L` to large
+values with older libconfig versions. Omit the field for continuous service.
+
+The nrUE starts measuring before that time even inside the reference
+area with a strong serving signal. For each same-frequency neighbour
+it allows the FR1 detection time in TS 38.133 Table 4.2C.2.3-1, plus
+one paging cycle in total for the next decision. This assumes one SMTC
+and allows for sequential searches. To defer the search, the nrUE needs a
+time service that maintains the kernel's UTC synchronization status and
+error estimate. If the clock is unavailable or unsynchronized, the nrUE
+measures immediately. Once triggered, measurements continue until the
+announced deadline changes, disappears or the idle measurements are reset.
+A backward clock step cannot postpone the same deadline.
+
+At startup the gNB checks that SIB19 fits an otherwise empty SI slot, including
+the largest serving satellite update. If an SSB or SIB1 leaves too little
+room, the gNB retries on the next occasion of the same beam in the SI window.
+The cell still needs enough free occasions for all beams.
+
+### Timing Advance Reports
+
+Set `ta-Report-r17 = 1;` in an NTN cell's `servingCellConfigCommon` to request
+a Timing Advance Report during random access. The gNB includes the field in
+SIB19 and in the dedicated NTN configuration sent with a reconfiguration with
+sync (TS 38.331 clause 6.3.2). Omit the setting to leave the field absent.
+
+For nrUE, use `uecap0 = { release = 17; };` and a matching `--uecap_file`.
+The first band must match `--band` and the serving band. It must include `uplink-TA-Reporting-r17`
+and `uplinkPreCompensation-r17`. The default minimal capability advertises neither.
+The split receiver (`--ue-fd`) does not apply NTN timing corrections.
+
+The gNB stores the latest report for each UE in milliseconds (TS 38.321
+clause 6.1.3.56).
+
+To request reports from connected UEs, add the optional section under
+`gNBs.[0]`.
+
+```libconfig
+tar-Config-r17 = {
+  offsetThresholdTA-r17 = 0.5;
+  timingAdvanceSR-r17 = 1;
+};
+```
+
+The threshold accepts 0.5 ms or an integer from 1 to 15 ms. The UE compares
+its timing advance with the value at the last report and sends a new report
+when the change reaches the threshold (TS 38.321 clause 5.4.8). The gNB
+includes the connected configuration after capability exchange if the UE
+advertises `uplink-TA-Reporting-r17` for the serving band.
+
+With `timingAdvanceSR-r17 = 1;`, a pending report can trigger a Scheduling
+Request when the UE needs an uplink grant (TS 38.321 clauses 5.4.4 and 5.4.8).
+The gNB includes this field only for a UE that also advertises
+`sr-TriggeredBy-TA-Report-r17`. A UE advertising this capability must also
+indicate `nonTerrestrialNetwork-r17` (TS 38.306 clause 4.2.6).
+Either setting may be omitted independently.
+Omitting the threshold disables threshold-triggered reports.
 
 ## NR UE
 

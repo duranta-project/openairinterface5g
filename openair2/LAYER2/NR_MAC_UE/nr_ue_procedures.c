@@ -578,6 +578,8 @@ static int nr_ue_process_dci_ul_00(NR_UE_MAC_INST_t *mac,
   if (ret != 0)
     remove_ul_config_last_item(pdu);
   release_ul_config(pdu, false);
+  if (ret == 0 && mac->ra.ra_state == nrRA_WAIT_CONTENTION_RESOLUTION && get_rnti_type(mac, dci_ind->rnti) == TYPE_TC_RNTI_)
+    nr_schedule_msg3_timer(mac, frame_tx, slot_tx, &tda_info);
   return ret;
 }
 
@@ -1282,6 +1284,10 @@ static int nr_ue_process_dci_dl_10(NR_UE_MAC_INST_t *mac,
   // Give PHY time to decode the scheduled Msg2 before the response window expires.
   if (dl_conf_req->pdu_type == FAPI_NR_DL_CONFIG_TYPE_RA_DLSCH && mac->ra.ra_state == nrRA_WAIT_RAR)
     nr_timer_suspension(&mac->ra.response_window_timer, true);
+  if (rnti_type == TYPE_TC_RNTI_ && mac->sc_info.ntn_Config_r17 && mac->ra.ra_type == RA_4_STEP) {
+    mac->ra.msg4_harq_pid = dlsch_pdu->harq_process_nbr;
+    nr_timer_suspension(&mac->ra.contention_resolution_timer, true);
+  }
   return 0;
 }
 
@@ -2674,12 +2680,12 @@ static int nr_ue_get_SR(NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot, NR_Sc
         mac->ue_id,
         frame,
         slot,
-        sr_info->pending ? "pending" : "not pending",
+        sr_info->pending || sr_info->pending_ta_report ? "pending" : "not pending",
         sr_id, // todo
         nr_timer_is_active(&sr_info->prohibitTimer));
 
   // TODO check if the PUCCH resource for the SR transmission occasion does not overlap with a UL-SCH resource
-  if (!sr_info->pending || nr_timer_is_active(&sr_info->prohibitTimer))
+  if ((!sr_info->pending && !sr_info->pending_ta_report) || nr_timer_is_active(&sr_info->prohibitTimer))
     return 0;
 
   if (sr_info->counter < sr_info->maxTransmissions) {
@@ -2703,6 +2709,7 @@ static int nr_ue_get_SR(NR_UE_MAC_INST_t *mac, frame_t frame, slot_t slot, NR_Sc
 
   // initiate a Random Access procedure (see clause 5.1) on the SpCell and cancel all pending SRs.
   sr_info->pending = false;
+  sr_info->pending_ta_report = false;
   sr_info->counter = 0;
   nr_timer_stop(&sr_info->prohibitTimer);
   schedule_RA_after_SR_failure(mac);
@@ -2737,6 +2744,13 @@ bool trigger_periodic_scheduling_request(NR_UE_MAC_INST_t *mac, PUCCH_sched_t *p
       NR_PUCCH_Resource_t *sr_pucch =
           find_pucch_resource_from_list(pucch_Config->resourceToAddModList, *sr_Config->resource);
       AssertFatal(sr_pucch != NULL, "Couldn't find PUCCH Resource ID for SR in PUCCH resource list\n");
+      // A retransmission cannot carry a new report. Do not count an SR that cannot be sent (TS 38.321, 5.4.4).
+      if (mac->scheduling_info.sr_info[sr_Config->schedulingRequestID].pending_ta_report) {
+        int start, length;
+        get_pucch_start_symbol_length(sr_pucch, &start, &length);
+        if (mac->ta_reporting.empty_tx_slot || nr_ue_ulsch_overlaps(mac, frame, slot, start, length))
+          continue;
+      }
       pucch->pucch_resource = sr_pucch;
       pucch->n_sr = 1;
       /* sr_payload = 1 means that this is a positive SR, sr_payload = 0 means that it is a negative SR */
@@ -3415,6 +3429,8 @@ static void handle_rar_reception(NR_UE_MAC_INST_t *mac, NR_MAC_RAR *rar, frame_t
                                   NR_DCI_NONE);
     if (ret != 0)
       remove_ul_config_last_item(pdu);
+    else
+      nr_schedule_msg3_timer(mac, frame_tx, slot_tx, &tda_info);
     release_ul_config(pdu, false);
   }
 }
@@ -4513,6 +4529,10 @@ void nr_ue_send_sdu(NR_UE_MAC_INST_t *mac, nr_downlink_indication_t *dl_info, in
         dl_info->frame,
         dl_info->slot,
         dl_info->rx_ind->rx_indication_body[pdu_id].pdu_type);
+
+  // A RAR or Msg4 can finish decoding after the UE lost uplink timing and cancelled access.
+  if (mac->sc_info.ntn_config_pending && mac->state == UE_RECEIVING_SIB && mac->ra.ra_state == nrRA_UE_IDLE)
+    return;
 
   // Processing MAC PDU
   // it parses MAC CEs subheaders, MAC CEs, SDU subheaderds and SDUs

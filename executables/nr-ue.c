@@ -483,7 +483,8 @@ void processSlotTX(void *arg)
                                                 .frame = proc->frame_tx,
                                                 .slot = proc->nr_slot_tx,
                                                 .phy_data = &phy_data,
-                                                .empty_tx_slot = !UE->fd_ifdevice && rxtxD->writeBlockSize == 0};
+                                                .empty_tx_slot = !UE->fd_ifdevice && rxtxD->writeBlockSize == 0,
+                                                .ta_tc = rxtxD->ta_tc};
 
         UE->if_inst->ul_indication(&ul_indication);
         stop_meas(&UE->ue_ul_indication_stats);
@@ -540,8 +541,13 @@ static int handle_sync_req_from_mac(PHY_VARS_NR_UE *UE, Actor_t *dl_actors, Acto
   NR_DL_FRAME_PARMS *fp = &UE->frame_parms;
   // Start synchronization with a target gNB
   if (UE->synch_request.received_synch_request == 1) {
+    // Stop submitting neighbour jobs and let the last one release the old frame parameters.
+    if (UE->measurements.meas_request_pending || UE->measurements.search_new_cells_pending)
+      return 1;
     // Finish old-cell jobs before changing their radio configuration or HARQ state.
     flush_ue_actors(UE, dl_actors, ul_actors);
+    // The target may configure the same PCI but its SSB timing is relative to the new cell.
+    init_phy_nr_measurements(UE);
 
     // if upper layers signal BW scan we do as instructed by command line parameter
     // if upper layers disable BW scan we set it to false
@@ -609,6 +615,26 @@ void nr_ue_dequeue_rrc_to_mac_msgs(PHY_VARS_NR_UE *UE)
     process_msg_rcc_to_mac(NotifiedFifoData(elt), UE->Mod_id);
     delNotifiedFIFO_elt(elt);
   } while (true);
+}
+
+// A newer RRC synchronization ID makes RRC discard the old MIB. For a
+// replacement search with the same ID, drain the MIB before starting it.
+bool nr_ue_wait_for_mib(PHY_VARS_NR_UE *ue)
+{
+  NR_UE_MAC_INST_t *mac = get_mac_inst(ue->Mod_id);
+  const uint32_t sync_id = mac->rrc_sync_id;
+  while (mac->rrc_sync_id == sync_id) {
+    notifiedFIFO_elt_t *elt = pullNotifiedFIFO(&mac->input_nf);
+    AssertFatal(elt != NULL, "fifo error while waiting for MIB");
+    nr_mac_rrc_message_t *msg = NotifiedFifoData(elt);
+    const bool superseded = ue->synch_request.received_synch_request;
+    bool mib_received = msg->payload_type == NR_MAC_RRC_CONFIG_MIB;
+    process_msg_rcc_to_mac(msg, ue->Mod_id);
+    delNotifiedFIFO_elt(elt);
+    if (mib_received)
+      return !superseded;
+  }
+  return false;
 }
 
 int UE_dl_preprocessing(PHY_VARS_NR_UE *UE,
@@ -835,7 +861,7 @@ static void syncInFrame(PHY_VARS_NR_UE *UE, openair0_timestamp_t *timestamp, int
 static void out_of_sync_rrc_timer_tick(PHY_VARS_NR_UE *UE, int num_frames, int *frame, int *hfn)
 {
   for (int i = 0; i < num_frames; i++) {
-    nr_ue_rrc_timer_trigger(UE->Mod_id, *hfn, *frame, 0);
+    nr_ue_rrc_timer_trigger(UE->Mod_id, *hfn, *frame, 0, 0);
     *frame = (*frame + 1) % MAX_FRAME_NUMBER;
     if (*frame == 0)
       (*hfn)++;
@@ -978,6 +1004,7 @@ void *UE_thread(void *arg)
   NR_UE_MAC_INST_t *mac = get_mac_inst(UE->Mod_id);
 
   bool syncRunning = false;
+  uint32_t sync_id = 0;
   const int nb_slot_frame = fp->slots_per_frame;
   int absolute_slot = 0, decoded_frame_rx = MAX_FRAME_NUMBER - 1, skipped_frames = 0;
   int tx_wait_for_dlsch[NR_MAX_SLOTS_PER_FRAME];
@@ -1022,16 +1049,10 @@ void *UE_thread(void *arg)
           if (UE->sl_mode == SL_MODE2_SUPPORTED)
             decoded_frame_rx = UE->SL_UE_PHY_PARAMS.sync_params.DFN;
           else {
-            // Wait for RRC to send the decoded MIB with the frame number. Messages
-            // RRC queued during the search come first: process them in order.
-            bool mib_received = false;
-            while (!mib_received) {
-              notifiedFIFO_elt_t *elt = pullNotifiedFIFO(&mac->input_nf);
-              AssertFatal(elt != NULL, "fifo error while waiting for MIB");
-              nr_mac_rrc_message_t *msg = NotifiedFifoData(elt);
-              mib_received = msg->payload_type == NR_MAC_RRC_CONFIG_MIB;
-              process_msg_rcc_to_mac(msg, UE->Mod_id);
-              delNotifiedFIFO_elt(elt);
+            if (!nr_ue_wait_for_mib(UE)) {
+              delNotifiedFIFO_elt(res);
+              stream_status = STREAM_STATUS_UNSYNC;
+              continue;
             }
             decoded_frame_rx = mac->mib_frame;
           }
@@ -1103,6 +1124,8 @@ void *UE_thread(void *arg)
         out_of_sync_rrc_tick_hfn = (absolute_slot / nb_slot_frame) / MAX_FRAME_NUMBER;
         out_of_sync_rrc_tick_seeded = true;
       }
+      // Keep the request that launched this search, even if a new command arrives with the MIB.
+      sync_id = UE->synch_request.synch_req.sync_id;
       int sz = compute_sync_size(UE);
       for (int i = 0; i < fp->nb_antennas_rx; i++)
         sync_buf[i] = malloc(sz * sizeof(**sync_buf));
@@ -1170,6 +1193,7 @@ void *UE_thread(void *arg)
         absolute_slot += UE->SL_UE_PHY_PARAMS.sync_params.slot_offset;
       }
       // With the correct frame and slot numbers, we can now fix the UL timing
+      UE->rx_first_slot = absolute_slot + 1;
       fix_ntn_epoch_hfn(UE, decoded_hfn_rx, decoded_frame_rx);
       if (UE->nrUE_config.ntn_config.params_changed) {
         apply_ntn_config(UE,
@@ -1255,18 +1279,20 @@ void *UE_thread(void *arg)
     for (int i = 0; i < fp->nb_antennas_rx; i++)
       rxp[i] = &UE->common_vars.rxdata[i][firstSymSamp + get_samples_slot_timestamp(fp, slot_nr)];
 
+    const bool is_ntn = UE->nrUE_config.ntn_config.is_ntn;
     int iq_shift_to_apply = 0;
     if (slot_nr == nb_slot_frame - 1) {
       // we shift of half of measured drift, at each beginning of frame for both rx and tx
       iq_shift_to_apply = shiftForNextFrame;
+      UE->rx_frame_shift = iq_shift_to_apply;
       // autonomous timing advance calculation, which does not use SIB19 information
-      if (ntn_koffset && get_nrUE_params()->autonomous_ta)
+      if (is_ntn && get_nrUE_params()->autonomous_ta)
         UE->timing_advance_ntn -= 2 * shiftForNextFrame;
       shiftForNextFrame = -round(UE->max_pos_acc * get_nrUE_params()->time_sync_I);
     }
 
     // Calculate new TA based on SIB19 information for each subframe in NTN mode, if "autonomous_ta" is not enabled
-    if (ntn_koffset && !ntn_targetcell && !get_nrUE_params()->autonomous_ta
+    if (is_ntn && !ntn_targetcell && !get_nrUE_params()->autonomous_ta
         && (absolute_slot + duration_rx_to_tx) % fp->slots_per_subframe == 0) {
       const int abs_subframe_tx = (absolute_slot + duration_rx_to_tx) / fp->slots_per_subframe;
       apply_ntn_timing_advance_and_doppler(UE, fp, abs_subframe_tx);
@@ -1324,8 +1350,11 @@ void *UE_thread(void *arg)
       writeBlockSize = 0;
     }
 
-    if (curMsg.proc.nr_slot_rx == 0)
-      nr_ue_rrc_timer_trigger(UE->Mod_id, curMsg.proc.hfn_rx, curMsg.proc.frame_rx, curMsg.proc.gNB_id);
+    if (curMsg.proc.nr_slot_rx == 0) {
+      uint32_t id = fp->Nid_cell == UE->target_Nid_cell ? sync_id : 0;
+      nr_ue_rrc_timer_trigger(UE->Mod_id, curMsg.proc.hfn_rx, curMsg.proc.frame_rx, curMsg.proc.gNB_id, id);
+      sync_id = 0;
+    }
 
     // RX slot processing. We launch and forget.
     notifiedFIFO_elt_t *newRx = newNotifiedFIFO_elt(sizeof(nr_rxtx_thread_data_t), curMsg.proc.nr_slot_tx, NULL, UE_dl_processing);
@@ -1370,6 +1399,8 @@ void *UE_thread(void *arg)
     memset(curMsgTx, 0, sizeof(*curMsgTx));
     curMsgTx->proc = curMsg.proc;
     curMsgTx->writeBlockSize = writeBlockSize;
+    // Snapshot the estimate before the next slot updates it. An empty write can clamp the applied advance.
+    curMsgTx->ta_tc = nr_ue_ta_tc(new_timing_advance + new_N_TA_offset, fp->samples_per_subframe);
     curMsgTx->proc.timestamp_tx = writeTimestamp;
     curMsgTx->UE = UE;
     curMsgTx->ul_actors = ul_actors;

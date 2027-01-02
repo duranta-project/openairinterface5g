@@ -187,6 +187,9 @@ static int8_t handle_pcch(NR_UE_MAC_INST_t *mac, nr_downlink_indication_t *dl_in
 static int8_t handle_dlsch(NR_UE_MAC_INST_t *mac, nr_downlink_indication_t *dl_info, int pdu_id)
 {
   fapi_nr_rx_indication_body_t *rx = &dl_info->rx_ind->rx_indication_body[pdu_id];
+  if (rx->pdu_type == FAPI_NR_RX_PDU_TYPE_DLSCH && mac->ra.contention_resolution_timer.suspended
+      && rx->pdsch_pdu.harq_pid == mac->ra.msg4_harq_pid)
+    nr_timer_suspension(&mac->ra.contention_resolution_timer, false);
   if (rx->pdu_type != FAPI_NR_RX_PDU_TYPE_RAR) // no HARQ for Msg2
     update_harq_status(mac, rx->pdsch_pdu.harq_pid, rx->pdsch_pdu.tb_idx, rx->pdsch_pdu.ack_nack);
   if (!rx->pdsch_pdu.ack_nack)

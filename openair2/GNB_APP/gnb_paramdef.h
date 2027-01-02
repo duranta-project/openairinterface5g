@@ -700,6 +700,10 @@ typedef enum {
 #define GNB_REDCAP_CELL_BARRED_REDCAP2_RX_R17_IDX            1
 #define GNB_REDCAP_INTRA_FREQ_RESELECTION_REDCAP_R17_IDX     2
 
+#define GNB_CONFIG_STRING_TAR_CONFIG "tar-Config-r17"
+#define GNB_CONFIG_STRING_OFFSETTHRESHOLDTA "offsetThresholdTA-r17"
+#define GNB_CONFIG_STRING_TIMINGADVANCESR "timingAdvanceSR-r17"
+
 /*-------------------------------------------------------------------------------------------------------------------------------------*/
 /*                                            PTRS configuration parameters                                                          */
 /*-------------------------------------------------------------------------------------------------------------------------------------*/

@@ -85,6 +85,16 @@ static bool band_passes_filter(const NR_FreqBandList_t *filter, int band)
   return false;
 }
 
+// Use the same first band that nr_rrc_ue_update_capability() keeps. Initial access precedes capability exchange.
+bool nr_rrc_ue_supports_ta_reporting(const OAI_NR_UECapability_t *uecap, int band)
+{
+  const NR_UE_NR_Capability_t *cap = uecap->UE_NR_Capability;
+  if (!cap || cap->rf_Parameters.supportedBandListNR.list.count == 0)
+    return false;
+  const NR_BandNR_t *b = cap->rf_Parameters.supportedBandListNR.list.array[0];
+  return b->bandNR == band && b->ext12 && b->ext12->uplink_TA_Reporting_r17;
+}
+
 /*
  * No capability file: build a minimal container with the right structure. Values (band, SCS, BW)
  * are filled in by the common update path afterwards. The band combination / feature sets are only
