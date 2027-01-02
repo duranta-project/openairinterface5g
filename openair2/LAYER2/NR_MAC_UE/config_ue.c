@@ -3288,7 +3288,9 @@ void nr_rrc_mac_config_req_meas(module_id_t module_id, const nr_neighbor_cell_in
     phy_cell->active = neighbor_cells[i].active;
   }
 
+  mac->phy_config.meas_config_changed = true;
   mac->if_module->phy_config_request(&mac->phy_config);
+  mac->phy_config.meas_config_changed = false;
   ret = pthread_mutex_unlock(&mac->if_mutex);
   AssertFatal(!ret, "mutex failed %d\n", ret);
 }

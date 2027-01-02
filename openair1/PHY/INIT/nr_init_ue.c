@@ -491,11 +491,12 @@ void init_nr_ue_transport(PHY_VARS_NR_UE *ue)
 void init_phy_nr_measurements(PHY_VARS_NR_UE *ue)
 {
   PHY_NR_MEASUREMENTS *measurements = &ue->measurements;
+  memset(measurements->neighboring_cell_info, 0, sizeof(measurements->neighboring_cell_info));
+  memset(measurements->result, 0, sizeof(measurements->result));
   measurements->meas_request_pending = false;
   measurements->search_new_cells_pending = false;
   measurements->last_blind_slot = -1;
   measurements->last_slot = -1;
-  measurements->last_meas_slot = -1;
 }
 
 void clean_UE_harq(PHY_VARS_NR_UE *UE)

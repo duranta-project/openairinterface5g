@@ -373,14 +373,20 @@ void nr_ue_phy_config_request(nr_phy_config_t *phy_config)
   memcpy(nrUE_config, cfg, offsetof(fapi_nr_config_request_t, ntn_config));
   if (cfg->ntn_config.params_changed)
     nrUE_config->ntn_config = cfg->ntn_config;
-  nrUE_config->meas_config = cfg->meas_config;
+  if (phy_config->meas_config_changed) {
+    phy->measurements.new_cells = cfg->meas_config;
+    phy->measurements.replace_cells = true;
+  }
 }
 
 void nr_ue_synch_request(nr_synch_request_t *synch_request)
 {
-  fapi_nr_synch_request_t *synch_req = &nrPHY_vars_UE_g[synch_request->Mod_id][synch_request->CC_id]->synch_request.synch_req;
+  PHY_VARS_NR_UE *phy = nrPHY_vars_UE_g[synch_request->Mod_id][synch_request->CC_id];
+  phy->measurements.new_cells = (fapi_nr_meas_config_t){0};
+  phy->measurements.replace_cells = true;
+  fapi_nr_synch_request_t *synch_req = &phy->synch_request.synch_req;
   memcpy(synch_req, &synch_request->synch_req, sizeof(fapi_nr_synch_request_t));
-  nrPHY_vars_UE_g[synch_request->Mod_id][synch_request->CC_id]->synch_request.received_synch_request = 1;
+  phy->synch_request.received_synch_request = 1;
 }
 
 void nr_ue_sl_phy_config_request(nr_sl_phy_config_t *phy_config)

@@ -99,9 +99,11 @@ typedef struct {
   PHY_VARS_NR_UE *ue;
   int nb_ant;
   uint32_t rxdata_size;
+  unsigned int cell_mask;
   c16_t rxdata_ant[];
 } nr_meas_task_args_t;
 
+void nr_ue_schedule_neighbor_measurements(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, uint32_t arfcn);
 void nr_ue_meas_neighboring_cell(void *arg);
 void nr_ue_search_new_neighboring_cell(void *arg);
 

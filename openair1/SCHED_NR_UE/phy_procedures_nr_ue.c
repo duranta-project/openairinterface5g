@@ -47,9 +47,6 @@
 #include "T.h"
 #include "instrumentation.h"
 
-/// minimum time between two measurements of the neighboring cells (TS 38.133 9.2.5.1)
-#define NR_UE_MEAS_PERIOD_MS 200
-
 static const unsigned int gain_table[31] = {100,  112,  126,  141,  158,  178,  200,  224,  251, 282,  316,
                                             359,  398,  447,  501,  562,  631,  708,  794,  891, 1000, 1122,
                                             1258, 1412, 1585, 1778, 1995, 2239, 2512, 2818, 3162};
@@ -841,28 +838,6 @@ static void nr_ue_dlsch_procedures(PHY_VARS_NR_UE *ue,
     memcpy(ue->phy_sim_dlsch_b, output, sizeof(output));
 }
 
-static bool check_neighboring_cells_task(PHY_VARS_NR_UE *ue, bool task_pending)
-{
-  if (task_pending == true) {
-    return false;
-  }
-
-  // Check if any intra-frequency neighbor cells are configured
-  uint32_t serving_ssb_freq = get_ssb_arfcn(&ue->frame_parms);
-  bool has_intra_freq_neighbors = false;
-
-  for (int cell_idx = 0; cell_idx < NUMBER_OF_NEIGHBORING_CELLS_MAX; cell_idx++) {
-    fapi_nr_neighboring_cell_t *nr_neighboring_cell = &ue->nrUE_config.meas_config.nr_neighboring_cell[cell_idx];
-    if (nr_neighboring_cell->active == 1) {
-      if (nr_neighboring_cell->ssb_freq == 0 || nr_neighboring_cell->ssb_freq == serving_ssb_freq) {
-        has_intra_freq_neighbors = true;
-      }
-    }
-  }
-
-  return has_intra_freq_neighbors;
-}
-
 static bool is_ssb_index_transmitted(const PHY_VARS_NR_UE *ue, const int index)
 {
   if (ue->received_config_request) {
@@ -1153,33 +1128,6 @@ static int pbch_process(PHY_VARS_NR_UE *UE,
   return sampleShift;
 }
 
-static nr_meas_task_args_t *create_meas_task_args(const UE_nr_rxtx_proc_t *proc, PHY_VARS_NR_UE *ue)
-{
-  NR_DL_FRAME_PARMS *fp = &ue->frame_parms;
-  // Extra headroom so that nr_slot_fep() can read all NR_N_SYMBOLS_SSB symbols
-  // when the PSS is detected at the very end of the samples_per_slot_wCP search window
-  uint32_t rxdata_size = fp->samples_per_slot_wCP
-                       + NR_N_SYMBOLS_SSB * (fp->ofdm_symbol_size + fp->nb_prefix_samples);
-  size_t total_size = sizeof(nr_meas_task_args_t) + fp->nb_antennas_rx * rxdata_size * sizeof(c16_t);
-  nr_meas_task_args_t *args = malloc_or_fail(total_size);
-  args->proc = *proc;
-  args->ue = ue;
-  args->rxdata_size = rxdata_size;
-  args->nb_ant = fp->nb_antennas_rx;
-  uint32_t slot_offset = get_samples_slot_timestamp(fp, proc->nr_slot_rx);
-  // rxdata holds one frame: the samples after the end of the frame are at its beginning, where only the first
-  // symbol of the next frame has been read yet (the rest is the old frame): zeros after it
-  const uint32_t before_end = min(rxdata_size, fp->samples_per_frame - slot_offset);
-  const uint32_t next_read = min(rxdata_size - before_end, fp->ofdm_symbol_size + fp->nb_prefix_samples0);
-  for (int i = 0; i < fp->nb_antennas_rx; i++) {
-    c16_t *dst = args->rxdata_ant + i * rxdata_size;
-    memcpy(dst, &ue->common_vars.rxdata[i][slot_offset], before_end * sizeof(c16_t));
-    memcpy(dst + before_end, ue->common_vars.rxdata[i], next_read * sizeof(c16_t));
-    memset(dst + before_end + next_read, 0, (rxdata_size - before_end - next_read) * sizeof(c16_t));
-  }
-  return args;
-}
-
 int pbch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_data_t *phy_data)
 {
   TracyCZone(ctx, true);
@@ -1214,37 +1162,8 @@ int pbch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_da
     }
   }
 
-  PHY_NR_MEASUREMENTS *measurements = &ue->measurements;
-
-  // Measurements on known neighboring cells, at most once per measurement period: TS 38.133 9.2.5.1, the intra-frequency
-  // SSB measurement period is at least 200 ms
-  const int spf = ue->frame_parms.slots_per_frame;
-  const int cycle = 1024 * spf;
-  const int now = proc->frame_rx * spf + proc->nr_slot_rx;
-  const bool meas_period_elapsed =
-      measurements->last_meas_slot < 0 || (now - measurements->last_meas_slot + cycle) % cycle >= NR_UE_MEAS_PERIOD_MS * spf / 10;
-  if (meas_period_elapsed && check_neighboring_cells_task(ue, measurements->meas_request_pending)) {
-    measurements->meas_request_pending = true;
-    measurements->last_meas_slot = now;
-    nr_meas_task_args_t *args = create_meas_task_args(proc, ue);
-    task_t t = {.func = nr_ue_meas_neighboring_cell, .args = args};
-    pushTpool(&get_nrUE_params()->Tpool, t);
-  }
-
-  // Search for unknown neighboring cells
-  if (!ue->disable_blind_search && proc->frame_rx % 256 == 0 && proc->nr_slot_rx == 0
-      && measurements->last_blind_slot == measurements->last_slot)
-    measurements->last_blind_slot = -1;
-  uint16_t slots_per_frame = ue->frame_parms.slots_per_frame;
-  bool is_meas_slot = proc->frame_rx % 256 == 0 && proc->nr_slot_rx >= CIRCULAR_INC(measurements->last_blind_slot, 1, slots_per_frame);
-  if (!ue->disable_blind_search && is_meas_slot && check_neighboring_cells_task(ue, measurements->search_new_cells_pending)) {
-    measurements->search_new_cells_pending = true;
-    measurements->last_blind_slot = proc->nr_slot_rx;
-    nr_meas_task_args_t *args = create_meas_task_args(proc, ue);
-    task_t t = {.func = nr_ue_search_new_neighboring_cell, .args = args};
-    pushTpool(&get_nrUE_params()->Tpool, t);
-  }
-  measurements->last_slot = proc->nr_slot_rx;
+  if (!ue->fd_ifdevice && (ue->measurements.replace_cells || ue->nrUE_config.meas_config.nr_neighboring_cell[0].active))
+    nr_ue_schedule_neighbor_measurements(ue, proc, get_ssb_arfcn(fp));
 
   TracyCZoneEnd(ctx);
   return sampleShift;

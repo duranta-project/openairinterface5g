@@ -152,6 +152,7 @@ typedef struct {
     /// physical layer configuration request structure
     fapi_nr_config_request_t config_req;
 
+    bool meas_config_changed;
 } nr_phy_config_t;
 
 typedef struct {

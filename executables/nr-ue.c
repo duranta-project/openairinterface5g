@@ -541,8 +541,13 @@ static int handle_sync_req_from_mac(PHY_VARS_NR_UE *UE, Actor_t *dl_actors, Acto
   NR_DL_FRAME_PARMS *fp = &UE->frame_parms;
   // Start synchronization with a target gNB
   if (UE->synch_request.received_synch_request == 1) {
+    // Stop submitting neighbour jobs and let the last one release the old frame parameters.
+    if (UE->measurements.meas_request_pending || UE->measurements.search_new_cells_pending)
+      return 1;
     // Finish old-cell jobs before changing their radio configuration or HARQ state.
     flush_ue_actors(UE, dl_actors, ul_actors);
+    // The target may configure the same PCI but its SSB timing is relative to the new cell.
+    init_phy_nr_measurements(UE);
 
     // if upper layers signal BW scan we do as instructed by command line parameter
     // if upper layers disable BW scan we set it to false
@@ -1264,6 +1269,7 @@ void *UE_thread(void *arg)
     if (slot_nr == nb_slot_frame - 1) {
       // we shift of half of measured drift, at each beginning of frame for both rx and tx
       iq_shift_to_apply = shiftForNextFrame;
+      UE->rx_frame_shift = iq_shift_to_apply;
       // autonomous timing advance calculation, which does not use SIB19 information
       if (is_ntn && get_nrUE_params()->autonomous_ta)
         UE->timing_advance_ntn -= 2 * shiftForNextFrame;
