@@ -1409,7 +1409,7 @@ bool nr_mac_configure_other_sib(nr_cell_sched_t *cell, int num_cu_sib, const f1a
         NR_NTN_Config_r17_t *ntn = scc->ext2 ? scc->ext2->ntn_Config_r17 : NULL;
         int len = encode_SIB19_NR(ntn, cc->sib19, cc->other_sib_bcch_pdu[1], sizeof(cc->other_sib_bcch_pdu[1]));
         if (cc->sib19.ntn_NeighCellConfigList_r17 || cc->sib19.ext1 || cc->sib19.referenceLocation_r17
-            || cc->sib19.distanceThresh_r17) {
+            || cc->sib19.distanceThresh_r17 || cc->sib19.t_Service_r17) {
           const int max_len = ntn ? max_sib19_size(ntn, cc->sib19) : len;
           AssertFatal(nr_other_sib_fits(cell, max_len),
                       "SIB19 requires up to %d bytes, too large for this cell's SI allocation\n",

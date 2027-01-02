@@ -235,7 +235,9 @@ typedef struct {
   nr_idle_rsrp_t serving;
   int frame;
   bool measuring;
-  bool must_measure;
+  bool outside_area;
+  int64_t t_service; // 10 ms units since 1900, -1 if absent
+  int64_t service_frames_left;
   int count;
   nr_idle_neighbor_t cell[NUMBER_OF_NEIGHBORING_CELLS_MAX];
 } nr_idle_measurements_t;

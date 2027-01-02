@@ -908,7 +908,7 @@ static const paramdef_t *get_set_param(const paramdef_t *params, int np, const c
   return (pd->paramflags & PARAMFLAG_PARAMSET) ? pd : NULL;
 }
 
-// semiMajorAxis-r17 needs 33 bits. config_check_intrange() reads a 32-bit int.
+// semiMajorAxis-r17 and t-Service-r17 exceed the 32-bit range of config_check_intrange().
 static long get_value_in_range(const paramdef_t *pd, const char *path, long lower, long upper)
 {
   const long value = *pd->i64ptr;
@@ -1166,13 +1166,15 @@ static void get_sib19_config(int idx, NR_COMMON_channels_t *cc)
   snprintf(path, sizeof(path), "%s.[%d].%s.[0]", GNB_CONFIG_STRING_GNB_LIST, idx, GNB_CONFIG_STRING_SERVINGCELLCONFIGCOMMON);
   paramdef_t params[] = {DOUBLEPARAM(GNB_CONFIG_STRING_REF_LATITUDE, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
                          DOUBLEPARAM(GNB_CONFIG_STRING_REF_LONGITUDE, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
-                         INT64PARAM(GNB_CONFIG_STRING_DISTANCE_THRESH, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0)};
+                         INT64PARAM(GNB_CONFIG_STRING_DISTANCE_THRESH, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         INT64PARAM(GNB_CONFIG_STRING_T_SERVICE, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0)};
   const int np = sizeofArray(params);
   config_get(config_get_if(), params, np, path);
   const paramdef_t *lat = get_set_param(params, np, GNB_CONFIG_STRING_REF_LATITUDE);
   const paramdef_t *lon = get_set_param(params, np, GNB_CONFIG_STRING_REF_LONGITUDE);
   const paramdef_t *distance = get_set_param(params, np, GNB_CONFIG_STRING_DISTANCE_THRESH);
-  if ((lat || lon || distance) && (!scc->ext2 || !scc->ext2->ntn_Config_r17))
+  const paramdef_t *service = get_set_param(params, np, GNB_CONFIG_STRING_T_SERVICE);
+  if ((lat || lon || distance || service) && (!scc->ext2 || !scc->ext2->ntn_Config_r17))
     CONFIG_PRINTF_ERROR("%s: SIB19 measurement parameters require an NTN serving cell\n", path);
   if ((lat == NULL) != (lon == NULL))
     CONFIG_PRINTF_ERROR("%s: set both referenceLocationLatitude and referenceLocationLongitude in degrees\n", path);
@@ -1180,6 +1182,12 @@ static void get_sib19_config(int idx, NR_COMMON_channels_t *cc)
     sib19->referenceLocation_r17 = get_reference_location(path, *lat->dblptr, *lon->dblptr);
   if (distance)
     asn1cCallocOne(sib19->distanceThresh_r17, get_value_in_range(distance, path, 0, 65525));
+
+  if (service) {
+    const long end = get_value_in_range(service, path, 0, 549755813887L);
+    asn1cCalloc(sib19->t_Service_r17, t_service);
+    AssertFatal(asn_long2INTEGER(t_service, end) == 0, "%s: could not encode t-Service-r17\n", path);
+  }
 
   sib19->ntn_NeighCellConfigList_r17 = get_ntn_neighbours(path, GNB_CONFIG_STRING_NTN_NEIGH_LIST, scc, NULL);
   const NR_NTN_NeighCellConfigList_r17_t empty = {0};
@@ -1189,7 +1197,7 @@ static void get_sib19_config(int idx, NR_COMMON_channels_t *cc)
     sib19->ext1 = calloc_or_fail(1, sizeof(*sib19->ext1));
     sib19->ext1->ntn_NeighCellConfigListExt_v1720 = ext;
   }
-  if (lat || distance || sib19->ntn_NeighCellConfigList_r17 || ext) {
+  if (lat || distance || service || sib19->ntn_NeighCellConfigList_r17 || ext) {
     if (cc->du_SIBs) {
       FOR_EACH_SEQ_ARR (nr_SIBs_t *, si, cc->du_SIBs) {
         if (si->SIB_type == NR_SIB_19)

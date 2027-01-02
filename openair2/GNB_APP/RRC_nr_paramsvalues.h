@@ -124,6 +124,7 @@
 #define GNB_CONFIG_STRING_REF_LATITUDE                                   "referenceLocationLatitude"
 #define GNB_CONFIG_STRING_REF_LONGITUDE                                  "referenceLocationLongitude"
 #define GNB_CONFIG_STRING_DISTANCE_THRESH                                "distanceThresh-r17"
+#define GNB_CONFIG_STRING_T_SERVICE                                      "t-Service-r17"
 #define GNB_CONFIG_STRING_NTN_NEIGH_LIST                                 "ntn-NeighCellConfigList-r17"
 #define GNB_CONFIG_STRING_NTN_NEIGH_LIST_EXT                             "ntn-NeighCellConfigListExt-v1720"
 #define GNB_CONFIG_STRING_NTN_NEIGH_PCI                                  "physCellId-r17"

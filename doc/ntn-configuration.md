@@ -356,10 +356,8 @@ Each paging cycle it checks the serving SS-RSRP against the minimum in
 SIB1 and `s-IntraSearchP` in SIB2 (TS 38.304 clause 5.2.4.2). It can skip
 the search only above the threshold. It keeps measuring if samples or
 thresholds are missing, or if SIB1 includes `q-QualMin`, because the nrUE
-does not yet supply SS-RSRQ. When SIB19 includes `t-Service`, the nrUE
-starts measuring immediately because it has no UTC reference for the
-radio samples. Idle results stay local to the UE. They do not trigger
-measurement reports or cell reselection.
+does not yet supply SS-RSRQ. Idle results stay local to the UE. They
+do not trigger measurement reports or cell reselection.
 
 For a (quasi-)Earth-fixed NTN cell, the gNB can signal a reference location
 and a distance threshold in SIB19. In `servingCellConfigCommon` set, for example,
@@ -378,6 +376,22 @@ surface distance. It can start measuring early near the boundary, as it
 allows for the reference point's coding uncertainty of less than 3 m
 (TS 23.032 clause 6.1). With no usable position, reference location or
 threshold, the other measurement rules still apply.
+
+Set `t-Service-r17` in the same section to announce when the serving cell
+will stop covering the area. Use an absolute count of 10 ms intervals
+since 1900-01-01 00:00:00 UTC (0 to 549755813887). Append `L` to large
+values with older libconfig versions. Omit the field for continuous service.
+
+The nrUE starts measuring before that time even inside the reference
+area with a strong serving signal. For each same-frequency neighbour
+it allows the FR1 detection time in TS 38.133 Table 4.2C.2.3-1, plus
+one paging cycle in total for the next decision. This assumes one SMTC
+and allows for sequential searches. To defer the search, the nrUE needs a
+time service that maintains the kernel's UTC synchronization status and
+error estimate. If the clock is unavailable or unsynchronized, the nrUE
+measures immediately. Once triggered, measurements continue until the
+announced deadline changes, disappears or the idle measurements are reset.
+A backward clock step cannot postpone the same deadline.
 
 At startup the gNB checks that SIB19 fits an otherwise empty SI slot, including
 the largest serving satellite update. If an SSB or SIB1 leaves too little

@@ -9,6 +9,8 @@
 #define RRC_UE
 #define RRC_UE_C
 
+#include <sys/timex.h>
+
 #include "NR_UE-CapabilityRequestFilterNR.h"
 #include "LTE_MeasObjectToAddMod.h"
 #include "NR_DL-DCCH-Message.h"        //asn_DEF_NR_DL_DCCH_Message
@@ -463,7 +465,7 @@ static void reset_idle_measurements(NR_UE_RRC_INST_t *rrc)
 {
   if (rrc->idle_meas.measuring)
     set_idle_measurements(rrc, false);
-  rrc->idle_meas = (nr_idle_measurements_t){0};
+  rrc->idle_meas = (nr_idle_measurements_t){.t_service = -1};
 }
 
 static int idle_neighbor_index(const nr_idle_measurements_t *idle, int pci)
@@ -527,7 +529,45 @@ static bool outside_reference_area(const position_t *ue, const NR_SIB19_r17_t *s
   return distance + point_uncertainty_m >= 50 * *sib19->distanceThresh_r17;
 }
 
-static void update_idle_neighbors(NR_UE_RRC_INST_t *rrc, const NR_SIB19_r17_t *sib19)
+// TS 38.331 clause 6.3.1: service can end in the 10 ms before t-Service. Only a synchronized
+// clock with a known error bound can justify deferring the search.
+static int64_t remaining_service_frames(int64_t t_service)
+{
+  struct timex utc = {0}; // modes = 0 queries the kernel clock without adjusting it.
+  if (adjtimex(&utc) != TIME_OK || (utc.status & STA_UNSYNC) || utc.maxerror < 0 || utc.time.tv_sec < 0)
+    return 0;
+
+  const int64_t epoch_offset_s = 2208988800LL; // 1900-01-01 to the Unix epoch
+  const int64_t us_per_frame = 10000;
+  const int64_t us = utc.status & STA_NANO ? (utc.time.tv_usec + 999) / 1000 : utc.time.tv_usec;
+  const int64_t latest = (utc.time.tv_sec + epoch_offset_s) * 100 + (us + utc.maxerror + us_per_frame - 1) / us_per_frame;
+  return t_service - 1 - latest;
+}
+
+static bool service_ending(nr_idle_measurements_t *idle, const NR_UE_RRC_SI_INFO *si)
+{
+  if (idle->t_service < 0)
+    return false;
+  if (!idle->service_frames_left)
+    return true;
+  if (!si->sib1_validity || !si->sib1)
+    return true;
+
+  // TS 38.133 Table 4.2C.2.3-1, FR1, one SMTC. Allow the longer periodicity (M2 = 1.5)
+  // at rf32 and one satellite per neighbour searched in turn. Decide one paging cycle ahead.
+  const NR_PCCH_Config_t *pcch = &si->sib1->servingCellConfigCommon->downlinkConfigCommon.pcch_Config;
+  const int drx = nr_pcch_default_paging_cycle_rf(pcch);
+  static const int detection_cycles[] =
+      {[NR_PagingCycle_rf32] = 36 * 3 / 2, [NR_PagingCycle_rf64] = 28, [NR_PagingCycle_rf128] = 25, [NR_PagingCycle_rf256] = 23};
+  const int lead = (idle->count * detection_cycles[pcch->defaultPagingCycle] + 1) * drx;
+  const int64_t left = remaining_service_frames(idle->t_service);
+  idle->service_frames_left = min(idle->service_frames_left, left);
+  if (idle->service_frames_left <= lead)
+    idle->service_frames_left = 0;
+  return !idle->service_frames_left;
+}
+
+static void update_idle_neighbors(NR_UE_RRC_INST_t *rrc, const NR_UE_RRC_SI_INFO *si, const NR_SIB19_r17_t *sib19)
 {
   // Only NTN-Config can be inherited. An expired ephemeris still leaves a known PCI for ordinary SSB search.
   const NR_NTN_NeighCellConfigList_r17_t *lists[] = {sib19->ntn_NeighCellConfigList_r17,
@@ -562,11 +602,19 @@ static void update_idle_neighbors(NR_UE_RRC_INST_t *rrc, const NR_SIB19_r17_t *s
     return;
   }
   // A new SIB19 can change the measurement rules without changing the list of PCIs.
-  idle->must_measure = sib19->t_Service_r17 || outside_reference_area(&rrc->position, sib19);
-  const bool start = !idle->count || idle->measuring || idle->must_measure;
+  idle->outside_area = outside_reference_area(&rrc->position, sib19);
+  int64_t end = -1;
+  if (sib19->t_Service_r17 && asn_INTEGER2int64(sib19->t_Service_r17, &end) != 0)
+    end = 0;
+  if (end != idle->t_service) {
+    idle->t_service = end;
+    idle->service_frames_left = INT64_MAX;
+  }
+  const bool first = !idle->count;
+  idle->count = next.count;
+  const bool start = service_ending(idle, si) || first || idle->measuring || idle->outside_area;
   if (!changed && start == idle->measuring)
     return;
-  idle->count = next.count;
   memcpy(idle->cell, next.cell, sizeof(idle->cell));
   if (start)
     set_idle_measurements(rrc, true);
@@ -678,7 +726,7 @@ static void nr_decode_SI(NR_UE_RRC_SI_INFO *SI_info,
       finish_reestablishment_cell_selection(rrc);
     nr_rrc_send_msg_to_mac(rrc, &rrc_msg);
     if (rrc->nrRrcState == RRC_STATE_IDLE_NR && rrc->is_NTN_UE && broadcast_pci == rrc->cell_info.phyCellID)
-      update_idle_neighbors(rrc, sib19);
+      update_idle_neighbors(rrc, SI_info, sib19);
   }
 }
 
@@ -3810,9 +3858,9 @@ static bool idle_rsrp_valid(const nr_idle_rsrp_t *samples, int period)
   return samples->last_frame - samples->first_frame >= period / 2;
 }
 
-static bool need_idle_measurements(const NR_UE_RRC_INST_t *rrc, const NR_UE_RRC_SI_INFO *si, int drx)
+static bool need_idle_measurements(NR_UE_RRC_INST_t *rrc, const NR_UE_RRC_SI_INFO *si, int drx)
 {
-  if (rrc->idle_meas.must_measure)
+  if (service_ending(&rrc->idle_meas, si) || rrc->idle_meas.outside_area)
     return true;
 
   // TS 38.304 clause 5.2.4.2 permits skipping only if both thresholds are exceeded. Without q-QualMin,
@@ -3842,6 +3890,9 @@ static void evaluate_idle_measurements(NR_UE_RRC_INST_t *rrc, const NR_UE_RRC_SI
   }
 
   const int drx = nr_pcch_default_paging_cycle_rf(&si->sib1->servingCellConfigCommon->downlinkConfigCommon.pcch_Config);
+  // A backward UTC step or a repeated SIB19 must not postpone the same service deadline.
+  if (idle->t_service >= 0 && idle->service_frames_left > 0)
+    idle->service_frames_left--;
   if (++idle->frame % drx == 0) {
     bool measure = need_idle_measurements(rrc, si, drx);
     idle->serving = (nr_idle_rsrp_t){0};
@@ -4427,7 +4478,7 @@ void nr_rrc_going_to_IDLE(NR_UE_RRC_INST_t *rrc,
 
   // TS 38.331 clause 5.3.11: discard the dedicated measurement configuration.
   nr_rrc_release_meas_config(rrc);
-  rrc->idle_meas = (nr_idle_measurements_t){0};
+  rrc->idle_meas = (nr_idle_measurements_t){.t_service = -1};
 
   // discard the UE Inactive AS context
   // TODO there is no inactive AS context
