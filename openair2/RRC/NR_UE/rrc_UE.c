@@ -3632,6 +3632,10 @@ static void nr_rrc_handle_ra_indication(NR_UE_RRC_INST_t *rrc, bool ra_succeeded
 
 static void nr_rrc_handle_meas_indication(NR_UE_RRC_INST_t *rrc, NRRrcMacMeasDataInd *meas_ind)
 {
+  // A worker can finish after RRCRelease, even after MAC has received the empty list.
+  if (IS_SA_MODE(get_softmodem_params()) && rrc->nrRrcState != RRC_STATE_CONNECTED_NR)
+    return;
+
   rrcPerNB_t *rrcNB = rrc->perNB + meas_ind->gnb_index;
   l3_measurements_t *l3_measurements = &rrcNB->l3_measurements;
   meas_t *meas_cell = NULL;
@@ -4164,15 +4168,8 @@ void nr_rrc_going_to_IDLE(NR_UE_RRC_INST_t *rrc,
   nr_timer_stop(&tac->T311);
   nr_timer_stop(&tac->T319);
 
-  for (int i = 0; i < NB_CNX_UE; i++) {
-    l3_measurements_t *l3m = &rrc->perNB[i].l3_measurements;
-    for (int j = 0; j < NR_MAX_MEAS_ID; j++) {
-      meas_report_params_t *p = &l3m->meas_report[j];
-      nr_timer_stop(&p->TA2);
-      nr_timer_stop(&p->TA3);
-      nr_timer_stop(&p->periodic_report_timer);
-    }
-  }
+  // TS 38.331 clause 5.3.11: discard the dedicated measurement configuration.
+  nr_rrc_release_meas_config(rrc);
 
   // discard the UE Inactive AS context
   // TODO there is no inactive AS context
@@ -4215,6 +4212,9 @@ void nr_rrc_going_to_IDLE(NR_UE_RRC_INST_t *rrc,
    * With a normal no-redirection RRCRelease, preserve the already-acquired camped-cell context for paging. */
   const bool preserve_camped_context = rrc->nrRrcState != RRC_STATE_DETACH_NR && release_cause == OTHER && RRCRelease
                                        && (!rrcReleaseIEs || !rrcReleaseIEs->redirectedCarrierInfo);
+  // Neither staying camped for paging nor detaching starts the cell search that clears the PHY list.
+  if (preserve_camped_context || rrc->nrRrcState == RRC_STATE_DETACH_NR)
+    send_neighbor_cells(rrc, 0);
   for (int i = 0; i < NB_CNX_UE; i++) {
     rrcPerNB_t *nb = &rrc->perNB[i];
     NR_UE_RRC_SI_INFO *SI_info = &nb->SInfo;
