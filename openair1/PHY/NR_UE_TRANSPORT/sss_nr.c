@@ -115,7 +115,7 @@ static void pss_ch_est_nr(int nb_antennas_rx,
  */
 
 static void pss_sss_extract_nr(
-    nr_sss_params_t *params,
+    const nr_sss_params_t *params,
     c16_t pss_ext[params->nb_antennas_rx][LENGTH_PSS_NR],
     c16_t sss_ext[params->nb_antennas_rx][LENGTH_SSS_NR],
     const c16_t rxdataF[NR_N_SYMBOLS_SSB][params->nb_antennas_rx]
@@ -130,6 +130,62 @@ static void pss_sss_extract_nr(
     memcpy(pss_ext[aarx], &rxdataF[pss_symbol][aarx][k], LENGTH_PSS_NR * sizeof(c16_t));
     memcpy(sss_ext[aarx], &rxdataF[sss_symbol][aarx][k], LENGTH_SSS_NR * sizeof(c16_t));
   }
+}
+
+// A configured PCI and a blind-search candidate both need confirmation by SSS.
+// Every cell with the same N_ID_2 transmits the same PSS.
+uint32_t nr_sss_rsrp(const nr_sss_params_t *params,
+                     int pci,
+                     const c16_t rxdataF[][params->nb_antennas_rx][params->ofdm_symbol_size])
+{
+  const int nid2 = pci % NUMBER_PSS_SEQUENCE;
+  const int nb_antennas_rx = params->nb_antennas_rx;
+  c16_t pss_ext[nb_antennas_rx][LENGTH_PSS_NR], sss_ext[nb_antennas_rx][LENGTH_SSS_NR];
+  pss_sss_extract_nr(params, pss_ext, sss_ext, rxdataF);
+
+  // Sum the PSS channel over the central tone and up to one RB on each side.
+  // Keep the relative antenna weights until after combining, even at low amplitudes.
+  int16_t pss[LENGTH_PSS_NR];
+  generate_pss_nr(nid2, pss);
+  c64_t sum[LENGTH_SSS_NR] = {};
+  uint64_t channel_power = 0;
+  for (int a = 0; a < nb_antennas_rx; a++) {
+    c32_t prefix[LENGTH_PSS_NR + 1] = {};
+    for (int k = 0; k < LENGTH_PSS_NR; k++) {
+      prefix[k + 1].r = prefix[k].r + pss[k] * pss_ext[a][k].r;
+      prefix[k + 1].i = prefix[k].i + pss[k] * pss_ext[a][k].i;
+    }
+    for (int i = 0; i < LENGTH_SSS_NR; i++) {
+      const int lo = cmax(0, i - NR_NB_SC_PER_RB);
+      const int hi = cmin(LENGTH_PSS_NR, i + NR_NB_SC_PER_RB + 1);
+      const c32_t h = {prefix[hi].r - prefix[lo].r, prefix[hi].i - prefix[lo].i};
+      const c16_t y = sss_ext[a][i];
+      channel_power += (int64_t)h.r * h.r + (int64_t)h.i * h.i;
+      sum[i].r += (int64_t)h.r * y.r + (int64_t)h.i * y.i;
+      sum[i].i += (int64_t)h.r * y.i - (int64_t)h.i * y.r;
+    }
+  }
+
+  // The magnitude cancels the phase between PSS and SSS. Without a Q15 rotation
+  // the correlation and signal norm have the same scale.
+  int16_t sss[1][LENGTH_SSS_NR];
+  init_context_sss_nr(nid2, pci / NUMBER_PSS_SEQUENCE, 1, sss);
+  cd_t corr = {0};
+  double power = 0;
+  for (int i = 0; i < LENGTH_SSS_NR; i++) {
+    corr.r += sss[0][i] * sum[i].r;
+    corr.i += sss[0][i] * sum[i].i;
+    power += (double)sum[i].r * sum[i].r + (double)sum[i].i * sum[i].i;
+  }
+  const double energy = squaredMod(corr);
+  // For 127 i.i.d. complex Gaussian samples, 12 is the smallest integer with
+  // a noise-only tail (1 - 12/127)^126 below 1e-5 per tested PCI.
+  if (!power || energy < 12 * power)
+    return 0;
+
+  // Project onto this PCI's SSS weighted by the PSS channel estimate. Counting all
+  // energy on these tones would include noise and overlapping cells in the RSRP.
+  return energy / (channel_power * LENGTH_SSS_NR * nb_antennas_rx);
 }
 
 static bool skip_pci(int Nid1, int Nid2, const uint16_t *exclude_nid_cells, int num_exclude_nid_cells)

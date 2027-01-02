@@ -353,8 +353,6 @@ static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
   pss_detection_result_t pss_res = pss_info.pss_elem_info[0];
 
   if (!pss_res.success) {
-    if (neighboring_cell_info->valid_meas)
-      neighboring_cell_info->consec_fail++;
     LOG_D(NR_PHY,
           "PSS validation failed for PCI=%d (slot=%d, search window: start=%d, length=%d, peak=%d dB, avg=%d dB), consec_fail=%d\n",
           known_pci,
@@ -369,8 +367,6 @@ static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
 
   int ssb_time_offset = neighboring_cell_info->pss_search_start + pss_res.pos - frame_parms->nb_prefix_samples;
   if (ssb_time_offset < 0) {
-    if (neighboring_cell_info->valid_meas)
-      neighboring_cell_info->consec_fail++;
     return false; // pss position is too close to buffer beginning
   }
 
@@ -387,23 +383,15 @@ static bool validate_known_pci(NR_DL_FRAME_PARMS *frame_parms,
            sizeof(c16_t) * frame_parms->ofdm_symbol_size);
   }
 
-  nr_sss_params_t p_sss = (nr_sss_params_t){.nb_antennas_rx = frame_parms->nb_antennas_rx,
-                                            .samples_per_slot_wCP = frame_parms->samples_per_slot_wCP,
-                                            .ofdm_symbol_size = frame_parms->ofdm_symbol_size,
-                                            .ssb_start_subcarrier = frame_parms->ssb_start_subcarrier,
-                                            .subcarrier_spacing = frame_parms->subcarrier_spacing,
-                                            .exclude_nid_cells = NULL,
-                                            .num_exclude_nid_cells = 0};
-  sss_detection_result_t res = rx_sss_nr(&p_sss, &pss_res, known_pci, rxdataF);
-
-  if (!res.success) {
-    if (neighboring_cell_info->valid_meas)
-      neighboring_cell_info->consec_fail++;
-    LOG_D(NR_PHY, "Known PCI validation failed for PCI=%d, consec_fail=%d\n", known_pci, neighboring_cell_info->consec_fail);
+  nr_sss_params_t params = {.nb_antennas_rx = frame_parms->nb_antennas_rx,
+                            .ofdm_symbol_size = frame_parms->ofdm_symbol_size,
+                            .ssb_start_subcarrier = frame_parms->ssb_start_subcarrier};
+  // A mean power that rounds to zero has no finite level in dBm.
+  const uint32_t power = nr_sss_rsrp(&params, known_pci, rxdataF);
+  if (!power)
     return false;
-  }
+  neighboring_cell_info->ssb_rsrp = power;
 
-  LOG_D(NR_PHY, "Known PCI validation completed for PCI=%d\n", known_pci);
   nr_neighboring_cell->is_candidate = false;
   neighboring_cell_info->consec_fail = 0;
   neighboring_cell_info->valid_meas = true;
@@ -530,7 +518,9 @@ static void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_N
       continue;
 
     if (!validate_known_pci(frame_parms, neighbor_cell, neighboring_cell_info, rxdata, rxdataF, pssTime, proc->nr_slot_rx)) {
-      if (neighboring_cell_info->consec_fail >= NEIGHBOR_CELL_MAX_CONSECUTIVE_FAILURES) {
+      // An unconfirmed blind-search candidate must also expire after repeated failures.
+      if ((neighboring_cell_info->valid_meas || neighbor_cell->is_candidate)
+          && ++neighboring_cell_info->consec_fail >= NEIGHBOR_CELL_MAX_CONSECUTIVE_FAILURES) {
         if (neighbor_cell->is_candidate) {
           LOG_D(NR_PHY, "Neighbor cell confirmation failed for candidate with PCI=%d\n", neighbor_cell->Nid_cell);
         } else {
@@ -543,10 +533,6 @@ static void do_neighboring_cell_measurements(UE_nr_rxtx_proc_t *proc, PHY_VARS_N
       }
       continue;
     }
-
-    // RSRP measurements
-    uint8_t sss_symbol = SSS_SYMBOL_NB - PSS_SYMBOL_NB;
-    neighboring_cell_info->ssb_rsrp = nr_ue_calculate_ssb_rsrp(frame_parms, rxdataF[sss_symbol], frame_parms->ssb_start_subcarrier);
 
     neighboring_cell_info->ssb_rsrp_dBm =
         10 * log10(neighboring_cell_info->ssb_rsrp) + 30 - SQ15_SQUARED_NORM_FACTOR_DB
