@@ -617,6 +617,26 @@ void nr_ue_dequeue_rrc_to_mac_msgs(PHY_VARS_NR_UE *UE)
   } while (true);
 }
 
+// A newer RRC synchronization ID makes RRC discard the old MIB. For a
+// replacement search with the same ID, drain the MIB before starting it.
+bool nr_ue_wait_for_mib(PHY_VARS_NR_UE *ue)
+{
+  NR_UE_MAC_INST_t *mac = get_mac_inst(ue->Mod_id);
+  const uint32_t sync_id = mac->rrc_sync_id;
+  while (mac->rrc_sync_id == sync_id) {
+    notifiedFIFO_elt_t *elt = pullNotifiedFIFO(&mac->input_nf);
+    AssertFatal(elt != NULL, "fifo error while waiting for MIB");
+    nr_mac_rrc_message_t *msg = NotifiedFifoData(elt);
+    const bool superseded = ue->synch_request.received_synch_request;
+    bool mib_received = msg->payload_type == NR_MAC_RRC_CONFIG_MIB;
+    process_msg_rcc_to_mac(msg, ue->Mod_id);
+    delNotifiedFIFO_elt(elt);
+    if (mib_received)
+      return !superseded;
+  }
+  return false;
+}
+
 int UE_dl_preprocessing(PHY_VARS_NR_UE *UE,
                         const UE_nr_rxtx_proc_t *proc,
                         int *tx_wait_for_dlsch,
@@ -1029,16 +1049,10 @@ void *UE_thread(void *arg)
           if (UE->sl_mode == SL_MODE2_SUPPORTED)
             decoded_frame_rx = UE->SL_UE_PHY_PARAMS.sync_params.DFN;
           else {
-            // Wait for RRC to send the decoded MIB with the frame number. Messages
-            // RRC queued during the search come first: process them in order.
-            bool mib_received = false;
-            while (!mib_received) {
-              notifiedFIFO_elt_t *elt = pullNotifiedFIFO(&mac->input_nf);
-              AssertFatal(elt != NULL, "fifo error while waiting for MIB");
-              nr_mac_rrc_message_t *msg = NotifiedFifoData(elt);
-              mib_received = msg->payload_type == NR_MAC_RRC_CONFIG_MIB;
-              process_msg_rcc_to_mac(msg, UE->Mod_id);
-              delNotifiedFIFO_elt(elt);
+            if (!nr_ue_wait_for_mib(UE)) {
+              delNotifiedFIFO_elt(res);
+              stream_status = STREAM_STATUS_UNSYNC;
+              continue;
             }
             decoded_frame_rx = mac->mib_frame;
           }

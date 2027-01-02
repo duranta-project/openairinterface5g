@@ -884,6 +884,7 @@ typedef struct NR_UE_MAC_INST_s {
   nr_ue_if_module_t       *if_module;
   nr_phy_config_t         phy_config;
   nr_synch_request_t      synch_request;
+  uint32_t rrc_sync_id; // last RRC synchronization ID applied by MAC
 
   // order lc info
   A_SEQUENCE_OF(nr_lcordered_info_t) lc_ordered_list;

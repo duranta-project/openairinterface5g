@@ -1144,7 +1144,9 @@ int pbch_processing(PHY_VARS_NR_UE *ue, const UE_nr_rxtx_proc_t *proc, nr_phy_da
   LOG_D(PHY," ****** start RX-Chain for Frame.Slot %d.%d ******  \n",
         frame_rx%1024, nr_slot_rx);
 
-  {
+  // MAC can request synchronization to the target in this slot. Decoding the
+  // source PBCH now would overwrite the target PCI before the UE starts its search.
+  if (!ue->synch_request.received_synch_request) {
     int pbchSymbCnt = 0;
     __attribute__((aligned(32))) c16_t pbch_ch_est_time[ue->frame_parms.nb_antennas_rx][ue->frame_parms.ofdm_symbol_size];
     int16_t pbch_e_rx[NR_POLAR_PBCH_E];

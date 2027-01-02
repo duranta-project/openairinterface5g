@@ -3759,9 +3759,11 @@ void *rrc_nrue(void *notUsed)
   case NR_RRC_MAC_BCCH_DATA_IND:
     RRCLOG_D("Received %s: gNB %d\n", ITTI_MSG_NAME(msg_p), NR_RRC_MAC_BCCH_DATA_IND(msg_p).gnb_index);
     NRRrcMacBcchDataInd *bcch = &NR_RRC_MAC_BCCH_DATA_IND(msg_p);
-    if (bcch->is_bch)
-      nr_rrc_ue_decode_NR_BCCH_BCH_Message(rrc, bcch->gnb_index, bcch->phycellid, bcch->ssb_arfcn, bcch->sdu, bcch->sdu_size);
-    else
+    if (bcch->is_bch) {
+      // A source MIB can reach RRC after it has issued a new cell group, even with the same PCI.
+      if (bcch->sync_id == rrc->sync_id)
+        nr_rrc_ue_decode_NR_BCCH_BCH_Message(rrc, bcch->gnb_index, bcch->phycellid, bcch->ssb_arfcn, bcch->sdu, bcch->sdu_size);
+    } else
       nr_rrc_ue_decode_NR_BCCH_DL_SCH_Message(rrc,
                                               bcch->gnb_index,
                                               bcch->sdu,

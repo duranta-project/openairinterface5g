@@ -78,7 +78,9 @@ void nr_mac_rrc_data_ind_ue(const module_id_t module_id,
       NR_RRC_MAC_BCCH_DATA_IND (message_p).gnb_index = gNB_index;
       NR_RRC_MAC_BCCH_DATA_IND (message_p).phycellid = cellid;
       NR_RRC_MAC_BCCH_DATA_IND (message_p).ssb_arfcn = arfcn;
-      NR_RRC_MAC_BCCH_DATA_IND (message_p).is_bch = (channel == NR_BCCH_BCH);
+      NRRrcMacBcchDataInd *ind = &NR_RRC_MAC_BCCH_DATA_IND(message_p);
+      ind->is_bch = channel == NR_BCCH_BCH;
+      ind->sync_id = ind->is_bch ? get_mac_inst(module_id)->rrc_sync_id : 0;
       itti_send_msg_to_task(TASK_RRC_NRUE, GNB_MODULE_ID_TO_INSTANCE(module_id), message_p);
       break;
     case NR_SBCCH_SL_BCH:
@@ -115,8 +117,10 @@ void process_msg_rcc_to_mac(nr_mac_rrc_message_t *msg, int instance_id)
     case NR_MAC_RRC_CONFIG_RESET:
       nr_rrc_mac_config_req_reset(instance_id, msg->payload.config_reset.cause);
       break;
-    case NR_MAC_RRC_CONFIG_CG:
-      get_mac_inst(instance_id)->synch_request.synch_req.sync_id = msg->payload.config_cg.sync_id;
+    case NR_MAC_RRC_CONFIG_CG: {
+      NR_UE_MAC_INST_t *mac = get_mac_inst(instance_id);
+      mac->rrc_sync_id = msg->payload.config_cg.sync_id;
+      mac->synch_request.synch_req.sync_id = mac->rrc_sync_id;
       nr_rrc_mac_config_req_cg(instance_id,
                                0,
                                msg->payload.config_cg.hfn,
@@ -125,6 +129,7 @@ void process_msg_rcc_to_mac(nr_mac_rrc_message_t *msg, int instance_id)
                                msg->payload.config_cg.UE_NR_Capability);
       ASN_STRUCT_FREE(asn_DEF_NR_CellGroupConfig, msg->payload.config_cg.cellGroupConfig);
       break;
+    }
     case NR_MAC_RRC_CONFIG_MIB:
       nr_rrc_mac_config_req_mib(instance_id,
                                 0,

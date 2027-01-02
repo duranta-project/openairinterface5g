@@ -49,6 +49,7 @@
 /* Non-static functions from nr-ue.c. */
 extern void UE_dl_processing(void *arg);
 extern void nr_ue_dequeue_rrc_to_mac_msgs(PHY_VARS_NR_UE *UE);
+extern bool nr_ue_wait_for_mib(PHY_VARS_NR_UE *ue);
 extern int UE_dl_preprocessing(PHY_VARS_NR_UE *UE,
                                const UE_nr_rxtx_proc_t *proc,
                                int *tx_wait_for_dlsch,
@@ -242,7 +243,7 @@ static void fd_set_mib_sfn(fapiPbch_t *pbch, int sfn)
 // Hands the anchored cell's MIB to the MAC, as a monolithic initial sync does. The
 // MIB was decoded when the Low-PHY anchored, maybe long before this instance
 // joined: its SFN is moved to the frame this instance starts with.
-static void fd_apply_cell(PHY_VARS_NR_UE *UE, const ue_low_phy_cell_t *cell, uint64_t first_slot)
+static bool fd_apply_cell(PHY_VARS_NR_UE *UE, const ue_low_phy_cell_t *cell, uint64_t first_slot)
 {
   NR_DL_FRAME_PARMS *fp = &UE->frame_parms;
   // nr_fill_rx_indication()'s SSB case reads these from frame_parms.
@@ -265,16 +266,17 @@ static void fd_apply_cell(PHY_VARS_NR_UE *UE, const ue_low_phy_cell_t *cell, uin
     UE->if_inst->dl_indication(&dl_indication);
 
   NR_UE_MAC_INST_t *mac = get_mac_inst(UE->Mod_id);
-  notifiedFIFO_elt_t *elt = pullNotifiedFIFO(&mac->input_nf);
-  AssertFatal(elt, "[fd-ue] FIFO error waiting for the MIB (UE %d)\n", UE->Mod_id);
-  process_msg_rcc_to_mac(NotifiedFifoData(elt), UE->Mod_id);
-  delNotifiedFIFO_elt(elt);
+  if (!nr_ue_wait_for_mib(UE)) {
+    UE->is_synchronized = 0;
+    return false;
+  }
   AssertFatal(mac->mib_frame == sfn,
               "[fd-ue] UE %d: MAC decoded SFN %d from a MIB carrying SFN %d\n",
               UE->Mod_id,
               mac->mib_frame,
               sfn);
   LOG_A(NR_PHY, "[fd-ue] UE %d synchronized: PCI %u, SFN %d\n", UE->Mod_id, cell->pci, mac->mib_frame);
+  return true;
 }
 
 static void *UE_fd_thread(void *arg)
@@ -332,7 +334,8 @@ static void *UE_fd_thread(void *arg)
         next_slot = cell.first_slot;
       // Low-PHY can return its original anchor even when the requested PCI differs.
       sync_id = cell.pci == UE->target_Nid_cell ? UE->synch_request.synch_req.sync_id : 0;
-      fd_apply_cell(UE, &cell, next_slot);
+      if (!fd_apply_cell(UE, &cell, next_slot))
+        continue;
       f->rrc_next_frame = next_slot / nb_slot_frame;
       stream_status = STREAM_STATUS_UNSYNC;
       memset(tx_wait_for_dlsch, 0, sizeof(tx_wait_for_dlsch));
