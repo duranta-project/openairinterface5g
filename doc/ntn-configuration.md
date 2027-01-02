@@ -361,6 +361,24 @@ starts measuring immediately because it has no UTC reference for the
 radio samples. Idle results stay local to the UE. They do not trigger
 measurement reports or cell reselection.
 
+For a (quasi-)Earth-fixed NTN cell, the gNB can signal a reference location
+and a distance threshold in SIB19. In `servingCellConfigCommon` set, for example,
+
+```
+referenceLocationLatitude = 49.625;
+referenceLocationLongitude = 6.125;
+distanceThresh-r17 = 50;
+```
+
+Use degrees (north and east positive) and a threshold in steps of 50 m
+(0 to 65525). In this example the nrUE must measure at or beyond 2500 m
+even with a strong serving cell. It uses the configured UE position
+(`position0` for the first UE) in ECEF metres and estimates the WGS 84
+surface distance. It can start measuring early near the boundary, as it
+allows for the reference point's coding uncertainty of less than 3 m
+(TS 23.032 clause 6.1). With no usable position, reference location or
+threshold, the other measurement rules still apply.
+
 At startup the gNB checks that SIB19 fits an otherwise empty SI slot, including
 the largest serving satellite update. If an SSB or SIB1 leaves too little
 room, the gNB retries on the next occasion of the same beam in the SI window.

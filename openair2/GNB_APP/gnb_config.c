@@ -15,6 +15,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include "BIT_STRING.h"
+#include "conversions.h"
 #include "L1_nr_paramdef.h"
 #include "MACRLC_nr_paramdef.h"
 #ifdef ENABLE_AERIAL
@@ -1141,12 +1142,45 @@ static NR_NTN_NeighCellConfigList_r17_t *get_ntn_neighbours(const char *path,
   return result;
 }
 
-static void get_sib19_neighbours(int idx, NR_COMMON_channels_t *cc)
+// ReferenceLocation-r17 contains an unaligned PER Ellipsoid-Point (TS 37.355, coordinates in TS 23.032 clause 6.1).
+static OCTET_STRING_t *get_reference_location(const char *path, double latitude, double longitude)
+{
+  if (!isfinite(latitude) || fabs(latitude) > 90 || !isfinite(longitude) || fabs(longitude) > 180)
+    CONFIG_PRINTF_ERROR("%s: invalid reference location (%g, %g) in degrees\n", path, latitude, longitude);
+
+  // Latitude uses a sign bit and 23 magnitude bits. PER encodes longitude relative to its lower bound (-2^23).
+  const int scale = 1 << 23;
+  const int lat = (latitude < 0 ? scale : 0) | min((int)(fabs(latitude) * scale / 90), scale - 1);
+  const int lon = longitude == 180 ? 0 : scale + (int)floor(longitude * scale / 180);
+  uint8_t point[6];
+  INT24_TO_BUFFER(lat, point);
+  INT24_TO_BUFFER(lon, point + 3);
+  return OCTET_STRING_new_fromBuf(&asn_DEF_OCTET_STRING, (const char *)point, sizeof(point));
+}
+
+static void get_sib19_config(int idx, NR_COMMON_channels_t *cc)
 {
   NR_SIB19_r17_t *sib19 = &cc->sib19;
   const NR_ServingCellConfigCommon_t *scc = cc->ServingCellConfigCommon;
   char path[MAX_OPTNAME_SIZE * 2 + 16];
   snprintf(path, sizeof(path), "%s.[%d].%s.[0]", GNB_CONFIG_STRING_GNB_LIST, idx, GNB_CONFIG_STRING_SERVINGCELLCONFIGCOMMON);
+  paramdef_t params[] = {DOUBLEPARAM(GNB_CONFIG_STRING_REF_LATITUDE, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         DOUBLEPARAM(GNB_CONFIG_STRING_REF_LONGITUDE, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0),
+                         INT64PARAM(GNB_CONFIG_STRING_DISTANCE_THRESH, NULL, PARAMFLAG_OMITDEFAULT, NULL, 0)};
+  const int np = sizeofArray(params);
+  config_get(config_get_if(), params, np, path);
+  const paramdef_t *lat = get_set_param(params, np, GNB_CONFIG_STRING_REF_LATITUDE);
+  const paramdef_t *lon = get_set_param(params, np, GNB_CONFIG_STRING_REF_LONGITUDE);
+  const paramdef_t *distance = get_set_param(params, np, GNB_CONFIG_STRING_DISTANCE_THRESH);
+  if ((lat || lon || distance) && (!scc->ext2 || !scc->ext2->ntn_Config_r17))
+    CONFIG_PRINTF_ERROR("%s: SIB19 measurement parameters require an NTN serving cell\n", path);
+  if ((lat == NULL) != (lon == NULL))
+    CONFIG_PRINTF_ERROR("%s: set both referenceLocationLatitude and referenceLocationLongitude in degrees\n", path);
+  if (lat)
+    sib19->referenceLocation_r17 = get_reference_location(path, *lat->dblptr, *lon->dblptr);
+  if (distance)
+    asn1cCallocOne(sib19->distanceThresh_r17, get_value_in_range(distance, path, 0, 65525));
+
   sib19->ntn_NeighCellConfigList_r17 = get_ntn_neighbours(path, GNB_CONFIG_STRING_NTN_NEIGH_LIST, scc, NULL);
   const NR_NTN_NeighCellConfigList_r17_t empty = {0};
   const NR_NTN_NeighCellConfigList_r17_t *base = sib19->ntn_NeighCellConfigList_r17;
@@ -1155,14 +1189,14 @@ static void get_sib19_neighbours(int idx, NR_COMMON_channels_t *cc)
     sib19->ext1 = calloc_or_fail(1, sizeof(*sib19->ext1));
     sib19->ext1->ntn_NeighCellConfigListExt_v1720 = ext;
   }
-  if (sib19->ntn_NeighCellConfigList_r17 || ext) {
+  if (lat || distance || sib19->ntn_NeighCellConfigList_r17 || ext) {
     if (cc->du_SIBs) {
       FOR_EACH_SEQ_ARR (nr_SIBs_t *, si, cc->du_SIBs) {
         if (si->SIB_type == NR_SIB_19)
           return;
       }
     }
-    CONFIG_PRINTF_ERROR("%s requires SIB19 in du_sibs for NTN neighbours\n", path);
+    CONFIG_PRINTF_ERROR("%s requires SIB19 in du_sibs\n", path);
   }
 }
 
@@ -2343,7 +2377,7 @@ void RCconfig_nr_macrlc(configmodule_interface_t *cfg)
   cell->plmn = info.plmn;
   NR_COMMON_channels_t *cc = &cell->common_channels;
   cc->du_SIBs = fill_du_sibs(GNBParamList.paramarray[idx]);
-  get_sib19_neighbours(idx, cc);
+  get_sib19_config(idx, cc);
   // read F1 Setup information from config and generated MIB/SIB1
   // and store it at MAC for sending later
   req->cell[idx].info = info;

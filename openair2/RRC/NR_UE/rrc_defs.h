@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "common/platform_types.h"
+#include "executables/position_interface.h"
 #include "commonDef.h"
 #include "common/platform_constants.h"
 #include "common/utils/LOG/log.h"
@@ -234,7 +235,7 @@ typedef struct {
   nr_idle_rsrp_t serving;
   int frame;
   bool measuring;
-  bool has_t_service;
+  bool must_measure;
   int count;
   nr_idle_neighbor_t cell[NUMBER_OF_NEIGHBORING_CELLS_MAX];
 } nr_idle_measurements_t;
@@ -246,6 +247,7 @@ typedef struct NR_UE_RRC_INST_s {
   rnti_t rnti;
 
   rrc_cell_info_t cell_info;
+  position_t position; // Configured ECEF coordinates in metres
   nr_idle_measurements_t idle_meas;
   OAI_NR_UECapability_t UECap;
   nr_uecap_config_t uecap_cfg; /* modifications of UECap from the configuration file */

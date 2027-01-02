@@ -474,6 +474,59 @@ static int idle_neighbor_index(const nr_idle_measurements_t *idle, int pci)
   return -1;
 }
 
+// TS 38.304 clause 5.2.4.2. With no usable position or an incomplete pair, only the other search rules apply.
+static bool outside_reference_area(const position_t *ue, const NR_SIB19_r17_t *sib19)
+{
+  const OCTET_STRING_t *point = sib19->referenceLocation_r17;
+  if (!sib19->distanceThresh_r17 || !point || point->size != 6 || !point->buf)
+    return false;
+
+  // Project the configured ECEF position onto WGS 84 (TS 23.032 clause 4) using Bowring's formula.
+  // ReferenceLocation has no altitude. A 3D chord would also underestimate long surface distances.
+  const double a = 6378137.0;
+  const double b = 6356752.314;
+  const double r = hypot(ue->X, ue->Y);
+  const double radius = hypot(r, ue->Z);
+  // Sanity check for a terrestrial UE, allowing the full 15-bit height or depth range (TS 23.032 clause 6.3).
+  const int max_altitude = (1 << 15) - 1;
+  if (!isfinite(radius) || radius < b - max_altitude || radius > a + max_altitude)
+    return false;
+  const double theta = atan2(ue->Z, r * (b / a));
+  const double axis_diff_sq = a * a - b * b;
+  const double lat = atan2(ue->Z + axis_diff_sq / b * pow(sin(theta), 3), r - axis_diff_sq / a * pow(cos(theta), 3));
+  const double lon = atan2(ue->Y, ue->X);
+
+  // TS 37.355 Ellipsoid-Point: signed magnitude latitude and offset binary longitude.
+  int lat_code, lon_code;
+  BUFFER_TO_INT24(point->buf, lat_code);
+  BUFFER_TO_INT24(point->buf + 3, lon_code);
+  const int scale = 1 << 23;
+  const double ref_lat = (lat_code & (scale - 1)) * (lat_code & scale ? -M_PI_2 : M_PI_2) / scale;
+  const double ref_lon = (lon_code - scale) * M_PI / scale;
+
+  // Map the great-circle arc between the reduced latitudes back onto the ellipsoid.
+  // Its length bounds the shortest surface path from above, so any bias favours measuring.
+  const double u = atan2(b * sin(lat), a * cos(lat));
+  const double v = atan2(b * sin(ref_lat), a * cos(ref_lat));
+  const double p = (u + v) / 2;
+  const double q = (u - v) / 2;
+  const double h = pow(sin(q), 2) + cos(u) * cos(v) * pow(sin((lon - ref_lon) / 2), 2);
+  if (h <= 0)
+    return *sib19->distanceThresh_r17 == 0;
+  if (h >= 0.5) // A quarter of a meridian already exceeds the largest distanceThresh.
+    return true;
+  const double angle = 2 * asin(sqrt(h));
+  const double x = (angle - sin(angle)) * pow(sin(p) * cos(q), 2) / (1 - h);
+  const double y = (angle + sin(angle)) * pow(cos(p) * sin(q), 2) / h;
+  // Along the unit arc, (x + y) / 2 is the integral of (dz/ds)^2. Cauchy-Schwarz bounds
+  // the squared length by angle times the integral of the squared speed a^2 - (a^2 - b^2) (dz/ds)^2.
+  const double distance = sqrt(angle * (a * a * angle - axis_diff_sq * (x + y) / 2));
+  // TS 23.032 clause 6.1: the point's coding uncertainty is less than 3 m.
+  // Skip only if even the unquantized reference is within the threshold.
+  const int point_uncertainty_m = 3;
+  return distance + point_uncertainty_m >= 50 * *sib19->distanceThresh_r17;
+}
+
 static void update_idle_neighbors(NR_UE_RRC_INST_t *rrc, const NR_SIB19_r17_t *sib19)
 {
   // Only NTN-Config can be inherited. An expired ephemeris still leaves a known PCI for ordinary SSB search.
@@ -508,9 +561,9 @@ static void update_idle_neighbors(NR_UE_RRC_INST_t *rrc, const NR_SIB19_r17_t *s
     reset_idle_measurements(rrc);
     return;
   }
-  // Without a UTC reference, start as soon as the serving cell announces t-Service (TS 38.133 clause 4.2C.2.2).
-  idle->has_t_service = sib19->t_Service_r17 != NULL;
-  const bool start = !idle->count || idle->measuring || idle->has_t_service;
+  // A new SIB19 can change the measurement rules without changing the list of PCIs.
+  idle->must_measure = sib19->t_Service_r17 || outside_reference_area(&rrc->position, sib19);
+  const bool start = !idle->count || idle->measuring || idle->must_measure;
   if (!changed && start == idle->measuring)
     return;
   idle->count = next.count;
@@ -3759,7 +3812,7 @@ static bool idle_rsrp_valid(const nr_idle_rsrp_t *samples, int period)
 
 static bool need_idle_measurements(const NR_UE_RRC_INST_t *rrc, const NR_UE_RRC_SI_INFO *si, int drx)
 {
-  if (rrc->idle_meas.has_t_service)
+  if (rrc->idle_meas.must_measure)
     return true;
 
   // TS 38.304 clause 5.2.4.2 permits skipping only if both thresholds are exceeded. Without q-QualMin,

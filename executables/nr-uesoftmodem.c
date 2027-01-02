@@ -326,6 +326,7 @@ int main(int argc, char **argv)
     const int ru_id = !get_nrUE_params()->use_ue_fd && nrue_get_ru_count() >= NB_UE_INST ? inst : 0;
     position_t position = {0};
     get_position_coordinates(inst, &position);
+    get_NR_UE_rrc_inst(inst)->position = position;
 
     NR_UE_MAC_INST_t *mac = get_mac_inst(inst);
     for (int CC_id = 0; CC_id < MAX_NUM_CCs; CC_id++) {
